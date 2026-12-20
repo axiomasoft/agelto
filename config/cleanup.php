@@ -35,5 +35,9 @@ return [
         CleanupHandlerKey::AnalysisDiagnostics->value => $handler(Handlers\Diagnostics::class, 'Диагностические каталоги', 720, hint: 'Минимум сутки.'),
         CleanupHandlerKey::ProxymaRetention->value => $handler(Handlers\ProxymaRetention::class, 'История до авторизации Proxyma', 720, 60, 32, 'Максимум 64 операции. Предпросмотр недоступен.'),
         CleanupHandlerKey::LlmCaches->value => $handler(Handlers\LlmCaches::class, 'Истёкшие кеши и состояния вызовов', 0, 15, 1000, 'Срок и размер порции относятся к состояниям вызовов. Ассеты обслуживает ControLlm по expires_at. Предпросмотр недоступен.'),
+        CleanupHandlerKey::OperationalAdmissionGroups->value => $handler(Handlers\Operational\AdmissionGroupsRetention::class, 'Освобождённые группы допуска', 72, 15, 5000, 'Только освобождённые группы (released_at). Каскадно очищает prc_process_reservations.'),
+        CleanupHandlerKey::OperationalStorageReservations->value => $handler(Handlers\Operational\StorageReservationsRetention::class, 'Завершённые резервы хранилища', 24, 15, 5000, 'Активные резервы (reserved, writing, staged, cleaning) и неподтверждённые tool-маркеры не удаляются.'),
+        CleanupHandlerKey::OperationalBrowseHubTasks->value => $handler(Handlers\Operational\BrowseHubTasksRetention::class, 'Завершённые задачи BrowseHub', 336, 60, 5000, 'Consumed через 14 дней, failed через 30 дней; активные связи prc_browsehub_task_links защищены.'),
+        CleanupHandlerKey::OperationalDetailSnapshots->value => $handler(Handlers\Operational\DetailSnapshotsRetention::class, 'Устаревшие снимки деталей закупок', 720, 60, 5000, 'Последний опубликованный снимок закупки и снимки активных intents (:request/:reference) защищены.'),
     ],
 ];

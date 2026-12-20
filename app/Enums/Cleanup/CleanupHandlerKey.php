@@ -19,4 +19,8 @@ enum CleanupHandlerKey: string
     case AnalysisDiagnostics = 'analysis.diagnostics';
     case ProxymaRetention = 'proxyma.retention';
     case LlmCaches = 'llm.caches';
+    case OperationalAdmissionGroups = 'operational.admission_groups';
+    case OperationalStorageReservations = 'operational.storage_reservations';
+    case OperationalBrowseHubTasks = 'operational.bh_tasks';
+    case OperationalDetailSnapshots = 'operational.detail_snapshots';
 }

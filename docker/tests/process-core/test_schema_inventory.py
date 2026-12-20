@@ -165,6 +165,18 @@ class SchemaInventoryTest(unittest.TestCase):
                            if c["column_name"] in ("adapter_health_id", "adapter_health_epoch")}
         self.assertEqual(adapter_columns, {"adapter_health_id": ("uuid", "YES"),
                                           "adapter_health_epoch": ("int8", "YES")})
+        for table, index_name in (
+            ("prc_admission_groups", "prc_admission_groups_retention_released_idx"),
+            ("prc_storage_reservations", "prc_storage_reservations_retention_terminal_idx"),
+            ("bh_tasks", "bh_tasks_retention_terminal_idx"),
+            ("prc_detail_snapshots", "prc_detail_snapshots_retention_created_idx"),
+        ):
+            with self.subTest(table=table, index=index_name):
+                indexes = [i["indexname"] for i in self.inventory["baseline"]["tables"][table]["indexes"]]
+                self.assertIn(index_name, indexes)
+        admission_ddl = self.inventory["baseline"]["tables"]["prc_admission_groups"]["definition"]
+        self.assertIn("fillfactor='75'", admission_ddl)
+        self.assertIn("autovacuum_vacuum_scale_factor='0.01'", admission_ddl)
         document = (ROOT / "docs/dev/process-schema.md").read_text()
         self.assertEqual(document.count("<!-- schema-inventory:begin -->"), 1)
         self.assertEqual(document.count("<!-- schema-inventory:end -->"), 1)

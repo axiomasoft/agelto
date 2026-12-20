@@ -49,6 +49,25 @@ final readonly class CleanupRegistry
         return array_values(array_unique($keys));
     }
 
+    /** @return array<string,string> map of retention table name => cleanup handler key */
+    public function operationalTables(): array
+    {
+        $registered = $this->all();
+        $tables = [];
+        foreach (Config::array('retention.tables', []) as $table => $definition) {
+            if (! is_string($table) || ! is_array($definition) || ! is_string($definition['handler'] ?? null)) {
+                throw new InvalidArgumentException('Некорректная конфигурация таблицы retention.');
+            }
+            $handlerKey = $definition['handler'];
+            if (! isset($registered[$handlerKey])) {
+                throw new InvalidArgumentException("Обработчик retention {$handlerKey} не зарегистрирован в cleanup.handlers.");
+            }
+            $tables[$table] = $handlerKey;
+        }
+
+        return $tables;
+    }
+
     public function resolve(string $key): CleanupHandler
     {
         $definition = $this->all()[$key] ?? throw new InvalidArgumentException("Неизвестный обработчик {$key}");

@@ -236,6 +236,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_18_180000_tune_process_outbox_autovacuum.php` | keep | Порог autovacuum для очереди Process Outbox. |
 | `2026_12_19_100000_index_analysis_problem_filters.php` | keep | Индексы для поиска проблемных анализов и ошибок провайдера в панели. |
 | `2026_12_20_100000_analysis_recipes_add_hash.php` | keep | Словарь неизменяемых рецептов анализа, backfill по существующему recipe_hash, переходный sync-триггер и внешний ключ. |
+| `2026_12_20_110000_operational_retention_tuning.php` | keep | Partial TTL-индексы для 4 операционных таблиц (admission_groups, storage_reservations, bh_tasks, detail_snapshots) и параметры хранения prc_admission_groups (fillfactor=75, autovacuum_vacuum_scale_factor=0.01). |
 
 Параметры Process Outbox — `WITH (fillfactor='75', autovacuum_vacuum_threshold='200', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2', autovacuum_vacuum_scale_factor='0.01');`
 
@@ -2072,6 +2073,7 @@ Indexes:
 - `bh_tasks_consumer_idx`: `CREATE INDEX bh_tasks_consumer_idx ON public.bh_tasks USING btree (consumer_key, consumer_ref)`
 - `bh_tasks_lease_expiry_idx`: `CREATE INDEX bh_tasks_lease_expiry_idx ON public.bh_tasks USING btree (lease_until) WHERE ((status)::text = 'leased'::text)`
 - `bh_tasks_pkey`: `CREATE UNIQUE INDEX bh_tasks_pkey ON public.bh_tasks USING btree (id)`
+- `bh_tasks_retention_terminal_idx`: `CREATE INDEX bh_tasks_retention_terminal_idx ON public.bh_tasks USING btree (status, updated_at, id) WHERE ((status)::text = ANY ((ARRAY['consumed'::character varying, 'failed'::character varying])::text[]))`
 - `prc_bh_artifact_gc_idx`: `CREATE INDEX prc_bh_artifact_gc_idx ON public.bh_tasks USING btree (artifact_ref) WHERE (artifact_ref IS NOT NULL)`
 
 #### bh_workstations
@@ -3139,6 +3141,7 @@ Constraints:
 Indexes:
 - `prc_admission_groups_active_work_unique`: `CREATE UNIQUE INDEX prc_admission_groups_active_work_unique ON public.prc_admission_groups USING btree (work_id) WHERE (state <> 'released'::text)`
 - `prc_admission_groups_pkey`: `CREATE UNIQUE INDEX prc_admission_groups_pkey ON public.prc_admission_groups USING btree (id)`
+- `prc_admission_groups_retention_released_idx`: `CREATE INDEX prc_admission_groups_retention_released_idx ON public.prc_admission_groups USING btree (released_at, id) WHERE (released_at IS NOT NULL)`
 
 #### prc_ai_analyses
 
@@ -4108,6 +4111,7 @@ Indexes:
 - `prc_detail_snapshots_pkey`: `CREATE UNIQUE INDEX prc_detail_snapshots_pkey ON public.prc_detail_snapshots USING btree (id)`
 - `prc_detail_snapshots_procurement_id_input_revision_part_key_key`: `CREATE UNIQUE INDEX prc_detail_snapshots_procurement_id_input_revision_part_key_key ON public.prc_detail_snapshots USING btree (procurement_id, input_revision, part_key)`
 - `prc_detail_snapshots_published_idx`: `CREATE INDEX prc_detail_snapshots_published_idx ON public.prc_detail_snapshots USING btree (procurement_id, created_at DESC) WHERE ((completeness = 'complete'::text) AND (part_key ~~ '%:published'::text))`
+- `prc_detail_snapshots_retention_created_idx`: `CREATE INDEX prc_detail_snapshots_retention_created_idx ON public.prc_detail_snapshots USING btree (created_at, id)`
 
 #### prc_document_blobs
 
@@ -6133,6 +6137,7 @@ Indexes:
 - `prc_storage_reservations_active_idx`: `CREATE INDEX prc_storage_reservations_active_idx ON public.prc_storage_reservations USING btree (domain_id) WHERE (status = ANY (ARRAY['reserved'::text, 'writing'::text, 'staged'::text, 'cleaning'::text]))`
 - `prc_storage_reservations_disk_object_key_key`: `CREATE UNIQUE INDEX prc_storage_reservations_disk_object_key_key ON public.prc_storage_reservations USING btree (disk, object_key)`
 - `prc_storage_reservations_pkey`: `CREATE UNIQUE INDEX prc_storage_reservations_pkey ON public.prc_storage_reservations USING btree (id)`
+- `prc_storage_reservations_retention_terminal_idx`: `CREATE INDEX prc_storage_reservations_retention_terminal_idx ON public.prc_storage_reservations USING btree (created_at, id) WHERE (status <> ALL (ARRAY['reserved'::text, 'writing'::text, 'staged'::text, 'cleaning'::text]))`
 - `prc_storage_reservations_upload_intent_id_key`: `CREATE UNIQUE INDEX prc_storage_reservations_upload_intent_id_key ON public.prc_storage_reservations USING btree (upload_intent_id)`
 
 #### prc_work_runtime_states

@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "b31cd8c1d546319b9fd9bd9caca5f8a03ca59220cdbb81af671dfa6d6ab91cbb",
-            "ddl_sha256": "4f5a8b4b6fd83d629535c8ac70208e5d0130b8a2357825ba91d063f33903c0c0",
+            "migration_sha256": "f13fbf297ee13d65034ad3a2d032fe6ec019d78a9aac4f0be6235e6a79d589eb",
+            "ddl_sha256": "4712f325f1d695bae86259c4da51a25e315b47d352746950a7d68af37119a5c5",
             "installation_sha256": "419b227f984fceffb8584cda22cb8e566ba937d5cab51eec5515f58317dc6984",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -1215,6 +1215,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Словарь неизменяемых рецептов анализа, backfill по существующему recipe_hash, переходный sync-триггер и внешний ключ."
+        },
+        {
+            "path": "database/migrations/2026_12_20_110000_operational_retention_tuning.php",
+            "sha256": "07c8217e24210d45831cf82572922251c63babbc1c29e2a7bdf67766cc698ba8",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Partial TTL-индексы для 4 операционных таблиц (admission_groups, storage_reservations, bh_tasks, detail_snapshots) и параметры хранения prc_admission_groups (fillfactor=75, autovacuum_vacuum_scale_factor=0.01)."
         }
     ],
     "baseline": {
@@ -2869,40 +2876,46 @@
                 ],
                 "indexes": [
                     {
-                        "schemaname": "public",
-                        "tablename": "bh_tasks",
+                        "indexdef": "CREATE UNIQUE INDEX bh_tasks_active_idem_unique ON public.bh_tasks USING btree (consumer_key, idempotency_key) WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'leased'::character varying, 'uploaded'::character varying])::text[]))",
                         "indexname": "bh_tasks_active_idem_unique",
-                        "indexdef": "CREATE UNIQUE INDEX bh_tasks_active_idem_unique ON public.bh_tasks USING btree (consumer_key, idempotency_key) WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'leased'::character varying, 'uploaded'::character varying])::text[]))"
+                        "schemaname": "public",
+                        "tablename": "bh_tasks"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "bh_tasks",
+                        "indexdef": "CREATE INDEX bh_tasks_assigned_ws_idx ON public.bh_tasks USING btree (assigned_workstation_id) WHERE (assigned_workstation_id IS NOT NULL)",
                         "indexname": "bh_tasks_assigned_ws_idx",
-                        "indexdef": "CREATE INDEX bh_tasks_assigned_ws_idx ON public.bh_tasks USING btree (assigned_workstation_id) WHERE (assigned_workstation_id IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "bh_tasks"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "bh_tasks",
+                        "indexdef": "CREATE INDEX bh_tasks_claim_idx ON public.bh_tasks USING btree (route_pool_key, created_at, id) WHERE ((status)::text = 'pending'::text)",
                         "indexname": "bh_tasks_claim_idx",
-                        "indexdef": "CREATE INDEX bh_tasks_claim_idx ON public.bh_tasks USING btree (route_pool_key, created_at, id) WHERE ((status)::text = 'pending'::text)"
+                        "schemaname": "public",
+                        "tablename": "bh_tasks"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "bh_tasks",
+                        "indexdef": "CREATE INDEX bh_tasks_consumer_idx ON public.bh_tasks USING btree (consumer_key, consumer_ref)",
                         "indexname": "bh_tasks_consumer_idx",
-                        "indexdef": "CREATE INDEX bh_tasks_consumer_idx ON public.bh_tasks USING btree (consumer_key, consumer_ref)"
+                        "schemaname": "public",
+                        "tablename": "bh_tasks"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "bh_tasks",
+                        "indexdef": "CREATE INDEX bh_tasks_lease_expiry_idx ON public.bh_tasks USING btree (lease_until) WHERE ((status)::text = 'leased'::text)",
                         "indexname": "bh_tasks_lease_expiry_idx",
-                        "indexdef": "CREATE INDEX bh_tasks_lease_expiry_idx ON public.bh_tasks USING btree (lease_until) WHERE ((status)::text = 'leased'::text)"
+                        "schemaname": "public",
+                        "tablename": "bh_tasks"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "bh_tasks",
+                        "indexdef": "CREATE UNIQUE INDEX bh_tasks_pkey ON public.bh_tasks USING btree (id)",
                         "indexname": "bh_tasks_pkey",
-                        "indexdef": "CREATE UNIQUE INDEX bh_tasks_pkey ON public.bh_tasks USING btree (id)"
+                        "schemaname": "public",
+                        "tablename": "bh_tasks"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX bh_tasks_retention_terminal_idx ON public.bh_tasks USING btree (status, updated_at, id) WHERE ((status)::text = ANY ((ARRAY['consumed'::character varying, 'failed'::character varying])::text[]))",
+                        "indexname": "bh_tasks_retention_terminal_idx",
+                        "schemaname": "public",
+                        "tablename": "bh_tasks"
                     },
                     {
                         "indexdef": "CREATE INDEX prc_bh_artifact_gc_idx ON public.bh_tasks USING btree (artifact_ref) WHERE (artifact_ref IS NOT NULL)",
@@ -9071,7 +9084,7 @@
             "prc_admission_groups": {
                 "owner": "Repositories/Procurement/Process",
                 "retention": "authority",
-                "definition": "CREATE TABLE public.prc_admission_groups (\n    id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    dispatch_generation bigint NOT NULL,\n    required_lane_set_hash bytea NOT NULL,\n    attempt_id uuid,\n    state text NOT NULL,\n    version bigint DEFAULT 1 NOT NULL,\n    admitted_at timestamp with time zone NOT NULL,\n    released_at timestamp with time zone,\n    release_reason text,\n    CONSTRAINT prc_admission_groups_dispatch_generation_check CHECK ((dispatch_generation >= 1)),\n    CONSTRAINT prc_admission_groups_required_lane_set_hash_check CHECK ((octet_length(required_lane_set_hash) = 32)),\n    CONSTRAINT prc_admission_groups_version_check CHECK ((version >= 1))\n);",
+                "definition": "CREATE TABLE public.prc_admission_groups (\n    id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    dispatch_generation bigint NOT NULL,\n    required_lane_set_hash bytea NOT NULL,\n    attempt_id uuid,\n    state text NOT NULL,\n    version bigint DEFAULT 1 NOT NULL,\n    admitted_at timestamp with time zone NOT NULL,\n    released_at timestamp with time zone,\n    release_reason text,\n    CONSTRAINT prc_admission_groups_dispatch_generation_check CHECK ((dispatch_generation >= 1)),\n    CONSTRAINT prc_admission_groups_required_lane_set_hash_check CHECK ((octet_length(required_lane_set_hash) = 32)),\n    CONSTRAINT prc_admission_groups_version_check CHECK ((version >= 1))\n)\nWITH (fillfactor='75', autovacuum_vacuum_scale_factor='0.01');",
                 "columns": [
                     {
                         "column_default": null,
@@ -9228,6 +9241,12 @@
                     {
                         "indexdef": "CREATE UNIQUE INDEX prc_admission_groups_pkey ON public.prc_admission_groups USING btree (id)",
                         "indexname": "prc_admission_groups_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_admission_groups"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_admission_groups_retention_released_idx ON public.prc_admission_groups USING btree (released_at, id) WHERE (released_at IS NOT NULL)",
+                        "indexname": "prc_admission_groups_retention_released_idx",
                         "schemaname": "public",
                         "tablename": "prc_admission_groups"
                     }
@@ -15197,6 +15216,12 @@
                     {
                         "indexdef": "CREATE INDEX prc_detail_snapshots_published_idx ON public.prc_detail_snapshots USING btree (procurement_id, created_at DESC) WHERE ((completeness = 'complete'::text) AND (part_key ~~ '%:published'::text))",
                         "indexname": "prc_detail_snapshots_published_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_detail_snapshots"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_detail_snapshots_retention_created_idx ON public.prc_detail_snapshots USING btree (created_at, id)",
+                        "indexname": "prc_detail_snapshots_retention_created_idx",
                         "schemaname": "public",
                         "tablename": "prc_detail_snapshots"
                     }
@@ -27736,6 +27761,12 @@
                     {
                         "indexdef": "CREATE UNIQUE INDEX prc_storage_reservations_pkey ON public.prc_storage_reservations USING btree (id)",
                         "indexname": "prc_storage_reservations_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_storage_reservations"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_storage_reservations_retention_terminal_idx ON public.prc_storage_reservations USING btree (created_at, id) WHERE (status <> ALL (ARRAY['reserved'::text, 'writing'::text, 'staged'::text, 'cleaning'::text]))",
+                        "indexname": "prc_storage_reservations_retention_terminal_idx",
                         "schemaname": "public",
                         "tablename": "prc_storage_reservations"
                     },
