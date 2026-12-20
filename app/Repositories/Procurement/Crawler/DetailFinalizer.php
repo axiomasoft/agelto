@@ -30,6 +30,7 @@ use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Document\DocumentReferenceLocks;
+use App\Repositories\Procurement\Intelligence\Membership\PackageMembershipEventRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
@@ -55,7 +56,8 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         private IdentityResolver $identities, private HeadSnapshot $heads, private CommonInfoProcessor $common,
         private EventJournalProcessor $events, private SupplierResultsProcessor $results,
         private UnmappedStatusReporter $unknown, private DetailValueCodec $codec, private RefreshPolicy $policy,
-        private DocumentCatalogRepository $documents, private RefreshRepository $refreshes) {}
+        private DocumentCatalogRepository $documents, private RefreshRepository $refreshes,
+        private ?PackageMembershipEventRepository $membershipEvents = null) {}
 
     public function preparePublication(ValidatedStageResult $result): void
     {
@@ -168,11 +170,29 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
             $this->results->storePrepared(procurement: $p, data: $s->results, observedAt: $observedAt);
         }
         $references = [];
+        $membershipDeltas = [];
         foreach ($s->documents as $reference) {
-            $references[] = $this->documents->upsertReference($p, $reference, $input->accessPolicyHash)->reference->value;
+            $upsert = $this->documents->upsertReferenceWithDelta(
+                procurement: $p,
+                reference: $reference,
+                accessPolicyHash: $input->accessPolicyHash,
+                sourceRevisionRef: $s->sourceRevision,
+                observedAt: $result->observedAt,
+            );
+            $references[] = $upsert->result->reference->value;
+            if ($upsert->membershipEvent !== null) {
+                $membershipDeltas[] = $upsert->membershipEvent;
+            }
         }
         if (isset($complete['documents'])) {
-            $this->documents->reconcile($p->id, $references);
+            foreach ($this->documents->reconcileWithDeltas(
+                procurementId: $p->id,
+                active: $references,
+                sourceRevisionRef: $s->sourceRevision,
+                observedAt: $result->observedAt,
+            ) as $delta) {
+                $membershipDeltas[] = $delta;
+            }
         }
         $activeIntentId = LedgerRow::one(
             "SELECT intent_id FROM prc_process_work WHERE procurement_id=? AND stage='detail' AND state='running' AND intent_id IS NOT NULL ORDER BY updated_at DESC, id DESC LIMIT 1",
@@ -216,6 +236,11 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         $delay = $observedStage ? $this->refreshes->statusSeconds($p) : 0;
         DB::update("UPDATE prc_procurements SET next_status_due_at=clock_timestamp()+(? * interval '1 second')
             WHERE id=? AND next_status_due_at IS NULL", [$delay, $p->id]);
+
+        if ($membershipDeltas !== []) {
+            ($this->membershipEvents ?? app(PackageMembershipEventRepository::class))
+                ->scheduleAfterCommit($membershipDeltas);
+        }
 
         return [];
     }

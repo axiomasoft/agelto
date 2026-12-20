@@ -11,17 +11,23 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Intelligence\Storage\SubjectKindCode;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\Intelligence\Membership\MembershipEvent;
+use App\Repositories\Procurement\Intelligence\Membership\MembershipEventKind;
+use App\Repositories\Procurement\Intelligence\Membership\PackageMembershipEventRepository;
+use App\Repositories\Procurement\Intelligence\Membership\UpsertReferenceWithDelta;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Repositories\Procurement\ProcurementStoreRepository;
 use App\Services\Procurement\Document\DocumentExtensionDetector;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -32,10 +38,26 @@ final readonly class DocumentCatalogRepository
         private WorkStoreRepository $works,
         private ProcurementStoreRepository $procurements,
         private ?ProcurementSiblingDeduplicator $deduplicator = null,
+        private ?PackageMembershipEventRepository $membershipEvents = null,
     ) {}
 
     public function upsertReference(Procurement $procurement, DocumentReference $reference, ContentHash $accessPolicyHash): ReferenceUpsertResult
     {
+        $outcome = $this->upsertReferenceWithDelta($procurement, $reference, $accessPolicyHash);
+        if ($outcome->membershipEvent !== null) {
+            $this->membershipEvents()->scheduleAfterCommit([$outcome->membershipEvent]);
+        }
+
+        return $outcome->result;
+    }
+
+    public function upsertReferenceWithDelta(
+        Procurement $procurement,
+        DocumentReference $reference,
+        ContentHash $accessPolicyHash,
+        ?string $sourceRevisionRef = null,
+        ?\DateTimeInterface $observedAt = null,
+    ): UpsertReferenceWithDelta {
         CallerTransaction::require('Document reference publication');
         if ($reference->procurement->platform->value !== $procurement->registry?->platform?->getAttribute('code')
             || $reference->procurement->type->value !== $procurement->source_identity_type
@@ -52,7 +74,7 @@ final readonly class DocumentCatalogRepository
             [(string) Str::uuid(), $procurement->id, $procurement->platform_id, $reference->externalId, $reference->title, $extension,
                 DocumentStatus::Discovered->value, $reference->sourceKey->value, $reference->sourceKey->version, $access]);
         $row = LedgerRow::one('SELECT d.id,d.source_key_version,d.head_generation,d.current_version_id,d.failed_permanently,
-            d.acquisition_cycle_seq,'.DocumentAccessReadRepository::LIVE_REFERENCE_SQL.' AS live
+            d.acquisition_cycle_seq,d.parent_document_id,'.DocumentAccessReadRepository::LIVE_REFERENCE_SQL.' AS live
             FROM prc_documents d WHERE d.platform_id=? AND d.source_document_key=? FOR UPDATE OF d',
             [$procurement->platform_id, $reference->sourceKey->value]) ?? throw new \LogicException('Missing document reference.');
         if ($row->int('source_key_version') !== $reference->sourceKey->version) {
@@ -61,8 +83,43 @@ final readonly class DocumentCatalogRepository
         $id = $row->int('id');
         DB::update('UPDATE prc_documents SET title=?,extension=COALESCE(extension,?),access_descriptor_version=access_descriptor_version + CASE WHEN access_descriptor IS DISTINCT FROM ?::jsonb THEN 1 ELSE 0 END,
             access_descriptor=?::jsonb,reference_observed_at=clock_timestamp(),removed_at=NULL,updated_at=clock_timestamp() WHERE id=?', [$reference->title, $extension, $access, $access, $id]);
-        DB::insert('INSERT INTO prc_procurement_documents(procurement_id,document_id,observed_at) VALUES (?,?,clock_timestamp())
-            ON CONFLICT(procurement_id,document_id) DO UPDATE SET observed_at=clock_timestamp(),removed_at=NULL', [$procurement->id, $id]);
+        $previousLink = LedgerRow::one(
+            'SELECT removed_at FROM prc_procurement_documents WHERE procurement_id = ? AND document_id = ? FOR UPDATE',
+            [$procurement->id, $id],
+        );
+        $linkUpsert = LedgerRow::one(
+            'INSERT INTO prc_procurement_documents(procurement_id, document_id, observed_at, removed_at)
+             VALUES (?, ?, clock_timestamp(), NULL)
+             ON CONFLICT (procurement_id, document_id)
+             DO UPDATE SET observed_at = clock_timestamp(), removed_at = NULL
+             RETURNING (xmax = 0) AS inserted, observed_at',
+            [$procurement->id, $id],
+        ) ?? throw new \LogicException('Missing document membership upsert result.');
+        $membershipEvent = null;
+        if ($row->nullableInt('parent_document_id') === null) {
+            $eventKind = match (true) {
+                $previousLink === null && $linkUpsert->bool('inserted') => MembershipEventKind::Added,
+                $previousLink !== null && $previousLink->nullableString('removed_at') !== null => MembershipEventKind::Restored,
+                default => null,
+            };
+            if ($eventKind !== null) {
+                $currentVersionId = $row->nullableInt('current_version_id');
+                $eventObservedAt = $observedAt !== null
+                    ? CarbonImmutable::instance($observedAt)->utc()->toDateTimeImmutable()
+                    : CarbonImmutable::parse($linkUpsert->string('observed_at'), 'UTC')->utc()->toDateTimeImmutable();
+                $membershipEvent = new MembershipEvent(
+                    epochMonth: $this->procurementEpochMonth($procurement),
+                    subjectKind: SubjectKindCode::Procurement,
+                    subjectId: $procurement->id,
+                    documentId: $id,
+                    eventKind: $eventKind,
+                    observedAt: $eventObservedAt,
+                    documentVersionId: $currentVersionId,
+                    contentHash: $currentVersionId !== null ? $this->versionContentHash($currentVersionId) : null,
+                    sourceRevisionRef: $sourceRevisionRef,
+                );
+            }
+        }
         // A retired pending intent has never owned work. A returning reference gets a new
         // cycle, without reviving failed, cancelled or completed downloads.
         $cycle = 1;
@@ -72,8 +129,11 @@ final readonly class DocumentCatalogRepository
                 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents' AND i.subject_id=?
                     AND i.stage='download' AND i.cycle_seq=?", [(string) $id, $row->int('acquisition_cycle_seq')]);
             if ($prior !== null && $prior->string('state') !== 'terminal') {
-                return new ReferenceUpsertResult(new DocumentReferenceId($id), new ProcessUuid($prior->string('id')),
-                    IntentState::from($prior->string('state')));
+                return new UpsertReferenceWithDelta(
+                    new ReferenceUpsertResult(new DocumentReferenceId($id), new ProcessUuid($prior->string('id')),
+                        IntentState::from($prior->string('state'))),
+                    $membershipEvent,
+                );
             }
             if ($prior !== null && ! $row->bool('live') && ! $prior->bool('started')
                 && $prior->int('expected_head_generation') === $row->int('head_generation')
@@ -92,13 +152,32 @@ final readonly class DocumentCatalogRepository
             DB::update("UPDATE prc_operation_intents SET pending_reason='handler_not_activated' WHERE id=?", [$intent->value]);
         }
 
-        return new ReferenceUpsertResult(new DocumentReferenceId($id), new ProcessUuid($intent->value),
-            $existing === null ? IntentState::Pending : IntentState::from($existing->string('state')));
+        return new UpsertReferenceWithDelta(
+            new ReferenceUpsertResult(new DocumentReferenceId($id), new ProcessUuid($intent->value),
+                $existing === null ? IntentState::Pending : IntentState::from($existing->string('state'))),
+            $membershipEvent,
+        );
     }
 
     /** @param list<int> $active */
     public function reconcile(int $procurementId, array $active): void
     {
+        $deltas = $this->reconcileWithDeltas($procurementId, $active);
+        if ($deltas !== []) {
+            $this->membershipEvents()->scheduleAfterCommit($deltas);
+        }
+    }
+
+    /**
+     * @param  list<int>  $active
+     * @return list<MembershipEvent>
+     */
+    public function reconcileWithDeltas(
+        int $procurementId,
+        array $active,
+        ?string $sourceRevisionRef = null,
+        ?\DateTimeInterface $observedAt = null,
+    ): array {
         CallerTransaction::require('Document relationship reconciliation');
         $activeJson = json_encode($active, JSON_THROW_ON_ERROR);
         $removed = DB::select(<<<'SQL'
@@ -117,11 +196,21 @@ final readonly class DocumentCatalogRepository
             )
             UPDATE prc_procurement_documents pd
             SET removed_at = clock_timestamp()
-            WHERE pd.procurement_id = ?
+            FROM prc_documents d
+            LEFT JOIN prc_document_versions v ON v.id = d.current_version_id
+            WHERE pd.document_id = d.id
+              AND pd.procurement_id = ?
               AND pd.removed_at IS NULL
               AND pd.document_id NOT IN (SELECT id FROM active_tree)
-            RETURNING pd.document_id
+            RETURNING
+                pd.document_id,
+                (d.parent_document_id IS NULL) AS is_root,
+                d.current_version_id,
+                encode(v.content_hash, 'hex') AS content_hash,
+                pd.removed_at AS observed_at
             SQL, [$activeJson, $procurementId]);
+        $epochMonth = null;
+        $deltas = [];
         foreach ($removed as $row) {
             if (! $row instanceof \stdClass || ! is_int($row->document_id)) {
                 throw new \LogicException('Invalid document relationship identity.');
@@ -137,6 +226,30 @@ final readonly class DocumentCatalogRepository
             );
             $this->procurements->storeEvent(procurementId: $procurementId,
                 eventType: ProcurementEventType::DocumentRemoved, occurredAt: now(), entityRef: ['document_id' => $row->document_id]);
+            if (($row->is_root ?? false) === true) {
+                $epochMonth ??= $this->procurementEpochMonthById($procurementId);
+                $versionId = isset($row->current_version_id) && (is_int($row->current_version_id) || is_string($row->current_version_id))
+                    ? (int) $row->current_version_id
+                    : null;
+                $contentHash = isset($row->content_hash) && is_string($row->content_hash) ? trim($row->content_hash) : null;
+                $rowObservedAt = isset($row->observed_at) && is_string($row->observed_at)
+                    ? CarbonImmutable::parse($row->observed_at, 'UTC')->utc()->toDateTimeImmutable()
+                    : CarbonImmutable::now('UTC')->toDateTimeImmutable();
+                $eventObservedAt = $observedAt !== null
+                    ? CarbonImmutable::instance($observedAt)->utc()->toDateTimeImmutable()
+                    : $rowObservedAt;
+                $deltas[] = new MembershipEvent(
+                    epochMonth: $epochMonth,
+                    subjectKind: SubjectKindCode::Procurement,
+                    subjectId: $procurementId,
+                    documentId: $row->document_id,
+                    eventKind: MembershipEventKind::Removed,
+                    observedAt: $eventObservedAt,
+                    documentVersionId: $versionId,
+                    contentHash: $contentHash,
+                    sourceRevisionRef: $sourceRevisionRef,
+                );
+            }
         }
         $restored = DB::select(<<<'SQL'
             WITH RECURSIVE active_tree AS (
@@ -151,19 +264,94 @@ final readonly class DocumentCatalogRepository
                 JOIN active_tree p ON c.parent_document_id = p.id
                   AND vc.parent_version_id = p.current_version_id
                 WHERE c.removed_at IS NULL
+            ),
+            upserted AS (
+                INSERT INTO prc_procurement_documents(procurement_id, document_id, observed_at, removed_at)
+                SELECT ?, id, clock_timestamp(), NULL
+                FROM active_tree
+                ON CONFLICT (procurement_id, document_id)
+                DO UPDATE SET observed_at = clock_timestamp(), removed_at = NULL
+                WHERE prc_procurement_documents.removed_at IS NOT NULL
+                RETURNING document_id, (xmax = 0) AS inserted, observed_at
             )
-            INSERT INTO prc_procurement_documents(procurement_id, document_id, observed_at, removed_at)
-            SELECT ?, id, clock_timestamp(), NULL
-            FROM active_tree
-            ON CONFLICT (procurement_id, document_id)
-            DO UPDATE SET observed_at = clock_timestamp(), removed_at = NULL
-            WHERE prc_procurement_documents.removed_at IS NOT NULL
-            RETURNING document_id
+            SELECT
+                u.document_id,
+                u.inserted,
+                u.observed_at,
+                (d.parent_document_id IS NULL) AS is_root,
+                d.current_version_id,
+                encode(v.content_hash, 'hex') AS content_hash
+            FROM upserted u
+            JOIN prc_documents d ON d.id = u.document_id
+            LEFT JOIN prc_document_versions v ON v.id = d.current_version_id
             SQL, [$activeJson, $procurementId]);
+        foreach ($restored as $row) {
+            if (! $row instanceof \stdClass || ! is_int($row->document_id) || ($row->is_root ?? false) !== true) {
+                continue;
+            }
+            $epochMonth ??= $this->procurementEpochMonthById($procurementId);
+            $versionId = isset($row->current_version_id) && (is_int($row->current_version_id) || is_string($row->current_version_id))
+                ? (int) $row->current_version_id
+                : null;
+            $contentHash = isset($row->content_hash) && is_string($row->content_hash) ? trim($row->content_hash) : null;
+            $rowObservedAt = isset($row->observed_at) && is_string($row->observed_at)
+                ? CarbonImmutable::parse($row->observed_at, 'UTC')->utc()->toDateTimeImmutable()
+                : CarbonImmutable::now('UTC')->toDateTimeImmutable();
+            $eventObservedAt = $observedAt !== null
+                ? CarbonImmutable::instance($observedAt)->utc()->toDateTimeImmutable()
+                : $rowObservedAt;
+            $deltas[] = new MembershipEvent(
+                epochMonth: $epochMonth,
+                subjectKind: SubjectKindCode::Procurement,
+                subjectId: $procurementId,
+                documentId: $row->document_id,
+                eventKind: ($row->inserted ?? false) === true ? MembershipEventKind::Added : MembershipEventKind::Restored,
+                observedAt: $eventObservedAt,
+                documentVersionId: $versionId,
+                contentHash: $contentHash,
+                sourceRevisionRef: $sourceRevisionRef,
+            );
+        }
         if ($removed !== [] || $restored !== []) {
             ($this->deduplicator ?? app(ProcurementSiblingDeduplicator::class))
                 ->deduplicateEstimatesForProcurementLocked($procurementId);
         }
         // Removing one procurement link cannot delete shared immutable bytes or cancel document work.
+
+        return $deltas;
+    }
+
+    private function membershipEvents(): PackageMembershipEventRepository
+    {
+        return $this->membershipEvents ?? app(PackageMembershipEventRepository::class);
+    }
+
+    private function procurementEpochMonth(Procurement $procurement): string
+    {
+        $publishedAt = $procurement->getAttribute('published_at');
+        if ($publishedAt instanceof \DateTimeInterface) {
+            return MembershipEvent::epochMonthFromTimestamp($publishedAt);
+        }
+
+        return $this->procurementEpochMonthById($procurement->id);
+    }
+
+    private function procurementEpochMonthById(int $procurementId): string
+    {
+        $row = LedgerRow::one(
+            "SELECT to_char(date_trunc('month', COALESCE(published_at, first_seen_at) AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS epoch_month
+             FROM prc_procurements WHERE id = ?",
+            [$procurementId],
+        ) ?? throw new \LogicException('Missing procurement for membership epoch_month.');
+
+        return $row->string('epoch_month');
+    }
+
+    private function versionContentHash(int $versionId): ?string
+    {
+        $hash = LedgerRow::one("SELECT encode(content_hash, 'hex') AS content_hash FROM prc_document_versions WHERE id = ?", [$versionId])
+            ?->nullableString('content_hash');
+
+        return $hash !== null ? trim($hash) : null;
     }
 }

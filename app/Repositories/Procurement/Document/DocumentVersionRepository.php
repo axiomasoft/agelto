@@ -9,13 +9,19 @@ use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\DocumentRevision;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
+use App\Enums\Procurement\Intelligence\Storage\SubjectKindCode;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Exceptions\Procurement\Document\DocumentHeadChanged;
+use App\Repositories\Procurement\Intelligence\Membership\DocumentRevisionWithDelta;
+use App\Repositories\Procurement\Intelligence\Membership\MembershipEvent;
+use App\Repositories\Procurement\Intelligence\Membership\MembershipEventKind;
+use App\Repositories\Procurement\Intelligence\Membership\PackageMembershipEventRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\ProcurementStoreRepository;
 use App\Services\Procurement\Document\DocumentExtensionDetector;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 /** Immutable observed revisions, independent of platform/acquisition controls after verified bytes. */
@@ -24,6 +30,7 @@ final readonly class DocumentVersionRepository
     public function __construct(
         private ArtifactRepository $artifacts,
         private ?ProcurementSiblingDeduplicator $deduplicator = null,
+        private ?PackageMembershipEventRepository $membershipEvents = null,
     ) {}
 
     public function head(int $documentId): DocumentHead
@@ -39,15 +46,47 @@ final readonly class DocumentVersionRepository
         return $this->observeBlobLocked($expected, $this->artifacts->acquireLocked($artifact), $metadata);
     }
 
+    public function observeLockedWithDelta(
+        DocumentHead $expected,
+        VerifiedArtifact $artifact,
+        SourceDocumentMetadata $metadata,
+        ?string $sourceRevisionRef = null,
+        ?\DateTimeInterface $observedAt = null,
+    ): DocumentRevisionWithDelta {
+        return $this->observeBlobLockedWithDelta(
+            $expected,
+            $this->artifacts->acquireLocked($artifact),
+            $metadata,
+            $sourceRevisionRef,
+            $observedAt,
+        );
+    }
+
     public function observeBlobLocked(DocumentHead $expected, BlobReference $blob, SourceDocumentMetadata $metadata): DocumentRevision
     {
+        $outcome = $this->observeBlobLockedWithDelta($expected, $blob, $metadata);
+        if ($outcome->membershipEvents !== []) {
+            ($this->membershipEvents ?? app(PackageMembershipEventRepository::class))
+                ->scheduleAfterCommit($outcome->membershipEvents);
+        }
+
+        return $outcome->revision;
+    }
+
+    public function observeBlobLockedWithDelta(
+        DocumentHead $expected,
+        BlobReference $blob,
+        SourceDocumentMetadata $metadata,
+        ?string $sourceRevisionRef = null,
+        ?\DateTimeInterface $observedAt = null,
+    ): DocumentRevisionWithDelta {
         CallerTransaction::require('Document revision publication');
         DB::select('SELECT id FROM prc_documents WHERE id=? FOR NO KEY UPDATE', [$expected->documentId]);
         $head = $this->head($expected->documentId);
         if ($head != $expected) {
             throw new DocumentHeadChanged('Document head changed before publication.');
         }
-        $current = $head->versionId === null ? null : LedgerRow::one('SELECT id,revision_no,blob_id FROM prc_document_versions WHERE id=? AND document_id=?', [$head->versionId, $head->documentId]);
+        $current = $head->versionId === null ? null : LedgerRow::one("SELECT id,revision_no,blob_id,encode(content_hash,'hex') AS content_hash FROM prc_document_versions WHERE id=? AND document_id=?", [$head->versionId, $head->documentId]);
         if ($metadata->parentVersionId !== null) {
             $entry = LedgerRow::one('SELECT id,document_id,revision_no,blob_id,child_ordinal FROM prc_document_versions WHERE parent_version_id=? AND normalized_entry_path=?', [$metadata->parentVersionId, $metadata->normalizedEntryPath]);
             if ($entry !== null) {
@@ -55,11 +94,11 @@ final readonly class DocumentVersionRepository
                     throw new \LogicException('Conflicting archive entry identity.');
                 }
 
-                return new DocumentRevision($entry->int('id'), $entry->int('revision_no'), $head, $blob);
+                return new DocumentRevisionWithDelta(new DocumentRevision($entry->int('id'), $entry->int('revision_no'), $head, $blob), []);
             }
         }
         if ($current !== null && $current->string('blob_id') === $blob->id->value) {
-            return new DocumentRevision($current->int('id'), $current->int('revision_no'), $head, $blob);
+            return new DocumentRevisionWithDelta(new DocumentRevision($current->int('id'), $current->int('revision_no'), $head, $blob), []);
         }
         // The parent document is locked here and during retention claims. A manual download
         // may restore identical bytes but cannot orphan the last recoverable copy of a member.
@@ -77,7 +116,7 @@ final readonly class DocumentVersionRepository
         $versionExtension = $realExtension ?? (strtolower(pathinfo($metadata->filename, PATHINFO_EXTENSION)) ?: 'bin');
         $row = LedgerRow::one('INSERT INTO prc_document_versions(document_id,revision_no,blob_id,content_hash,size_bytes,filename,extension,mime,storage_path,disk,downloaded_at,
             etag,last_modified,first_seen_at,parent_version_id,normalized_entry_path,archive_entry_path,child_ordinal,created_at,updated_at)
-            VALUES (?,?,?,decode(?,\'hex\'),?,?,?,?,?,?,clock_timestamp(),?,?,clock_timestamp(),?,?,?,?,clock_timestamp(),clock_timestamp()) RETURNING id',
+            VALUES (?,?,?,decode(?,\'hex\'),?,?,?,?,?,?,clock_timestamp(),?,?,clock_timestamp(),?,?,?,?,clock_timestamp(),clock_timestamp()) RETURNING id, downloaded_at',
             [$head->documentId, $revision, $blob->id->value, $blob->hash->hex, $blob->sizeBytes, $metadata->filename,
                 $versionExtension, $metadata->mime, $blob->objectKey, $blob->disk,
                 $metadata->etag, $metadata->lastModified?->format(DATE_ATOM), $metadata->parentVersionId, $metadata->normalizedEntryPath, $metadata->normalizedEntryPath, $metadata->childOrdinal]) ?? throw new \LogicException('Revision insert failed.');
@@ -99,7 +138,7 @@ final readonly class DocumentVersionRepository
             [$head->documentId],
         );
 
-        $document = LedgerRow::one('SELECT procurement_id FROM prc_documents WHERE id=?', [$head->documentId]);
+        $document = LedgerRow::one('SELECT procurement_id, parent_document_id FROM prc_documents WHERE id=?', [$head->documentId]);
         $procurementId = $document?->nullableInt('procurement_id');
         if ($procurementId !== null) {
             app(ProcurementStoreRepository::class)->storeEvent(
@@ -108,6 +147,7 @@ final readonly class DocumentVersionRepository
                 occurredAt: now(), entityRef: ['document_id' => $head->documentId, 'document_version_id' => $versionId]);
         }
 
+        $membershipEvents = [];
         if ($head->versionId !== null) {
             $procurementIds = [];
             if ($procurementId !== null && $procurementId > 0) {
@@ -128,8 +168,75 @@ final readonly class DocumentVersionRepository
             foreach ($sortedProcIds as $procId) {
                 $deduplicator->deduplicateEstimatesForProcurementLocked($procId);
             }
+
+            $hashChanged = $current === null || trim($current->string('content_hash')) !== $blob->hash->hex;
+            if ($hashChanged && $document?->nullableInt('parent_document_id') === null && $metadata->parentVersionId === null) {
+                $eventObservedAt = $observedAt !== null
+                    ? CarbonImmutable::instance($observedAt)->utc()->toDateTimeImmutable()
+                    : CarbonImmutable::parse($row->string('downloaded_at'), 'UTC')->utc()->toDateTimeImmutable();
+                $effectiveRevisionRef = $sourceRevisionRef ?? ($metadata->etag !== null && $metadata->etag !== '' ? $metadata->etag : null);
+                foreach ($this->activeMembershipProcurements($head->documentId, $procurementId) as [$targetProcId, $epochMonth]) {
+                    $membershipEvents[] = new MembershipEvent(
+                        epochMonth: $epochMonth,
+                        subjectKind: SubjectKindCode::Procurement,
+                        subjectId: $targetProcId,
+                        documentId: $head->documentId,
+                        eventKind: MembershipEventKind::HashChanged,
+                        observedAt: $eventObservedAt,
+                        documentVersionId: $versionId,
+                        contentHash: $blob->hash->hex,
+                        sourceRevisionRef: $effectiveRevisionRef,
+                    );
+                }
+            }
         }
 
-        return new DocumentRevision($versionId, $revision, new DocumentHead($head->documentId, $head->generation + 1, $versionId), $blob);
+        return new DocumentRevisionWithDelta(
+            new DocumentRevision($versionId, $revision, new DocumentHead($head->documentId, $head->generation + 1, $versionId), $blob),
+            $membershipEvents,
+        );
+    }
+
+    /**
+     * @return list<array{int, string}>
+     */
+    private function activeMembershipProcurements(int $documentId, ?int $fallbackProcurementId): array
+    {
+        $rows = LedgerRow::all(
+            "SELECT pd.procurement_id,
+                    to_char(date_trunc('month', COALESCE(p.published_at, p.first_seen_at) AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS epoch_month
+             FROM prc_procurement_documents pd
+             JOIN prc_procurements p ON p.id = pd.procurement_id
+             WHERE pd.document_id = ? AND pd.removed_at IS NULL
+             ORDER BY pd.procurement_id",
+            [$documentId],
+        );
+
+        if ($rows !== []) {
+            $targets = [];
+            foreach ($rows as $row) {
+                $targets[] = [$row->int('procurement_id'), $row->string('epoch_month')];
+            }
+
+            return $targets;
+        }
+
+        if ($fallbackProcurementId === null || $fallbackProcurementId <= 0) {
+            return [];
+        }
+
+        // Если документ связан через prc_procurement_documents, но уже снят (removed_at IS NOT NULL),
+        // не эмитим hash_changed, чтобы не перебить состояние removed в membershipAsOf().
+        if (LedgerRow::one('SELECT 1 FROM prc_procurement_documents WHERE document_id = ? LIMIT 1', [$documentId]) !== null) {
+            return [];
+        }
+
+        $fallback = LedgerRow::one(
+            "SELECT id, to_char(date_trunc('month', COALESCE(published_at, first_seen_at) AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS epoch_month
+             FROM prc_procurements WHERE id = ?",
+            [$fallbackProcurementId],
+        );
+
+        return $fallback === null ? [] : [[$fallback->int('id'), $fallback->string('epoch_month')]];
     }
 }

@@ -12,6 +12,7 @@ use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Repositories\Procurement\Intelligence\Membership\PackageMembershipEventRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
@@ -24,7 +25,12 @@ use Illuminate\Support\Facades\DB;
 /** DB-only writer, invoked only after WorkFinalizer has fenced ownership and current input/head. */
 final readonly class DownloadFinalizer implements StagePublicationPreparation, StagePublicationRepository
 {
-    public function __construct(private DocumentVersionRepository $versions, private DownloadPolicy $policy, private DocumentWorkRepository $documentWorks) {}
+    public function __construct(
+        private DocumentVersionRepository $versions,
+        private DownloadPolicy $policy,
+        private DocumentWorkRepository $documentWorks,
+        private ?PackageMembershipEventRepository $membershipEvents = null,
+    ) {}
 
     public function preparePublication(ValidatedStageResult $result): void
     {
@@ -71,10 +77,12 @@ final readonly class DownloadFinalizer implements StagePublicationPreparation, S
             ) {
                 throw new \InvalidArgumentException('Pre-catalogued download blob mismatch.');
             }
-            $revision = $this->versions->observeBlobLocked($result->head, $blob, $result->metadata);
+            $revisionOutcome = $this->versions->observeBlobLockedWithDelta($result->head, $blob, $result->metadata);
+            $revision = $revisionOutcome->revision;
             app(AgeltoBrowseHubTasks::class)->markConsumedLocked($owner->workId->value, $blob->id->value);
         } else {
-            $revision = $this->versions->observeLocked($result->head, $result->artifact, $result->metadata);
+            $revisionOutcome = $this->versions->observeLockedWithDelta($result->head, $result->artifact, $result->metadata);
+            $revision = $revisionOutcome->revision;
         }
         if (DB::update("UPDATE prc_operation_intents SET state='terminal',next_due_at=clock_timestamp()+(? * interval '1 second')
             WHERE id=? AND stage='download' AND subject_kind='prc_documents' AND subject_id=? AND state='active'
@@ -88,6 +96,11 @@ final readonly class DownloadFinalizer implements StagePublicationPreparation, S
         $platform = LedgerRow::one('SELECT platform_id FROM prc_documents WHERE id=?', [$input->documentId])
             ?? throw new \LogicException('Missing document platform.');
         $this->documentWorks->prepareLocked($revision->id, $revision->head->generation, $platform->int('platform_id'));
+
+        if ($revisionOutcome->membershipEvents !== []) {
+            ($this->membershipEvents ?? app(PackageMembershipEventRepository::class))
+                ->scheduleAfterCommit($revisionOutcome->membershipEvents);
+        }
 
         return [];
     }
