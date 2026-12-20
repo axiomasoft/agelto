@@ -224,11 +224,48 @@ final class DocumentExtensionDetector
             $sample = substr((string) $sample, 3);
         }
 
-        if (! mb_check_encoding((string) $sample, 'UTF-8')) {
+        $utf8Candidate = strlen($contentHead) >= 8192
+            ? self::trimIncompleteTrailingUtf8((string) $sample)
+            : (string) $sample;
+
+        if (preg_match('/^\s*<\?xml\b[^>]*\bencoding\s*=\s*(["\'])(windows-1251|cp1251)\1/i', (string) $sample) === 1
+            || ! mb_check_encoding($utf8Candidate, 'UTF-8')) {
             $sample = mb_convert_encoding((string) $sample, 'UTF-8', 'Windows-1251');
+        } else {
+            $sample = $utf8Candidate;
         }
 
         return (string) $sample;
+    }
+
+    private static function trimIncompleteTrailingUtf8(string $bytes): string
+    {
+        $len = strlen($bytes);
+        if ($len === 0) {
+            return '';
+        }
+
+        $i = $len - 1;
+        $contBytes = 0;
+        while ($i >= 0 && $contBytes < 3 && (ord($bytes[$i]) & 0xC0) === 0x80) {
+            $i--;
+            $contBytes++;
+        }
+
+        if ($i >= 0 && (ord($bytes[$i]) & 0x80) !== 0) {
+            $lead = ord($bytes[$i]);
+            $expectedLen = match (true) {
+                ($lead & 0xE0) === 0xC0 => 2,
+                ($lead & 0xF0) === 0xE0 => 3,
+                ($lead & 0xF8) === 0xF0 => 4,
+                default => 1,
+            };
+            if ($expectedLen > 1 && ($len - $i) < $expectedLen) {
+                return substr($bytes, 0, $i);
+            }
+        }
+
+        return $bytes;
     }
 
     private static function detectBySignature(

@@ -10,6 +10,7 @@ use App\Dto\Procurement\Prepare\Gsfx\GsfxChapter;
 use App\Dto\Procurement\Prepare\Gsfx\GsfxDocument;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Enums\Procurement\Document\ArchiveViolation;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
@@ -23,6 +24,7 @@ use App\Services\Procurement\Prepare\Gsfx\GsfxCoreReader;
 use App\Services\Procurement\Prepare\Gsfx\GsfxReader;
 use App\Services\Procurement\Prepare\Gsfx\GsfxUnreadableException;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
+use App\Services\Procurement\Prepare\Tools\GenericXmlTextExtractor;
 use App\Services\Procurement\Prepare\Tools\IsolatedPhpRunner;
 use App\Support\Config\TypedConfig;
 use App\Support\Files\PipelineTemporaryFile;
@@ -43,11 +45,13 @@ final readonly class NativeEstimateParser
         private Arps110Parser $arpsParser = new Arps110Parser,
         private GsfxReader $gsfxReader = new GsfxReader,
         private ?BoundedToolProcess $tools = null,
+        private GenericXmlTextExtractor $genericXmlExtractor = new GenericXmlTextExtractor,
     ) {}
 
     /**
      * @return array{
      *     tool: string,
+     *     kind: RepresentationKind,
      *     json: string,
      *     text: string,
      *     sections: int,
@@ -65,6 +69,10 @@ final readonly class NativeEstimateParser
 
         $detected = $this->detector->detect($localPath);
         if ($detected === null) {
+            if (strtolower($extension) === 'xml') {
+                return $this->parseGenericXml($localPath);
+            }
+
             throw new RuntimeException('Неизвестный или неподдерживаемый нативный формат сметы.');
         }
 
@@ -74,6 +82,7 @@ final readonly class NativeEstimateParser
 
             return [
                 'tool' => 'arps-110-parser',
+                'kind' => RepresentationKind::StructuredXml,
                 'json' => $json,
                 'text' => $this->renderArpsPreview($parsed),
                 'sections' => count($parsed['sections']),
@@ -114,6 +123,7 @@ final readonly class NativeEstimateParser
 
             return [
                 'tool' => 'gsfx-reader',
+                'kind' => RepresentationKind::StructuredXml,
                 'json' => $json,
                 'text' => $this->renderGsfxPreview($dto),
                 'sections' => count($dto->chapters),
@@ -129,6 +139,7 @@ final readonly class NativeEstimateParser
 
         return [
             'tool' => 'gge-xml-parser',
+            'kind' => RepresentationKind::StructuredXml,
             'json' => $json,
             'text' => $this->renderGgePreview($parsed),
             'sections' => count($parsed['sections']),
@@ -149,6 +160,44 @@ final readonly class NativeEstimateParser
     /**
      * @return array{
      *     tool: string,
+     *     kind: RepresentationKind,
+     *     json: string,
+     *     text: string,
+     *     sections: int,
+     *     positions: int,
+     *     meta: array<string, mixed>,
+     *     entries: list<ArchiveEntry>,
+     *     budget: ?ArchiveBudget
+     * }
+     */
+    private function parseGenericXml(string $localPath): array
+    {
+        $maxBytes = TypedConfig::positiveInt('ai.prepare.gsfx_max_core_xml_mb', 16) * 1024 * 1024;
+        $extracted = $this->genericXmlExtractor->extract($localPath, maxBytes: $maxBytes);
+
+        return [
+            'tool' => 'generic-xml-text-extractor',
+            'kind' => RepresentationKind::Text,
+            'json' => '',
+            'text' => $extracted['text'],
+            'sections' => $extracted['sections'],
+            'positions' => 0,
+            'meta' => [
+                'tool' => 'generic-xml-text-extractor',
+                'xml_kind' => 'generic',
+                'root_tag' => $extracted['root_tag'],
+                'sections' => $extracted['sections'],
+                'truncated' => $extracted['truncated'],
+            ],
+            'entries' => [],
+            'budget' => null,
+        ];
+    }
+
+    /**
+     * @return array{
+     *     tool: string,
+     *     kind: RepresentationKind,
      *     json: string,
      *     text: string,
      *     sections: int,
@@ -250,6 +299,7 @@ final readonly class NativeEstimateParser
 
             return [
                 'tool' => 'gsfx-reader',
+                'kind' => RepresentationKind::StructuredXml,
                 'json' => $json,
                 'text' => $this->renderGsfxPreview($dto),
                 'sections' => count($dto->chapters),

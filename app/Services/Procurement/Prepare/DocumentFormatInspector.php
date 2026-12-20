@@ -233,8 +233,14 @@ final readonly class DocumentFormatInspector
         }
 
         // libmagic classifies OOXML ZIP containers containing `xl/` (including .xlsb) as spreadsheetml.sheet.
-        return $detectedExtension === 'xlsb'
-            && $mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+        if ($detectedExtension === 'xlsb'
+            && $mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
+            return true;
+        }
+
+        // libmagic classifies UTF-8 BOM / leading-whitespace XML as text/html; probe() still enforces looksLikeXml().
+        return in_array($detectedExtension, ['xml', 'gge'], true)
+            && $mime === 'text/html';
     }
 
     private function probe(string $extension, string $content): bool

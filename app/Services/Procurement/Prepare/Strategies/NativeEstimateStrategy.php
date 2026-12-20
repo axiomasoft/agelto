@@ -42,7 +42,8 @@ final readonly class NativeEstimateStrategy implements PreparationStrategy
 
     public function process(Document $document, DocumentVersion $version, ?float $deadlineAt = null): PreparationResult
     {
-        if ($this->representations->find($version, RepresentationKind::StructuredXml) !== null) {
+        if ($this->representations->find($version, RepresentationKind::StructuredXml) !== null
+            || $this->representations->find($version, RepresentationKind::Text) !== null) {
             return PreparationResult::ReadyForScreening;
         }
 
@@ -104,6 +105,20 @@ final readonly class NativeEstimateStrategy implements PreparationStrategy
                 );
 
                 return PreparationResult::Unprocessable;
+            }
+
+            if ($parsed['kind'] === RepresentationKind::Text) {
+                $textPath = PreparedRepresentationHelper::preparedPathForKind($version, RepresentationKind::Text);
+                $this->writer->write($disk, $version, RepresentationKind::Text, $textPath, $parsed['text'], [
+                    'storage_path' => $textPath,
+                    'disk' => $diskName,
+                    'size_bytes' => strlen($parsed['text']),
+                    'mime' => 'text/plain',
+                    'meta' => $parsed['meta'],
+                    'generated_at' => now(),
+                ]);
+
+                return PreparationResult::ReadyForScreening;
             }
 
             $structuredPath = PreparedRepresentationHelper::preparedPathForKind($version, RepresentationKind::StructuredXml);

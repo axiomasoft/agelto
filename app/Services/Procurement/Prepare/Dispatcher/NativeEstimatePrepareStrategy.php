@@ -141,6 +141,23 @@ final readonly class NativeEstimatePrepareStrategy implements StagePrepareStrate
             $meta['attachment_count'] = count($childDocumentIds);
         }
 
+        if ($parsed['kind'] === RepresentationKind::Text) {
+            return $this->publisher->publishString(
+                source: $source,
+                reservations: $reservations,
+                execution: $execution,
+                deadline: $deadline,
+                content: $parsed['text'],
+                kind: RepresentationKind::Text,
+                mime: 'text/plain',
+                coverageUnit: CoverageUnit::Section,
+                coverageTotal: max(1, $parsed['sections']),
+                meta: $meta,
+                toolVersion: $parsed['tool'],
+                expandedChildDocumentIds: [],
+            );
+        }
+
         return $this->publisher->publishString(
             source: $source,
             reservations: $reservations,
