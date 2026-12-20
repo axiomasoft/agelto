@@ -11,12 +11,15 @@ use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisStatus;
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\EstimateCardinality;
+use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
@@ -397,15 +400,35 @@ test('полностью допущенный оператор получает 
         ->and($snapshot->counts->toolFailure)->toBe(0)
         ->and($snapshot->counts->sourceUnavailable)->toBe(0);
 
-    // Проверка A: только текущая версия; старая фраза не попадает никуда.
+    // Проверка A: только текущая версия; старая фраза не попадает никуда, поиск по прежней фразе пуст.
     $rowA = $snapshot->documentById($fixtures['docA']->id);
     expect($rowA)->not->toBeNull()
         ->and($rowA?->versionId)->toBe($fixtures['verACurrent']->id)
         ->and($rowA?->hasVersion)->toBeTrue()
         ->and($rowA?->screeningDocumentType)->toBe(AiDocumentType::TechSpec)
         ->and($rowA?->screeningSummary)->toBe('Актуальное ТЗ на поставку насосных агрегатов')
+        ->and($rowA?->screeningReviewStatus)->toBe(ReviewStatus::Unreviewed)
+        ->and($rowA?->isScreeningApproved())->toBeFalse()
         ->and($rowA?->screeningPreliminary)->toBeTrue()
         ->and($rowA?->status)->toBe(PackageDocumentStatus::Analyzed);
+
+    $currentVersionIds = array_values(array_filter(
+        array_map(static fn ($doc): ?int => $doc->versionId, $snapshot->documents),
+        static fn (?int $id): bool => $id !== null,
+    ));
+    expect(
+        Analysis::query()
+            ->whereIn('document_version_id', $currentVersionIds)
+            ->withScreeningSearch('УНИКАЛЬНАЯ_ФРАЗА_СТАРОЙ_ВЕРСИИ_A_V1')
+            ->count()
+    )->toBe(0)
+        ->and(
+            Analysis::query()
+                ->whereIn('document_version_id', $currentVersionIds)
+                ->withScreeningSearch('насосных')
+                ->pluck('document_version_id')
+                ->all()
+        )->toBe([$fixtures['verACurrent']->id]);
 
     // Проверка B: одна строка, только основная смета; кандидат не добавляет объём.
     $rowB = $snapshot->documentById($fixtures['docB']->id);
@@ -592,6 +615,72 @@ test('границы AzGuard (D01, I9): без права на анализ ск
     DB::disableQueryLog();
 
     expect($tenantQueries)->toBe([]);
+
+    // 6. Пользователь с analysis.view_any, но БЕЗ analysis.view не видит тип, сводку и число ТЗ.
+    $analysisViewAnyOnly = User::factory()->create();
+    $this->actingAsWithPermissions($analysisViewAnyOnly, [
+        ProcurementPermission::ViewAny,
+        ProcurementPermission::View,
+        DocumentPermission::ViewAny,
+        DocumentPermission::View,
+        AnalysisPermission::ViewAny,
+        EstimatePermission::ViewAny,
+        EstimatePermission::View,
+    ]);
+
+    $analysisViewAnySnapshot = app(PackageReadRepository::class)->forProcurement(
+        scope: packageReadScope(),
+        procurementId: $fixtures['procurement1']->id,
+    );
+    expect($analysisViewAnySnapshot->counts->withScreening)->toBe(0)
+        ->and($analysisViewAnySnapshot->counts->withTechSpecScreening)->toBe(0)
+        ->and($analysisViewAnySnapshot->documentById($fixtures['docA']->id)?->screeningSummary)->toBeNull()
+        ->and($analysisViewAnySnapshot->documentById($fixtures['docA']->id)?->screeningDocumentType)->toBeNull();
+
+    // 7. Пользователь БЕЗ права на документы получает partial-снимок без чтения таблиц документов/анализов/смет.
+    $withoutDocuments = User::factory()->create();
+    $this->actingAsWithPermissions($withoutDocuments, [
+        ProcurementPermission::ViewAny,
+        ProcurementPermission::View,
+    ]);
+
+    $withoutDocumentsScope = packageReadScope();
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $noDocsSnapshot = app(PackageReadRepository::class)->forProcurement(
+        scope: $withoutDocumentsScope,
+        procurementId: $fixtures['procurement1']->id,
+    );
+    $noDocsSql = implode("\n", array_column(DB::getQueryLog(), 'query'));
+    DB::disableQueryLog();
+
+    expect($noDocsSnapshot->coverage)->toBe(PackageCoverage::Partial)
+        ->and($noDocsSnapshot->capabilities->canReadDocuments)->toBeFalse()
+        ->and($noDocsSnapshot->counts->totalDocs)->toBe(0)
+        ->and($noDocsSnapshot->documents)->toBe([])
+        ->and($noDocsSql)
+        ->not->toContain('prc_documents')
+        ->not->toContain('prc_ai_analyses')
+        ->not->toContain('prc_estimates');
+
+    // 8. Пользователь БЕЗ права на сметы не получает primaryEstimateIds и withPrimaryEstimate.
+    $withoutEstimates = User::factory()->create();
+    $this->actingAsWithPermissions($withoutEstimates, [
+        ProcurementPermission::ViewAny,
+        ProcurementPermission::View,
+        DocumentPermission::ViewAny,
+        DocumentPermission::View,
+        AnalysisPermission::ViewAny,
+        AnalysisPermission::View,
+    ]);
+
+    $noEstSnapshot = app(PackageReadRepository::class)->forProcurement(
+        scope: packageReadScope(),
+        procurementId: $fixtures['procurement1']->id,
+    );
+    expect($noEstSnapshot->capabilities->canReadEstimates)->toBeFalse()
+        ->and($noEstSnapshot->counts->withPrimaryEstimate)->toBe(0)
+        ->and($noEstSnapshot->primaryEstimateIds())->toBe([]);
 });
 
 test('вложенный файл с недоступным предком не открывает имя и путь через предка и проверяет политику видимости на каждом переходе', function (): void {
@@ -752,7 +841,7 @@ test('100%-ная раскладка Zero Silent Loss покрывает все 
 
     $procurement = Procurement::factory()->create();
 
-    // 1. analyzed (нормальный скрининг ТЗ).
+    // 1. analyzed (подтверждённый экспертом скрининг ТЗ).
     $docAnalyzed = Document::factory()->create([
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
@@ -763,6 +852,7 @@ test('100%-ная раскладка Zero Silent Loss покрывает все 
         'document_version_id' => $verAnalyzed->id,
         'step' => AnalysisStep::Screening,
         'status' => AnalysisStatus::Succeeded,
+        'review_status' => ReviewStatus::Approved,
         'document_type' => AiDocumentType::TechSpec->value,
         'result' => packageScreeningResult(summary: 'ТЗ на монтаж вентиляции'),
     ]);
@@ -848,13 +938,112 @@ test('100%-ная раскладка Zero Silent Loss покрывает все 
         ],
     ]);
 
+    // 8. tool_failure по заблокированной extraction-работе (привязка через analysis_run_id по prc_process_work_owner_check).
+    $docExtractionBlocked = Document::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'title' => 'blocked_estimate.xlsx',
+        'extension' => 'xlsx',
+        'status' => DocumentStatus::Prepared,
+    ]);
+    $verExtractionBlocked = DocumentVersion::factory()->for($docExtractionBlocked)->create();
+    $blockedRunId = createAnalysisRunForVersion($verExtractionBlocked, published: false, runRole: 'default');
+    DB::table('prc_document_versions')->where('id', $verExtractionBlocked->id)->update([
+        'current_analysis_run_id' => $blockedRunId,
+    ]);
+    Analysis::factory()->create([
+        'document_version_id' => $verExtractionBlocked->id,
+        'analysis_run_id' => $blockedRunId,
+        'step' => AnalysisStep::Screening,
+        'status' => AnalysisStatus::Succeeded,
+        'document_type' => AiDocumentType::Estimate->value,
+        'result' => packageScreeningResult(
+            summary: 'Смета с заблокированным извлечением',
+            documentType: AiDocumentType::Estimate,
+            disposition: ScreeningDisposition::Extract,
+            reason: ScreeningDecisionReason::AnalyzerAvailable,
+            cardinality: EstimateCardinality::Single,
+        ),
+    ]);
+    DB::table('prc_process_work')->insert([
+        'id' => (string) Str::uuid7(),
+        'stage' => StageCode::Extraction->value,
+        'work_key' => DB::raw("decode('".hash('sha256', 'blocked-ext-'.$blockedRunId)."', 'hex')"),
+        'work_identity' => json_encode(['run_id' => $blockedRunId], JSON_THROW_ON_ERROR),
+        'work_identity_schema_version' => 1,
+        'input_revision' => 1,
+        'input_hash' => DB::raw("decode('".hash('sha256', 'blocked-in-'.$blockedRunId)."', 'hex')"),
+        'input_payload' => json_encode(['run_id' => $blockedRunId], JSON_THROW_ON_ERROR),
+        'input_schema_version' => 1,
+        'state' => WorkState::Blocked->value,
+        'reason_code' => 'document_quality',
+        'cohort_key' => 'manual',
+        'analysis_run_id' => $blockedRunId,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    // 9. Отклонённый экспертом скрининг (review_status = rejected) не считается принятым.
+    $docRejectedScreening = Document::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'status' => DocumentStatus::Prepared,
+    ]);
+    $verRejected = DocumentVersion::factory()->for($docRejectedScreening)->create();
+    Analysis::factory()->create([
+        'document_version_id' => $verRejected->id,
+        'step' => AnalysisStep::Screening,
+        'status' => AnalysisStatus::Succeeded,
+        'review_status' => ReviewStatus::Rejected,
+        'document_type' => AiDocumentType::TechSpec->value,
+        'result' => packageScreeningResult(summary: 'ОТКЛОНЁННЫЙ_СКРИНИНГ'),
+    ]);
+
+    // 10. Legacy-смета без analysis_run_id (активная legacy-запись учитывается, superseded — нет).
+    $docLegacyEstimate = Document::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'status' => DocumentStatus::Prepared,
+    ]);
+    $verLegacyEstimate = DocumentVersion::factory()->for($docLegacyEstimate)->create();
+    $supersededLegacyAnalysis = Analysis::factory()->create([
+        'document_version_id' => $verLegacyEstimate->id,
+        'analysis_run_id' => null,
+        'step' => AnalysisStep::Extraction,
+        'status' => AnalysisStatus::Succeeded,
+        'superseded_at' => now()->subMinute(),
+    ]);
+    $activeLegacyAnalysis = Analysis::factory()->create([
+        'document_version_id' => $verLegacyEstimate->id,
+        'analysis_run_id' => null,
+        'step' => AnalysisStep::Extraction,
+        'status' => AnalysisStatus::Succeeded,
+        'superseded_at' => null,
+    ]);
+    $supersededLegacyEstimate = Estimate::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'document_version_id' => $verLegacyEstimate->id,
+        'analysis_id' => $supersededLegacyAnalysis->id,
+        'analysis_run_id' => null,
+        'validation_status' => EstimateValidationStatus::Valid->value,
+    ]);
+    $activeLegacyEstimate = Estimate::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'document_version_id' => $verLegacyEstimate->id,
+        'analysis_id' => $activeLegacyAnalysis->id,
+        'analysis_run_id' => null,
+        'validation_status' => EstimateValidationStatus::Valid->value,
+    ]);
+
     $snapshot = app(PackageReadRepository::class)->forProcurement(packageReadScope(), $procurement->id);
 
-    expect($snapshot->counts->totalDocs)->toBe(7)
-        ->and($snapshot->counts->analyzed)->toBe(2)
+    expect($snapshot->counts->totalDocs)->toBe(10)
+        ->and($snapshot->counts->analyzed)->toBe(3)
         ->and($snapshot->counts->classifiedSkip)->toBe(2)
-        ->and($snapshot->counts->pending)->toBe(1)
-        ->and($snapshot->counts->toolFailure)->toBe(1)
+        ->and($snapshot->counts->pending)->toBe(2)
+        ->and($snapshot->counts->toolFailure)->toBe(2)
         ->and($snapshot->counts->sourceUnavailable)->toBe(1)
         ->and(
             $snapshot->counts->analyzed
@@ -863,6 +1052,7 @@ test('100%-ная раскладка Zero Silent Loss покрывает все 
             + $snapshot->counts->toolFailure
             + $snapshot->counts->sourceUnavailable
         )->toBe($snapshot->counts->totalDocs)
+        ->and($snapshot->documentById($docAnalyzed->id)?->isScreeningApproved())->toBeTrue()
         ->and($snapshot->documentById($docSig->id)?->status)->toBe(PackageDocumentStatus::ClassifiedSkip)
         ->and($snapshot->documentById($docIgnored->id)?->status)->toBe(PackageDocumentStatus::ClassifiedSkip)
         ->and($snapshot->documentById($docPending->id)?->status)->toBe(PackageDocumentStatus::Pending)
@@ -871,7 +1061,14 @@ test('100%-ная раскладка Zero Silent Loss покрывает все 
         ->and($snapshot->documentById($docUnavailable->id)?->status)->toBe(PackageDocumentStatus::SourceUnavailable)
         ->and($snapshot->documentById($docUnavailable->id)?->reason)->toBe('artifacts_unavailable')
         ->and($snapshot->documentById($docCorruptScreening->id)?->screeningResultReadable)->toBeFalse()
-        ->and($snapshot->documentById($docCorruptScreening->id)?->screeningSummary)->toBeNull();
+        ->and($snapshot->documentById($docCorruptScreening->id)?->screeningSummary)->toBeNull()
+        ->and($snapshot->documentById($docExtractionBlocked->id)?->status)->toBe(PackageDocumentStatus::ToolFailure)
+        ->and($snapshot->documentById($docExtractionBlocked->id)?->reason)->toBe('extraction_failed')
+        ->and($snapshot->documentById($docRejectedScreening->id)?->screeningId)->toBeNull()
+        ->and($snapshot->documentById($docRejectedScreening->id)?->screeningSummary)->toBeNull()
+        ->and($snapshot->documentById($docRejectedScreening->id)?->status)->toBe(PackageDocumentStatus::Pending)
+        ->and($snapshot->documentById($docLegacyEstimate->id)?->primaryEstimateIds)->toBe([$activeLegacyEstimate->id])
+        ->and($snapshot->documentById($docLegacyEstimate->id)?->primaryEstimateIds)->not->toContain($supersededLegacyEstimate->id);
 });
 
 test('при смене состава между чтениями репозиторий перечитывает один раз, а при повторной смене возвращает stale', function (): void {

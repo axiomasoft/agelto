@@ -74,6 +74,8 @@ final readonly class PackageSnapshot
             }
         }
 
+        sort($ids);
+
         return $ids;
     }
 }

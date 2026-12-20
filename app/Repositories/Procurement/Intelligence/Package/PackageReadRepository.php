@@ -17,16 +17,14 @@ use App\Dto\Procurement\Intelligence\Package\SubjectRef;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisStatus;
 use App\Enums\Procurement\Ai\AnalysisStep;
-use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Enums\Procurement\Document\DocumentStatus;
-use App\Enums\Procurement\Document\UnprocessableReason;
-use App\Enums\Procurement\Process\Core\StageCode;
-use App\Enums\Procurement\Process\Core\WorkState;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Procurement;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
@@ -48,14 +46,15 @@ final readonly class PackageReadRepository
 {
     public const string RULES_VERSION = 'package-read/1';
 
-    private const int MAX_ARCHIVE_DEPTH = 10;
-
     private const int MAX_READ_ATTEMPTS = 2;
 
     /**
      * @param  (Closure(int): void)|null  $afterSnapshotRead  Тестовый хук между чтением и контрольной пересъёмкой состава.
      */
     public function __construct(
+        private PackageAncestorChainEvaluator $ancestors = new PackageAncestorChainEvaluator,
+        private PackageWorkSignalLoader $workSignals = new PackageWorkSignalLoader,
+        private PackageDocumentClassifier $classifier = new PackageDocumentClassifier,
         private ?Closure $afterSnapshotRead = null,
     ) {}
 
@@ -176,6 +175,7 @@ final readonly class PackageReadRepository
                 documentFingerprints: [],
                 analysisFingerprints: [],
                 estimateFingerprints: [],
+                correctionFingerprints: [],
             );
 
             return [
@@ -208,25 +208,25 @@ final readonly class PackageReadRepository
             $knownDocsById[$docId] = $doc;
         }
 
-        $this->loadMissingAncestors($scope->documents, $knownDocsById);
+        $knownDocsById = $this->ancestors->loadMissingAncestors($scope->documents, $knownDocsById);
         $linksByDocId = $this->loadProcurementLinks($procurementId, array_keys($knownDocsById));
 
         /** @var list<PackageExclusion> $exclusions */
         $exclusions = [];
         /** @var list<Document> $activeCandidates */
         $activeCandidates = [];
-        /** @var list<array{id: int, head_generation: int, current_version_id: ?int, status: string, removed_at: ?string, link_removed_at: ?string, deduplicated_by_document_id: ?int}> $documentFingerprints */
+        /** @var list<array{id: int, head_generation: int, current_version_id: ?int, parent_document_id: ?int, status: string, removed_at: ?string, link_removed_at: ?string, deduplicated_by_document_id: ?int}> $documentFingerprints */
         $documentFingerprints = [];
 
         foreach ($rawDocs as $doc) {
             $docId = $this->requireInt($doc->getKey(), 'document.id');
-            $link = $linksByDocId[$docId] ?? null;
-            $linkRemovedAt = $link['removed_at'] ?? null;
+            $linkRemovedAt = $linksByDocId[$docId]['removed_at'] ?? null;
 
             $documentFingerprints[] = [
                 'id' => $docId,
                 'head_generation' => $doc->head_generation,
                 'current_version_id' => $this->nullableInt($doc->getAttribute('current_version_id')),
+                'parent_document_id' => $doc->parent_document_id,
                 'status' => $doc->status->value,
                 'removed_at' => $doc->removed_at?->toIso8601String(),
                 'link_removed_at' => $linkRemovedAt,
@@ -254,8 +254,7 @@ final readonly class PackageReadRepository
             $activeCandidates[] = $doc;
         }
 
-        $candidateAndAncestorVersionIds = $this->collectCurrentVersionIds($knownDocsById);
-        $versionsById = $this->loadVersionsAndArtifacts($candidateAndAncestorVersionIds);
+        $versionsById = $this->loadVersionsAndArtifacts($this->collectCurrentVersionIds($knownDocsById));
 
         /** @var list<array{document: Document, version: ?array{id: int, document_id: int, parent_version_id: ?int, archive_entry_path: ?string, has_original_blob: bool, has_text_representation: bool, has_any_representation: bool}, parent_document_id: ?int, parent_version_id: ?int, parent_title: ?string, archive_entry_path: ?string}> $workingEntries */
         $workingEntries = [];
@@ -277,7 +276,7 @@ final readonly class PackageReadRepository
             $archiveEntryPath = null;
 
             if ($doc->parent_document_id !== null) {
-                $chain = $this->evaluateAncestorChain(
+                $chain = $this->ancestors->evaluate(
                     document: $doc,
                     procurementId: $procurementId,
                     platformId: $platformId,
@@ -300,8 +299,6 @@ final readonly class PackageReadRepository
 
                         continue;
                     }
-                    // Дочерний документ имеет собственную активную связь с закупкой,
-                    // но предок недоступен или невалиден: имя, ID и путь предка не раскрываем.
                 }
             }
 
@@ -320,15 +317,21 @@ final readonly class PackageReadRepository
             ];
         }
 
-        [$screeningByVersion, $extractionByVersion, $analysisFingerprints] = $scope->analyses !== null
+        [$screeningByVersion, $extractionByVersion, $analysisFingerprints, $activeAnalysisIds] = $scope->analyses !== null
             ? $this->loadActiveAnalyses($scope->analyses, $workingVersionIds)
+            : [[], [], [], []];
+
+        [$estimatesByVersion, $estimateFingerprints, $primaryEstimateIdsAll] = $scope->estimates !== null
+            ? $this->loadPrimaryEstimates($scope->estimates, $procurementId, $platformId, $workingVersionIds)
             : [[], [], []];
 
-        [$estimatesByVersion, $estimateFingerprints] = $scope->estimates !== null
-            ? $this->loadPrimaryEstimates($scope->estimates, $procurementId, $platformId, $workingVersionIds)
-            : [[], []];
+        $correctionFingerprints = $this->loadAppliedCorrectionFingerprints(
+            analysisIds: $activeAnalysisIds,
+            estimateIds: $primaryEstimateIdsAll,
+            capabilities: $capabilities,
+        );
 
-        $workSignals = $this->loadWorkSignals(
+        $workSignals = $this->workSignals->load(
             workingDocumentIds: $workingDocumentIds,
             workingVersionIds: $workingVersionIds,
             capabilities: $capabilities,
@@ -366,8 +369,10 @@ final readonly class PackageReadRepository
             $screeningDisposition = $storedScreening?->decision->disposition;
             $screeningDecisionReason = $storedScreening?->decision->reason;
             $screeningSummary = $storedScreening?->summary;
+            $screeningReviewStatus = $screening?->review_status;
             $screeningResultReadable = $storedScreening !== null;
             $acceptedId = $extraction !== null ? $this->requireInt($extraction->getKey(), 'analysis.id') : null;
+            $acceptedReviewStatus = $extraction?->review_status;
             $screeningPreliminary = $screeningId !== null && $acceptedId === null && $primaryEstimateCount === 0;
 
             $hasVersion = $version !== null;
@@ -380,7 +385,7 @@ final readonly class PackageReadRepository
                 ? ($workSignals['by_version'][$versionId] ?? ['active' => [], 'failed' => []])
                 : ['active' => [], 'failed' => []];
 
-            [$status, $reason] = $this->classifyDocument(
+            [$status, $reason] = $this->classifier->classify(
                 document: $doc,
                 hasVersion: $hasVersion,
                 hasOriginalBlob: $hasOriginalBlob,
@@ -434,9 +439,11 @@ final readonly class PackageReadRepository
                 screeningDisposition: $screeningDisposition,
                 screeningDecisionReason: $screeningDecisionReason,
                 screeningSummary: $screeningSummary,
+                screeningReviewStatus: $screeningReviewStatus,
                 screeningResultReadable: $screeningResultReadable,
                 screeningPreliminary: $screeningPreliminary,
                 acceptedId: $acceptedId,
+                acceptedReviewStatus: $acceptedReviewStatus,
                 primaryEstimateId: $primaryEstimateId,
                 primaryEstimateIds: $primaryEstimateIds,
                 primaryEstimateCount: $primaryEstimateCount,
@@ -461,7 +468,7 @@ final readonly class PackageReadRepository
             withPrimaryEstimate: $withPrimaryEstimateCount,
         );
 
-        $coverage = $this->resolveCoverage($counts, $capabilities);
+        $coverage = $this->classifier->resolveCoverage($counts, $capabilities);
 
         $compositionKey = $this->computeCompositionKey(
             procurementId: $procurementId,
@@ -471,6 +478,7 @@ final readonly class PackageReadRepository
             documentFingerprints: $documentFingerprints,
             analysisFingerprints: $analysisFingerprints,
             estimateFingerprints: $estimateFingerprints,
+            correctionFingerprints: $correctionFingerprints,
         );
 
         return [
@@ -521,62 +529,12 @@ final readonly class PackageReadRepository
                 'prc_documents.deduplicated_by_document_id',
                 'prc_documents.deduplication_reason',
                 'prc_documents.removed_at',
+                'prc_documents.last_error',
                 'prc_documents.unprocessable_reason',
                 'prc_documents.failed_permanently',
                 'prc_documents.head_generation',
             ])
             ->get();
-    }
-
-    /**
-     * Пакетно подгружает предков, которых нет в исходном списке документов закупки,
-     * применяя действующую политику видимости `$documentsScope` на каждом переходе.
-     *
-     * @param  Builder<Document>  $documentsScope
-     * @param  array<int, Document>  $knownDocsById
-     */
-    private function loadMissingAncestors(Builder $documentsScope, array &$knownDocsById): void
-    {
-        /** @var array<int, true> $attempted */
-        $attempted = [];
-
-        for ($depth = 0; $depth < self::MAX_ARCHIVE_DEPTH; $depth++) {
-            /** @var list<int> $missingIds */
-            $missingIds = [];
-
-            foreach ($knownDocsById as $doc) {
-                $parentId = $doc->parent_document_id;
-                if ($parentId !== null && ! isset($knownDocsById[$parentId]) && ! isset($attempted[$parentId])) {
-                    $missingIds[] = $parentId;
-                    $attempted[$parentId] = true;
-                }
-            }
-
-            if ($missingIds === []) {
-                return;
-            }
-
-            $parents = (clone $documentsScope)
-                ->publicPlatform()
-                ->whereIn('prc_documents.id', $missingIds)
-                ->select([
-                    'prc_documents.id',
-                    'prc_documents.procurement_id',
-                    'prc_documents.platform_id',
-                    'prc_documents.title',
-                    'prc_documents.status',
-                    'prc_documents.current_version_id',
-                    'prc_documents.parent_document_id',
-                    'prc_documents.deduplicated_by_document_id',
-                    'prc_documents.removed_at',
-                ])
-                ->get();
-
-            foreach ($parents as $parent) {
-                $parentId = $this->requireInt($parent->getKey(), 'parent_document.id');
-                $knownDocsById[$parentId] = $parent;
-            }
-        }
     }
 
     /**
@@ -665,93 +623,22 @@ final readonly class PackageReadRepository
     }
 
     /**
-     * Проверяет всю цепочку предков вложенного документа с применением политики видимости
-     * и правил актуальности на каждом переходе.
+     * Загружает активные успешные анализы, исключая отклонённые экспертом (`review_status = rejected`)
+     * из принятого состава, но сохраняя их в отпечатке согласованности.
      *
-     * @param  array<int, Document>  $knownDocsById
-     * @param  array<int, array{removed_at: ?string}>  $linksByDocId
-     * @param  array<int, array{id: int, document_id: int, parent_version_id: ?int, archive_entry_path: ?string, has_original_blob: bool, has_text_representation: bool, has_any_representation: bool}>  $versionsById
-     * @return array{valid: bool, inaccessible: bool, direct_parent_title: ?string}
-     */
-    private function evaluateAncestorChain(
-        Document $document,
-        int $procurementId,
-        int $platformId,
-        array $knownDocsById,
-        array $linksByDocId,
-        array $versionsById,
-    ): array {
-        $docId = $this->requireInt($document->getKey(), 'document.id');
-        /** @var array<int, true> $visited */
-        $visited = [$docId => true];
-        $cursor = $document;
-        $directParentTitle = null;
-
-        for ($depth = 0; $depth < self::MAX_ARCHIVE_DEPTH; $depth++) {
-            $parentId = $cursor->parent_document_id;
-            if ($parentId === null) {
-                return [
-                    'valid' => true,
-                    'inaccessible' => false,
-                    'direct_parent_title' => $directParentTitle,
-                ];
-            }
-
-            if (isset($visited[$parentId])) {
-                return ['valid' => false, 'inaccessible' => false, 'direct_parent_title' => null];
-            }
-            $visited[$parentId] = true;
-
-            $parent = $knownDocsById[$parentId] ?? null;
-            if ($parent === null) {
-                return ['valid' => false, 'inaccessible' => true, 'direct_parent_title' => null];
-            }
-
-            if ($parent->procurement_id !== $procurementId || $parent->platform_id !== $platformId) {
-                return ['valid' => false, 'inaccessible' => true, 'direct_parent_title' => null];
-            }
-
-            $parentLinkRemoved = ($linksByDocId[$parentId]['removed_at'] ?? null) !== null;
-            if (
-                $parent->removed_at !== null
-                || $parentLinkRemoved
-                || $parent->deduplicated_by_document_id !== null
-                || $parent->status === DocumentStatus::DeduplicatedSibling
-            ) {
-                return ['valid' => false, 'inaccessible' => false, 'direct_parent_title' => null];
-            }
-
-            $cursorVersionId = $this->nullableInt($cursor->getAttribute('current_version_id'));
-            $parentVersionIdOnChild = $cursorVersionId !== null ? ($versionsById[$cursorVersionId]['parent_version_id'] ?? null) : null;
-            $parentCurrentVersionId = $this->nullableInt($parent->getAttribute('current_version_id'));
-
-            if ($parentVersionIdOnChild !== null && $parentCurrentVersionId !== null && $parentVersionIdOnChild !== $parentCurrentVersionId) {
-                return ['valid' => false, 'inaccessible' => false, 'direct_parent_title' => null];
-            }
-
-            if ($depth === 0) {
-                $directParentTitle = $parent->title;
-            }
-
-            $cursor = $parent;
-        }
-
-        return ['valid' => false, 'inaccessible' => false, 'direct_parent_title' => null];
-    }
-
-    /**
      * @param  Builder<Analysis>  $analysesScope
      * @param  list<int>  $versionIds
      * @return array{
      *     0: array<int, Analysis>,
      *     1: array<int, Analysis>,
-     *     2: list<array{id: int, document_version_id: int, step: string, review_status: string}>
+     *     2: list<array{id: int, document_version_id: int, step: string, document_type: ?string, review_status: string, updated_at: ?string}>,
+     *     3: list<int>
      * }
      */
     private function loadActiveAnalyses(Builder $analysesScope, array $versionIds): array
     {
         if ($versionIds === []) {
-            return [[], [], []];
+            return [[], [], [], []];
         }
 
         $analyses = (clone $analysesScope)
@@ -771,21 +658,30 @@ final readonly class PackageReadRepository
                 'prc_ai_analyses.result',
                 'prc_ai_analyses.review_status',
                 'prc_ai_analyses.superseded_at',
+                'prc_ai_analyses.updated_at',
             ])
             ->get();
 
         $screeningByVersion = [];
         $extractionByVersion = [];
         $fingerprints = [];
+        $activeIds = [];
 
         foreach ($analyses as $analysis) {
             $id = $this->requireInt($analysis->getKey(), 'analysis.id');
+            $activeIds[] = $id;
             $fingerprints[] = [
                 'id' => $id,
                 'document_version_id' => $analysis->document_version_id,
                 'step' => $analysis->step->value,
+                'document_type' => $analysis->document_type,
                 'review_status' => $analysis->review_status->value,
+                'updated_at' => $this->timestampString($analysis->getAttribute('updated_at')),
             ];
+
+            if ($analysis->review_status === ReviewStatus::Rejected) {
+                continue;
+            }
 
             match ($analysis->step) {
                 AnalysisStep::Screening => $screeningByVersion[$analysis->document_version_id] = $analysis,
@@ -793,15 +689,19 @@ final readonly class PackageReadRepository
             };
         }
 
-        return [$screeningByVersion, $extractionByVersion, $fingerprints];
+        return [$screeningByVersion, $extractionByVersion, $fingerprints, $activeIds];
     }
 
     /**
+     * Загружает основные проекции смет по единому контракту `Estimate::scopePrimary()`
+     * (совпадает с `EstimateSummaryRepository::currentEstimates()` на одинаковой видимости).
+     *
      * @param  Builder<Estimate>  $estimatesScope
      * @param  list<int>  $versionIds
      * @return array{
      *     0: array<int, list<int>>,
-     *     1: list<array{id: int, document_version_id: int, analysis_run_id: ?string, validation_status: string}>
+     *     1: list<array{id: int, document_version_id: int, analysis_run_id: ?string, validation_status: string, duplicate_of_estimate_id: ?int}>,
+     *     2: list<int>
      * }
      */
     private function loadPrimaryEstimates(
@@ -811,257 +711,91 @@ final readonly class PackageReadRepository
         array $versionIds,
     ): array {
         if ($versionIds === []) {
-            return [[], []];
+            return [[], [], []];
         }
 
         $estimates = (clone $estimatesScope)
             ->publicPlatform()
             ->primary()
-            ->nonDuplicate()
             ->where('prc_estimates.procurement_id', $procurementId)
             ->where('prc_estimates.platform_id', $platformId)
             ->whereIn('prc_estimates.document_version_id', $versionIds)
-            ->orderBy('prc_estimates.ordinal')
             ->orderBy('prc_estimates.id')
             ->select([
                 'prc_estimates.id',
                 'prc_estimates.document_version_id',
                 'prc_estimates.analysis_run_id',
                 'prc_estimates.validation_status',
+                'prc_estimates.duplicate_of_estimate_id',
             ])
             ->get();
 
         /** @var array<int, list<int>> $byVersion */
         $byVersion = [];
         $fingerprints = [];
+        $estimateIds = [];
 
         foreach ($estimates as $estimate) {
             $id = $this->requireInt($estimate->getKey(), 'estimate.id');
+            $estimateIds[] = $id;
             $byVersion[$estimate->document_version_id][] = $id;
             $fingerprints[] = [
                 'id' => $id,
                 'document_version_id' => $estimate->document_version_id,
                 'analysis_run_id' => $estimate->analysis_run_id,
                 'validation_status' => $estimate->validation_status,
+                'duplicate_of_estimate_id' => $this->nullableInt($estimate->getAttribute('duplicate_of_estimate_id')),
             ];
         }
 
-        usort(
-            $fingerprints,
-            static fn (array $a, array $b): int => $a['id'] <=> $b['id'],
-        );
-
-        return [$byVersion, $fingerprints];
+        return [$byVersion, $fingerprints, $estimateIds];
     }
 
     /**
-     * Загружает сигналы активных и сбойных работ строго по разрешённым стадиям (без утечки скрытых анализов).
+     * Загружает отпечаток применённых коррекций по видимым анализам и сметам (S02).
      *
-     * @param  list<int>  $workingDocumentIds
-     * @param  list<int>  $workingVersionIds
-     * @return array{
-     *     by_document: array<int, array{active: list<string>, failed: list<string>}>,
-     *     by_version: array<int, array{active: list<string>, failed: list<string>}>
-     * }
+     * @param  list<int>  $analysisIds
+     * @param  list<int>  $estimateIds
+     * @return list<array{id: int, analysis_id: int, estimate_id: ?int, applied_at: ?string}>
      */
-    private function loadWorkSignals(
-        array $workingDocumentIds,
-        array $workingVersionIds,
+    private function loadAppliedCorrectionFingerprints(
+        array $analysisIds,
+        array $estimateIds,
         PackageReadCapabilities $capabilities,
     ): array {
-        if ($workingDocumentIds === []) {
-            return ['by_document' => [], 'by_version' => []];
+        $allowedAnalysisIds = $capabilities->canReadAnalyses ? $analysisIds : [];
+        $allowedEstimateIds = $capabilities->canReadEstimates ? $estimateIds : [];
+
+        if ($allowedAnalysisIds === [] && $allowedEstimateIds === []) {
+            return [];
         }
 
-        $stages = [
-            StageCode::Download->value,
-            StageCode::Prepare->value,
-        ];
-
-        if ($capabilities->canReadAnalyses) {
-            $stages[] = StageCode::Screening->value;
-        }
-
-        if ($capabilities->canReadAnalyses || $capabilities->canReadEstimates) {
-            $stages[] = StageCode::Extraction->value;
-            $stages[] = StageCode::Publication->value;
-        }
-
-        $rows = DB::table('prc_process_work')
-            ->whereIn('stage', $stages)
-            ->whereIn('state', [
-                WorkState::Ready->value,
-                WorkState::Admitted->value,
-                WorkState::Running->value,
-                WorkState::Deferred->value,
-                WorkState::Blocked->value,
-                WorkState::FailedItem->value,
-            ])
-            ->where(static function (QueryBuilder $query) use ($workingDocumentIds, $workingVersionIds): void {
-                $query->whereIn('document_id', $workingDocumentIds);
-                if ($workingVersionIds !== []) {
-                    $query->orWhereIn('document_version_id', $workingVersionIds);
+        $rows = DB::table('prc_ai_corrections')
+            ->whereNotNull('applied_at')
+            ->where(static function (QueryBuilder $query) use ($allowedAnalysisIds, $allowedEstimateIds): void {
+                if ($allowedAnalysisIds !== [] && $allowedEstimateIds !== []) {
+                    $query->whereIn('analysis_id', $allowedAnalysisIds)
+                        ->orWhereIn('estimate_id', $allowedEstimateIds);
+                } elseif ($allowedAnalysisIds !== []) {
+                    $query->whereIn('analysis_id', $allowedAnalysisIds);
+                } else {
+                    $query->whereIn('estimate_id', $allowedEstimateIds);
                 }
             })
-            ->get(['document_id', 'document_version_id', 'stage', 'state']);
+            ->orderBy('id')
+            ->get(['id', 'analysis_id', 'estimate_id', 'applied_at']);
 
-        $byDocument = [];
-        $byVersion = [];
-
+        $fingerprints = [];
         foreach ($rows as $row) {
-            $stage = $this->nullableString($row->stage);
-            $state = $this->nullableString($row->state);
-            if ($stage === null || $state === null) {
-                continue;
-            }
-
-            $bucket = ($state === WorkState::Blocked->value || $state === WorkState::FailedItem->value) ? 'failed' : 'active';
-            $docId = $this->nullableInt($row->document_id);
-            $verId = $this->nullableInt($row->document_version_id);
-
-            if ($docId !== null) {
-                $byDocument[$docId] ??= ['active' => [], 'failed' => []];
-                $byDocument[$docId][$bucket][] = $stage;
-            }
-
-            if ($verId !== null) {
-                $byVersion[$verId] ??= ['active' => [], 'failed' => []];
-                $byVersion[$verId][$bucket][] = $stage;
-            }
-        }
-
-        return ['by_document' => $byDocument, 'by_version' => $byVersion];
-    }
-
-    /**
-     * Детерминированная классификация Zero Silent Loss для одного рабочего документа.
-     *
-     * @param  list<string>  $activeStages
-     * @param  list<string>  $failedStages
-     * @return array{0: PackageDocumentStatus, 1: string}
-     */
-    private function classifyDocument(
-        Document $document,
-        bool $hasVersion,
-        bool $hasOriginalBlob,
-        bool $hasAnyRepresentation,
-        ?int $screeningId,
-        ?ScreeningDisposition $screeningDisposition,
-        bool $screeningResultReadable,
-        ?int $acceptedId,
-        int $primaryEstimateCount,
-        PackageReadCapabilities $capabilities,
-        array $activeStages,
-        array $failedStages,
-    ): array {
-        if ($primaryEstimateCount > 0) {
-            return [PackageDocumentStatus::Analyzed, 'primary_estimate'];
-        }
-
-        if ($acceptedId !== null) {
-            return [PackageDocumentStatus::Analyzed, 'extraction_accepted'];
-        }
-
-        if ($screeningId !== null) {
-            if ($screeningDisposition === ScreeningDisposition::Ignore) {
-                return [PackageDocumentStatus::ClassifiedSkip, 'screening_ignore'];
-            }
-
-            if ($screeningDisposition === ScreeningDisposition::Extract) {
-                if (in_array(StageCode::Extraction->value, $failedStages, true) || in_array(StageCode::Publication->value, $failedStages, true)) {
-                    return [PackageDocumentStatus::ToolFailure, 'extraction_failed'];
-                }
-
-                if (in_array(StageCode::Extraction->value, $activeStages, true) || in_array(StageCode::Publication->value, $activeStages, true)) {
-                    return [PackageDocumentStatus::Pending, 'extraction_pending'];
-                }
-            }
-
-            return [
-                PackageDocumentStatus::Analyzed,
-                $screeningResultReadable ? 'screening_analyzed' : 'screening_unreadable',
+            $fingerprints[] = [
+                'id' => $this->requireInt($row->id, 'prc_ai_corrections.id'),
+                'analysis_id' => $this->requireInt($row->analysis_id, 'prc_ai_corrections.analysis_id'),
+                'estimate_id' => $this->nullableInt($row->estimate_id),
+                'applied_at' => $this->nullableString($row->applied_at),
             ];
         }
 
-        if ($document->status === DocumentStatus::Unprocessable) {
-            $unprocessableReason = $this->resolveUnprocessableReason($document);
-            if ($unprocessableReason === UnprocessableReason::SignatureFile) {
-                return [PackageDocumentStatus::ClassifiedSkip, UnprocessableReason::SignatureFile->value];
-            }
-
-            return [
-                PackageDocumentStatus::ToolFailure,
-                $unprocessableReason !== null ? $unprocessableReason->value : 'unprocessable',
-            ];
-        }
-
-        if (! $hasVersion) {
-            if (in_array(StageCode::Download->value, $failedStages, true)) {
-                return [PackageDocumentStatus::SourceUnavailable, 'download_failed'];
-            }
-
-            if ($document->failed_permanently) {
-                return [PackageDocumentStatus::SourceUnavailable, 'download_failed_permanently'];
-            }
-
-            $hasSourceLink = (is_string($document->source_url) && trim($document->source_url) !== '')
-                || $document->getRawOriginal('access_descriptor') !== null;
-
-            if (! $hasSourceLink && ! in_array(StageCode::Download->value, $activeStages, true)) {
-                return [PackageDocumentStatus::SourceUnavailable, 'source_unavailable'];
-            }
-
-            return [PackageDocumentStatus::Pending, 'no_version'];
-        }
-
-        if ($document->status === DocumentStatus::Expanded) {
-            return [PackageDocumentStatus::ClassifiedSkip, 'archive_container'];
-        }
-
-        $toolFailureStage = $this->firstMatchingStage($failedStages, [
-            StageCode::Prepare->value,
-            StageCode::Screening->value,
-            StageCode::Extraction->value,
-            StageCode::Publication->value,
-        ]);
-
-        if ($toolFailureStage !== null) {
-            return [PackageDocumentStatus::ToolFailure, $toolFailureStage.'_failed'];
-        }
-
-        if ($document->failed_permanently) {
-            return [PackageDocumentStatus::ToolFailure, 'processing_failed_permanently'];
-        }
-
-        if (! $hasOriginalBlob && ! $hasAnyRepresentation) {
-            return [PackageDocumentStatus::SourceUnavailable, 'artifacts_unavailable'];
-        }
-
-        return [
-            PackageDocumentStatus::Pending,
-            $capabilities->canReadAnalyses ? 'awaiting_analysis' : 'analyses_restricted',
-        ];
-    }
-
-    private function resolveCoverage(PackageCounts $counts, PackageReadCapabilities $capabilities): PackageCoverage
-    {
-        if (! $capabilities->canReadDocuments) {
-            return PackageCoverage::Partial;
-        }
-
-        if ($counts->totalDocs === 0) {
-            return PackageCoverage::Empty;
-        }
-
-        if (! $capabilities->isFull()) {
-            return PackageCoverage::Partial;
-        }
-
-        if ($counts->pending > 0 || $counts->toolFailure > 0 || $counts->sourceUnavailable > 0) {
-            return PackageCoverage::Partial;
-        }
-
-        return PackageCoverage::Complete;
+        return $fingerprints;
     }
 
     /**
@@ -1099,6 +833,7 @@ final readonly class PackageReadRepository
                 documentFingerprints: [],
                 analysisFingerprints: [],
                 estimateFingerprints: [],
+                correctionFingerprints: [],
             );
         }
 
@@ -1111,6 +846,7 @@ final readonly class PackageReadRepository
                 'prc_documents.id',
                 'prc_documents.head_generation',
                 'prc_documents.current_version_id',
+                'prc_documents.parent_document_id',
                 'prc_documents.status',
                 'prc_documents.removed_at',
                 'prc_documents.deduplicated_by_document_id',
@@ -1131,6 +867,7 @@ final readonly class PackageReadRepository
                 'id' => $docId,
                 'head_generation' => $doc->head_generation,
                 'current_version_id' => $this->nullableInt($doc->getAttribute('current_version_id')),
+                'parent_document_id' => $doc->parent_document_id,
                 'status' => $doc->status->value,
                 'removed_at' => $doc->removed_at?->toIso8601String(),
                 'link_removed_at' => $linksByDocId[$docId]['removed_at'] ?? null,
@@ -1139,6 +876,7 @@ final readonly class PackageReadRepository
         }
 
         $analysisFingerprints = [];
+        $activeAnalysisIds = [];
         if ($scope->analyses !== null && $workingVersionIds !== []) {
             $analyses = (clone $scope->analyses)
                 ->publicPlatform()
@@ -1151,26 +889,32 @@ final readonly class PackageReadRepository
                     'prc_ai_analyses.id',
                     'prc_ai_analyses.document_version_id',
                     'prc_ai_analyses.step',
+                    'prc_ai_analyses.document_type',
                     'prc_ai_analyses.review_status',
+                    'prc_ai_analyses.updated_at',
                 ])
                 ->get();
 
             foreach ($analyses as $analysis) {
+                $analysisId = $this->requireInt($analysis->getKey(), 'analysis.id');
+                $activeAnalysisIds[] = $analysisId;
                 $analysisFingerprints[] = [
-                    'id' => $this->requireInt($analysis->getKey(), 'analysis.id'),
+                    'id' => $analysisId,
                     'document_version_id' => $analysis->document_version_id,
                     'step' => $analysis->step->value,
+                    'document_type' => $analysis->document_type,
                     'review_status' => $analysis->review_status->value,
+                    'updated_at' => $this->timestampString($analysis->getAttribute('updated_at')),
                 ];
             }
         }
 
         $estimateFingerprints = [];
+        $primaryEstimateIds = [];
         if ($scope->estimates !== null && $workingVersionIds !== []) {
             $estimates = (clone $scope->estimates)
                 ->publicPlatform()
                 ->primary()
-                ->nonDuplicate()
                 ->where('prc_estimates.procurement_id', $procurementId)
                 ->where('prc_estimates.platform_id', $platformId)
                 ->whereIn('prc_estimates.document_version_id', $workingVersionIds)
@@ -1180,18 +924,28 @@ final readonly class PackageReadRepository
                     'prc_estimates.document_version_id',
                     'prc_estimates.analysis_run_id',
                     'prc_estimates.validation_status',
+                    'prc_estimates.duplicate_of_estimate_id',
                 ])
                 ->get();
 
             foreach ($estimates as $estimate) {
+                $estimateId = $this->requireInt($estimate->getKey(), 'estimate.id');
+                $primaryEstimateIds[] = $estimateId;
                 $estimateFingerprints[] = [
-                    'id' => $this->requireInt($estimate->getKey(), 'estimate.id'),
+                    'id' => $estimateId,
                     'document_version_id' => $estimate->document_version_id,
                     'analysis_run_id' => $estimate->analysis_run_id,
                     'validation_status' => $estimate->validation_status,
+                    'duplicate_of_estimate_id' => $this->nullableInt($estimate->getAttribute('duplicate_of_estimate_id')),
                 ];
             }
         }
+
+        $correctionFingerprints = $this->loadAppliedCorrectionFingerprints(
+            analysisIds: $activeAnalysisIds,
+            estimateIds: $primaryEstimateIds,
+            capabilities: $capabilities,
+        );
 
         return $this->computeCompositionKey(
             procurementId: $procurementId,
@@ -1201,13 +955,15 @@ final readonly class PackageReadRepository
             documentFingerprints: $documentFingerprints,
             analysisFingerprints: $analysisFingerprints,
             estimateFingerprints: $estimateFingerprints,
+            correctionFingerprints: $correctionFingerprints,
         );
     }
 
     /**
-     * @param  list<array{id: int, head_generation: int, current_version_id: ?int, status: string, removed_at: ?string, link_removed_at: ?string, deduplicated_by_document_id: ?int}>  $documentFingerprints
-     * @param  list<array{id: int, document_version_id: int, step: string, review_status: string}>  $analysisFingerprints
-     * @param  list<array{id: int, document_version_id: int, analysis_run_id: ?string, validation_status: string}>  $estimateFingerprints
+     * @param  list<array{id: int, head_generation: int, current_version_id: ?int, parent_document_id: ?int, status: string, removed_at: ?string, link_removed_at: ?string, deduplicated_by_document_id: ?int}>  $documentFingerprints
+     * @param  list<array{id: int, document_version_id: int, step: string, document_type: ?string, review_status: string, updated_at: ?string}>  $analysisFingerprints
+     * @param  list<array{id: int, document_version_id: int, analysis_run_id: ?string, validation_status: string, duplicate_of_estimate_id: ?int}>  $estimateFingerprints
+     * @param  list<array{id: int, analysis_id: int, estimate_id: ?int, applied_at: ?string}>  $correctionFingerprints
      */
     private function computeCompositionKey(
         int $procurementId,
@@ -1217,6 +973,7 @@ final readonly class PackageReadRepository
         array $documentFingerprints,
         array $analysisFingerprints,
         array $estimateFingerprints,
+        array $correctionFingerprints,
     ): string {
         $payload = [
             'rules_version' => self::RULES_VERSION,
@@ -1231,38 +988,10 @@ final readonly class PackageReadRepository
             'documents' => $documentFingerprints,
             'analyses' => $analysisFingerprints,
             'estimates' => $estimateFingerprints,
+            'corrections' => $correctionFingerprints,
         ];
 
         return hash('sha256', json_encode($payload, JSON_THROW_ON_ERROR));
-    }
-
-    private function resolveUnprocessableReason(Document $document): ?UnprocessableReason
-    {
-        $value = $document->getAttribute('unprocessable_reason');
-        if ($value instanceof UnprocessableReason) {
-            return $value;
-        }
-
-        if (is_string($value) && $value !== '') {
-            return UnprocessableReason::tryFrom($value);
-        }
-
-        return null;
-    }
-
-    /**
-     * @param  list<string>  $presentStages
-     * @param  list<string>  $candidates
-     */
-    private function firstMatchingStage(array $presentStages, array $candidates): ?string
-    {
-        foreach ($candidates as $candidate) {
-            if (in_array($candidate, $presentStages, true)) {
-                return $candidate;
-            }
-        }
-
-        return null;
     }
 
     private function requireInt(mixed $value, string $field): int
@@ -1302,6 +1031,19 @@ final readonly class PackageReadRepository
         }
 
         return $value;
+    }
+
+    private function timestampString(mixed $value): ?string
+    {
+        if ($value instanceof CarbonInterface) {
+            return $value->toIso8601String();
+        }
+
+        if (is_string($value)) {
+            return $value;
+        }
+
+        return null;
     }
 
     private function toBool(mixed $value): bool

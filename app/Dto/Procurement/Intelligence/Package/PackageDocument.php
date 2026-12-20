@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Dto\Procurement\Intelligence\Package;
 
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Document\DocumentStatus;
@@ -15,7 +16,8 @@ use App\Enums\Procurement\Document\DocumentStatus;
  * Инварианты:
  * - один документ встречается в снимке ровно один раз;
  * - выбранная версия принадлежит этому документу (либо null, если версии ещё нет);
- * - поля предка, скрининга и смет заполнены только в пределах разрешённой области видимости.
+ * - поля предка, скрининга и смет заполнены только в пределах разрешённой области видимости;
+ * - статус ревью (`unreviewed` vs `approved`) сохраняется явно и не смешивается с принятием системой.
  */
 final readonly class PackageDocument
 {
@@ -38,9 +40,11 @@ final readonly class PackageDocument
         public ?ScreeningDisposition $screeningDisposition,
         public ?ScreeningDecisionReason $screeningDecisionReason,
         public ?string $screeningSummary,
+        public ?ReviewStatus $screeningReviewStatus,
         public bool $screeningResultReadable,
         public bool $screeningPreliminary,
         public ?int $acceptedId,
+        public ?ReviewStatus $acceptedReviewStatus,
         public ?int $primaryEstimateId,
         public array $primaryEstimateIds,
         public int $primaryEstimateCount,
@@ -50,4 +54,14 @@ final readonly class PackageDocument
         public PackageDocumentStatus $status,
         public ?string $reason,
     ) {}
+
+    public function isScreeningApproved(): bool
+    {
+        return $this->screeningReviewStatus === ReviewStatus::Approved;
+    }
+
+    public function isAcceptedApproved(): bool
+    {
+        return $this->acceptedReviewStatus === ReviewStatus::Approved;
+    }
 }
