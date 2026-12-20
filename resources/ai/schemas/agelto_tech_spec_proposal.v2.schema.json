@@ -1,0 +1,408 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agelto. Полиморфное предложение по фрагменту ТЗ (Assertion v2) для фазы 02",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "claims",
+    "tags",
+    "review",
+    "issues"
+  ],
+  "properties": {
+    "schema": {
+      "const": "tech-spec-proposal/2"
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/quantity_claim"
+          },
+          {
+            "$ref": "#/$defs/numeric_range_claim"
+          },
+          {
+            "$ref": "#/$defs/deferred_kind_claim"
+          }
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 32,
+      "uniqueItems": true
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "axis",
+          "label",
+          "claim_ids"
+        ],
+        "properties": {
+          "axis": {
+            "enum": [
+              "industry_category",
+              "equipment",
+              "material",
+              "work_type",
+              "brand",
+              "document_kind",
+              "requirement_tag"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "\\S"
+          },
+          "claim_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/local_id"
+            },
+            "minItems": 1,
+            "maxItems": 8,
+            "uniqueItems": true
+          }
+        }
+      },
+      "minItems": 0,
+      "maxItems": 16,
+      "uniqueItems": true
+    },
+    "review": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "claim_ids"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400,
+            "pattern": "\\S"
+          },
+          "claim_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/local_id"
+            },
+            "minItems": 1,
+            "maxItems": 8,
+            "uniqueItems": true
+          }
+        }
+      },
+      "minItems": 0,
+      "maxItems": 16,
+      "uniqueItems": true
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason",
+          "fragment_id"
+        ],
+        "properties": {
+          "reason": {
+            "enum": [
+              "missing_context",
+              "ambiguous_actor",
+              "unclear_value",
+              "other_scope",
+              "no_requirement",
+              "unsupported_kind"
+            ]
+          },
+          "fragment_id": {
+            "$ref": "#/$defs/local_id"
+          }
+        }
+      },
+      "minItems": 0,
+      "maxItems": 16,
+      "uniqueItems": true
+    }
+  },
+  "anyOf": [
+    {
+      "properties": {
+        "claims": {
+          "minItems": 1
+        }
+      }
+    },
+    {
+      "properties": {
+        "issues": {
+          "minItems": 1
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "local_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+    },
+    "decimal_str": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,6})?$"
+    },
+    "provenance_tier": {
+      "enum": [
+        "structured",
+        "text",
+        "ocr",
+        "inferred"
+      ]
+    },
+    "null_reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "not_read",
+        "not_stated",
+        "not_applicable",
+        "conflict",
+        null
+      ]
+    },
+    "evidence_list": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fragment_id",
+          "quote"
+        ],
+        "properties": {
+          "fragment_id": {
+            "$ref": "#/$defs/local_id"
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400,
+            "pattern": "\\S"
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 6,
+      "uniqueItems": true
+    },
+    "quantity_claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "value_kind",
+        "item",
+        "name",
+        "role",
+        "actor",
+        "provenance_tier",
+        "null_reason",
+        "quantity",
+        "unit_raw",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/local_id"
+        },
+        "value_kind": {
+          "const": "quantity"
+        },
+        "item": {
+          "$ref": "#/$defs/local_id"
+        },
+        "parent_item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/local_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180,
+          "pattern": "\\S"
+        },
+        "role": {
+          "enum": [
+            "required",
+            "example",
+            "offer",
+            "context",
+            "uncertain"
+          ]
+        },
+        "actor": {
+          "enum": [
+            "contractor",
+            "customer",
+            "other",
+            "unknown"
+          ]
+        },
+        "provenance_tier": {
+          "$ref": "#/$defs/provenance_tier"
+        },
+        "null_reason": {
+          "$ref": "#/$defs/null_reason"
+        },
+        "quantity": {
+          "$ref": "#/$defs/decimal_str"
+        },
+        "unit_raw": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "\\S"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence_list"
+        }
+      }
+    },
+    "numeric_range_claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "value_kind",
+        "item",
+        "parameter",
+        "operator",
+        "value",
+        "unit_raw",
+        "provenance_tier",
+        "null_reason",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/local_id"
+        },
+        "value_kind": {
+          "const": "numeric_range"
+        },
+        "item": {
+          "$ref": "#/$defs/local_id"
+        },
+        "parameter": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S"
+        },
+        "operator": {
+          "enum": [
+            "gt",
+            "gte",
+            "lt",
+            "lte",
+            "eq",
+            "between"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/decimal_str"
+        },
+        "value_max": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/decimal_str"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit_raw": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "\\S"
+        },
+        "provenance_tier": {
+          "$ref": "#/$defs/provenance_tier"
+        },
+        "null_reason": {
+          "$ref": "#/$defs/null_reason"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence_list"
+        }
+      }
+    },
+    "deferred_kind_claim": {
+      "description": "Остальные 5 значений value_kind каркаса Assertion v2. Валидатор фазы 02.2 детерминированно отклоняет их с кодом unsupported_kind до подключения фаз 05.2/E05.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "value_kind",
+        "item",
+        "provenance_tier",
+        "null_reason",
+        "raw",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/local_id"
+        },
+        "value_kind": {
+          "enum": [
+            "categorical",
+            "dimension_tuple",
+            "schedule",
+            "money_price",
+            "regulatory"
+          ]
+        },
+        "item": {
+          "$ref": "#/$defs/local_id"
+        },
+        "provenance_tier": {
+          "$ref": "#/$defs/provenance_tier"
+        },
+        "null_reason": {
+          "$ref": "#/$defs/null_reason"
+        },
+        "raw": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "pattern": "\\S"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence_list"
+        }
+      }
+    }
+  }
+}
