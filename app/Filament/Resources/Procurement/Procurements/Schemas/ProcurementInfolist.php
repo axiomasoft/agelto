@@ -6,17 +6,24 @@ namespace App\Filament\Resources\Procurement\Procurements\Schemas;
 
 use App\Contracts\Procurement\Platform\PlatformUiExtension;
 use App\Dto\Procurement\History\ProcurementDurations;
+use App\Dto\Procurement\Intelligence\Package\PackageDocument;
+use App\Dto\Procurement\Intelligence\Package\PackageDocumentStatus;
+use App\Dto\Procurement\Intelligence\Package\PackageReadScope;
+use App\Dto\Procurement\Intelligence\Package\PackageSnapshot;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\ProcurementStatus;
+use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
+use App\Filament\Resources\Procurement\Procurements\Pages\ViewProcurement;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Resources\Procurement\Procurements\Support\ProcurementEstimateSummaryService;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Document\DocumentTableRepository;
+use App\Repositories\Procurement\Intelligence\Package\PackageReadRepository;
 use App\Services\Procurement\History\ProcurementTimelineBuilder;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Platform\PlatformUiResolver;
@@ -25,8 +32,10 @@ use Filament\Actions\Action;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use WeakMap;
@@ -226,6 +235,7 @@ class ProcurementInfolist
                                 })
                                 ->placeholder('—'),
                         ]),
+                    self::packageSection(),
                     Section::make('Карточка на площадке')
                         ->columns(3)
                         ->columnSpanFull()
@@ -493,5 +503,303 @@ class ProcurementInfolist
         }
 
         return $cache[$record] = $entries;
+    }
+
+    private static function packageSection(): Section
+    {
+        return Section::make('Что разобрано')
+            ->description('Предварительно по составу пакета документов (только просмотр, без загрузки и запуска анализа).')
+            ->columns(3)
+            ->columnSpanFull()
+            ->visible(fn (Procurement $record, mixed $livewire): bool => $record->exists
+                && $record->id !== null
+                && DocumentResource::canViewAny()
+                && self::packageSnapshot($record, $livewire) !== null)
+            ->headerActions([
+                Action::make('packagePrevPage')
+                    ->label('Предыдущие 20')
+                    ->icon(Heroicon::OutlinedChevronLeft)
+                    ->color('gray')
+                    ->authorize(fn (Procurement $record): bool => ProcurementResource::canView($record) && DocumentResource::canViewAny())
+                    ->visible(fn (Procurement $record, mixed $livewire): bool => $livewire instanceof ViewProcurement && $livewire->packageOffset > 0)
+                    ->action(function (Procurement $record, mixed $livewire): void {
+                        abort_unless(ProcurementResource::canView($record) && DocumentResource::canViewAny(), 403);
+                        if ($livewire instanceof ViewProcurement) {
+                            $livewire->previousPackagePage();
+                        }
+                    }),
+                Action::make('packageNextPage')
+                    ->label('Следующие 20')
+                    ->icon(Heroicon::OutlinedChevronRight)
+                    ->color('gray')
+                    ->authorize(fn (Procurement $record): bool => ProcurementResource::canView($record) && DocumentResource::canViewAny())
+                    ->visible(function (Procurement $record, mixed $livewire): bool {
+                        if (! $livewire instanceof ViewProcurement) {
+                            return false;
+                        }
+                        $snapshot = self::packageSnapshot($record, $livewire);
+                        if ($snapshot === null) {
+                            return false;
+                        }
+
+                        return ($livewire->packageOffset + ViewProcurement::PACKAGE_PAGE_SIZE) < count($snapshot->documents);
+                    })
+                    ->action(function (Procurement $record, mixed $livewire): void {
+                        abort_unless(ProcurementResource::canView($record) && DocumentResource::canViewAny(), 403);
+                        if ($livewire instanceof ViewProcurement) {
+                            $livewire->nextPackagePage();
+                        }
+                    }),
+            ])
+            ->schema([
+                TextEntry::make('package_observed_at')
+                    ->label('Дата наблюдения')
+                    ->state(function (Procurement $record, mixed $livewire): ?string {
+                        $snapshot = self::packageSnapshot($record, $livewire);
+
+                        return $snapshot?->observedAt->format('d.m.Y H:i').($snapshot !== null ? ' UTC' : '');
+                    })
+                    ->helperText(function (Procurement $record, mixed $livewire): ?string {
+                        $snapshot = self::packageSnapshot($record, $livewire);
+                        if ($snapshot === null) {
+                            return null;
+                        }
+                        if ($livewire instanceof ViewProcurement && $livewire->packageHeadChanged) {
+                            return 'Состав пакета изменился — показан обновлённый срез с первой страницы.';
+                        }
+                        if ($snapshot->isStale()) {
+                            return 'Состав пакета изменился во время чтения — показан последний согласованный срез.';
+                        }
+
+                        return null;
+                    })
+                    ->placeholder('—'),
+                TextEntry::make('package_zero_silent_loss')
+                    ->label('Раскладка документов (Zero Silent Loss)')
+                    ->badge()
+                    ->state(function (Procurement $record, mixed $livewire): string {
+                        $snapshot = self::packageSnapshot($record, $livewire);
+                        if ($snapshot === null) {
+                            return '—';
+                        }
+                        $c = $snapshot->counts;
+
+                        return sprintf(
+                            'Всего: %d · Разобрано: %d · Осознанный отсев: %d · В очереди: %d · Сбой инструмента: %d · Источник недоступен: %d',
+                            $c->totalDocs,
+                            $c->analyzed,
+                            $c->classifiedSkip,
+                            $c->pending,
+                            $c->toolFailure,
+                            $c->sourceUnavailable,
+                        );
+                    })
+                    ->color(function (Procurement $record, mixed $livewire): string {
+                        $snapshot = self::packageSnapshot($record, $livewire);
+                        if ($snapshot === null) {
+                            return 'gray';
+                        }
+                        if ($snapshot->counts->toolFailure > 0) {
+                            return 'danger';
+                        }
+                        if ($snapshot->counts->sourceUnavailable > 0) {
+                            return 'warning';
+                        }
+
+                        return $snapshot->counts->totalDocs === 0 ? 'gray' : 'success';
+                    })
+                    ->helperText(function (Procurement $record, mixed $livewire): ?string {
+                        $snapshot = self::packageSnapshot($record, $livewire);
+                        if ($snapshot !== null && $snapshot->counts->toolFailure > 0) {
+                            return sprintf('Внимание: обнаружен сбой инструмента (%d док.) — требуется проверка, чтобы документы не терялись молча.', $snapshot->counts->toolFailure);
+                        }
+
+                        return null;
+                    })
+                    ->columnSpan(2),
+                TextEntry::make('package_coverage_counts')
+                    ->label('Версии, скрининг и сметы')
+                    ->state(function (Procurement $record, mixed $livewire): string {
+                        $snapshot = self::packageSnapshot($record, $livewire);
+                        if ($snapshot === null) {
+                            return '—';
+                        }
+                        $c = $snapshot->counts;
+                        $parts = [
+                            sprintf('С версиями: %d', $c->withVersion),
+                        ];
+                        if ($snapshot->capabilities->canReadAnalyses) {
+                            $parts[] = sprintf('Со скринингом: %d (ТЗ: %d)', $c->withScreening, $c->withTechSpecScreening);
+                        }
+                        if ($snapshot->capabilities->canReadEstimates) {
+                            $parts[] = sprintf('Со сметой: %d', $c->withPrimaryEstimate);
+                        }
+
+                        return implode(' · ', $parts);
+                    })
+                    ->columnSpan(2),
+                TextEntry::make('package_page_range')
+                    ->label('Показано строк')
+                    ->state(function (Procurement $record, mixed $livewire): string {
+                        $snapshot = self::packageSnapshot($record, $livewire);
+                        if ($snapshot === null || $snapshot->documents === []) {
+                            return 'Документы не найдены';
+                        }
+                        $total = count($snapshot->documents);
+                        $offset = $livewire instanceof ViewProcurement ? max(0, min($livewire->packageOffset, $total - 1)) : 0;
+                        $end = min($offset + ViewProcurement::PACKAGE_PAGE_SIZE, $total);
+
+                        return sprintf('%d–%d из %d', $offset + 1, $end, $total);
+                    }),
+                RepeatableEntry::make('package_documents')
+                    ->label('Состав пакета')
+                    ->state(fn (Procurement $record, mixed $livewire): array => self::packageDocumentRows($record, $livewire))
+                    ->visible(fn (Procurement $record, mixed $livewire): bool => self::packageDocumentRows($record, $livewire) !== [])
+                    ->columnSpanFull()
+                    ->columns(5)
+                    ->schema([
+                        TextEntry::make('title')
+                            ->label('Документ')
+                            ->color(fn (Get $get): ?string => is_string($get('document_url')) ? 'primary' : null)
+                            ->url(fn (Get $get): ?string => is_string($get('document_url')) ? $get('document_url') : null),
+                        TextEntry::make('status_label')
+                            ->label('Статус')
+                            ->badge()
+                            ->color(fn (Get $get): string => is_string($get('status_color')) ? $get('status_color') : 'gray'),
+                        TextEntry::make('reason')
+                            ->label('Причина')
+                            ->placeholder('—'),
+                        TextEntry::make('screening_note')
+                            ->label('Скрининг')
+                            ->limit(240)
+                            ->placeholder('—'),
+                        TextEntry::make('analysis_link_label')
+                            ->label('Анализ')
+                            ->color('primary')
+                            ->placeholder('—')
+                            ->url(fn (Get $get): ?string => is_string($get('analysis_url')) ? $get('analysis_url') : null),
+                    ]),
+            ]);
+    }
+
+    private static function packageSnapshot(Procurement $record, mixed $livewire = null): ?PackageSnapshot
+    {
+        if (! $record->exists || $record->id === null) {
+            return null;
+        }
+
+        if ($livewire instanceof ViewProcurement) {
+            return $livewire->packageSnapshot();
+        }
+
+        /** @var WeakMap<Procurement, ?PackageSnapshot> $cache */
+        static $cache = new WeakMap;
+
+        if ($cache->offsetExists($record)) {
+            return $cache[$record];
+        }
+
+        if (! ProcurementResource::canView($record) || ! DocumentResource::canViewAny()) {
+            return $cache[$record] = null;
+        }
+
+        $scope = new PackageReadScope(
+            procurements: ProcurementResource::ownerVisibilityQuery(),
+            documents: DocumentResource::ownerVisibilityQuery(),
+            analyses: AnalysisResource::canViewAny() ? AnalysisResource::ownerVisibilityQuery() : null,
+            estimates: EstimateResource::canViewAny() ? EstimateResource::ownerVisibilityQuery() : null,
+        );
+
+        try {
+            return $cache[$record] = app(PackageReadRepository::class)
+                ->forProcurement($scope, (int) $record->getKey());
+        } catch (AuthorizationException) {
+            return $cache[$record] = null;
+        }
+    }
+
+    /**
+     * @return list<array{
+     *     title: string,
+     *     document_url: ?string,
+     *     status_label: string,
+     *     status_color: string,
+     *     reason: ?string,
+     *     screening_note: ?string,
+     *     analysis_link_label: ?string,
+     *     analysis_url: ?string,
+     * }>
+     */
+    private static function packageDocumentRows(Procurement $record, mixed $livewire = null): array
+    {
+        $snapshot = self::packageSnapshot($record, $livewire);
+        if ($snapshot === null || $snapshot->documents === []) {
+            return [];
+        }
+
+        $total = count($snapshot->documents);
+        $offset = $livewire instanceof ViewProcurement ? max(0, min($livewire->packageOffset, $total - 1)) : 0;
+        $slice = array_slice($snapshot->documents, $offset, ViewProcurement::PACKAGE_PAGE_SIZE);
+
+        $canViewDocuments = DocumentResource::canViewAny();
+        $canViewAnalyses = $snapshot->capabilities->canReadAnalyses && AnalysisResource::canViewAny();
+
+        $rows = [];
+        foreach ($slice as $doc) {
+            $analysisId = $doc->acceptedId ?? $doc->screeningId;
+            $analysisUrl = ($canViewAnalyses && $analysisId !== null)
+                ? AnalysisResource::getUrl('view', ['record' => $analysisId])
+                : null;
+
+            $rows[] = [
+                'title' => $doc->title,
+                'document_url' => $canViewDocuments
+                    ? DocumentResource::getUrl('view', ['record' => $doc->documentId])
+                    : null,
+                'status_label' => $doc->status->label(),
+                'status_color' => self::packageStatusColor($doc->status),
+                'reason' => $doc->reason,
+                'screening_note' => self::packageScreeningNote($doc, $canViewAnalyses),
+                'analysis_link_label' => $analysisUrl !== null ? 'Открыть анализ #'.$analysisId : null,
+                'analysis_url' => $analysisUrl,
+            ];
+        }
+
+        return $rows;
+    }
+
+    private static function packageStatusColor(PackageDocumentStatus $status): string
+    {
+        return match ($status) {
+            PackageDocumentStatus::Analyzed => 'success',
+            PackageDocumentStatus::ClassifiedSkip => 'gray',
+            PackageDocumentStatus::Pending => 'info',
+            PackageDocumentStatus::ToolFailure => 'danger',
+            PackageDocumentStatus::SourceUnavailable => 'warning',
+        };
+    }
+
+    private static function packageScreeningNote(PackageDocument $doc, bool $canViewAnalyses): ?string
+    {
+        if (! $canViewAnalyses || $doc->screeningId === null) {
+            return null;
+        }
+
+        if (! $doc->screeningResultReadable) {
+            return 'Результат сохранён в неподдерживаемом или повреждённом формате.';
+        }
+
+        $parts = [];
+        if ($doc->screeningPreliminary) {
+            $parts[] = 'предварительно по скринингу';
+        }
+        if ($doc->screeningDocumentType !== null) {
+            $parts[] = $doc->screeningDocumentType->label();
+        }
+        if (is_string($doc->screeningSummary) && trim($doc->screeningSummary) !== '') {
+            $parts[] = trim($doc->screeningSummary);
+        }
+
+        return $parts === [] ? null : implode(' · ', $parts);
     }
 }

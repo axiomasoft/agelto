@@ -4,13 +4,19 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Procurements\Pages;
 
+use App\Dto\Procurement\Intelligence\Package\PackageReadScope;
+use App\Dto\Procurement\Intelligence\Package\PackageSnapshot;
+use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
+use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Resources\Procurement\Procurements\Support\ProcurementEstimateExporter;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\Intelligence\Package\PackageReadRepository;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -18,7 +24,120 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /** @extends ViewRecord<Procurement> */
 class ViewProcurement extends ViewRecord
 {
+    public const int PACKAGE_PAGE_SIZE = 20;
+
     protected static string $resource = ProcurementResource::class;
+
+    public int $packageOffset = 0;
+
+    public ?string $packageCompositionKey = null;
+
+    public bool $packageHeadChanged = false;
+
+    private ?PackageSnapshot $memoizedPackageSnapshot = null;
+
+    private bool $packageSnapshotLoaded = false;
+
+    public function mount(int|string $record): void
+    {
+        parent::mount($record);
+
+        $snapshot = $this->packageSnapshot();
+        $this->packageCompositionKey = $snapshot?->compositionKey;
+    }
+
+    public function packageSnapshot(): ?PackageSnapshot
+    {
+        if ($this->packageSnapshotLoaded) {
+            return $this->memoizedPackageSnapshot;
+        }
+
+        $this->packageSnapshotLoaded = true;
+        $record = $this->getRecord();
+
+        if (! $record->exists || $record->id === null || ! ProcurementResource::canView($record) || ! DocumentResource::canViewAny()) {
+            return $this->memoizedPackageSnapshot = null;
+        }
+
+        $scope = new PackageReadScope(
+            procurements: ProcurementResource::ownerVisibilityQuery(),
+            documents: DocumentResource::ownerVisibilityQuery(),
+            analyses: AnalysisResource::canViewAny() ? AnalysisResource::ownerVisibilityQuery() : null,
+            estimates: EstimateResource::canViewAny() ? EstimateResource::ownerVisibilityQuery() : null,
+        );
+
+        try {
+            return $this->memoizedPackageSnapshot = app(PackageReadRepository::class)
+                ->forProcurement($scope, (int) $record->getKey());
+        } catch (AuthorizationException) {
+            return $this->memoizedPackageSnapshot = null;
+        }
+    }
+
+    public function nextPackagePage(): void
+    {
+        $record = $this->getRecord();
+        abort_unless(ProcurementResource::canView($record) && DocumentResource::canViewAny(), 403);
+
+        $snapshot = $this->reloadPackageSnapshotForNavigation();
+        if ($snapshot === null) {
+            return;
+        }
+
+        if ($this->packageHeadChanged) {
+            return;
+        }
+
+        $nextOffset = $this->packageOffset + self::PACKAGE_PAGE_SIZE;
+        if ($nextOffset < count($snapshot->documents)) {
+            $this->packageOffset = $nextOffset;
+        }
+    }
+
+    public function previousPackagePage(): void
+    {
+        $record = $this->getRecord();
+        abort_unless(ProcurementResource::canView($record) && DocumentResource::canViewAny(), 403);
+
+        $snapshot = $this->reloadPackageSnapshotForNavigation();
+        if ($snapshot === null) {
+            return;
+        }
+
+        if ($this->packageHeadChanged) {
+            return;
+        }
+
+        $this->packageOffset = max(0, $this->packageOffset - self::PACKAGE_PAGE_SIZE);
+    }
+
+    private function reloadPackageSnapshotForNavigation(): ?PackageSnapshot
+    {
+        $this->memoizedPackageSnapshot = null;
+        $this->packageSnapshotLoaded = false;
+
+        $snapshot = $this->packageSnapshot();
+        if ($snapshot === null) {
+            $this->packageOffset = 0;
+            $this->packageCompositionKey = null;
+            $this->packageHeadChanged = false;
+
+            return null;
+        }
+
+        if ($this->packageCompositionKey !== null && $this->packageCompositionKey !== $snapshot->compositionKey) {
+            $this->packageCompositionKey = $snapshot->compositionKey;
+            $this->packageOffset = 0;
+            $this->packageHeadChanged = true;
+
+            return $snapshot;
+        }
+
+        $this->packageCompositionKey = $snapshot->compositionKey;
+        $this->packageHeadChanged = $snapshot->isStale();
+
+        return $snapshot;
+    }
 
     public function hasCombinedRelationManagerTabsWithContent(): bool
     {
