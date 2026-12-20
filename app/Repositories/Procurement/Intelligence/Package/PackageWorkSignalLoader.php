@@ -54,7 +54,7 @@ final readonly class PackageWorkSignalLoader
         if ($workingVersionIds !== []) {
             $query->unionAll($this->versionStageWorksQuery($workingVersionIds, $capabilities));
 
-            if ($capabilities->canReadAnalyses || $capabilities->canReadEstimates) {
+            if ($capabilities->canReadAnalyses) {
                 $query->unionAll($this->runStageWorksQuery($workingVersionIds));
                 $query->unionAll($this->windowExtractionWorksQuery($workingVersionIds));
             }

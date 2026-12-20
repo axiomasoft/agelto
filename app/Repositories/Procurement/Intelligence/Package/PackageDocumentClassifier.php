@@ -109,12 +109,16 @@ final readonly class PackageDocumentClassifier
             return [PackageDocumentStatus::ClassifiedSkip, 'archive_container'];
         }
 
-        $toolFailureStage = $this->firstMatchingStage($failedStages, [
-            StageCode::Prepare->value,
-            StageCode::Screening->value,
-            StageCode::Extraction->value,
-            StageCode::Publication->value,
-        ]);
+        $failureCandidates = $capabilities->canReadAnalyses
+            ? [
+                StageCode::Prepare->value,
+                StageCode::Screening->value,
+                StageCode::Extraction->value,
+                StageCode::Publication->value,
+            ]
+            : [StageCode::Prepare->value];
+
+        $toolFailureStage = $this->firstMatchingStage($failedStages, $failureCandidates);
 
         if ($toolFailureStage !== null) {
             return [PackageDocumentStatus::ToolFailure, $toolFailureStage.'_failed'];

@@ -1195,3 +1195,108 @@ test('число SQL-запросов одинаково для 1 и 25 доку
 
     Http::assertNothingSent();
 });
+
+test('теневые анализы (is_shadow=true) не подменяют активный результат, а без права на анализ скрываются сбои extraction/publication', function (): void {
+    Http::fake();
+
+    $analyst = User::factory()->create();
+    $analyst->assignRole(AnalystRole::class);
+    actingAs($analyst);
+
+    $procurement = Procurement::factory()->create();
+
+    // 1. Активный боевой скрининг + более поздний теневой (is_shadow=true) на той же версии.
+    $docShadow = Document::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'title' => 'Документ_с_теневым_анализом.docx',
+        'extension' => 'docx',
+        'status' => DocumentStatus::Prepared,
+    ]);
+    $verShadow = DocumentVersion::factory()->for($docShadow)->create();
+    $realScreening = Analysis::factory()->create([
+        'document_version_id' => $verShadow->id,
+        'step' => AnalysisStep::Screening,
+        'status' => AnalysisStatus::Succeeded,
+        'document_type' => AiDocumentType::TechSpec->value,
+        'result' => packageScreeningResult(summary: 'БОЕВОЕ_ТЗ_ОСНОВНОЕ'),
+    ]);
+    DB::table('prc_ai_analyses')->insert([
+        'uuid' => (string) Str::uuid7(),
+        'document_version_id' => $verShadow->id,
+        'step' => AnalysisStep::Screening->value,
+        'status' => AnalysisStatus::Succeeded->value,
+        'document_type' => AiDocumentType::Unknown->value,
+        'is_shadow' => true,
+        'review_status' => ReviewStatus::Unreviewed->value,
+        'result' => json_encode(packageScreeningResult(
+            summary: 'ТЕНЕВОЙ_СЕКРЕТ_НЕ_ДОЛЖЕН_ПОПАСТЬ',
+            documentType: AiDocumentType::Unknown,
+            disposition: ScreeningDisposition::Ignore,
+            reason: ScreeningDecisionReason::IgnoreRule,
+        ), JSON_THROW_ON_ERROR),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    // 2. Документ без основной сметы с заблокированной extraction-работой.
+    $docBlocked = Document::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'title' => 'Документ_со_сбоем_извлечения.docx',
+        'extension' => 'docx',
+        'status' => DocumentStatus::Prepared,
+    ]);
+    $verBlocked = DocumentVersion::factory()->for($docBlocked)->create();
+    $blockedRunId = createAnalysisRunForVersion($verBlocked, published: false, runRole: 'default');
+    DB::table('prc_document_versions')->where('id', $verBlocked->id)->update([
+        'current_analysis_run_id' => $blockedRunId,
+    ]);
+    DB::table('prc_process_work')->insert([
+        'id' => (string) Str::uuid7(),
+        'stage' => StageCode::Extraction->value,
+        'work_key' => DB::raw("decode('".hash('sha256', 'shadow-blocked-ext-'.$blockedRunId)."', 'hex')"),
+        'work_identity' => json_encode(['run_id' => $blockedRunId], JSON_THROW_ON_ERROR),
+        'work_identity_schema_version' => 1,
+        'input_revision' => 1,
+        'input_hash' => DB::raw("decode('".hash('sha256', 'shadow-blocked-in-'.$blockedRunId)."', 'hex')"),
+        'input_payload' => json_encode(['run_id' => $blockedRunId], JSON_THROW_ON_ERROR),
+        'input_schema_version' => 1,
+        'state' => WorkState::Blocked->value,
+        'reason_code' => 'document_quality',
+        'cohort_key' => 'manual',
+        'analysis_run_id' => $blockedRunId,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $fullSnapshot = app(PackageReadRepository::class)->forProcurement(packageReadScope(), $procurement->id);
+    $shadowRow = $fullSnapshot->documentById($docShadow->id);
+    expect($shadowRow?->screeningId)->toBe($realScreening->id)
+        ->and($shadowRow?->screeningDocumentType)->toBe(AiDocumentType::TechSpec)
+        ->and($shadowRow?->screeningSummary)->toBe('БОЕВОЕ_ТЗ_ОСНОВНОЕ')
+        ->and($shadowRow?->status)->toBe(PackageDocumentStatus::Analyzed)
+        ->and($fullSnapshot->documentById($docBlocked->id)?->status)->toBe(PackageDocumentStatus::ToolFailure)
+        ->and($fullSnapshot->documentById($docBlocked->id)?->reason)->toBe('extraction_failed')
+        ->and(json_encode($fullSnapshot, JSON_THROW_ON_ERROR))
+        ->not->toContain('ТЕНЕВОЙ_СЕКРЕТ_НЕ_ДОЛЖЕН_ПОПАСТЬ');
+
+    // Пользователь с правами на закупку, документы и сметы, но БЕЗ права на анализ,
+    // не должен узнавать о сбое стадии extraction/publication.
+    $withoutAnalyses = User::factory()->create();
+    $this->actingAsWithPermissions($withoutAnalyses, [
+        ProcurementPermission::ViewAny,
+        ProcurementPermission::View,
+        DocumentPermission::ViewAny,
+        DocumentPermission::View,
+        EstimatePermission::ViewAny,
+        EstimatePermission::View,
+    ]);
+
+    $restrictedSnapshot = app(PackageReadRepository::class)->forProcurement(packageReadScope(), $procurement->id);
+    expect($restrictedSnapshot->documentById($docBlocked->id)?->status)->toBe(PackageDocumentStatus::Pending)
+        ->and($restrictedSnapshot->documentById($docBlocked->id)?->reason)->toBe('analyses_restricted')
+        ->and($restrictedSnapshot->counts->toolFailure)->toBe(0);
+
+    Http::assertNothingSent();
+});
