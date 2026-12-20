@@ -43,6 +43,7 @@ use App\Repositories\Procurement\Intelligence\Package\PackageReadRepository;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 use function Pest\Laravel\actingAs;
@@ -1196,8 +1197,9 @@ test('число SQL-запросов одинаково для 1 и 25 доку
     Http::assertNothingSent();
 });
 
-test('теневые анализы (is_shadow=true) не подменяют активный результат, а без права на анализ скрываются сбои extraction/publication', function (): void {
+test('заменённые анализы (superseded_at) не подменяют активный результат, колонка is_shadow отсутствует, а без права на анализ скрываются сбои extraction/publication', function (): void {
     Http::fake();
+    expect(Schema::hasColumn('prc_ai_analyses', 'is_shadow'))->toBeFalse();
 
     $analyst = User::factory()->create();
     $analyst->assignRole(AnalystRole::class);
@@ -1205,38 +1207,36 @@ test('теневые анализы (is_shadow=true) не подменяют а�
 
     $procurement = Procurement::factory()->create();
 
-    // 1. Активный боевой скрининг + более поздний теневой (is_shadow=true) на той же версии.
-    $docShadow = Document::factory()->create([
+    // 1. Заменённый исторический скрининг (superseded_at != null) + активный на той же версии.
+    $docSuperseded = Document::factory()->create([
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
-        'title' => 'Документ_с_теневым_анализом.docx',
+        'title' => 'Документ_с_перепрогоном_скрининга.docx',
         'extension' => 'docx',
         'status' => DocumentStatus::Prepared,
     ]);
-    $verShadow = DocumentVersion::factory()->for($docShadow)->create();
-    $realScreening = Analysis::factory()->create([
-        'document_version_id' => $verShadow->id,
+    $verSuperseded = DocumentVersion::factory()->for($docSuperseded)->create();
+    $oldScreening = Analysis::factory()->create([
+        'document_version_id' => $verSuperseded->id,
         'step' => AnalysisStep::Screening,
         'status' => AnalysisStatus::Succeeded,
-        'document_type' => AiDocumentType::TechSpec->value,
-        'result' => packageScreeningResult(summary: 'БОЕВОЕ_ТЗ_ОСНОВНОЕ'),
-    ]);
-    DB::table('prc_ai_analyses')->insert([
-        'uuid' => (string) Str::uuid7(),
-        'document_version_id' => $verShadow->id,
-        'step' => AnalysisStep::Screening->value,
-        'status' => AnalysisStatus::Succeeded->value,
         'document_type' => AiDocumentType::Unknown->value,
-        'is_shadow' => true,
-        'review_status' => ReviewStatus::Unreviewed->value,
-        'result' => json_encode(packageScreeningResult(
-            summary: 'ТЕНЕВОЙ_СЕКРЕТ_НЕ_ДОЛЖЕН_ПОПАСТЬ',
+        'superseded_at' => now()->subMinute(),
+        'result' => packageScreeningResult(
+            summary: 'ЗАМЕНЁННЫЙ_СЕКРЕТ_НЕ_ДОЛЖЕН_ПОПАСТЬ',
             documentType: AiDocumentType::Unknown,
             disposition: ScreeningDisposition::Ignore,
             reason: ScreeningDecisionReason::IgnoreRule,
-        ), JSON_THROW_ON_ERROR),
-        'created_at' => now(),
-        'updated_at' => now(),
+        ),
+    ]);
+    $realScreening = Analysis::factory()->create([
+        'document_version_id' => $verSuperseded->id,
+        'step' => AnalysisStep::Screening,
+        'status' => AnalysisStatus::Succeeded,
+        'document_type' => AiDocumentType::TechSpec->value,
+        'parent_analysis_id' => $oldScreening->id,
+        'superseded_at' => null,
+        'result' => packageScreeningResult(summary: 'БОЕВОЕ_ТЗ_ОСНОВНОЕ'),
     ]);
 
     // 2. Документ без основной сметы с заблокированной extraction-работой.
@@ -1271,15 +1271,16 @@ test('теневые анализы (is_shadow=true) не подменяют а�
     ]);
 
     $fullSnapshot = app(PackageReadRepository::class)->forProcurement(packageReadScope(), $procurement->id);
-    $shadowRow = $fullSnapshot->documentById($docShadow->id);
-    expect($shadowRow?->screeningId)->toBe($realScreening->id)
-        ->and($shadowRow?->screeningDocumentType)->toBe(AiDocumentType::TechSpec)
-        ->and($shadowRow?->screeningSummary)->toBe('БОЕВОЕ_ТЗ_ОСНОВНОЕ')
-        ->and($shadowRow?->status)->toBe(PackageDocumentStatus::Analyzed)
+    $supersededRow = $fullSnapshot->documentById($docSuperseded->id);
+    expect($supersededRow?->screeningId)->toBe($realScreening->id)
+        ->and($supersededRow?->screeningId)->not->toBe($oldScreening->id)
+        ->and($supersededRow?->screeningDocumentType)->toBe(AiDocumentType::TechSpec)
+        ->and($supersededRow?->screeningSummary)->toBe('БОЕВОЕ_ТЗ_ОСНОВНОЕ')
+        ->and($supersededRow?->status)->toBe(PackageDocumentStatus::Analyzed)
         ->and($fullSnapshot->documentById($docBlocked->id)?->status)->toBe(PackageDocumentStatus::ToolFailure)
         ->and($fullSnapshot->documentById($docBlocked->id)?->reason)->toBe('extraction_failed')
         ->and(json_encode($fullSnapshot, JSON_THROW_ON_ERROR))
-        ->not->toContain('ТЕНЕВОЙ_СЕКРЕТ_НЕ_ДОЛЖЕН_ПОПАСТЬ');
+        ->not->toContain('ЗАМЕНЁННЫЙ_СЕКРЕТ_НЕ_ДОЛЖЕН_ПОПАСТЬ');
 
     // Пользователь с правами на закупку, документы и сметы, но БЕЗ права на анализ,
     // не должен узнавать о сбое стадии extraction/publication.

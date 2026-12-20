@@ -623,8 +623,8 @@ final readonly class PackageReadRepository
     }
 
     /**
-     * Загружает активные боевые успешные анализы (`superseded_at IS NULL AND is_shadow = false`,
-     * совпадает с `prc_ai_analyses_active_version_step_unique`), исключая отклонённые экспертом
+     * Загружает активные успешные анализы (`superseded_at IS NULL`, совпадает с
+     * `prc_ai_analyses_active_version_step_unique`), исключая отклонённые экспертом
      * (`review_status = rejected`) из принятого состава, но сохраняя их в отпечатке согласованности.
      *
      * @param  Builder<Analysis>  $analysesScope
@@ -645,7 +645,6 @@ final readonly class PackageReadRepository
         $analyses = (clone $analysesScope)
             ->publicPlatform()
             ->active()
-            ->where('prc_ai_analyses.is_shadow', false)
             ->where('prc_ai_analyses.status', AnalysisStatus::Succeeded->value)
             ->whereIn('prc_ai_analyses.step', [AnalysisStep::Screening->value, AnalysisStep::Extraction->value])
             ->whereIn('prc_ai_analyses.document_version_id', $versionIds)
@@ -883,7 +882,6 @@ final readonly class PackageReadRepository
             $analyses = (clone $scope->analyses)
                 ->publicPlatform()
                 ->active()
-                ->where('prc_ai_analyses.is_shadow', false)
                 ->where('prc_ai_analyses.status', AnalysisStatus::Succeeded->value)
                 ->whereIn('prc_ai_analyses.step', [AnalysisStep::Screening->value, AnalysisStep::Extraction->value])
                 ->whereIn('prc_ai_analyses.document_version_id', $workingVersionIds)
