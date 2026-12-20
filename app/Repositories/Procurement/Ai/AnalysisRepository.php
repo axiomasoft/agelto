@@ -25,6 +25,7 @@ use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\Execution\PreparedAnalysisQuery;
+use App\Repositories\Procurement\Ai\Recipes\AnalysisRecipeRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\DocumentPriorityScorer;
@@ -53,6 +54,7 @@ final class AnalysisRepository
     public function __construct(
         private readonly DocumentAnalysisRequestRepository $requests,
         private readonly ?DocumentPriorityScorer $priorityScorer = null,
+        private readonly ?AnalysisRecipeRepository $recipes = null,
     ) {}
 
     /** @return \Generator<int,non-empty-list<PreparedAnalysisCandidate>> */
@@ -77,6 +79,11 @@ final class AnalysisRepository
         $scorer = $this->priorityScorer ?? app(DocumentPriorityScorer::class);
 
         return new PreparedAnalysisQuery(...$scorer->priorityRules());
+    }
+
+    private function recipes(): AnalysisRecipeRepository
+    {
+        return $this->recipes ?? app(AnalysisRecipeRepository::class);
     }
 
     /** Оба пути берут блокировки в порядке документ → версия и оригинал. */
@@ -137,6 +144,8 @@ final class AnalysisRepository
         if ($run->runRole !== AnalysisRunRole::Default) {
             throw new \InvalidArgumentException('Default analysis run required.');
         }
+
+        $this->recipes()->ensureLocked($run->recipe->hash, $run->recipe->json);
 
         $inserted = DB::affectingStatement(
             "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,
@@ -452,6 +461,8 @@ final class AnalysisRepository
 
     private function insertRunLocked(AnalysisRunSnapshot $run, int $currentGeneration): void
     {
+        $this->recipes()->ensureLocked($run->recipe->hash, $run->recipe->json);
+
         $inserted = DB::affectingStatement("INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,
             generation,expected_document_head_generation,expected_analysis_generation,requested_reason,supersedes_run_id,publication_status,declared_coverage,declared_coverage_schema_version,run_role,input_mode,basis_run_id)
             SELECT ?,v.id,r.id,decode(?,'hex'),?::jsonb,?::smallint,decode(?,'hex'),?,?,?,?,?,'unpublished',?::jsonb,?::smallint,?,?,?

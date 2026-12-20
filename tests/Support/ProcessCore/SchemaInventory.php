@@ -108,6 +108,7 @@ final class SchemaInventory
         'prc_document_blobs.storage_domain_id' => 'prc_storage_domains/id/P3.1/NO ACTION',
         'prc_analysis_runs.document_version_id' => 'prc_document_versions/id/P3.8/NO ACTION',
         'prc_analysis_runs.representation_id' => 'prc_document_representations/id/P3.8/NO ACTION',
+        'prc_analysis_runs.recipe_hash' => 'prc_analysis_recipes/recipe_hash/P3.17/NO ACTION',
         'prc_analysis_runs.supersedes_run_id' => 'prc_analysis_runs/id/P3.8/NO ACTION',
         'prc_analysis_windows.run_id' => 'prc_analysis_runs/id/P3.8/NO ACTION',
         'prc_analysis_chunks.run_id' => 'prc_analysis_runs/id/P3.8/NO ACTION',

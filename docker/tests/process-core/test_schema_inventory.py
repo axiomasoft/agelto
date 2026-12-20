@@ -138,9 +138,9 @@ class SchemaInventoryTest(unittest.TestCase):
         self.assertEqual(self.inventory["current_item"], "P3.17")
         self.assertEqual([m["path"] for m in self.inventory["migrations"]],
                          sorted(str(p.relative_to(ROOT)) for p in (ROOT / "database/migrations").glob("*.php")))
-        self.assertEqual(len(self.inventory["baseline"]["tables"]), 190)
+        self.assertEqual(len(self.inventory["baseline"]["tables"]), 191)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
-        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2411)
+        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2414)
         for table, field, kind, nullable in (
             ("prc_document_blobs", "evicted_at", "timestamptz", "YES"),
             ("prc_documents", "retention_pinned_at", "timestamptz", "YES"),
@@ -152,6 +152,9 @@ class SchemaInventoryTest(unittest.TestCase):
             ("discovery.calls", "job_id", "uuid", "NO"),
             ("cleanup_runs", "finished_at", "timestamptz", "YES"),
             ("cleanup_handler_runs", "cleanup_run_id", "int8", "NO"),
+            ("prc_analysis_recipes", "recipe_hash", "bytea", "NO"),
+            ("prc_analysis_recipes", "recipe_json", "jsonb", "NO"),
+            ("prc_analysis_recipes", "created_at", "timestamptz", "NO"),
         ):
             with self.subTest(table=table, field=field):
                 columns = self.inventory["baseline"]["tables"][table]["columns"]

@@ -235,6 +235,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_18_130100_create_ops_supervisor_settings.php` | keep | Начальные настройки наблюдения Ops. |
 | `2026_12_18_180000_tune_process_outbox_autovacuum.php` | keep | Порог autovacuum для очереди Process Outbox. |
 | `2026_12_19_100000_index_analysis_problem_filters.php` | keep | Индексы для поиска проблемных анализов и ошибок провайдера в панели. |
+| `2026_12_20_100000_analysis_recipes_add_hash.php` | keep | Словарь неизменяемых рецептов анализа, backfill по существующему recipe_hash, переходный sync-триггер и внешний ключ. |
 
 Параметры Process Outbox — `WITH (fillfactor='75', autovacuum_vacuum_threshold='200', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2', autovacuum_vacuum_scale_factor='0.01');`
 
@@ -1121,7 +1122,7 @@ Owner: `Repositories/Procurement/Ai`; retention: business.
 | representation_hash | bytea | no | representation_hash bytea NOT NULL CHECK(octet_length(representation_hash)=32) |
 | recipe_json | jsonb | no | recipe_json jsonb NOT NULL |
 | recipe_schema_version | smallint | no | recipe_schema_version smallint NOT NULL |
-| recipe_hash | bytea | no | recipe_hash bytea NOT NULL CHECK(octet_length(recipe_hash)=32) |
+| recipe_hash | bytea | no | recipe_hash bytea NOT NULL CHECK(octet_length(recipe_hash)=32) → prc_analysis_recipes(recipe_hash) ON DELETE NO ACTION |
 | generation | bigint | no | generation bigint NOT NULL CHECK(generation>=1) |
 | expected_document_head_generation | bigint | no | expected_document_head_generation bigint NOT NULL CHECK(expected_document_head_generation>=1) |
 | expected_analysis_generation | bigint | no | expected_analysis_generation bigint NOT NULL CHECK(expected_analysis_generation>=1) |
@@ -1164,6 +1165,7 @@ Constraints:
 - `CONSTRAINT prc_analysis_runs_supersedes_run_id_fkey FOREIGN KEY (supersedes_run_id) REFERENCES prc_analysis_runs(id)`
 - `CONSTRAINT prc_analysis_runs_version_identity_unique UNIQUE (id, document_version_id)`
 - `CONSTRAINT prc_analysis_runs_basis_run_id_fkey FOREIGN KEY (basis_run_id) REFERENCES prc_analysis_runs(id)`
+- `CONSTRAINT prc_analysis_runs_recipe_hash_fkey FOREIGN KEY (recipe_hash) REFERENCES prc_analysis_recipes(recipe_hash)`
 
 Indexes:
 - `CREATE INDEX prc_analysis_runs_document_version_idx ON public.prc_analysis_runs USING btree (document_version_id)`
@@ -3645,6 +3647,7 @@ Constraints:
 - `prc_analysis_runs_publication_digest_check`: `CHECK (((publication_digest IS NULL) OR (octet_length(publication_digest) = 32)))`
 - `prc_analysis_runs_publication_pair`: `CHECK (((publication_status = 'published'::text) = (publication_digest IS NOT NULL)))`
 - `prc_analysis_runs_recipe_hash_check`: `CHECK ((octet_length(recipe_hash) = 32))`
+- `prc_analysis_runs_recipe_hash_fkey`: `FOREIGN KEY (recipe_hash) REFERENCES prc_analysis_recipes(recipe_hash)`
 - `prc_analysis_runs_recipe_schema_version_check`: `CHECK ((recipe_schema_version > 0))`
 - `prc_analysis_runs_representation_hash_check`: `CHECK ((octet_length(representation_hash) = 32))`
 - `prc_analysis_runs_representation_id_fkey`: `FOREIGN KEY (representation_id) REFERENCES prc_document_representations(id)`
@@ -8251,5 +8254,23 @@ Indexes:
 - `prc_ops_routes`: `CREATE INDEX prc_ops_routes ON public.prc_ops_subscriptions USING btree (rule_id, severity, event_type) WHERE (revoked_at IS NULL)`
 - `prc_ops_subscriptions_pkey`: `CREATE UNIQUE INDEX prc_ops_subscriptions_pkey ON public.prc_ops_subscriptions USING btree (id)`
 - `prc_ops_subscriptions_recipient_id_group_key_rule_id_severi_key`: `CREATE UNIQUE INDEX prc_ops_subscriptions_recipient_id_group_key_rule_id_severi_key ON public.prc_ops_subscriptions USING btree (recipient_id, group_key, rule_id, severity, event_type)`
+
+#### prc_analysis_recipes
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| recipe_hash | bytea / bytea | NO | bytea NOT NULL |
+| recipe_json | jsonb / jsonb | NO | jsonb NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_analysis_recipes_pkey`: `PRIMARY KEY (recipe_hash)`
+- `prc_analysis_recipes_recipe_hash_check`: `CHECK ((octet_length(recipe_hash) = 32))`
+- `prc_analysis_recipes_recipe_json_check`: `CHECK ((jsonb_typeof(recipe_json) = 'object'::text))`
+
+Indexes:
+- `prc_analysis_recipes_pkey`: `CREATE UNIQUE INDEX prc_analysis_recipes_pkey ON public.prc_analysis_recipes USING btree (recipe_hash)`
 
 <!-- schema-inventory:end -->

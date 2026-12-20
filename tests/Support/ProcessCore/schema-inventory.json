@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "baf26179ced3ce4cbd2a0631ecff1bca7535061dc6ed7f9ebeffdcef4acf62f0",
-            "ddl_sha256": "ea1dc08a1fcd48db30ee99a8b779939de9615e37fe090d5176d1c33ee75902f7",
+            "migration_sha256": "b31cd8c1d546319b9fd9bd9caca5f8a03ca59220cdbb81af671dfa6d6ab91cbb",
+            "ddl_sha256": "4f5a8b4b6fd83d629535c8ac70208e5d0130b8a2357825ba91d063f33903c0c0",
             "installation_sha256": "419b227f984fceffb8584cda22cb8e566ba937d5cab51eec5515f58317dc6984",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -1208,6 +1208,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Индексы для поиска проблемных анализов и ошибок провайдера в панели."
+        },
+        {
+            "path": "database/migrations/2026_12_20_100000_analysis_recipes_add_hash.php",
+            "sha256": "66004462d04cc1f0a1881fd1f73849d4bd64cde501a841cea41bbe7e25d51572",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Словарь неизменяемых рецептов анализа, backfill по существующему recipe_hash, переходный sync-триггер и внешний ключ."
         }
     ],
     "baseline": {
@@ -12387,165 +12394,172 @@
                 ],
                 "constraints": [
                     {
-                        "definition": "FOREIGN KEY (basis_run_id) REFERENCES prc_analysis_runs(id)",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_basis_run_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (basis_run_id) REFERENCES prc_analysis_runs(id)"
                     },
                     {
-                        "definition": "CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL)))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_coverage_pair",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL)))"
                     },
                     {
-                        "definition": "CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version >= 1)))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_coverage_schema",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version >= 1)))"
                     },
                     {
-                        "definition": "CHECK (((declared_coverage_schema_version <> ALL (ARRAY[2, 3])) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text))) AND ((declared_coverage_schema_version <> 3) OR ((NOT (jsonb_typeof((declared_coverage #> '{source,position_manifest}'::text[])) IS DISTINCT FROM 'object'::text)) AND (COALESCE((declared_coverage #>> '{source,position_manifest_sha256}'::text[]), ''::text) ~ '^[0-9a-f]{64}$'::text))))))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_coverage_source",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((declared_coverage_schema_version <> ALL (ARRAY[2, 3])) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text))) AND ((declared_coverage_schema_version <> 3) OR ((NOT (jsonb_typeof((declared_coverage #> '{source,position_manifest}'::text[])) IS DISTINCT FROM 'object'::text)) AND (COALESCE((declared_coverage #>> '{source,position_manifest_sha256}'::text[]), ''::text) ~ '^[0-9a-f]{64}$'::text))))))"
                     },
                     {
-                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_document_version_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)"
                     },
                     {
-                        "definition": "CHECK ((expected_analysis_generation >= 1))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_expected_analysis_generation_check",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((expected_analysis_generation >= 1))"
                     },
                     {
-                        "definition": "CHECK ((expected_document_head_generation >= 1))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_expected_document_head_generation_check",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((expected_document_head_generation >= 1))"
                     },
                     {
-                        "definition": "CHECK ((generation >= 1))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_generation_check",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((generation >= 1))"
                     },
                     {
-                        "definition": "UNIQUE (id, recipe_hash)",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_id_recipe_unique",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "u"
+                        "type": "u",
+                        "definition": "UNIQUE (id, recipe_hash)"
                     },
                     {
-                        "definition": "PRIMARY KEY (id)",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_pkey",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "p"
+                        "type": "p",
+                        "definition": "PRIMARY KEY (id)"
                     },
                     {
-                        "definition": "CHECK (((publication_digest IS NULL) OR (octet_length(publication_digest) = 32)))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_publication_digest_check",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((publication_digest IS NULL) OR (octet_length(publication_digest) = 32)))"
                     },
                     {
-                        "definition": "CHECK (((publication_status = 'published'::text) = (publication_digest IS NOT NULL)))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_publication_pair",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((publication_status = 'published'::text) = (publication_digest IS NOT NULL)))"
                     },
                     {
-                        "definition": "CHECK ((octet_length(recipe_hash) = 32))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_recipe_hash_check",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((octet_length(recipe_hash) = 32))"
                     },
                     {
-                        "definition": "CHECK ((recipe_schema_version > 0))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
+                        "name": "prc_analysis_runs_recipe_hash_fkey",
+                        "type": "f",
+                        "definition": "FOREIGN KEY (recipe_hash) REFERENCES prc_analysis_recipes(recipe_hash)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_recipe_schema_version_check",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((recipe_schema_version > 0))"
                     },
                     {
-                        "definition": "CHECK ((octet_length(representation_hash) = 32))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_representation_hash_check",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK ((octet_length(representation_hash) = 32))"
                     },
                     {
-                        "definition": "FOREIGN KEY (representation_id) REFERENCES prc_document_representations(id)",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_representation_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (representation_id) REFERENCES prc_document_representations(id)"
                     },
                     {
-                        "definition": "FOREIGN KEY (representation_id, document_version_id, representation_hash) REFERENCES prc_document_representations(id, document_version_id, content_hash)",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_representation_identity_fk",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (representation_id, document_version_id, representation_hash) REFERENCES prc_document_representations(id, document_version_id, content_hash)"
                     },
                     {
-                        "definition": "FOREIGN KEY (reused_from_run_id) REFERENCES prc_analysis_runs(id)",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_reused_from_run_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (reused_from_run_id) REFERENCES prc_analysis_runs(id)"
                     },
                     {
-                        "definition": "CHECK (((screening_result IS NULL) = (screening_disposition IS NULL)))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_screening_disposition_pair",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((screening_result IS NULL) = (screening_disposition IS NULL)))"
                     },
                     {
-                        "definition": "CHECK (((screening_result_schema_version IS NULL) OR (screening_result_schema_version >= 1)))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_screening_schema_check",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((screening_result_schema_version IS NULL) OR (screening_result_schema_version >= 1)))"
                     },
                     {
-                        "definition": "CHECK (((screening_result IS NULL) = (screening_result_schema_version IS NULL)))",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_screening_schema_pair",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "c"
+                        "type": "c",
+                        "definition": "CHECK (((screening_result IS NULL) = (screening_result_schema_version IS NULL)))"
                     },
                     {
-                        "definition": "FOREIGN KEY (supersedes_run_id) REFERENCES prc_analysis_runs(id)",
+                        "schema": "public",
+                        "table_name": "prc_analysis_runs",
                         "name": "prc_analysis_runs_supersedes_run_id_fkey",
-                        "schema": "public",
-                        "table_name": "prc_analysis_runs",
-                        "type": "f"
+                        "type": "f",
+                        "definition": "FOREIGN KEY (supersedes_run_id) REFERENCES prc_analysis_runs(id)"
                     },
                     {
-                        "definition": "UNIQUE (id, document_version_id)",
-                        "name": "prc_analysis_runs_version_identity_unique",
                         "schema": "public",
                         "table_name": "prc_analysis_runs",
-                        "type": "u"
+                        "name": "prc_analysis_runs_version_identity_unique",
+                        "type": "u",
+                        "definition": "UNIQUE (id, document_version_id)"
                     }
                 ],
                 "indexes": [
@@ -40426,6 +40440,74 @@
                         "indexdef": "CREATE UNIQUE INDEX prc_ops_subscriptions_recipient_id_group_key_rule_id_severi_key ON public.prc_ops_subscriptions USING btree (recipient_id, group_key, rule_id, severity, event_type)"
                     }
                 ]
+            },
+            "prc_analysis_recipes": {
+                "owner": "Repositories/Procurement/Ai/Recipes",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_analysis_recipes (\n    recipe_hash bytea NOT NULL,\n    recipe_json jsonb NOT NULL,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT prc_analysis_recipes_recipe_hash_check CHECK ((octet_length(recipe_hash) = 32)),\n    CONSTRAINT prc_analysis_recipes_recipe_json_check CHECK ((jsonb_typeof(recipe_json) = 'object'::text))\n);",
+                "columns": [
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_analysis_recipes",
+                        "column_name": "recipe_hash",
+                        "ordinal_position": 1,
+                        "data_type": "bytea",
+                        "udt_name": "bytea",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_analysis_recipes",
+                        "column_name": "recipe_json",
+                        "ordinal_position": 2,
+                        "data_type": "jsonb",
+                        "udt_name": "jsonb",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_analysis_recipes",
+                        "column_name": "created_at",
+                        "ordinal_position": 3,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "clock_timestamp()"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "schema": "public",
+                        "table_name": "prc_analysis_recipes",
+                        "name": "prc_analysis_recipes_pkey",
+                        "type": "p",
+                        "definition": "PRIMARY KEY (recipe_hash)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_analysis_recipes",
+                        "name": "prc_analysis_recipes_recipe_hash_check",
+                        "type": "c",
+                        "definition": "CHECK ((octet_length(recipe_hash) = 32))"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_analysis_recipes",
+                        "name": "prc_analysis_recipes_recipe_json_check",
+                        "type": "c",
+                        "definition": "CHECK ((jsonb_typeof(recipe_json) = 'object'::text))"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_analysis_recipes",
+                        "indexname": "prc_analysis_recipes_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX prc_analysis_recipes_pkey ON public.prc_analysis_recipes USING btree (recipe_hash)"
+                    }
+                ]
             }
         },
         "enums": {},
@@ -43508,7 +43590,15 @@
                 "recipe_hash": {
                     "type": "bytea",
                     "nullable": false,
-                    "definition": "recipe_hash bytea NOT NULL CHECK(octet_length(recipe_hash)=32)"
+                    "definition": "recipe_hash bytea NOT NULL CHECK(octet_length(recipe_hash)=32)",
+                    "references": {
+                        "table": "prc_analysis_recipes",
+                        "columns": [
+                            "recipe_hash"
+                        ],
+                        "on_delete": "NO ACTION",
+                        "at": "P3.17"
+                    }
                 },
                 "generation": {
                     "type": "bigint",
@@ -43647,7 +43737,8 @@
                 "CONSTRAINT prc_analysis_runs_screening_schema_pair CHECK (((screening_result IS NULL) = (screening_result_schema_version IS NULL)))",
                 "CONSTRAINT prc_analysis_runs_supersedes_run_id_fkey FOREIGN KEY (supersedes_run_id) REFERENCES prc_analysis_runs(id)",
                 "CONSTRAINT prc_analysis_runs_version_identity_unique UNIQUE (id, document_version_id)",
-                "CONSTRAINT prc_analysis_runs_basis_run_id_fkey FOREIGN KEY (basis_run_id) REFERENCES prc_analysis_runs(id)"
+                "CONSTRAINT prc_analysis_runs_basis_run_id_fkey FOREIGN KEY (basis_run_id) REFERENCES prc_analysis_runs(id)",
+                "CONSTRAINT prc_analysis_runs_recipe_hash_fkey FOREIGN KEY (recipe_hash) REFERENCES prc_analysis_recipes(recipe_hash)"
             ],
             "indexes": [
                 "CREATE INDEX prc_analysis_runs_document_version_idx ON public.prc_analysis_runs USING btree (document_version_id)",
