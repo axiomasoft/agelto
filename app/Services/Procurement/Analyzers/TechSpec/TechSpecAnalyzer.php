@@ -7,6 +7,8 @@ namespace App\Services\Procurement\Analyzers\TechSpec;
 use App\Enums\Procurement\Analyzers\TechSpec\TechSpecLlmPurpose;
 use App\Enums\Procurement\Analyzers\TechSpec\TechSpecPromptStep;
 use App\Models\Procurement\Ai\Analysis;
+use App\Services\Procurement\Analyzers\TechSpec\Review\TechSpecReview;
+use App\Services\Procurement\Analyzers\TechSpec\Review\TechSpecReviewBuilder;
 use App\Services\Procurement\Contracts\DocumentAnalyzer;
 use App\Services\Procurement\Contracts\Dto\AnalysisSummary;
 use App\Services\Procurement\Contracts\Dto\SummaryMetric;
@@ -21,6 +23,10 @@ use ControLlm\Errors\UnsupportedConsumer;
  */
 final readonly class TechSpecAnalyzer implements DocumentAnalyzer
 {
+    public function __construct(
+        private TechSpecReviewBuilder $reviewBuilder = new TechSpecReviewBuilder,
+    ) {}
+
     public function hasExtraction(): bool
     {
         return (bool) config('ai.tech_spec_extraction_enabled', false);
@@ -49,9 +55,15 @@ final readonly class TechSpecAnalyzer implements DocumentAnalyzer
 
     public function summarize(Analysis $analysis): AnalysisSummary
     {
+        $result = $analysis->result;
+
+        if ($result?->get('schema') === TechSpecReview::SCHEMA_VERSION) {
+            return $this->reviewBuilder->summarizePayload($result->all());
+        }
+
         // `result` is cast to a Collection, so an is_array() check would always report zero items.
-        $requirements = $analysis->result?->get('key_requirements');
-        $risks = $analysis->result?->get('risks');
+        $requirements = $result?->get('key_requirements');
+        $risks = $result?->get('risks');
         $requirementsCount = is_array($requirements) ? count($requirements) : 0;
         $risksCount = is_array($risks) ? count($risks) : 0;
 
