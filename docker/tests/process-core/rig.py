@@ -696,6 +696,7 @@ def reset(folder, *, clock=None):
         ("migrate.log", ("migrate", "--force", "--no-interaction")),
         ("db-seed.log", ("db:seed", "--class=Tests\\Support\\ProcessCore\\MinimalSeeder", "--force", "--no-interaction")),
         ("migrate-intel.log", ("migrate", "--database=intel", "--path=database/migrations/intel", "--force", "--no-interaction")),
+        ("intel-partitions-ensure.log", ("intel:partitions:ensure", "--no-interaction")),
     ]:
         result = compose("exec", "-T", "-e", "PROCESS_CORE_INSTALL=1",
                          "-e", "PROCESS_CORE_INSTALL_AT=" + clock["anchor_utc"], "app", "php",

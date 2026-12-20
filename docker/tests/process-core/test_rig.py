@@ -17,6 +17,9 @@ spec = importlib.util.spec_from_file_location("rig", Path(__file__).with_name("r
 rig = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rig)
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 
 def copy_synthetic_gsfx(root):
     source = Path(__file__).resolve().parents[3] / rig.GSFX_FIXTURE
@@ -339,6 +342,8 @@ class RigGuardsTest(unittest.TestCase):
             def run_compose(*args, **kwargs):
                 if "--database=intel" in args:
                     return SimpleNamespace(returncode=0, stdout="intel-migrate-out", stderr="")
+                if "intel:partitions:ensure" in args:
+                    return SimpleNamespace(returncode=0, stdout="intel-partitions-out", stderr="")
                 if "migrate" in args:
                     return SimpleNamespace(returncode=0, stdout="core-migrate-out", stderr="")
                 return SimpleNamespace(returncode=0, stdout="other-out", stderr="")
@@ -351,20 +356,41 @@ class RigGuardsTest(unittest.TestCase):
                 self.assertEqual(json.loads((folder / "install-clock.json").read_text())["pass"], clock)
                 self.assertEqual((folder / "migrate.log").read_text(), "core-migrate-out")
                 self.assertEqual((folder / "migrate-intel.log").read_text(), "intel-migrate-out")
+                self.assertEqual((folder / "intel-partitions-ensure.log").read_text(), "intel-partitions-out")
                 self.assertTrue((folder / "db-seed.log").is_file())
             installs = [call.args for call in compose.call_args_list
-                        if "migrate" in call.args or "db:seed" in call.args]
-            self.assertEqual(len(installs), 6)
+                        if "migrate" in call.args or "db:seed" in call.args or "intel:partitions:ensure" in call.args]
+            self.assertEqual(len(installs), 8)
             for command in installs:
                 self.assertEqual(command[:9], ("exec", "-T", "-e", "PROCESS_CORE_INSTALL=1",
                                                "-e", "PROCESS_CORE_INSTALL_AT=" + clock["anchor_utc"], "app", "php",
                                                "tests/Support/ProcessCore/artisan.php"))
+            self.assertEqual([cmd[9] for cmd in installs[:4]],
+                             ["migrate", "db:seed", "migrate", "intel:partitions:ensure"])
             self.assertTrue(any("DROP DATABASE IF EXISTS agelto_intel_test" in call.args[0]
                                 and "CREATE DATABASE agelto_intel_test OWNER core_test" in call.args[0]
                                 for call in pg.call_args_list))
             buckets = [call.args[-1] for call in compose.call_args_list
                        if len(call.args) >= 6 and call.args[3:5] == ("mc", "mb")]
             self.assertIn("core-test/core-test-intel", buckets)
+
+    def test_reset_fails_and_persists_log_when_intel_partitions_ensure_fails(self):
+        clock = {"anchor_utc": "2026-10-24T07:40:00Z", "identity": {"project": rig.PROJECT}}
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(rig, "install_clock", return_value=clock), \
+                patch.object(rig, "stop_workers"), patch.object(rig, "readiness") as readiness, \
+                patch.object(rig, "pg"), patch.object(rig, "compose") as compose:
+            def run_compose(*args, **kwargs):
+                if "intel:partitions:ensure" in args:
+                    return SimpleNamespace(returncode=1, stdout="", stderr="partition ensure boom")
+                return SimpleNamespace(returncode=0, stdout="ok", stderr="")
+
+            compose.side_effect = run_compose
+            folder = Path(temp)
+            with self.assertRaisesRegex(rig.GuardError, "intel-partitions-ensure failed"):
+                rig.reset(folder, clock=clock)
+            self.assertEqual((folder / "intel-partitions-ensure.log").read_text(), "partition ensure boom")
+            readiness.assert_not_called()
 
     def test_install_clock_samples_only_guarded_postgres_and_native_runtime(self):
         events = []
