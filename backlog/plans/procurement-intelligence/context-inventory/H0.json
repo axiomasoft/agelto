@@ -1,0 +1,48 @@
+{
+  "id": "H0",
+  "status": "PLAN_GAP",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/00b-hygiene.md (раздел H0 — 5 обязательных классов, запрет прямого обхода antibot/challenge, запрет profile-open)",
+    "backlog/plans/procurement-intelligence/specs/07-sources.md (E01/E02 — границы сбора)",
+    "tests/Fixtures/Platforms/Eis/Card/ (проверено: есть только 44-ФЗ common-info/documents/parties/supplier-results; 0 фикстур 223-ФЗ, 615-ПП, Реестра контрактов и multi-lot viewXml.html!)",
+    "app/Services/Platforms/Eis/EisDetailSource.php (L84 — поддерживает только registry==='fz44')",
+    "database/seeders/Platforms/Eis/EisPlatformSeeder.php (L26 — только fz44)"
+  ],
+  "symbols_to_change_or_verify": [
+    "backlog/plans/procurement-intelligence/evidence/eis-lots-and-fields-audit.md (матрица режим x лотовость x вкладка/XML x XPath/селектор x prc_lots/prc_items/prc_bids/prc_awards/prc_documents/intel_lot_profiles)",
+    "tests/Fixtures/Platforms/Eis/field-audit/{fz44-lot-text,fz44-joint,fz44-ktru,fz223-multilot,pprf615-contracts}/ (обезличенные HTML + viewXml.html, 0 ПДн)"
+  ],
+  "readers": [
+    "H1b.2 (использует матрицу и фикстуры field-audit/** для парсинга prc_lots, совместных закупок и intel_lot_profiles)"
+  ],
+  "writers": [
+    "Operator-assisted / BrowseHub capture -> staged raw HTML/XML -> H0 worker anonymization & matrix synthesis"
+  ],
+  "direct_sql_references": [],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [],
+    "existing_regression_files": [],
+    "gate_commands": [
+      "test -s backlog/plans/procurement-intelligence/evidence/eis-lots-and-fields-audit.md",
+      "python3 -c \"import pathlib,re,sys; p=pathlib.Path('backlog/plans/procurement-intelligence/evidence/eis-lots-and-fields-audit.md').read_text(); f=list(pathlib.Path('tests/Fixtures/Platforms/Eis/field-audit').rglob('*')); assert len([x for x in f if x.is_file()])>=10, 'need >=10 anonymized HTML/XML fixtures'; assert all(k in p for k in ('44-ФЗ','223-ФЗ','615-ПП','КТРУ','prc_lots','intel_lot_profiles')), 'matrix missing required classes'; print('H0_AUDIT_OK')\""
+    ]
+  },
+  "negative_cases": [
+    "Строгий запрет обхода antibot/challenge и запуска profile-open (AGENTS.md §3)",
+    "0 персональных данных (телефонов, email, ФИО контактных лиц) в сохранённых фикстурах и матрице (проверка PiiRedactor/regex)"
+  ],
+  "concurrency_cases": [],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД.",
+    "idempotency": "Повторный прогон проверки фикстур и матрицы детерминирован.",
+    "rollback": "Удалить evidence/eis-lots-and-fields-audit.md и tests/Fixtures/Platforms/Eis/field-audit/."
+  },
+  "write_set_closure": {
+    "closed": false,
+    "notes": "PLAN_GAP (Операционный/средовой блокер): автономный воркер в изолированном git worktree физически НЕ может загрузить 12-15 карточек ЕИС (zakupki.gov.ru закрыт antibot/challenge, обход запрещён; в репо и dev-БД есть только fz44 2025 без 223-ФЗ, 615-ПП, Реестра контрактов и multi-lot XML). Усилена gate-команда (проверяет >=10 фикстур и все классы матрицы), но запуск заблокирован до предоставления оператором staged-снимков через штатный BrowseHub или выполнения H0 в операторской сессии."
+  },
+  "open_questions": [
+    "Утвердить модель исполнения H0: (А) оператор предварительно сохраняет 12-15 сырых HTML+viewXml.html снимков всех 5 классов через штатную открытую сессию BrowseHub в согласованный staging-каталог, после чего воркер обезличивает их и строит матрицу; ИЛИ (Б) H0 выполняется как ручной/операторский шаг до разблокировки H1b.2?"
+  ]
+}

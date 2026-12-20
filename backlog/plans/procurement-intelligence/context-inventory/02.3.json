@@ -1,0 +1,59 @@
+{
+  "id": "02.3",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/02-evidence.md (раздел 02.3 — прототип вывода, смена стороны, удаление страницы, 2 владельца с одинаковым текстом)",
+    "app/Services/Procurement/Analyzers/TechSpec/TechSpecAnalyzer.php (L1-66 — сейчас без конструктора! Сохранить дефолтный аргумент!)",
+    "app/Filament/Resources/Procurement/Ai/Fixtures/Schemas/RunResultSchema.php (L187-209 — единственный prod-вызывающий summarize())",
+    "app/Services/Procurement/Contracts/Dto/AnalysisSummary.php (MAX_METRICS=20, без HTML/Blade!)",
+    "tests/Unit/Procurement/Extraction/TechSpecAnalyzerSummaryTest.php (L1-32 — вызывает new TechSpecAnalyzer напрямую; НЕ МЕНЯТЬ!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "app/Services/Procurement/Analyzers/TechSpec/Review/{TechSpecReviewBuilder,TechSpecReview,ReviewSentenceDto,NavigationTarget}.php (NEW)",
+    "app/Services/Procurement/Analyzers/TechSpec/TechSpecAnalyzer.php: __construct(private TechSpecReviewBuilder $reviewBuilder = new TechSpecReviewBuilder), summarize(Analysis): AnalysisSummary (ветвление legacy tech_spec_summary/1 vs v2 tech-spec-review/2)"
+  ],
+  "readers": [
+    "RunResultSchema::summaryState() -> TechSpecAnalyzer::summarize()",
+    "04.1 (AnalysisResultSection reads TechSpecReviewBuilder / tech-spec-review/2)"
+  ],
+  "writers": [],
+  "direct_sql_references": [],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Unit/Procurement/Intelligence/TechSpecReviewBuilderTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Procurement/Extraction/TechSpecAnalyzerSummaryTest.php",
+      "tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "tests/Feature/Procurement/Extraction/CanonicalUiTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/TechSpecReviewBuilderTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Extraction/TechSpecAnalyzerSummaryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/CanonicalUiTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Удаление/отсутствие исходной страницы -> утверждение пропадает из обзора с явной видимой причиной",
+    "Два файла с идентичным текстом у двух разных владельцев (SubjectRef / document_version_id) -> ссылки строго изолированы и никогда не переходят между владельцами",
+    "Без подтверждённых координат оригинала выдаётся только representation_block, никогда не выдуманный номер страницы",
+    "Частично битый v2 payload в Analysis::$result -> безопасный fallback AnalysisSummary (без исключения в RunResultSchema)"
+  ],
+  "concurrency_cases": [
+    "Детерминированный порядок фраз и метрик при повторном построении; смена стороны (contractor -> customer) пересобирает и обзор, и классификацию отбора"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД.",
+    "idempotency": "Чистый stateless построитель.",
+    "rollback": "Откатить коммит 02.3; legacy tech_spec_summary/1 работает неизменно."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Устранено прямое противоречие S14: TechSpecAnalyzerSummaryTest.php убран из writeSet (остаётся 100% нетронутой регрессией!), добавлен новый TechSpecReviewBuilderTest.php, перенесено требование 'собирать только поддержанные фразы' из 02.2, добавлены DocumentAnalyzerRegistryTest и CanonicalUiTest, закреплён дефолтный конструктор TechSpecAnalyzer."
+  },
+  "open_questions": []
+}

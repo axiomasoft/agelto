@@ -1,0 +1,90 @@
+{
+  "id": "IR0.1",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/12-document-ir-and-promotion.md (L1-141 — конверт document-ir/1, DDL intel_document_ir, 152-ФЗ, очистка шума)",
+    "backlog/plans/procurement-intelligence/phases/00d-document-ir.md (L1-47 — шаги 1-4 и 6)",
+    "app/Services/Procurement/Document/PrepareHandler.php (L93-351 — живой Process Core Prepare вне транзакции pgsql!)",
+    "app/Services/Procurement/Prepare/RepresentationWriter.php (L24-132 — legacy/GoldImportCommand путь)",
+    "app/Enums/Procurement/Document/RepresentationKind.php (L15-38)",
+    "app/Services/Procurement/Intelligence/Contract/PiiRedactor.php (из 02.2a — redactPayload() -> RedactionResult)",
+    "scripts/check-domain-boundaries.php и docker/tests/process-core/rig.py (L997-1028 — STRICT_OFFSETS_DIRS включает app/Services/Procurement/Prepare!)",
+    "tests/Feature/Procurement/Document/Prepare/RepresentationStorageFaultInjectionTest.php и tests/Feature/Procurement/Document/Storage/StoredDocumentWriterTest.php (mock S3 -> put()->once() guard!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "database/migrations/intel/*_intel_document_ir*: table intel_document_ir (PK content_sha256, CHECK pii_state IN (1,2), CHECK ir_storage IN (1,2), indexes last_seen_month, structural_fingerprint, (ocr_quality, builder_version), GIN outline jsonb_path_ops)",
+    "config/intel.php: section 'ir' (enabled, storage, disk, zstd_level); .env.example: INTEL_IR_ENABLED, INTEL_IR_STORAGE, INTEL_IR_DISK, INTEL_IR_ZSTD_LEVEL",
+    "app/Repositories/Procurement/Intelligence/Ir/DocumentIrRepository.php: upsertIdempotent() (ON CONFLICT DO UPDATE last_seen_month only WHERE redacted_at IS NULL!), findBySha256(), redactBySha256(), touchLastSeen()",
+    "app/Services/Procurement/Intelligence/Ir/{DocumentIrBuilder,DocumentIrStore,DocumentIrPublisher,DocumentIrEnvelope,LayoutBlockInput}.php",
+    "app/Services/Procurement/Document/PrepareHandler.php: call DocumentIrPublisher::publishBestEffort() on StageSucceeded(PreparedDocument) & touchLastSeen on ReusedPreparedDocument (strict try/catch fail-open outside pgsql tx!)",
+    "app/Services/Procurement/Prepare/RepresentationWriter.php: call DocumentIrPublisher::publishBestEffort() after FinalizeRepresentationAction (when transactionLevel === 0 or DB::afterCommit, strict fail-open!)"
+  ],
+  "readers": [
+    "DocumentIrBuilder -> reads PreparedDocument / RepresentationKind / coverage_manifest / OCR page metadata + optional LayoutBlockInput (no new DOCX/XLSX embedded image extractor in IR0.1!)",
+    "DocumentIrStore -> reads config('intel.ir.*') and intel.intel_document_ir via DocumentIrRepository"
+  ],
+  "writers": [
+    "DocumentIrRepository -> writes intel.intel_document_ir (connection 'intel', BYTEA decode/encode hex safe)",
+    "DocumentIrStore -> writes/deletes S3 object on intel_s3 in s3_bundle mode (0 ListObjectsV2 calls)",
+    "PrepareHandler & RepresentationWriter -> fail-open best-effort hook (never mutates pgsql on IR error)"
+  ],
+  "direct_sql_references": [
+    "app/Repositories/Procurement/Intelligence/Ir/DocumentIrRepository.php: INSERT INTO intel_document_ir (...) VALUES (..., decode(?, 'hex'), ...) ON CONFLICT (content_sha256) DO UPDATE SET last_seen_month = GREATEST(intel_document_ir.last_seen_month, EXCLUDED.last_seen_month), updated_at = now() WHERE intel_document_ir.redacted_at IS NULL",
+    "database/migrations/intel/*_intel_document_ir*: CREATE INDEX intel_document_ir_outline_gin ON intel_document_ir USING gin (outline jsonb_path_ops)"
+  ],
+  "migrations_and_indexes": [
+    "database/migrations/intel/*_intel_document_ir* (connection 'intel', non-partitioned):",
+    "  - PK: content_sha256 CHAR(64)",
+    "  - CHECKs: pii_state IN (1, 2), ir_storage IN (1, 2)",
+    "  - Indexes: (last_seen_month), (structural_fingerprint), (ocr_quality, builder_version), GIN (outline jsonb_path_ops)"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/DocumentIrStoreTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Document/Storage/RepresentationRetentionTest.php",
+      "tests/Feature/Procurement/Document/Prepare/RepresentationContractTest.php",
+      "tests/Feature/Procurement/Document/Prepare/RepresentationStorageFaultInjectionTest.php",
+      "tests/Feature/Procurement/Document/Storage/StoredDocumentWriterTest.php",
+      "tests/Feature/Procurement/Document/Dedup/PrepareAndAnalysisReuseTest.php",
+      "tests/Feature/Procurement/Document/Prepare/PrepareManifestTest.php",
+      "tests/Unit/Procurement/Document/Prepare/PreparedArtifactPublisherTest.php",
+      "tests/Unit/Config/EnvExampleContractTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/DocumentIrStoreTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/RepresentationRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/RepresentationContractTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/RepresentationStorageFaultInjectionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/StoredDocumentWriterTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Dedup/PrepareAndAnalysisReuseTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/PrepareManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Document/Prepare/PreparedArtifactPublisherTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Config/EnvExampleContractTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Попытка записать pii_state=0 отклоняется валидатором и PG CHECK (pii_state IN (1, 2))",
+    "Fail-open: при падении DB::connection('intel') и PrepareHandler::prepare(), и RepresentationWriter::write() завершаются успешно без отката pgsql; при INTEL_IR_ENABLED=false делается 0 обращений к intel и intel_s3 (не ломает mock S3 put()->once() в StoredDocumentWriterTest)",
+    "Подмена байта в ir_zstd_inline или в S3-объекте s3_bundle -> PayloadIntegrityException; принудительный gzip-fallback работает корректно",
+    "152-ФЗ redact($sha256): выставляет redacted_at, зануляет ir_zstd_inline, удаляет S3-объект; последующий get() возвращает null; повторный upsert этого же content_sha256 НЕ воскрешает отозванную запись!"
+  ],
+  "concurrency_cases": [
+    "Конкурентный upsert одного content_sha256 из 2 воркеров через ON CONFLICT DO UPDATE обновляет только last_seen_month без UniqueViolation и без перезаписи ir_zstd_inline/ir_ref/ir_sha256/first_seen_month",
+    "Публикация IR в PrepareHandler и RepresentationWriter выполняется строго вне транзакции pgsql"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "database/migrations/intel/*_intel_document_ir* после I0.1.",
+    "idempotency": "Повторный upsert того же файла не дублирует байты; повторный redact() идемпотентен.",
+    "rollback": "Мгновенное отключение через INTEL_IR_ENABLED=false без остановки Prepare/смет; миграция down() удаляет intel_document_ir."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из IR0 (часть 1/2). Критический фикс: добавлен живой app/Services/Procurement/Document/PrepareHandler.php (RepresentationWriter используется только GoldImportCommand!). Добавлены DocumentIrRepository (check-domain-boundaries.php) и .env.example (EnvExampleContractTest). Чётко ограничена граница layout (данные Prepare + LayoutBlockInput без нового image-extractor DOCX/XLSX). В Волне 11 нет пересечения writeSet с 03.2/03.3/05.1."
+  },
+  "open_questions": []
+}

@@ -1,0 +1,70 @@
+{
+  "id": "06.1a",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/06-agents.md (раздел 06.1 — единый слой чтения и 4 базовые операции)",
+    "backlog/plans/procurement-intelligence/specs/06-agent.md (контракты search, package, evidence, compare, read-only границы)",
+    "backlog/plans/procurement-intelligence/specs/10-decisions.md (D01 — единые существующие права AzGuard без правок app/Guards/**)",
+    "backlog/plans/procurement-intelligence/specs/11-intel-storage.md (§2 DDL intel_agent_selections)",
+    "app/Guards/Admin/Policies/Procurement/{EnumPermissionPolicy,AnalysisPolicy,EstimatePolicy}.php & tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php (read-only)",
+    "app/Repositories/Procurement/Intelligence/{Package/PackageReadRepository,Search/IntelSearchQueryRepository,Reconcile/PackageReviewRepository}.php"
+  ],
+  "symbols_to_change_or_verify": [
+    "database/migrations/intel/*_create_intel_agent_selections_table.php: intel_agent_selections (id uuid PK, created_by bigint NOT NULL, tenant_id uuid NULL CHECK (tenant_id IS NULL), query_spec jsonb NOT NULL, subject_refs jsonb NOT NULL, subjects_count int NOT NULL, expires_at timestamptz NULL, created_at timestamptz NOT NULL) + index (created_by, created_at DESC)",
+    "app/Repositories/Procurement/Intelligence/Agent/AgentSelectionRepository.php (NEW): createSelection, findOwnedForActor(selectionId, actorId) (жёсткий отказ на чужой selection_id!)",
+    "app/Services/Procurement/Intelligence/Agent/{AuthorizedIntelligenceReadGate,AgentReadFacade,Operations/{SearchOperation,PackageOperation,EvidenceOperation,CompareOperation}}.php (NEW): единая авторизация AzGuard (Procurement/Document/Analysis/Estimate) + 152-ФЗ takedown + строгий read-only dispatch"
+  ],
+  "readers": [
+    "AuthorizedIntelligenceReadGate -> delegates visibility to existing FilamentGate / AzGuard permissions on agelto before intersecting IDs with agelto_intel",
+    "06.1b (aggregate/contributors) & 06.2 (saved_searches) -> build directly on AuthorizedIntelligenceReadGate & AgentSelectionRepository"
+  ],
+  "writers": [
+    "AgentSelectionRepository -> writes ONLY intel_agent_selections in DB::connection('intel') (zero mutations to agelto operational tables!)"
+  ],
+  "direct_sql_references": [
+    "intel_agent_selections: CHECK (tenant_id IS NULL) (v1 public platform invariant) + WHERE id = ? AND created_by = ?"
+  ],
+  "migrations_and_indexes": [
+    "NEW TABLE in agelto_intel: intel_agent_selections (PK id uuid, CHECK tenant_id IS NULL, index (created_by, created_at DESC))"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/AgentReadContractTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "tests/Feature/Procurement/Intelligence/PackageReconcileTest.php",
+      "tests/Feature/Procurement/Intelligence/PackageDiffTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/AgentReadContractTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/PackageReconcileTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/PackageDiffTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Идентичность панели и агента: пользователь с ProcurementPermission::View + EstimatePermission::View, но без DocumentPermission::View / AnalysisPermission::View получает в search/package/evidence/compare строго те же разрешённые поля (0 скрытых заголовков/фрагментов/ТЗ)",
+    "Попытка открыть чужой selection_id другого пользователя -> жёсткий отказ (AuthorizationException / NotFound, 0 утечки состава выборки)",
+    "Отозванный по 152-ФЗ документ или снятая связь removed_at не возвращаются ни одной из 4 операций",
+    "Попытка вызвать незарегистрированную/мутирующую операцию или передать raw SQL -> жёсткий отказ"
+  ],
+  "concurrency_cases": [
+    "Отзыв прав пользователя ПОСЛЕ создания selection_id немедленно скрывает недоступные закупки/документы при следующем compare/evidence/package"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Миграция в database/migrations/intel/; строго после I0.2, H1b.2, 04.3, 05.4.",
+    "idempotency": "Операции search/package/evidence/compare чистые и воспроизводимые.",
+    "rollback": "down() чисто удаляет intel_agent_selections без затрагивания базовых таблиц."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из 06.1 (часть 1/2), чтобы устранить прямой цикл между 06.1 (aggregate/contributors) и 06.2 (Metrics/**)! Исправлен критический разрыв DAG (добавлены I0.2, H1b.2, 04.3!). Соблюдён D01 (0 правок app/Guards/**) и check-domain-boundaries.php. Обязателен RefreshesIntelDatabase."
+  },
+  "open_questions": []
+}

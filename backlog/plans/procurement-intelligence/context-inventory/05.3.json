@@ -1,0 +1,72 @@
+{
+  "id": "05.3",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/05-reconcile.md (раздел 05.3 — PackageReview, конфликты, G2 vs G1, intel_lot_profiles)",
+    "backlog/plans/procurement-intelligence/specs/05-reconciliation.md (правила сверки, статусы связей, операторские overrides)",
+    "backlog/plans/procurement-intelligence/specs/11-intel-storage.md (§2-§3 DDL intel_package_reviews и intel_link_decisions, порог 500 строк -> S3 zstd)",
+    "app/Repositories/Procurement/Intelligence/Lots/** (из H1b.2 — обновление intel_lot_profiles)",
+    "app/Services/Procurement/Intelligence/Storage/AnalysisPayloadStore.php (из I0.2)"
+  ],
+  "symbols_to_change_or_verify": [
+    "database/migrations/intel/*_create_intel_package_reviews_and_links_tables.php: intel_package_reviews (id uuid PK, subject_kind_id, subject_id, is_active bool, partial UNIQUE (subject_kind_id, subject_id) WHERE is_active = true, demand_lines_storage CHECK IN (1,2), demand_lines_count, demand_lines_jsonb, payload_disk/ref/sha256, source_package_fingerprint, superseded_at, created_at) + intel_link_decisions (id uuid PK, package_review_id FK -> intel_package_reviews ON DELETE CASCADE, link_key, status, left_evidence_ref, right_evidence_ref, source_versions_hash, operator_override_by, operator_override_at, note)",
+    "app/Repositories/Procurement/Intelligence/Reconcile/{PackageReviewRepository,LinkDecisionRepository,PackageReviewSentenceRepository}.php (NEW): атомарная замена active PackageReview, прозрачное чтение/запись <=500 inline vs >500 AnalysisPayloadStore, запись level_id=2 в intel_review_sentences (проверяя intel_archive_takedowns!)",
+    "app/Repositories/Procurement/Intelligence/Lots/IntelLotProfileRepository.php: расширить обновлением сводного профиля лота из PackageReview",
+    "app/Services/Procurement/Intelligence/Reconcile/{PackageReconcileService,ConflictClassifier}.php (NEW)"
+  ],
+  "readers": [
+    "PackageReconcileService -> reads DemandLedgerBuilder (05.1/05.2), IntelSynthesisRepository (03.1b), IntelTakedownRepository (04.3), IntelLotProfileRepository (H1b.2)",
+    "05.4 (PackageDiff) & 06.1a/06.1b -> read PackageReviewRepository & LinkDecisionRepository"
+  ],
+  "writers": [
+    "PackageReviewRepository & LinkDecisionRepository -> DB::connection('intel') intel_package_reviews, intel_link_decisions + AnalysisPayloadStore (>500 lines)",
+    "PackageReviewSentenceRepository -> DB::connection('intel') intel_review_sentences (level_id = 2)",
+    "IntelLotProfileRepository -> updates DB::connection('intel') intel_lot_profiles"
+  ],
+  "direct_sql_references": [
+    "CREATE UNIQUE INDEX intel_package_reviews_active_subject_uniq ON intel_package_reviews (subject_kind_id, subject_id) WHERE is_active = true",
+    "CHECK (demand_lines_storage IN (1, 2))"
+  ],
+  "migrations_and_indexes": [
+    "intel_package_reviews (partial UNIQUE active subject, CHECK demand_lines_storage IN (1,2))",
+    "intel_link_decisions (FK package_review_id ON DELETE CASCADE, index (package_review_id, status))"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/PackageReconcileTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Intelligence/DemandLineNormalizationTest.php",
+      "tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/PackageReconcileTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/DemandLineNormalizationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "ТЗ требует позицию X, в смете её нет -> conflict/missing_in_estimate (не игнорируется)",
+    "Спецификация 10 шт vs ЛСР 12 шт -> conflict количества (никогда не усредняется молча!)",
+    "marketplace_offer / kac (offer_example) НЕ закрывает дефицит сметы и НЕ суммируется с supply",
+    "Отозванный по 152-ФЗ документ исключён из PackageReview и intel_review_sentences (level_id=2)",
+    "Ручной override в intel_link_decisions сохраняется при неизменных версиях источников и помечается устаревшим (stale) при смене версии документа"
+  ],
+  "concurrency_cases": [
+    "Конкурентная пересборка PackageReview для одной закупки/лота сериализуется в TX и гарантирует ровно 1 is_active=true по partial UNIQUE",
+    "Порог 500 DemandLine: <=500 пишется inline (demand_lines_storage=1), 501 строка уходит в AnalysisPayloadStore zstd S3 (demand_lines_storage=2) и читается прозрачно"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Миграция в database/migrations/intel/; строго после I0.2, H1b.2, 04.3, 05.1, 05.2c.",
+    "idempotency": "Повторная пересборка при том же source_package_fingerprint идемпотентна.",
+    "rollback": "down() чисто удаляет intel_link_decisions и intel_package_reviews, не затрагивая intel_lot_profiles."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Исправлен критический разрыв DAG (добавлены I0.2, H1b.2, 04.3, 05.1, 05.2c!), добавлен Lots/** в writeSet для обновления intel_lot_profiles и PackageReviewSentenceRepository для level_id=2 в intel_review_sentences. Обязателен RefreshesIntelDatabase."
+  },
+  "open_questions": []
+}

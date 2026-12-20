@@ -1,0 +1,70 @@
+{
+  "id": "M2.2",
+  "status": "PLAN_GAP",
+  "exact_starting_reads": [
+    "docker/scripts/vendor_manifest.py (L161-167 — запрет dirty local/vendors/proxyma и проверка точного SHA в private-vendors.lock.json)",
+    ".gitignore (L42-46 — /local/vendors/proxyma/ игнорируется git!)",
+    "composer.json (symlink: false — PHP исполняет копию из vendor/axiomasoft/proxyma-core!)",
+    "local/vendors/proxyma/packages/core/src/Infrastructure/Eloquent/AuditEventRecord.php & CatalogCommandReceiptRecord.php"
+  ],
+  "symbols_to_change_or_verify": [
+    "EXTERNAL UPSTREAM axiomasoft/proxyma v1.3.0: CatalogAudit::read() suppression/rollup, pxm_audit_events daily partitioning + pxm_audit_rollups, pxm_catalog_command_receipts soft-ref, Doctor verifySchemaCapabilities",
+    "AGELTO: docker/private-vendors.lock.json, composer.json, composer.lock, tests/Fixtures/ProcessCore/runtime-inputs.json, SchemaInventory"
+  ],
+  "readers": [
+    "Proxyma Doctor / DatabaseDiagnosticsQueries::verifySchemaCapabilities()",
+    "ReplayCatalogCommandTest, ReplaySecretRotationTest, ProxymaReplayTest"
+  ],
+  "writers": [
+    "Upstream axiomasoft/proxyma (DatabaseCatalogQueries -> CatalogAudit)"
+  ],
+  "direct_sql_references": [
+    "Live pg_stats proof: 99.9967% of 5.19M rows (3602 MB) in pxm_audit_events are event_kind='read' (catalog.profile.select 56.7%, catalog.route.read 21.2%, catalog.target.read 9.6%, catalog.endpoint.read 9.2%, catalog.profile.read 3.3%)",
+    "FK blocker: pxm_catalog_command_receipts(tenant_key, audit_event_id) -> pxm_audit_events(tenant_key, id); trigger pxm_audit_events_immutable; chain pxm_attempts -> pxm_observations -> pxm_observation_applications (ON DELETE RESTRICT + 3-5 UNIQUE constraints each)"
+  ],
+  "migrations_and_indexes": [
+    "Миграции поставляются пакетом axiomasoft/proxyma v1.3.0; в Agelto обновляются lock-файлы и SchemaInventory."
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Cleanup/ProxymaAuditRetentionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Network/Proxyma/ReplayCatalogCommandTest.php",
+      "tests/Feature/Procurement/Network/Proxyma/ReplaySecretRotationTest.php",
+      "tests/Unit/Cleanup/CapacityTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "bash docker/tests/vendor-contract.sh",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/ProxymaAuditRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/ProxymaReplayTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Network/Proxyma/ReplayCatalogCommandTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Network/Proxyma/ReplaySecretRotationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Cleanup/CapacityTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "vendor-contract.sh и PrivatePackagesArePinnedTest проходят (нет dirty checkout в local/vendors/proxyma)",
+    "События event_kind='mutation' и ошибки по-прежнему пишутся полностью с сохранением pxm_catalog_command_receipts; read-аудит свёрнут"
+  ],
+  "concurrency_cases": [
+    "Дневной DETACH CONCURRENTLY старых партиций pxm_audit_events не блокирует активный outbound трафик Proxyma"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "После выпуска внешнего тега axiomasoft/proxyma v1.3.0 (и обновления vendor в отдельном сервисном окне по AGENTS.md!).",
+    "idempotency": "Повторный rollup и detach идемпотентны.",
+    "rollback": "Откат версии пакета и миграции в сервисном окне."
+  },
+  "write_set_closure": {
+    "closed": false,
+    "notes": "PLAN_GAP (Внешний блокер): local/vendors/proxyma/** удалён из writeSet, т.к. он в .gitignore и пиннится на SHA v1.2.0 в docker/private-vendors.lock.json (symlink: false). Карточка заблокирована до релиза upstream axiomasoft/proxyma v1.3.0."
+  },
+  "open_questions": [
+    "Требуется отдельный upstream-релиз в репозитории axiomasoft/proxyma (v1.3.0): подтвердить подавление/свёртку CatalogAudit::read() (убирает 99.9967% роста 3.6 ГБ), снятие FK pxm_catalog_command_receipts -> pxm_audit_events, дневные партиции pxm_audit_events + pxm_audit_rollups, и решить включать ли в v1.3.0 retention цепочки pxm_attempts -> pxm_observations -> pxm_observation_applications (650 МБ).",
+    "После публикации тега v1.3.0 на GitHub обновить SHA в этом плане и провести обновление vendor/ в согласованное окно обслуживания (не под живыми процессами!)."
+  ]
+}

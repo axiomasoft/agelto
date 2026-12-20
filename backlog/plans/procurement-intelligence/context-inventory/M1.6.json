@@ -1,0 +1,73 @@
+{
+  "id": "M1.6",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§3 — prc_detail_snapshots: дедуп по хешу нормализованного payload + SET COMPRESSION lz4)",
+    "database/migrations/2026_10_28_100002_create_prc_acquisition_snapshot_tables.php (L1-60 — реальная схема prc_detail_snapshots, UNIQUE(procurement_id, input_revision, part_key))",
+    "app/Repositories/Procurement/Crawler/DetailSnapshotRepository.php (L34 findRequest, L88-115 saveRequest/progress/insert)",
+    "app/Repositories/Procurement/Crawler/ListingStoreRepository.php (L99-119 detailReference WHERE id=self::id('reference:'.$intentId)!, L243-278 storeDetailReference)",
+    "app/Repositories/Procurement/Crawler/DetailFinalizer.php (L90, L162-175), ListingFinalizer.php (L87), StatusFinalizer.php (L58 — 4-й вызывающий!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "database/migrations/*_prc_detail_snapshots_compression_and_dedup*: ALTER TABLE prc_detail_snapshots ADD COLUMN payload_hash BYTEA NULL CHECK (payload_hash IS NULL OR octet_length(payload_hash)=32), ALTER COLUMN result_ref SET COMPRESSION lz4",
+    "DetailSnapshotRepository::insert() / storeReference(): единый идемпотентный writer с явным deterministic $id (сохраняя self::id('reference:'.$intentId) для :reference!) и расчётом payload_hash по каноническому JSONB/CanonicalJson",
+    "ListingStoreRepository::storeDetailReference(): делегирует в DetailSnapshotRepository (0 дублирующего SQL INSERT INTO prc_detail_snapshots)",
+    "StatusFinalizer::storeResult() & DetailFinalizer: вызывают унифицированный DetailSnapshotRepository"
+  ],
+  "readers": [
+    "DetailSnapshotRepository::findRequest() (WHERE procurement_id=? AND part_key=?)",
+    "ListingStoreRepository::detailReference() (WHERE id=self::id('reference:'.$intentId) AND part_key=? — НЕ ломать ID!)",
+    "DetailHandler, StatusRefreshHandler, AdapterDiagnosticRunner, WorkMutationRepository"
+  ],
+  "writers": [
+    "DetailSnapshotRepository (ЕДИНСТВЕННЫЙ SQL writer prc_detail_snapshots после M1.6)"
+  ],
+  "direct_sql_references": [
+    "database/migrations/*_prc_detail_snapshots_compression_and_dedup*: ALTER TABLE prc_detail_snapshots ALTER COLUMN result_ref SET COMPRESSION lz4; ADD COLUMN payload_hash bytea NULL",
+    "app/Repositories/Procurement/Crawler/DetailSnapshotRepository.php: INSERT INTO prc_detail_snapshots (..., payload_hash, ...) ... ON CONFLICT (procurement_id, input_revision, part_key) DO NOTHING"
+  ],
+  "migrations_and_indexes": [
+    "prc_detail_snapshots: ADD COLUMN payload_hash BYTEA NULL CHECK (payload_hash IS NULL OR octet_length(payload_hash) = 32), ALTER COLUMN result_ref SET COMPRESSION lz4"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Acquisition/Details/SnapshotDeduplicationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Acquisition/Details/DetailPartsTest.php",
+      "tests/Feature/Procurement/Acquisition/Details/ValidatedPublicationTest.php",
+      "tests/Feature/Procurement/Acquisition/Listing/ListingCoverageTest.php",
+      "tests/Feature/Procurement/Acquisition/Refresh/RefreshCyclesTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/SnapshotDeduplicationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/DetailPartsTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/ValidatedPublicationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Listing/ListingCoverageTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Refresh/RefreshCyclesTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Повторная запись с тем же (procurement_id, input_revision, part_key), но ДРУГИМ payload -> LogicException (immutable conflict, без перезаписи)",
+    "Повторная запись с тем же (procurement_id, input_revision, part_key) и тем же JSON в другом порядке ключей -> идемпотентный no-op, 1 строка в БД",
+    "Проверка отсутствия прямого INSERT INTO prc_detail_snapshots в ListingStoreRepository"
+  ],
+  "concurrency_cases": [
+    "Конкурентный ON CONFLICT для одного (procurement_id, input_revision, part_key) не бросает 23505 и верифицирует совпадение payload_hash/result_ref",
+    "ListingStoreRepository::detailReference($intentId) одинаково находит как старые (payload_hash IS NULL), так и новые :reference строки"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "После M1.5a (синхронизирует SchemaInventory).",
+    "idempotency": "Nullable payload_hash совместим с 482K существующих строк без rewrite таблицы.",
+    "rollback": "down() сбрасывает payload_hash и compression default; старые читатели не затронуты."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Исправлены 3 пробела исходной M1.6: (1) снята мифическая prc_listing_snapshots (обе ветки пишут в prc_detail_snapshots); (2) добавлен StatusFinalizer.php; (3) включена миграция payload_hash + SET COMPRESSION lz4 по S13 §3 + SchemaInventory + ListingCoverageTest & RefreshCyclesTest."
+  },
+  "open_questions": []
+}

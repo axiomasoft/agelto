@@ -1,0 +1,86 @@
+{
+  "id": "M1.5a",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§2, §3 — батчи 5–10K, метрики, TTL для admission_groups 72h, storage_reservations 24h, bh_tasks 14d/30d, detail_snapshots 30d)",
+    "config/cleanup.php, app/Enums/Cleanup/CleanupHandlerKey.php, app/Services/Cleanup/CleanupPipeline.php, app/Services/Cleanup/CleanupRegistry.php",
+    "tests/Unit/Contracts/BuiltinKeysTest.php (L22-30 — проверяет точный список ключей CleanupHandlerKey!)",
+    "tests/Unit/Cleanup/CleanupPipelineTest.php (L174-205 — жёстко ассертит ровно 2 расписания cleanup:run в routes/console.php!)",
+    "app/Repositories/Procurement/Document/StorageCapacityRepository.php (активные статусы prc_storage_reservations: reserved/writing/staged/cleaning)",
+    "app/Repositories/Procurement/Crawler/DetailSnapshotRepository.php & ListingStoreRepository.php (защита :request/:reference активных intents и последнего снимка!)",
+    "app/Services/Cleanup/Handlers/ (13/25 файлов — новые хэндлеры класть строго в Handlers/Operational/!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "database/migrations/*_operational_retention_tuning*: partial TTL indexes on prc_admission_groups(released_at,id), prc_storage_reservations(created_at,id), bh_tasks(status,updated_at,id), prc_detail_snapshots(created_at,id) + ALTER TABLE prc_admission_groups SET (fillfactor=75, autovacuum_vacuum_scale_factor=0.01)",
+    "config/retention.php: declarative TTL/batch/safety rules for operational tables",
+    "app/Enums/Cleanup/CleanupHandlerKey.php + config/cleanup.php + CleanupRegistry.php: register OperationalRetention handler(s)",
+    "app/Services/Cleanup/Handlers/Operational/{AdmissionGroupsRetention,StorageReservationsRetention,BrowseHubTasksRetention,DetailSnapshotsRetention}.php",
+    "app/Repositories/Cleanup/OperationalRetentionRepository.php: batchDelete*() (5000-10000 rows, FOR UPDATE SKIP LOCKED / CTID batching) + collectMetrics() (lag_seconds, saturated, oldest_row_age_seconds, table_bytes)",
+    "app/Console/Commands/Cleanup/OpsRetentionCommand.php: ops:retention (--dry-run|--apply, --table=, --metrics, delegates to CleanupPipeline!)",
+    "tests/Unit/Contracts/BuiltinKeysTest.php: explicit S14 update for new CleanupHandlerKey cases"
+  ],
+  "readers": [
+    "CleanupPage (Filament) -> automatically renders all handlers registered in CleanupRegistry",
+    "OperationalRetentionRepository::collectMetrics() -> reads pg_total_relation_size + oldest eligible row age"
+  ],
+  "writers": [
+    "OperationalRetentionRepository -> deletes ONLY terminal/eligible rows in bounded batches (prc_admission_groups released_at<now-72h [CASCADE prc_process_reservations]; prc_storage_reservations terminal & >24h; bh_tasks consumed>14d/failed>30d without active link; prc_detail_snapshots >30d excluding latest per procurement and active intents)"
+  ],
+  "direct_sql_references": [
+    "DELETE FROM prc_admission_groups WHERE id IN (SELECT id FROM prc_admission_groups WHERE released_at < clock_timestamp() - interval '72 hours' ORDER BY released_at, id LIMIT ?)",
+    "DELETE FROM prc_storage_reservations WHERE id IN (... WHERE status NOT IN ('reserved','writing','staged','cleaning') AND created_at < clock_timestamp() - interval '24 hours' LIMIT ?)",
+    "DELETE FROM bh_tasks WHERE id IN (... WHERE ((status='consumed' AND updated_at < ... - '14 days') OR (status='failed' AND updated_at < ... - '30 days')) AND NOT EXISTS (SELECT 1 FROM prc_browsehub_task_links l WHERE l.task_id=bh_tasks.id AND l.is_active) LIMIT ?)",
+    "DELETE FROM prc_detail_snapshots WHERE id IN (... WHERE created_at < ... - '30 days' AND id NOT IN (latest per procurement) AND NOT active intent :request/:reference LIMIT ?)"
+  ],
+  "migrations_and_indexes": [
+    "prc_admission_groups: fillfactor=75, autovacuum_vacuum_scale_factor=0.01, partial index (released_at, id) WHERE released_at IS NOT NULL",
+    "prc_storage_reservations: partial index (created_at, id) WHERE status NOT IN ('reserved','writing','staged','cleaning')",
+    "bh_tasks: partial index (status, updated_at, id) WHERE status IN ('consumed','failed')",
+    "prc_detail_snapshots: index (created_at, id)"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Cleanup/OperationalRetentionFoundationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Cleanup/CleanupIntegrationTest.php",
+      "tests/Feature/Cleanup/CleanupOutsideTransactionTest.php",
+      "tests/Feature/Cleanup/BlobSweepTest.php",
+      "tests/Unit/Cleanup/CleanupPipelineTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/OperationalRetentionFoundationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Contracts/BuiltinKeysTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/CleanupIntegrationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/CleanupOutsideTransactionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/BlobSweepTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Cleanup/CleanupPipelineTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Активные prc_storage_reservations (reserved|writing|staged|cleaning) и tool-*.active=unconfirmed НИКОГДА не удаляются (S14 I4)",
+    "Последний опубликованный снимок prc_detail_snapshots на закупку и снимки :request/:reference незавершённых prc_operation_intents защищены от удаления",
+    "bh_tasks с активной связью prc_browsehub_task_links (is_active=true) не удаляются",
+    "ops:retention --dry-run удаляет 0 строк и возвращает точные счётчики + метрики",
+    "routes/console.php не трогается — сохраняется ровно 2 расписания cleanup:run (CleanupPipelineTest зелёный)"
+  ],
+  "concurrency_cases": [
+    "Батч-удаление уважает time budget CleanupBudget (50s) и не блокирует горячие строки активных работ",
+    "Повторный запуск ops:retention --apply на уже очищенных данных идемпотентно возвращает deleted=0"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "После M1.4b (включает SchemaInventory sync).",
+    "idempotency": "Индексы создаются чисто, повторный --apply не ломает данные и не дублирует историю.",
+    "rollback": "down() снимает 4 индекса и сбрасывает storage params prc_admission_groups; хэндлеры отключаются в config/cleanup.php."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из M1.5 (часть 1/3: только 4 FK-свободные таблицы!). FK-заблокированные таблицы (prc_operation_intents, prc_process_work, pxm_*, llm_budget_reservations) вынесены в M1.5b и M1.5c после M2/M3. Закрыты утечки: CleanupHandlerKey, BuiltinKeysTest, SchemaInventory, подкаталог Handlers/Operational/ (DirectorySizeGuard <= 25), сохранены 2 расписания CleanupPipelineTest."
+  },
+  "open_questions": []
+}

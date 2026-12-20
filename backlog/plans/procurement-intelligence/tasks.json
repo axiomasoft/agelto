@@ -1,0 +1,4513 @@
+[
+  {
+    "id": "S0",
+    "wave": 1,
+    "phase": "00",
+    "title": "Супервизор Agelto (progress.py + run-slice/rig-gate/run-review/codex-stage2/merge-slice) и интеграционный worktree pi/integration",
+    "file": "cards/S0.md",
+    "after": [],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-helium-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": false,
+    "writeSet": [
+      "scripts/supervisor/progress.py",
+      "scripts/supervisor/run-slice.sh",
+      "scripts/supervisor/rig-gate.sh",
+      "scripts/supervisor/run-review.sh",
+      "scripts/supervisor/codex-stage2.sh",
+      "scripts/supervisor/merge-slice.sh",
+      "scripts/supervisor/test_supervisor.py"
+    ],
+    "new_test_files": [
+      "scripts/supervisor/test_supervisor.py"
+    ],
+    "existing_regression_files": [],
+    "gate_commands": [
+      "bash -n scripts/supervisor/*.sh",
+      "shellcheck scripts/supervisor/*.sh",
+      "python3 -m py_compile scripts/supervisor/progress.py",
+      "python3 -B -m unittest discover -s scripts/supervisor -p 'test_*.py'",
+      "python3 scripts/supervisor/progress.py validate",
+      "python3 scripts/supervisor/progress.py next",
+      "scripts/supervisor/run-slice.sh --dry-run --slice 01.1 --slot a --card backlog/plans/procurement-intelligence/cards/01.1.md --executor gemini-4-neon-high"
+    ],
+    "phase_file": "EXECUTION.md",
+    "materials": [
+      "EXECUTION.md",
+      "PLAN-CONTRACT.md",
+      "STATE-MIGRATION.md",
+      "PLAN_STATE.json",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/S0.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "01.1",
+    "wave": 2,
+    "phase": "01",
+    "title": "PackageReadRepository (с курсором для 01.2), SubjectRef/tenant_id каркас, Zero Silent Loss и границы AzGuard (D01)",
+    "file": "cards/01.1.md",
+    "after": [
+      "S0"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r1",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Dto/Procurement/Intelligence/SubjectRef.php",
+      "app/Dto/Procurement/Intelligence/Package/**",
+      "app/Repositories/Procurement/Intelligence/Package/**",
+      "tests/Feature/Procurement/Registry/ProcurementPackageReadTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Registry/ProcurementPackageReadTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "tests/Feature/Admin/Panel/AzGuardAndNPlusOneTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ProcurementPackageReadTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/AzGuardAndNPlusOneTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/01-package.md",
+    "materials": [
+      "phases/01-package.md",
+      "specs/01-integration.md",
+      "specs/02-model.md",
+      "specs/10-decisions.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/01.1.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "I0.1",
+    "wave": 2,
+    "phase": "00c",
+    "title": "Внешнее подключение intel, 4 базовые таблицы agelto_intel и тест-контур agelto_intel_test (часть 1/2 от I0)",
+    "file": "cards/I0.1.md",
+    "after": [
+      "S0"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "config/database.php",
+      "config/filesystems.php",
+      "config/intel.php",
+      ".env.example",
+      "database/migrations/intel/*_intel_core_*",
+      "docker/compose.core-test.yml",
+      "docker/tests/process-core/rig.py",
+      "docker/tests/process-core/test_rig.py",
+      "phpunit.xml",
+      "tests/bootstrap.php",
+      "tests/Support/TestIdentity.php",
+      "tests/Support/TestEnvironmentGuard.php",
+      "tests/Support/RefreshesIntelDatabase.php",
+      "tests/Unit/Support/TestRigIsolationTest.php",
+      "tests/Feature/Procurement/Intelligence/IntelDatabaseIsolationTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/IntelDatabaseIsolationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Config/EnvExampleContractTest.php",
+      "tests/Unit/Support/TestIdentityTest.php",
+      "tests/Feature/Support/TestEnvironmentGuardTest.php",
+      "tests/Feature/Support/TestDatabaseBaselineTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "python3 -B -m unittest discover -s docker/tests/process-core -p 'test_*.py'",
+      "bash docker/tests/ci-contract.sh",
+      "make core-test-up",
+      "make core-test-reset",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelDatabaseIsolationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Config/EnvExampleContractTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/TestIdentityTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Support/TestEnvironmentGuardTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/TestRigIsolationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Support/TestDatabaseBaselineTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00c-intel-storage.md",
+    "materials": [
+      "phases/00c-intel-storage.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/I0.1.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "01.2",
+    "wave": 3,
+    "phase": "01",
+    "title": "Блок «Что разобрано» в карточке закупки Filament (без Blade-шаблонов и без N+1)",
+    "file": "cards/01.2.md",
+    "after": [
+      "01.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-helium-medium",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Filament/Resources/Procurement/Procurements/Pages/ViewProcurement.php",
+      "app/Filament/Resources/Procurement/Procurements/Schemas/ProcurementInfolist.php",
+      "tests/Feature/Procurement/Registry/ProcurementPackageViewTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Registry/ProcurementPackageViewTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "tests/Feature/Admin/Panel/FilamentSchemaContractTest.php",
+      "tests/Feature/Admin/Panel/AzGuardAndNPlusOneTest.php",
+      "tests/Feature/Admin/Panel/FilamentPerformanceAndRerunTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ProcurementPackageViewTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/FilamentSchemaContractTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/AzGuardAndNPlusOneTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/FilamentPerformanceAndRerunTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/01-package.md",
+    "materials": [
+      "phases/01-package.md",
+      "specs/01-integration.md",
+      "specs/02-model.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/01.2.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "01.3",
+    "wave": 3,
+    "phase": "01",
+    "title": "Контрольный baseline-поиск А/Б1/Б2 на наборе Q01–Q10 поверх таблиц agelto",
+    "file": "cards/01.3.md",
+    "after": [
+      "01.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-helium-medium",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Dto/Procurement/Intelligence/Baseline/**",
+      "app/Repositories/Procurement/Intelligence/Baseline/**",
+      "tests/Feature/Procurement/Intelligence/BaselineSearchTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/BaselineSearchTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/BaselineSearchTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/01-package.md",
+    "materials": [
+      "phases/01-package.md",
+      "specs/01-integration.md",
+      "specs/02-model.md",
+      "specs/04-index.md",
+      "07-evaluation.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/01.3.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "02.1",
+    "wave": 3,
+    "phase": "02",
+    "title": "FragmentManifest, FragmentLocator и тонкий адаптер над AnalysisInputRepository",
+    "file": "cards/02.1.md",
+    "after": [
+      "01.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-medium",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Services/Procurement/Analyzers/TechSpec/Input/**",
+      "tests/Unit/Procurement/Intelligence/FragmentManifestTest.php"
+    ],
+    "new_test_files": [
+      "tests/Unit/Procurement/Intelligence/FragmentManifestTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/FragmentManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/02-evidence.md",
+    "materials": [
+      "phases/02-evidence.md",
+      "specs/02-model.md",
+      "specs/03-extraction.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/02.1.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "I0.2",
+    "wave": 3,
+    "phase": "00c",
+    "title": "SMALLINT-словари, AnalysisPayloadStore (inline_only/hybrid_s3), IntelCapabilities и IntelPartitionManager (часть 2/2 от I0)",
+    "file": "cards/I0.2.md",
+    "after": [
+      "I0.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Enums/Procurement/Intelligence/Storage/**",
+      "app/Repositories/Procurement/Intelligence/Storage/**",
+      "app/Services/Procurement/Intelligence/Storage/**",
+      "app/Console/Commands/Procurement/Intelligence/EnsureIntelPartitionsCommand.php",
+      "docker/tests/process-core/rig.py",
+      "docker/tests/process-core/test_rig.py",
+      "tests/Feature/Procurement/Intelligence/IntelStorageServicesTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/IntelStorageServicesTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Intelligence/IntelDatabaseIsolationTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "python3 -B -m unittest docker/tests/process-core/test_rig.py",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelStorageServicesTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelDatabaseIsolationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00c-intel-storage.md",
+    "materials": [
+      "phases/00c-intel-storage.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/I0.2.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "02.2a",
+    "wave": 4,
+    "phase": "02",
+    "title": "Общие примитивы Intelligence: Assertion v2 enums/DTO, CanonicalUnit (~50 ОКЕИ/SI) и PiiRedactor (часть 1/2 от 02.2)",
+    "file": "cards/02.2a.md",
+    "after": [
+      "01.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r2",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Enums/Procurement/Intelligence/Contract/**",
+      "app/Services/Procurement/Intelligence/Contract/**",
+      "tests/Unit/Procurement/Intelligence/CanonicalUnitTest.php",
+      "tests/Unit/Procurement/Intelligence/PiiRedactorTest.php"
+    ],
+    "new_test_files": [
+      "tests/Unit/Procurement/Intelligence/CanonicalUnitTest.php",
+      "tests/Unit/Procurement/Intelligence/PiiRedactorTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/CanonicalUnitTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/PiiRedactorTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/02-evidence.md",
+    "materials": [
+      "phases/02-evidence.md",
+      "specs/02-model.md",
+      "specs/03-extraction.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/02.2a.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M1.1",
+    "wave": 4,
+    "phase": "00e",
+    "title": "SchemaInventory: исключить дочерние партиции (relispartition) и partman.template_* в catalog.sql",
+    "file": "cards/M1.1.md",
+    "after": [
+      "I0.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "tests/Support/ProcessCore/catalog.sql",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "docs/dev/process-schema.md",
+      "tests/Feature/ProcessCore/SchemaInventoryPartitionTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/ProcessCore/SchemaInventoryPartitionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Support/SchemaInventoryRenderTest.php",
+      "tests/Unit/Support/SchemaContractTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/ProcessCore/SchemaInventoryPartitionTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/SchemaInventoryRenderTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/SchemaContractTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M1.1.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M1.2",
+    "wave": 4,
+    "phase": "00e",
+    "title": "Создать неизменяемый словарь prc_analysis_recipes, backfill по существующему recipe_hash и dual-write без удаления recipe_json",
+    "file": "cards/M1.2.md",
+    "after": [
+      "M1.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r7a",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/*_analysis_recipes_add_hash*",
+      "app/Models/Procurement/Ai/AnalysisRecipeRecord.php",
+      "app/Repositories/Procurement/Ai/Recipes/AnalysisRecipeRepository.php",
+      "app/Repositories/Procurement/Ai/AnalysisRepository.php",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeHashTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeHashTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeHashTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M1.2.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M1.3",
+    "wave": 4,
+    "phase": "00e",
+    "title": "Перевести все 10 production readers на prc_analysis_recipes (COALESCE fallback) без LazyLoading N+1",
+    "file": "cards/M1.3.md",
+    "after": [
+      "M1.2"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r7a",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Models/Procurement/Ai/AnalysisRun.php",
+      "app/Repositories/Procurement/Ai/AnalysisRepository.php",
+      "app/Repositories/Procurement/Ai/AnalysisRunReadRepository.php",
+      "app/Repositories/Procurement/Ai/Reuse/AnalysisReuseRepository.php",
+      "app/Repositories/Procurement/Process/Diagnostics/AttemptFailureRepository.php",
+      "app/Repositories/Procurement/Process/Projection/RecoveryQueryRepository.php",
+      "app/Filament/Resources/Procurement/Documents/RelationManagers/AnalysisHistoryRelationManager.php",
+      "app/Filament/Resources/Procurement/Estimates/Tables/EstimatesTable.php",
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeReaderCompatibilityTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeReaderCompatibilityTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php",
+      "tests/Feature/Procurement/Document/Storage/ChildDocumentsRelationManagerTest.php",
+      "tests/Feature/Procurement/Process/Diagnostics/AttemptFailureClassificationTest.php",
+      "tests/Feature/Admin/Panel/FilamentPerformanceAndRerunTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeReaderCompatibilityTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/ChildDocumentsRelationManagerTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Diagnostics/AttemptFailureClassificationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/FilamentPerformanceAndRerunTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M1.3.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M1.4a",
+    "wave": 4,
+    "phase": "00e",
+    "title": "Изолировать Pulse через PULSE_DB_CONNECTION, PULSE_INGEST_DRIVER=redis и throttling шумных рекордеров (часть 1/2 от M1.4)",
+    "file": "cards/M1.4a.md",
+    "after": [
+      "M1.3"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "config/pulse.php",
+      "config/database.php",
+      ".env.example",
+      "phpunit.xml",
+      "tests/Feature/Observability/PulseIsolationTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Observability/PulseIsolationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Observability/PulseCardsTest.php",
+      "tests/Feature/Observability/PulseGateTest.php",
+      "tests/Feature/Observability/PulseIngestTest.php",
+      "tests/Unit/Config/EnvExampleContractTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Feature/Observability/PulseIsolationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Observability/PulseCardsTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Observability/PulseGateTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Observability/PulseIngestTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Config/EnvExampleContractTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M1.4a.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M1.4b",
+    "wave": 4,
+    "phase": "00e",
+    "title": "Инфраструктура pulse:work в docker-compose и опциональная инициализация отдельной БД agelto_pulse (часть 2/2 от M1.4)",
+    "file": "cards/M1.4b.md",
+    "after": [
+      "M1.4a"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": false,
+    "writeSet": [
+      "docker-compose.yml",
+      "docker/postgres/init/02-pulse-db.sql",
+      "app/Repositories/Observability/PulseStorageRepository.php",
+      "app/Console/Commands/Observability/PulseEnsureUnloggedCommand.php",
+      "tests/Feature/Observability/PulseWorkerIsolationTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Observability/PulseWorkerIsolationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Observability/PulseIsolationTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "bash docker/tests/compose-contract.sh",
+      "bash docker/tests/ci-contract.sh",
+      "make core-test-file TEST_FILE=tests/Feature/Observability/PulseWorkerIsolationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M1.4b.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M1.5a",
+    "wave": 4,
+    "phase": "00e",
+    "title": "Реестр config/retention.php, фасад ops:retention и TTL-очистка 4 FK-свободных таблиц (admission_groups, storage_reservations, bh_tasks, detail_snapshots)",
+    "file": "cards/M1.5a.md",
+    "after": [
+      "M1.4b"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/*_operational_retention_tuning*",
+      "config/cleanup.php",
+      "config/retention.php",
+      "app/Enums/Cleanup/CleanupHandlerKey.php",
+      "app/Services/Cleanup/CleanupRegistry.php",
+      "app/Services/Cleanup/Handlers/Operational/**",
+      "app/Repositories/Cleanup/OperationalRetentionRepository.php",
+      "app/Console/Commands/Cleanup/OpsRetentionCommand.php",
+      "tests/Unit/Contracts/BuiltinKeysTest.php",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Feature/Cleanup/OperationalRetentionFoundationTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Cleanup/OperationalRetentionFoundationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Cleanup/CleanupIntegrationTest.php",
+      "tests/Feature/Cleanup/CleanupOutsideTransactionTest.php",
+      "tests/Feature/Cleanup/BlobSweepTest.php",
+      "tests/Unit/Cleanup/CleanupPipelineTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/OperationalRetentionFoundationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Contracts/BuiltinKeysTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/CleanupIntegrationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/CleanupOutsideTransactionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/BlobSweepTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Cleanup/CleanupPipelineTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M1.5a.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M1.6",
+    "wave": 4,
+    "phase": "00e",
+    "title": "Унифицировать единый writer prc_detail_snapshots (DetailSnapshotRepository + ListingStoreRepository + StatusFinalizer) и LZ4",
+    "file": "cards/M1.6.md",
+    "after": [
+      "M1.5a"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/*_prc_detail_snapshots_compression_and_dedup*",
+      "app/Repositories/Procurement/Crawler/DetailSnapshotRepository.php",
+      "app/Repositories/Procurement/Crawler/ListingStoreRepository.php",
+      "app/Repositories/Procurement/Crawler/DetailFinalizer.php",
+      "app/Repositories/Procurement/Crawler/ListingFinalizer.php",
+      "app/Repositories/Procurement/Crawler/StatusFinalizer.php",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Feature/Procurement/Acquisition/Details/SnapshotDeduplicationTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Acquisition/Details/SnapshotDeduplicationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Acquisition/Details/DetailPartsTest.php",
+      "tests/Feature/Procurement/Acquisition/Details/ValidatedPublicationTest.php",
+      "tests/Feature/Procurement/Acquisition/Listing/ListingCoverageTest.php",
+      "tests/Feature/Procurement/Acquisition/Refresh/RefreshCyclesTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/SnapshotDeduplicationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/DetailPartsTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/ValidatedPublicationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Listing/ListingCoverageTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Refresh/RefreshCyclesTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M1.6.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M1.7",
+    "wave": 4,
+    "phase": "00e",
+    "title": "Удалить prc_analysis_runs.recipe_json после 100% impact inventory, SchemaInventory и S14-адаптации 16 raw-SQL тестов",
+    "file": "cards/M1.7.md",
+    "after": [
+      "M1.6"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r7a",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/*_analysis_recipes_drop_json*",
+      "app/Models/Procurement/Ai/AnalysisRun.php",
+      "app/Repositories/Procurement/Ai/AnalysisRepository.php",
+      "app/Repositories/Procurement/Ai/AnalysisRunReadRepository.php",
+      "app/Repositories/Procurement/Ai/Reuse/AnalysisReuseRepository.php",
+      "app/Repositories/Procurement/Process/Diagnostics/AttemptFailureRepository.php",
+      "app/Repositories/Procurement/Process/Projection/RecoveryQueryRepository.php",
+      "app/Filament/Resources/Procurement/Documents/RelationManagers/AnalysisHistoryRelationManager.php",
+      "app/Filament/Resources/Procurement/Estimates/Tables/EstimatesTable.php",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Feature/Admin/Panel/AdminSafetyRegressionTest.php",
+      "tests/Feature/Admin/Panel/AzGuardAndNPlusOneTest.php",
+      "tests/Feature/Llm/Batch/DirectBatchRepositoryTest.php",
+      "tests/Feature/Procurement/Document/Dedup/EstimateSiblingBatchTest.php",
+      "tests/Feature/Procurement/Document/Dedup/PrepareAndAnalysisReuseTest.php",
+      "tests/Feature/Procurement/Document/Dedup/ProcurementSiblingDeduplicatorTest.php",
+      "tests/Feature/Procurement/Document/Download/DocumentRuntimeTest.php",
+      "tests/Feature/Procurement/Document/Storage/BlobRetentionGcTest.php",
+      "tests/Feature/Procurement/Document/Storage/ChildDocumentsRelationManagerTest.php",
+      "tests/Feature/Procurement/Estimate/EstimatePipelineControlPageTest.php",
+      "tests/Feature/Procurement/Estimate/EstimateResourceTest.php",
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "tests/Feature/Procurement/Extraction/PageSourceFinalizationTest.php",
+      "tests/Feature/Procurement/Extraction/PipelineRunStateRepositoryTest.php",
+      "tests/Feature/Procurement/Process/Diagnostics/ProcessDiagnoseChainTest.php",
+      "tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "tests/Unit/Procurement/Extraction/LaunchCandidateFallbackTest.php",
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeDropJsonTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeDropJsonTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeReaderCompatibilityTest.php",
+      "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "tests/Feature/Procurement/Document/Storage/DocumentResourceTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeDropJsonTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeReaderCompatibilityTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/DocumentResourceTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Dedup/PrepareAndAnalysisReuseTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/ChildDocumentsRelationManagerTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M1.7.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "H0",
+    "wave": 5,
+    "phase": "00b",
+    "title": "[PLAN_GAP] Полевое исследование ЕИС (через штатный BrowseHub/staged-снимки): лоты, совместные, 223-ФЗ, КТРУ и контракты",
+    "file": "cards/H0.md",
+    "after": [
+      "S0"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-helium-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": false,
+    "writeSet": [
+      "backlog/plans/procurement-intelligence/evidence/eis-lots-and-fields-audit.md",
+      "tests/Fixtures/Platforms/Eis/field-audit/**"
+    ],
+    "new_test_files": [],
+    "existing_regression_files": [],
+    "gate_commands": [
+      "test -s backlog/plans/procurement-intelligence/evidence/eis-lots-and-fields-audit.md",
+      "python3 -c \"import pathlib,re,sys; p=pathlib.Path('backlog/plans/procurement-intelligence/evidence/eis-lots-and-fields-audit.md').read_text(); f=list(pathlib.Path('tests/Fixtures/Platforms/Eis/field-audit').rglob('*')); assert len([x for x in f if x.is_file()])>=10, 'need >=10 anonymized HTML/XML fixtures'; assert all(k in p for k in ('44-ФЗ','223-ФЗ','615-ПП','КТРУ','prc_lots','intel_lot_profiles')), 'matrix missing required classes'; print('H0_AUDIT_OK')\""
+    ],
+    "phase_file": "phases/00b-hygiene.md",
+    "materials": [
+      "phases/00b-hygiene.md",
+      "specs/07-sources.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/H0.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "H2b",
+    "wave": 5,
+    "phase": "00b",
+    "title": "[PLAN_GAP] Починка LibreOffice Signal 11 для .doc (2700 conversion_failed в horizon-prepare)",
+    "file": "cards/H2b.md",
+    "after": [
+      "S0"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-medium",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Services/Procurement/Prepare/Strategies/WordStrategy.php",
+      "app/Services/Procurement/Prepare/Dispatcher/WordPrepareStrategy.php",
+      "app/Services/Procurement/Prepare/Dispatcher/LibreOfficeTextPreparer.php",
+      "app/Services/Procurement/Prepare/Tools/LibreOfficeConverter.php",
+      "app/Services/Procurement/Prepare/Tools/libreoffice_export.py",
+      "app/Services/Procurement/Prepare/Tools/BoundedToolProcess.php",
+      "app/Services/Procurement/Prepare/Tools/tool_supervisor.py",
+      "app/Services/Procurement/Prepare/LibreOfficeRetryPolicy.php",
+      "tests/Fixtures/Documents/Prepare/**",
+      "tests/Feature/Procurement/Document/Prepare/WordDocConversionTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Document/Prepare/WordDocConversionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Document/Prepare/LibreOfficeConverterTest.php",
+      "tests/Feature/Procurement/Document/Prepare/LibreOfficeKitTest.php",
+      "tests/Feature/Procurement/Document/Prepare/PrepareSandboxTest.php",
+      "tests/Feature/Procurement/Document/Prepare/PrepareStageDispatcherTest.php",
+      "tests/Unit/Procurement/Document/Prepare/PrepareRecoveryTest.php",
+      "tests/Unit/Procurement/Document/Prepare/GsfxAndWordStrategyTest.php",
+      "tests/Unit/Cleanup/ToolCleanupUnconfirmedTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/WordDocConversionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/LibreOfficeConverterTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/LibreOfficeKitTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/PrepareSandboxTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/PrepareStageDispatcherTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Document/Prepare/PrepareRecoveryTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Document/Prepare/GsfxAndWordStrategyTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Cleanup/ToolCleanupUnconfirmedTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00b-hygiene.md",
+    "materials": [
+      "phases/00b-hygiene.md",
+      "specs/07-sources.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/H2b.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "02.2b",
+    "wave": 5,
+    "phase": "02",
+    "title": "JSON Schema tech-spec-proposal/2 и двухслойный TechSpecProposalValidator (часть 2/2 от 02.2)",
+    "file": "cards/02.2b.md",
+    "after": [
+      "02.1",
+      "02.2a"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r2",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "resources/ai/schemas/agelto_tech_spec_proposal.v2.schema.json",
+      "app/Services/Procurement/Analyzers/TechSpec/Contract/**",
+      "app/Services/Procurement/Analyzers/TechSpec/Validation/**",
+      "tests/Unit/Procurement/Intelligence/TechSpecProposalTest.php"
+    ],
+    "new_test_files": [
+      "tests/Unit/Procurement/Intelligence/TechSpecProposalTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Procurement/Intelligence/FragmentManifestTest.php",
+      "tests/Unit/Procurement/Intelligence/CanonicalUnitTest.php",
+      "tests/Unit/Procurement/Intelligence/PiiRedactorTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/TechSpecProposalTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/FragmentManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/CanonicalUnitTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/PiiRedactorTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/02-evidence.md",
+    "materials": [
+      "phases/02-evidence.md",
+      "specs/02-model.md",
+      "specs/03-extraction.md",
+      "checks/tech-spec-proposal.schema.json",
+      "checks/tech-spec-proposal.json",
+      "07-evaluation.md",
+      "eval-set.v1.jsonl",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/02.2b.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "H2a.1",
+    "wave": 6,
+    "phase": "00b",
+    "title": "Маршрутизация не-сметного .xml (извещения/протоколы/ООЗ) в безопасный text/plain без ломки NativeEstimateStrategy (часть 1/2 от H2a)",
+    "file": "cards/H2a.1.md",
+    "after": [
+      "S0"
+    ],
+    "integrationAfter": [
+      "H2b"
+    ],
+    "executor": {
+      "model": "gemini-helium-medium",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Services/Procurement/Prepare/DocumentFormatRegistry.php",
+      "app/Services/Procurement/Prepare/DocumentFormatInspector.php",
+      "app/Services/Procurement/Prepare/NativeEstimateFormatDetector.php",
+      "app/Services/Procurement/Prepare/NativeEstimateParser.php",
+      "app/Services/Procurement/Prepare/Strategies/NativeEstimateStrategy.php",
+      "app/Services/Procurement/Prepare/Dispatcher/NativeEstimatePrepareStrategy.php",
+      "app/Services/Procurement/Prepare/PrepareStageDispatcher.php",
+      "app/Services/Procurement/Prepare/DocumentPreparer.php",
+      "app/Services/Procurement/Document/DocumentExtensionDetector.php",
+      "app/Services/Procurement/Prepare/Tools/GenericXmlTextExtractor.php",
+      "tests/Feature/Procurement/Document/Prepare/DocumentFormatRoutingTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Document/Prepare/DocumentFormatRoutingTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Document/Prepare/DocumentFormatContractTest.php",
+      "tests/Feature/Procurement/Document/Prepare/GsfxStrategyTest.php",
+      "tests/Feature/Procurement/Document/Prepare/PrepareStageDispatcherTest.php",
+      "tests/Unit/Architecture/DocumentFormatRegistryTest.php",
+      "tests/Unit/Architecture/ScreeningContractTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/DocumentFormatRoutingTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/DocumentFormatContractTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/GsfxStrategyTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/PrepareStageDispatcherTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DocumentFormatRegistryTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/ScreeningContractTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00b-hygiene.md",
+    "materials": [
+      "phases/00b-hygiene.md",
+      "specs/07-sources.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/H2a.1.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "H2c.1",
+    "wave": 6,
+    "phase": "00b",
+    "title": "Починка распаковки однотомных .rar (RAR4/RAR5) под строгим Landlock+Seccomp sandbox (часть 1/2 от H2c)",
+    "file": "cards/H2c.1.md",
+    "after": [
+      "S0"
+    ],
+    "integrationAfter": [
+      "H2b"
+    ],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Services/Procurement/Prepare/Archive/RarArchiveAdapter.php",
+      "app/Services/Procurement/Prepare/Archive/ArchiveAdapterSupport.php",
+      "app/Services/Procurement/Prepare/Tools/BoundedToolProcess.php",
+      "app/Services/Procurement/Prepare/Tools/tool_supervisor.py",
+      "docker/php/Dockerfile",
+      "docker/tests/document-preparation-contract.sh",
+      "tests/Feature/Procurement/Document/Archive/RarArchivePreparationTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Document/Archive/RarArchivePreparationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Document/Archive/ArchiveStrategyTest.php",
+      "tests/Feature/Procurement/Document/Archive/ArchiveStorageAndRecursionTest.php",
+      "tests/Feature/Procurement/Document/Prepare/PrepareSandboxTest.php",
+      "tests/Unit/Cleanup/ToolCleanupUnconfirmedTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "bash docker/tests/ci-contract.sh",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Archive/RarArchivePreparationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Archive/ArchiveStrategyTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Archive/ArchiveStorageAndRecursionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/PrepareSandboxTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Cleanup/ToolCleanupUnconfirmedTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00b-hygiene.md",
+    "materials": [
+      "phases/00b-hygiene.md",
+      "specs/07-sources.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/H2c.1.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "H2a.2",
+    "wave": 6,
+    "phase": "00b",
+    "title": "[PLAN_GAP] Детекция 121–141B JSON-ошибок filestore ЕИС на этапе Download и BrowseHub upload (часть 2/2 от H2a)",
+    "file": "cards/H2a.2.md",
+    "after": [
+      "H2a.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-helium-medium",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Services/Procurement/Document/Download/**",
+      "app/Services/Procurement/Document/DownloadHandler.php",
+      "app/Services/Procurement/BrowseHub/AgeltoPayloadValidator.php",
+      "app/Enums/Procurement/Document/DesktopTaskError.php",
+      "tests/Feature/Procurement/Document/Download/FilestoreJsonErrorDetectionTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Document/Download/FilestoreJsonErrorDetectionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Document/Download/DownloadHandlerTest.php",
+      "tests/Feature/Procurement/BrowseHub/DesktopDownloadControllerTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Download/FilestoreJsonErrorDetectionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Download/DownloadHandlerTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/BrowseHub/DesktopDownloadControllerTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00b-hygiene.md",
+    "materials": [
+      "phases/00b-hygiene.md",
+      "specs/07-sources.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/H2a.2.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "02.3",
+    "wave": 6,
+    "phase": "02",
+    "title": "TechSpecReviewBuilder и вывод старого/нового формата в TechSpecAnalyzer (без правки legacy теста)",
+    "file": "cards/02.3.md",
+    "after": [
+      "02.2b"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-helium-medium",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Services/Procurement/Analyzers/TechSpec/Review/**",
+      "app/Services/Procurement/Analyzers/TechSpec/TechSpecAnalyzer.php",
+      "tests/Unit/Procurement/Intelligence/TechSpecReviewBuilderTest.php"
+    ],
+    "new_test_files": [
+      "tests/Unit/Procurement/Intelligence/TechSpecReviewBuilderTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Procurement/Extraction/TechSpecAnalyzerSummaryTest.php",
+      "tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "tests/Feature/Procurement/Extraction/CanonicalUiTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/TechSpecReviewBuilderTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Extraction/TechSpecAnalyzerSummaryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/CanonicalUiTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/02-evidence.md",
+    "materials": [
+      "phases/02-evidence.md",
+      "specs/03-extraction.md",
+      "checks/tech-spec-proposal.json",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/02.3.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "H3-min",
+    "wave": 7,
+    "phase": "00b",
+    "title": "Append-only события членства документов в пакете (intel_package_membership_events) через DB::afterCommit fail-open (D05)",
+    "file": "cards/H3-min.md",
+    "after": [
+      "I0.2"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r6a",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/intel/*_intel_package_membership_events*",
+      "app/Repositories/Procurement/Crawler/DetailFinalizer.php",
+      "app/Repositories/Procurement/Document/DocumentCatalogRepository.php",
+      "app/Repositories/Procurement/Document/DocumentVersionRepository.php",
+      "app/Repositories/Procurement/Document/DownloadFinalizer.php",
+      "app/Repositories/Procurement/Intelligence/Membership/**",
+      "tests/Feature/Procurement/Acquisition/Details/PackageMembershipEventsTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Acquisition/Details/PackageMembershipEventsTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "tests/Feature/Procurement/Document/Storage/DocumentIndexerTest.php",
+      "tests/Feature/Procurement/Document/Download/DownloadHandlerTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/PackageMembershipEventsTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/DocumentIndexerTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Download/DownloadHandlerTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00b-hygiene.md",
+    "materials": [
+      "phases/00b-hygiene.md",
+      "specs/07-sources.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/H3-min.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "H2c.2",
+    "wave": 8,
+    "phase": "00b",
+    "title": "[PLAN_GAP] Оркестрация многотомных архивов (partN.rar, .r00, .z01) через PrepareHandler и Retention",
+    "file": "cards/H2c.2.md",
+    "after": [
+      "H2c.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Services/Procurement/Document/PrepareHandler.php",
+      "app/Repositories/Procurement/Document/PrepareSourceRepository.php",
+      "app/Repositories/Procurement/Document/PrepareFinalizer.php",
+      "app/Repositories/Procurement/Document/PrepareStorageRepository.php",
+      "app/Repositories/Procurement/Document/DownloadFinalizer.php",
+      "app/Repositories/Procurement/Document/BlobRetentionRepository.php",
+      "app/Services/Procurement/Document/Retention/ArchiveMemberVerification.php",
+      "app/Services/Procurement/Prepare/Archive/**",
+      "app/Services/Procurement/Prepare/Tools/tool_supervisor.py",
+      "tests/Feature/Procurement/Document/Archive/MultiVolumeArchivePreparationTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Document/Archive/MultiVolumeArchivePreparationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Document/Archive/RarArchivePreparationTest.php",
+      "tests/Feature/Procurement/Document/Archive/ArchiveStorageAndRecursionTest.php",
+      "tests/Feature/Procurement/Document/Download/NestedBlobRetentionTest.php",
+      "tests/Unit/Cleanup/ToolCleanupUnconfirmedTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Archive/MultiVolumeArchivePreparationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Archive/RarArchivePreparationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Archive/ArchiveStorageAndRecursionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Download/NestedBlobRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Cleanup/ToolCleanupUnconfirmedTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00b-hygiene.md",
+    "materials": [
+      "phases/00b-hygiene.md",
+      "specs/07-sources.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/H2c.2.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "H1a.1",
+    "wave": 8,
+    "phase": "00b",
+    "title": "Парсеры ЕИС (1/2): полная строка ikz, 17 колонок prc_eis_details (nullable 5 bool) и обратная совместимость DetailValueCodec",
+    "file": "cards/H1a.1.md",
+    "after": [
+      "H3-min",
+      "M1.7"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-helium-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r6b",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/*_prc_eis_details_nullable_booleans*",
+      "app/Dto/Platforms/Eis/EisDetailExtension.php",
+      "app/Repositories/Platforms/Eis/EisDetailStoreRepository.php",
+      "app/Services/Platforms/Eis/Card/CommonInfoParser.php",
+      "app/Services/Platforms/Eis/Card/CardDomHelper.php",
+      "app/Services/Platforms/Eis/Card/EisIkzParser.php",
+      "app/Services/Platforms/Eis/Card/EisXmlNoticeParser.php",
+      "app/Services/Procurement/Acquisition/Detail/DetailValueCodec.php",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Unit/Platforms/Eis/Card/EisDetailsExtractionTest.php"
+    ],
+    "new_test_files": [
+      "tests/Unit/Platforms/Eis/Card/EisDetailsExtractionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Platforms/Eis/Card/CommonInfoParserTest.php",
+      "tests/Unit/Platforms/Eis/EisAlternativeSourcesTest.php",
+      "tests/Unit/Platforms/Eis/EisParsersHardeningTest.php",
+      "tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "tests/Feature/Procurement/Acquisition/Details/ExtensionSingleWriterTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/Card/EisDetailsExtractionTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/Card/CommonInfoParserTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/EisAlternativeSourcesTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/EisParsersHardeningTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/ExtensionSingleWriterTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00b-hygiene.md",
+    "materials": [
+      "phases/00b-hygiene.md",
+      "specs/07-sources.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/H1a.1.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "H1a.2",
+    "wave": 9,
+    "phase": "00b",
+    "title": "Парсеры ЕИС (2/2): сквозная передача docDescription/kind, inn/kpp из XML/ИКЗ и region_code (с теневой сверкой)",
+    "file": "cards/H1a.2.md",
+    "after": [
+      "H1a.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-helium-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r6b",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Services/Platforms/Eis/Card/DocumentsParser.php",
+      "app/Services/Platforms/Eis/Card/PartiesParser.php",
+      "app/Services/Platforms/Eis/Card/CommonInfoParser.php",
+      "app/Services/Platforms/Eis/Card/EisXmlNoticeParser.php",
+      "app/Services/Platforms/Eis/EisDetailSource.php",
+      "app/Dto/Procurement/Details/CommonInfoData.php",
+      "app/Dto/Procurement/Details/DocumentData.php",
+      "app/Dto/Procurement/Details/OrganizationData.php",
+      "app/Dto/Procurement/Document/Download/DocumentReference.php",
+      "app/Dto/Procurement/Acquisition/Detail/ProcurementSnapshot.php",
+      "app/Services/Procurement/Acquisition/Detail/DetailValueCodec.php",
+      "app/Services/Procurement/Acquisition/Detail/HeadSnapshot.php",
+      "app/Repositories/Procurement/Crawler/DetailFinalizer.php",
+      "app/Repositories/Procurement/Document/DocumentCatalogRepository.php",
+      "app/Services/Organization/OrganizationResolver.php",
+      "tests/Unit/Platforms/Eis/Card/DocumentsParserTest.php",
+      "tests/Unit/Platforms/Eis/Card/PartiesParserTest.php",
+      "tests/Feature/Procurement/Acquisition/Details/EisMetadataPropagationTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Acquisition/Details/EisMetadataPropagationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "tests/Feature/Procurement/Document/Storage/DocumentIndexerTest.php",
+      "tests/Unit/Platforms/Eis/EisAlternativeSourcesTest.php",
+      "tests/Unit/Platforms/Eis/EisParsersHardeningTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/EisMetadataPropagationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/Card/DocumentsParserTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/Card/PartiesParserTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/DocumentIndexerTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/EisAlternativeSourcesTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/EisParsersHardeningTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00b-hygiene.md",
+    "materials": [
+      "phases/00b-hygiene.md",
+      "specs/07-sources.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/H1a.2.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "H1b.1",
+    "wave": 9,
+    "phase": "00b",
+    "title": "Парсеры ЕИС: структурированные характеристики КТРУ/ОКПД2 в prc_items.characteristics (часть 1/2 от H1b, без H0 и без миграций)",
+    "file": "cards/H1b.1.md",
+    "after": [
+      "H1a.2"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r6c",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Services/Platforms/Eis/Card/CommonInfoParser.php",
+      "app/Services/Platforms/Eis/Card/EisXmlNoticeParser.php",
+      "app/Services/Platforms/Eis/Card/CardDomHelper.php",
+      "app/Dto/Procurement/Details/PurchaseItemRowData.php",
+      "app/Services/Procurement/Acquisition/Detail/DetailValueCodec.php",
+      "app/Services/Procurement/Detail/CommonInfoProcessor.php",
+      "tests/Feature/Procurement/Acquisition/Details/EisKtruCharacteristicsTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Acquisition/Details/EisKtruCharacteristicsTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Platforms/Eis/Card/CommonInfoParserTest.php",
+      "tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "tests/Unit/Platforms/Eis/EisAlternativeSourcesTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/EisKtruCharacteristicsTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/Card/CommonInfoParserTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/EisAlternativeSourcesTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00b-hygiene.md",
+    "materials": [
+      "phases/00b-hygiene.md",
+      "specs/07-sources.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/H1b.1.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "03.1a",
+    "wave": 10,
+    "phase": "03",
+    "title": "Process Core: TaskPurpose (extract_tech_spec_proposal), DocumentExtractionProgress v6 codec и разделение Registry pipeline/registeredPipeline (часть 1/2 от 03.1)",
+    "file": "cards/03.1a.md",
+    "after": [
+      "I0.2",
+      "M1.7",
+      "02.3"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r3",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Enums/Procurement/Ai/TaskPurpose.php",
+      "app/Enums/Procurement/Analyzers/TechSpec/TechSpecLlmPurpose.php",
+      "app/Dto/Procurement/Ai/Execution/AnalysisRecipe.php",
+      "app/Dto/Procurement/Ai/Extraction/DocumentExtractionProgress.php",
+      "app/Dto/Procurement/Ai/Extraction/DocumentExtractionEnvelope.php",
+      "app/Services/Procurement/Contracts/DocumentAnalyzerRegistry.php",
+      "app/Services/Procurement/Extraction/Orchestration/AnalysisStageRouter.php",
+      "app/Services/Procurement/Extraction/Orchestration/ExtractionStageCodec.php",
+      "tests/Fixtures/ProcessCore/Llm/acceptance-v1.json",
+      "tests/Fixtures/ProcessCore/manifest.json",
+      "tests/Feature/Procurement/Extraction/TaskPurposeAndStageRouterTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/TaskPurposeAndStageRouterTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/TaskManifestTest.php",
+      "tests/Feature/Procurement/Extraction/AnalysisStageRouterTest.php",
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
+      "tests/Unit/Support/EnumPresentationTest.php",
+      "tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/TaskPurposeAndStageRouterTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/TaskManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisStageRouterTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/03-tech-spec.md",
+    "materials": [
+      "phases/03-tech-spec.md",
+      "specs/01-integration.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/03.1a.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "03.1b",
+    "wave": 10,
+    "phase": "03",
+    "title": "Process Core: D03 публикация в agelto_intel (intel-pointer/1, dependency_unavailable) и совместимость D04 (часть 2/2 от 03.1)",
+    "file": "cards/03.1b.md",
+    "after": [
+      "03.1a"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r3",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Dto/Procurement/Ai/Extraction/IntelPointerProjection.php",
+      "app/Repositories/Procurement/Intelligence/Synthesis/IntelSynthesisRepository.php",
+      "app/Repositories/Procurement/Intelligence/Synthesis/IntelPublicationRepository.php",
+      "app/Repositories/Procurement/Ai/AnalysisResultProjectionRepository.php",
+      "app/Repositories/Procurement/Ai/Reuse/AnalysisReuseRepository.php",
+      "app/Services/Procurement/Extraction/AnalysisReuseService.php",
+      "tests/Feature/Procurement/Extraction/TaskPurposePublicationTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/TaskPurposePublicationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "tests/Feature/Procurement/Extraction/CandidateRunsAndPrimarySelectionTest.php",
+      "tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php",
+      "tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/TaskPurposePublicationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/CandidateRunsAndPrimarySelectionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/03-tech-spec.md",
+    "materials": [
+      "phases/03-tech-spec.md",
+      "specs/01-integration.md",
+      "specs/10-decisions.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/03.1b.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "03.2",
+    "wave": 10,
+    "phase": "03",
+    "title": "Process Core: document-extraction/1 sections[] по отдельной ветке TechSpec с изоляцией хэша смет, приоритетом очередей и пилотным допуском",
+    "file": "cards/03.2.md",
+    "after": [
+      "03.1b",
+      "02.3"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r3",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "config/ai.php",
+      ".env.example",
+      "app/Enums/Procurement/Analyzers/TechSpec/TechSpecPromptStep.php",
+      "app/Services/Procurement/Analyzers/TechSpec/TechSpecAnalyzer.php",
+      "app/Services/Procurement/Analyzers/TechSpec/Pipeline/**",
+      "app/Services/Procurement/Screening/ScreeningPolicy.php",
+      "app/Services/Procurement/Screening/ScreeningHandler.php",
+      "app/Repositories/Procurement/Ai/ScreeningFinalizer.php",
+      "app/Repositories/Procurement/Ai/Execution/ExtractionQueueGroup.php",
+      "app/Services/Procurement/Extraction/Orchestration/AnalysisRecipeFactory.php",
+      "app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php",
+      "app/Services/Procurement/Extraction/Orchestration/Generation/GenerationPrompt.php",
+      "app/Services/Procurement/Extraction/Orchestration/Generation/GenerationPlanBuilder.php",
+      "app/Services/Procurement/Extraction/Orchestration/Generation/GenerationAttachments.php",
+      "app/Services/Procurement/Extraction/Provider/AnalysisCallCoordinator.php",
+      "app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php",
+      "app/Services/Procurement/ControLlm/Rules/AgeltoPurposeAliasResolver.php",
+      "app/Services/Procurement/ControLlm/AgentHub/AgentHubWireCodec.php",
+      "resources/tech_specs/ai/prompts/extraction-tech-spec-proposal-v2/**",
+      "tests/Support/IsolatedPromptCanon.php",
+      "tests/Fixtures/ProcessCore/Llm/acceptance-v1.json",
+      "tests/Fixtures/ProcessCore/runtime-inputs.json",
+      "tests/Fixtures/ProcessCore/manifest.json",
+      "tests/Feature/Procurement/Extraction/TechSpecPipelineTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/TechSpecPipelineTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisStageRouterTest.php",
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
+      "tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "tests/Feature/Procurement/Extraction/NativeEstimateTrackTest.php",
+      "tests/Feature/Procurement/Extraction/SecondDocumentTypeTest.php",
+      "tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "tests/Unit/Support/EnumPresentationTest.php",
+      "tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "tests/Unit/Config/EnvExampleContractTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/TechSpecPipelineTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisStageRouterTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/NativeEstimateTrackTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/SecondDocumentTypeTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Config/EnvExampleContractTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/03-tech-spec.md",
+    "materials": [
+      "phases/03-tech-spec.md",
+      "specs/01-integration.md",
+      "specs/03-extraction.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/03.2.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "H1b.2",
+    "wave": 10,
+    "phase": "00b",
+    "title": "Парсеры ЕИС (по итогам H0): лоты prc_lots + фикс UNIQUE prc_bids + intel_lot_profiles + совместные закупки (часть 2/2 от H1b)",
+    "file": "cards/H1b.2.md",
+    "after": [
+      "H0",
+      "H1b.1",
+      "I0.2"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r6c",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/*_prc_bids_lot_unique*",
+      "database/migrations/intel/*_intel_lot_profiles*",
+      "app/Dto/Procurement/Details/**",
+      "app/Dto/Procurement/Acquisition/Detail/ProcurementSnapshot.php",
+      "app/Services/Procurement/Acquisition/Detail/DetailValueCodec.php",
+      "app/Services/Platforms/Eis/Card/CommonInfoParser.php",
+      "app/Services/Platforms/Eis/Card/EisXmlNoticeParser.php",
+      "app/Services/Platforms/Eis/Card/PartiesParser.php",
+      "app/Services/Platforms/Eis/Card/SupplierResultsParser.php",
+      "app/Services/Platforms/Eis/EisDetailSource.php",
+      "app/Services/Procurement/Detail/CommonInfoProcessor.php",
+      "app/Services/Procurement/Detail/OrganizationPartiesProcessor.php",
+      "app/Services/Procurement/Detail/SupplierResultsProcessor.php",
+      "app/Repositories/Procurement/ProcurementDetailStoreRepository.php",
+      "app/Repositories/Procurement/Crawler/DetailFinalizer.php",
+      "app/Repositories/Procurement/Intelligence/Lots/**",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Feature/Procurement/Acquisition/Details/EisLotsAndJointProcurementTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Acquisition/Details/EisLotsAndJointProcurementTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Acquisition/Details/SupplierResultsProcessorTest.php",
+      "tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "tests/Feature/Procurement/Acquisition/Details/ProtocolAwardTest.php",
+      "tests/Unit/Platforms/Eis/Card/SupplierResultsParserTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/EisLotsAndJointProcurementTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/SupplierResultsProcessorTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/ProtocolAwardTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/Card/SupplierResultsParserTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00b-hygiene.md",
+    "materials": [
+      "phases/00b-hygiene.md",
+      "specs/07-sources.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/H1b.2.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "05.1",
+    "wave": 11,
+    "phase": "05",
+    "title": "DemandLine, demand_kind, QuantityNormalizer, кластер дублей ЛСР и выгрузка реестра (с репозиторием и защитой от формул)",
+    "file": "cards/05.1.md",
+    "after": [
+      "I0.2",
+      "02.2a"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Dto/Procurement/Intelligence/Demand/**",
+      "app/Enums/Procurement/Intelligence/Demand/**",
+      "app/Repositories/Procurement/Intelligence/Demand/**",
+      "app/Services/Procurement/Intelligence/Demand/**",
+      "tests/Feature/Procurement/Intelligence/DemandLineNormalizationTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/DemandLineNormalizationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "tests/Feature/Procurement/Extraction/EstimateWriterRoundTripTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/DemandLineNormalizationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/EstimateWriterRoundTripTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/05-reconcile.md",
+    "materials": [
+      "phases/05-reconcile.md",
+      "specs/05-reconciliation.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/05.1.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "IR0.1",
+    "wave": 11,
+    "phase": "00d",
+    "title": "Канонический слепок document-ir/1 (intel_document_ir), DocumentIrStore и fail-open хуки PrepareHandler + RepresentationWriter (часть 1/2 от IR0)",
+    "file": "cards/IR0.1.md",
+    "after": [
+      "I0.2",
+      "02.2a",
+      "H2a.1",
+      "H2b",
+      "H2c.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/intel/*_intel_document_ir*",
+      "config/intel.php",
+      ".env.example",
+      "app/Repositories/Procurement/Intelligence/Ir/DocumentIrRepository.php",
+      "app/Services/Procurement/Intelligence/Ir/**",
+      "app/Services/Procurement/Document/PrepareHandler.php",
+      "app/Services/Procurement/Prepare/RepresentationWriter.php",
+      "tests/Feature/Procurement/Intelligence/DocumentIrStoreTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/DocumentIrStoreTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Document/Storage/RepresentationRetentionTest.php",
+      "tests/Feature/Procurement/Document/Prepare/RepresentationContractTest.php",
+      "tests/Feature/Procurement/Document/Prepare/RepresentationStorageFaultInjectionTest.php",
+      "tests/Feature/Procurement/Document/Storage/StoredDocumentWriterTest.php",
+      "tests/Feature/Procurement/Document/Dedup/PrepareAndAnalysisReuseTest.php",
+      "tests/Feature/Procurement/Document/Prepare/PrepareManifestTest.php",
+      "tests/Unit/Procurement/Document/Prepare/PreparedArtifactPublisherTest.php",
+      "tests/Unit/Config/EnvExampleContractTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/DocumentIrStoreTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/RepresentationRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/RepresentationContractTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/RepresentationStorageFaultInjectionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/StoredDocumentWriterTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Dedup/PrepareAndAnalysisReuseTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/PrepareManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Document/Prepare/PreparedArtifactPublisherTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Config/EnvExampleContractTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00d-document-ir.md",
+    "materials": [
+      "phases/00d-document-ir.md",
+      "specs/12-document-ir-and-promotion.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/IR0.1.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "03.3",
+    "wave": 11,
+    "phase": "03",
+    "title": "Process Core: защита публикаций ТЗ от гонок GC/очистки (4 гонки) и гарантия 548 документов «текст без оригинала» (D02)",
+    "file": "cards/03.3.md",
+    "after": [
+      "03.2"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r3",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Services/Procurement/Analyzers/TechSpec/Pipeline/TechSpecExtractionHandler.php",
+      "app/Services/Procurement/Analyzers/TechSpec/Pipeline/TechSpecPublicationHandler.php",
+      "app/Repositories/Procurement/Intelligence/Synthesis/IntelPublicationRepository.php",
+      "app/Services/Procurement/Extraction/Orchestration/AnalysisFeeder.php",
+      "app/Repositories/Procurement/Document/BlobRetentionRepository.php",
+      "app/Repositories/Procurement/Document/EvictedDocumentRepository.php",
+      "tests/Feature/Procurement/Extraction/TechSpecPipelineGcRaceTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/TechSpecPipelineGcRaceTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "tests/Feature/Procurement/Extraction/ScreeningRetentionTest.php",
+      "tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php",
+      "tests/Feature/Procurement/Document/Storage/RepresentationRetentionTest.php",
+      "tests/Feature/Procurement/Document/Storage/BlobRetentionGcTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/TechSpecPipelineGcRaceTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/ScreeningRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/RepresentationRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/BlobRetentionGcTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/03-tech-spec.md",
+    "materials": [
+      "phases/03-tech-spec.md",
+      "specs/01-integration.md",
+      "specs/10-decisions.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/03.3.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "04.1",
+    "wave": 12,
+    "phase": "04",
+    "title": "Просмотр проверенного обзора ТЗ и доказательных ссылок в Filament + разделённые действия ревью оператора",
+    "file": "cards/04.1.md",
+    "after": [
+      "I0.2",
+      "01.2",
+      "02.3",
+      "03.1b",
+      "03.2"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Filament/Resources/Procurement/Ai/Analyses/**",
+      "app/Actions/Procurement/Ai/ReviewAnalysisAction.php",
+      "app/Repositories/Procurement/Ai/AnalysisReviewRepository.php",
+      "app/Enums/Procurement/Ai/CorrectionReason.php",
+      "app/Repositories/Procurement/Intelligence/Synthesis/IntelSynthesisRepository.php",
+      "tests/Feature/Procurement/Intelligence/TechSpecReviewViewTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/TechSpecReviewViewTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "tests/Integration/Procurement/Concurrency/AnalysisReviewConcurrencyTest.php",
+      "tests/Feature/Procurement/Evaluation/HoldoutAndReviewIntegrityTest.php",
+      "tests/Feature/Procurement/Extraction/AiCorrectionTest.php",
+      "tests/Unit/Support/EnumPresentationTest.php",
+      "tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/TechSpecReviewViewTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "make core-test-file TEST_FILE=tests/Integration/Procurement/Concurrency/AnalysisReviewConcurrencyTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Evaluation/HoldoutAndReviewIntegrityTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AiCorrectionTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/04-search.md",
+    "materials": [
+      "phases/04-search.md",
+      "specs/03-extraction.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/04.1.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "IR0.2",
+    "wave": 12,
+    "phase": "00d",
+    "title": "Команда intel:replay:from-ir и расширяемый реестр IrReplayAdapter (часть 2/2 от IR0, после 03.2)",
+    "file": "cards/IR0.2.md",
+    "after": [
+      "IR0.1",
+      "03.2"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Repositories/Procurement/Intelligence/Ir/ReplayCandidateRepository.php",
+      "app/Services/Procurement/Intelligence/Ir/Replay/**",
+      "app/Console/Commands/Procurement/Intelligence/ReplayFromIrCommand.php",
+      "tests/Feature/Procurement/Intelligence/ReplayFromIrTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/ReplayFromIrTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Intelligence/DocumentIrStoreTest.php",
+      "tests/Feature/Procurement/Document/Storage/RepresentationRetentionTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/ReplayFromIrTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/DocumentIrStoreTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/RepresentationRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00d-document-ir.md",
+    "materials": [
+      "phases/00d-document-ir.md",
+      "specs/12-document-ir-and-promotion.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/IR0.2.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "05.2a",
+    "wave": 12,
+    "phase": "05",
+    "title": "Допуск семейств (1/3 от 05.2): секция specification в document-extraction/1 и подключение ВОР/дефектовки к DemandLine",
+    "file": "cards/05.2a.md",
+    "after": [
+      "03.3",
+      "05.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Services/Procurement/Analyzers/TechSpec/**",
+      "resources/tech_specs/ai/prompts/**",
+      "resources/ai/schemas/agelto_document_extraction.v1.schema.json",
+      "app/Services/Procurement/Intelligence/Demand/**",
+      "tests/Fixtures/ProcessCore/runtime-inputs.json",
+      "tests/Fixtures/ProcessCore/manifest.json",
+      "tests/Feature/Procurement/Extraction/SpecificationAndVorAdmissionTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/SpecificationAndVorAdmissionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "tests/Feature/Procurement/Intelligence/DemandLineNormalizationTest.php",
+      "tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/SpecificationAndVorAdmissionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/DemandLineNormalizationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/05-reconcile.md",
+    "materials": [
+      "phases/05-reconcile.md",
+      "specs/05-reconciliation.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/05.2a.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "04.2",
+    "wave": 13,
+    "phase": "04",
+    "title": "Индекс intel_searchable_facts, intel_taxonomy_terms, intel_entity_tags, intel_review_sentences и FK на intel_lot_profiles",
+    "file": "cards/04.2.md",
+    "after": [
+      "I0.2",
+      "H1b.2",
+      "01.3",
+      "02.2a",
+      "03.1b",
+      "03.2",
+      "04.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r4",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/intel/*_create_intel_search_and_taxonomy_tables.php",
+      "app/Repositories/Procurement/Intelligence/Search/**",
+      "app/Repositories/Procurement/Intelligence/Taxonomy/**",
+      "app/Services/Procurement/Intelligence/Search/**",
+      "tests/Feature/Procurement/Intelligence/IntelSearchIndexTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/IntelSearchIndexTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Intelligence/BaselineSearchTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelSearchIndexTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/BaselineSearchTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/04-search.md",
+    "materials": [
+      "phases/04-search.md",
+      "specs/04-index.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/04.2.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "05.2b",
+    "wave": 13,
+    "phase": "05",
+    "title": "Допуск семейств (2/3 от 05.2): ContractDraftAnalyzer (существующий AiDocumentType::ContractDraft) и секция schedule",
+    "file": "cards/05.2b.md",
+    "after": [
+      "05.2a"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r5",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "config/ai.php",
+      ".env.example",
+      "app/Enums/Procurement/Ai/TaskPurpose.php",
+      "app/Enums/Procurement/Analyzers/ContractDraft/**",
+      "app/Services/Procurement/Analyzers/ContractDraft/**",
+      "app/Filament/Support/LlmPresentation.php",
+      "app/Services/Procurement/ControLlm/Filament/AgeltoPromptScopePresentation.php",
+      "app/Services/Procurement/Screening/ScreeningPolicy.php",
+      "resources/contract_drafts/ai/prompts/**",
+      "resources/ai/schemas/agelto_contract_draft_proposal.v1.schema.json",
+      "tests/Support/IsolatedPromptCanon.php",
+      "tests/Fixtures/ProcessCore/runtime-inputs.json",
+      "tests/Fixtures/ProcessCore/manifest.json",
+      "tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "tests/Unit/Support/EnumPresentationTest.php",
+      "tests/Feature/Procurement/Extraction/ContractDraftAndScheduleAdmissionTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/ContractDraftAndScheduleAdmissionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "tests/Feature/Procurement/Extraction/SecondDocumentTypeTest.php",
+      "tests/Feature/Procurement/Extraction/TaskManifestTest.php",
+      "tests/Feature/Procurement/Extraction/AnalysisStageRouterTest.php",
+      "tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "tests/Unit/Config/EnvExampleContractTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/ContractDraftAndScheduleAdmissionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/SecondDocumentTypeTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/TaskManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisStageRouterTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Config/EnvExampleContractTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/05-reconcile.md",
+    "materials": [
+      "phases/05-reconcile.md",
+      "specs/05-reconciliation.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/05.2b.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "04.3",
+    "wave": 14,
+    "phase": "04",
+    "title": "Свежесть индекса, инвариант tenant_id IS NULL и неотвратимый 152-ФЗ отзыв (intel_archive_takedowns)",
+    "file": "cards/04.3.md",
+    "after": [
+      "I0.2",
+      "04.2"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r4",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Repositories/Procurement/Intelligence/Search/**",
+      "app/Repositories/Procurement/Intelligence/Taxonomy/**",
+      "app/Services/Procurement/Intelligence/Search/**",
+      "tests/Feature/Procurement/Intelligence/TechSpecReviewViewTest.php",
+      "tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "tests/Feature/Procurement/Intelligence/BaselineSearchTest.php",
+      "tests/Feature/Procurement/Intelligence/IntelSearchIndexTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/TechSpecReviewViewTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelSearchIndexTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/BaselineSearchTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/04-search.md",
+    "materials": [
+      "phases/04-search.md",
+      "specs/04-index.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/04.3.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "05.2c",
+    "wave": 14,
+    "phase": "05",
+    "title": "Допуск семейств (3/3 от 05.2): секции marketplace_offer и kac в смешанных файлах (строгий role_id=offer/example)",
+    "file": "cards/05.2c.md",
+    "after": [
+      "05.2b"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Services/Procurement/Analyzers/TechSpec/**",
+      "app/Services/Procurement/Intelligence/Demand/**",
+      "resources/tech_specs/ai/prompts/**",
+      "tests/Fixtures/ProcessCore/runtime-inputs.json",
+      "tests/Fixtures/ProcessCore/manifest.json",
+      "tests/Feature/Procurement/Extraction/MarketplaceOfferAndKacAdmissionTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/MarketplaceOfferAndKacAdmissionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/EstimateWriterRoundTripTest.php",
+      "tests/Feature/Procurement/Extraction/CandidateRunsAndPrimarySelectionTest.php",
+      "tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/MarketplaceOfferAndKacAdmissionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/EstimateWriterRoundTripTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/CandidateRunsAndPrimarySelectionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/05-reconcile.md",
+    "materials": [
+      "phases/05-reconcile.md",
+      "specs/05-reconciliation.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/05.2c.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "05.3",
+    "wave": 15,
+    "phase": "05",
+    "title": "PackageReview, intel_package_reviews, intel_link_decisions, сверка конфликтов, обновление intel_lot_profiles и предложения G2",
+    "file": "cards/05.3.md",
+    "after": [
+      "I0.2",
+      "H1b.2",
+      "04.3",
+      "05.1",
+      "05.2c"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r5",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/intel/*_create_intel_package_reviews_and_links_tables.php",
+      "app/Repositories/Procurement/Intelligence/Reconcile/**",
+      "app/Repositories/Procurement/Intelligence/Lots/**",
+      "app/Services/Procurement/Intelligence/Reconcile/**",
+      "tests/Feature/Procurement/Intelligence/PackageReconcileTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/PackageReconcileTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Intelligence/DemandLineNormalizationTest.php",
+      "tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/PackageReconcileTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/DemandLineNormalizationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/05-reconcile.md",
+    "materials": [
+      "phases/05-reconcile.md",
+      "specs/05-reconciliation.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/05.3.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M2.0",
+    "wave": 16,
+    "phase": "00e",
+    "title": "Апгрейд движка партиционирования: daily+monthly, DETACH CONCURRENTLY вне TX, pre-DROP hooks и interval-aware /ready (часть 1/5 от M2)",
+    "file": "cards/M2.0.md",
+    "after": [
+      "M1.7",
+      "03.3"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r7b",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "config/partitioning.php",
+      "app/Repositories/Storage/PartitionRepository.php",
+      "app/Services/Storage/PartitionMaintenanceService.php",
+      "app/Services/Storage/PartitionPreDropHook.php",
+      "app/Services/PartitionCoverage.php",
+      "app/Console/Commands/MaintainPartitions.php",
+      "app/Services/Health/ApplicationReadiness.php",
+      "routes/console.php",
+      "scripts/check-domain-boundaries.php",
+      "tests/Feature/Infra/MaintainPartitionsTest.php",
+      "tests/Feature/Infra/PartitionCoverageTest.php",
+      "tests/Feature/Infra/PartitionRetentionTest.php",
+      "tests/Feature/Health/PartitionReadinessTest.php",
+      "tests/Feature/Infra/PartitionDetachConcurrentlyTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Infra/PartitionDetachConcurrentlyTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Infra/PartitionDetachConcurrentlyTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Infra/MaintainPartitionsTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Infra/PartitionCoverageTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Infra/PartitionRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Health/PartitionReadinessTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M2.0.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M2.1",
+    "wave": 16,
+    "phase": "00e",
+    "title": "Дневное партиционирование prc_process_outbox + prc_process_outbox_dedup + prc_process_outbox_dead (DLQ) (часть 2/5 от M2)",
+    "file": "cards/M2.1.md",
+    "after": [
+      "M2.0"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r7b",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/*_partition_prc_process_outbox*",
+      "config/partitioning.php",
+      "config/cleanup.php",
+      "app/Dto/Procurement/Process/Execution/ClaimedOutboxMessage.php",
+      "app/Repositories/Procurement/Process/Work/OutboxRepository.php",
+      "app/Services/Procurement/Process/Daemons/OutboxDelivery.php",
+      "app/Services/Procurement/Process/Daemons/RelayDaemon.php",
+      "app/Services/Procurement/Process/Daemons/FeederDaemon.php",
+      "app/Services/Procurement/Process/Daemons/ProjectorDaemon.php",
+      "app/Services/Storage/OutboxPartitionPreDropHook.php",
+      "app/Repositories/Cleanup/OutboxCleanup.php",
+      "app/Services/Cleanup/Handlers/PublishedOutbox.php",
+      "app/Services/Cleanup/OutboxCatchUp.php",
+      "app/Repositories/Procurement/Process/Diagnostics/ProcessHealthReadRepository.php",
+      "app/Repositories/Procurement/Process/Diagnostics/ProcessLedgerReadRepository.php",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Feature/Cleanup/CleanupIntegrationTest.php",
+      "tests/Feature/Procurement/Process/Execution/ProcessLedgerSchemaTest.php",
+      "tests/Feature/Cleanup/OutboxPartitionRetentionTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Cleanup/OutboxPartitionRetentionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Cleanup/CleanupOutsideTransactionTest.php",
+      "tests/Feature/Procurement/Process/Execution/OutboxAndHistoryRetentionTest.php",
+      "tests/Feature/Procurement/Process/Liveness/FeederSelectionTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineLivenessTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/OutboxPartitionRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/CleanupIntegrationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/CleanupOutsideTransactionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Execution/OutboxAndHistoryRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Execution/ProcessLedgerSchemaTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/FeederSelectionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineLivenessTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M2.1.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "05.4",
+    "wave": 16,
+    "phase": "05",
+    "title": "PackageDiff между ревизиями (поверх H3-min) и read-only отображение в RevisionsRelationManager без ->form(",
+    "file": "cards/05.4.md",
+    "after": [
+      "05.3",
+      "H3-min"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": false,
+    "requires_rig": true,
+    "writeSet": [
+      "app/Services/Procurement/Intelligence/Diff/**",
+      "app/Repositories/Procurement/Intelligence/Membership/**",
+      "app/Filament/Resources/Procurement/Procurements/RelationManagers/RevisionsRelationManager.php",
+      "tests/Feature/Procurement/Intelligence/PackageDiffTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/PackageDiffTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/History/ProcurementHistoryTest.php",
+      "tests/Feature/Procurement/History/RevisionDiffServiceTest.php",
+      "tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/PackageDiffTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/History/ProcurementHistoryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/History/RevisionDiffServiceTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/05-reconcile.md",
+    "materials": [
+      "phases/05-reconcile.md",
+      "specs/05-reconciliation.md",
+      "specs/10-decisions.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/05.4.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "06.1a",
+    "wave": 17,
+    "phase": "06",
+    "title": "Единый слой авторизованного чтения AzGuard + 4 базовые агентские операции (search, package, evidence, compare) и intel_agent_selections (часть 1/2 от 06.1)",
+    "file": "cards/06.1a.md",
+    "after": [
+      "I0.2",
+      "H1b.2",
+      "04.3",
+      "05.4"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r6",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/intel/*_create_intel_agent_selections_table.php",
+      "app/Repositories/Procurement/Intelligence/Agent/**",
+      "app/Services/Procurement/Intelligence/Agent/**",
+      "tests/Feature/Procurement/Intelligence/AgentReadContractTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/AgentReadContractTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "tests/Feature/Procurement/Intelligence/PackageReconcileTest.php",
+      "tests/Feature/Procurement/Intelligence/PackageDiffTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/AgentReadContractTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/PackageReconcileTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/PackageDiffTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/06-agents.md",
+    "materials": [
+      "phases/06-agents.md",
+      "specs/06-agent.md",
+      "specs/10-decisions.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/06.1a.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "06.1b",
+    "wave": 18,
+    "phase": "06",
+    "title": "3 детерминированные метрики (coverage/1, requirement_share/1, confirmed_supply_qty/1), aggregate/contributors, intel_agent_calculations и бюджет агента (часть 2/2 от 06.1)",
+    "file": "cards/06.1b.md",
+    "after": [
+      "06.1a"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r6",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/intel/*_create_intel_agent_calculations_table.php",
+      "app/Services/Procurement/Intelligence/Metrics/**",
+      "app/Repositories/Procurement/Intelligence/Agent/**",
+      "app/Services/Procurement/Intelligence/Agent/**",
+      "tests/Feature/Procurement/Intelligence/SelectionMetricsTest.php",
+      "tests/Feature/Procurement/Intelligence/AgentBudgetAndAdversarialTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/SelectionMetricsTest.php",
+      "tests/Feature/Procurement/Intelligence/AgentBudgetAndAdversarialTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Intelligence/AgentReadContractTest.php",
+      "tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/SelectionMetricsTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/AgentBudgetAndAdversarialTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/AgentReadContractTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/06-agents.md",
+    "materials": [
+      "phases/06-agents.md",
+      "specs/06-agent.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/06.1b.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "06.2",
+    "wave": 19,
+    "phase": "06",
+    "title": "intel_saved_searches: сохранённый поиск с повторной проверкой прав AzGuard и отзывом (retraction)",
+    "file": "cards/06.2.md",
+    "after": [
+      "06.1a"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r6",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/intel/*_create_intel_saved_searches_table.php",
+      "app/Repositories/Procurement/Intelligence/SavedSearch/**",
+      "app/Services/Procurement/Intelligence/SavedSearch/**",
+      "tests/Feature/Procurement/Intelligence/SavedSearchRetractionTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/SavedSearchRetractionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Intelligence/AgentReadContractTest.php",
+      "tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/SavedSearchRetractionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/AgentReadContractTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/06-agents.md",
+    "materials": [
+      "phases/06-agents.md",
+      "specs/06-agent.md",
+      "specs/11-intel-storage.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": false,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/06.2.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M2.4",
+    "wave": 20,
+    "phase": "00e",
+    "title": "Дневная витрина стоимости llm_cost_daily без партиционирования vendor-таблицы llm_provider_calls (часть 5/5 от M2)",
+    "file": "cards/M2.4.md",
+    "after": [
+      "M2.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-medium",
+      "family": "gemini"
+    },
+    "review_gate": "auto_gate",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/*_create_llm_cost_daily*",
+      "app/Repositories/Llm/CostDailyRepository.php",
+      "app/Console/Commands/Llm/RollupLlmCostDailyCommand.php",
+      "routes/console.php",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Feature/Llm/Accounting/LlmCostDailyRollupTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Llm/Accounting/LlmCostDailyRollupTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Llm/Accounting/BillingSyncAndSpendGuardTest.php",
+      "tests/Feature/Llm/Accounting/LlmLedgerAndReceiptRegressionTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Accounting/LlmCostDailyRollupTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Accounting/BillingSyncAndSpendGuardTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Accounting/LlmLedgerAndReceiptRegressionTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "mode": "rig-gate",
+      "family": "supervisor",
+      "model": "rig-gate"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M2.4.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M3.1",
+    "wave": 21,
+    "phase": "00e",
+    "title": "ADR 0012, prc_process_projection_checkpoints, checkpoint-rebuild и чистка run_time_idx (-234 МБ) без ломки инвариантов (часть 1/2 от M3)",
+    "file": "cards/M3.1.md",
+    "after": [
+      "M2.4",
+      "03.3"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r7c",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "docs/dev/adr/0012-process-transitions-partitioning-and-checkpoints.md",
+      "docs/dev/_index.md",
+      "database/migrations/*_create_projection_checkpoints_and_tune_transition_indexes*",
+      "app/Repositories/Procurement/Process/Projection/ProjectionCheckpointRepository.php",
+      "app/Repositories/Procurement/Process/Projection/ProjectionRepository.php",
+      "app/Services/Procurement/Process/Projection/ProjectionCheckpointer.php",
+      "app/Services/Procurement/Process/Projection/ProjectionRebuilder.php",
+      "app/Console/Commands/Process/ProjectionCheckpointCommand.php",
+      "app/Console/Commands/Process/MetricsRebuildCommand.php",
+      "routes/console.php",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Feature/Procurement/Process/Projection/ProjectionCheckpointRebuildTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Process/Projection/ProjectionCheckpointRebuildTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Process/Projection/ProjectionApplyTest.php",
+      "tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php",
+      "tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php",
+      "tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php",
+      "tests/Feature/Procurement/Process/Projection/RetentionServiceTest.php",
+      "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionCheckpointRebuildTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionApplyTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/RetentionServiceTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "xhigh",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M3.1.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M3.2",
+    "wave": 22,
+    "phase": "00e",
+    "title": "[PLAN_GAP] Месячные партиции prc_process_transitions + партиционированные receipts + cold archive + отмена 365д (часть 2/2 от M3)",
+    "file": "cards/M3.2.md",
+    "after": [
+      "M2.1",
+      "M3.1"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r7c",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/*_partition_transitions_and_receipts*",
+      "config/process.php",
+      "config/cleanup.php",
+      "config/partitioning.php",
+      "app/Dto/Procurement/Process/Projection/ProjectedEvent.php",
+      "app/Dto/Procurement/Process/Projection/ProjectionState.php",
+      "app/Services/Procurement/Process/Projection/**",
+      "app/Repositories/Procurement/Process/Projection/**",
+      "app/Services/Storage/TransitionsPartitionPreDropHook.php",
+      "app/Services/Storage/ProjectionReceiptsPreDropHook.php",
+      "app/Services/Cleanup/Handlers/Transitions.php",
+      "app/Console/Commands/Process/PruneHistoryCommand.php",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Feature/Procurement/Process/Projection/RetentionServiceTest.php",
+      "tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php",
+      "tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php",
+      "tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php",
+      "tests/Feature/Procurement/Process/Execution/OutboxAndHistoryRetentionTest.php",
+      "tests/Feature/Procurement/Process/Execution/ProcessLedgerSchemaTest.php",
+      "tests/Feature/Procurement/Process/Projection/TransitionPartitionAndCheckpointTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Procurement/Process/Projection/TransitionPartitionAndCheckpointTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Process/Projection/ProjectionApplyTest.php",
+      "tests/Feature/Procurement/Process/Projection/ProjectionCheckpointRebuildTest.php",
+      "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php",
+      "tests/Feature/Procurement/Process/Projection/AuditObservabilityRegressionTest.php",
+      "tests/Feature/Procurement/Process/Liveness/FeederSelectionTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineLivenessTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/TransitionPartitionAndCheckpointTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionApplyTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionCheckpointRebuildTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/RetentionServiceTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Execution/OutboxAndHistoryRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Execution/ProcessLedgerSchemaTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/AuditObservabilityRegressionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/FeederSelectionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineLivenessTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "xhigh",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M3.2.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M2.2",
+    "wave": 23,
+    "phase": "00e",
+    "title": "[PLAN_GAP] Подключение upstream axiomasoft/proxyma v1.3.0: подавление read-аудита, rollup/партиции pxm_audit_events (часть 3/5 от M2)",
+    "file": "cards/M2.2.md",
+    "after": [
+      "M3.2"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r7b",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "docker/private-vendors.lock.json",
+      "composer.json",
+      "composer.lock",
+      "config/partitioning.php",
+      "tests/Fixtures/ProcessCore/runtime-inputs.json",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Feature/Cleanup/ProxymaReplayTest.php",
+      "tests/Feature/Cleanup/ProxymaAuditRetentionTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Cleanup/ProxymaAuditRetentionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Network/Proxyma/ReplayCatalogCommandTest.php",
+      "tests/Feature/Procurement/Network/Proxyma/ReplaySecretRotationTest.php",
+      "tests/Unit/Cleanup/CapacityTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "bash docker/tests/vendor-contract.sh",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/ProxymaAuditRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/ProxymaReplayTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Network/Proxyma/ReplayCatalogCommandTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Network/Proxyma/ReplaySecretRotationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Cleanup/CapacityTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M2.2.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M2.3",
+    "wave": 24,
+    "phase": "00e",
+    "title": "[PLAN_GAP] Retention prc_process_attempts + компактная сводка prc_process_failures (требуется ADR по 8 FK и fencing UNIQUE) (часть 4/5 от M2)",
+    "file": "cards/M2.3.md",
+    "after": [
+      "M2.2"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r7b",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "docs/dev/adr/0013-process-attempts-retention-strategy.md",
+      "database/migrations/*_prc_process_attempts_retention*",
+      "app/Repositories/Cleanup/AttemptsRetentionRepository.php",
+      "app/Services/Cleanup/Handlers/Operational/ProcessAttemptsRetention.php",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Feature/Cleanup/ProcessAttemptsRetentionTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Cleanup/ProcessAttemptsRetentionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Process/Execution/FinalizeFenceTest.php",
+      "tests/Feature/Procurement/Process/Diagnostics/AttemptFailureClassificationTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/ProcessAttemptsRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Execution/FinalizeFenceTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Diagnostics/AttemptFailureClassificationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M2.3.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M1.5b",
+    "wave": 25,
+    "phase": "00e",
+    "title": "[PLAN_GAP] TTL-очистка FK-связанных таблиц Process Core (prc_operation_intents и prc_process_work) после M2.3 и M3.2",
+    "file": "cards/M1.5b.md",
+    "after": [
+      "M2.3",
+      "M3.2"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r7a",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/*_process_work_and_intents_retention*",
+      "config/retention.php",
+      "config/cleanup.php",
+      "app/Enums/Cleanup/CleanupHandlerKey.php",
+      "app/Services/Cleanup/Handlers/Operational/ProcessWorkRetention.php",
+      "app/Services/Cleanup/Handlers/Operational/OperationIntentsRetention.php",
+      "app/Repositories/Cleanup/OperationalRetentionRepository.php",
+      "tests/Unit/Contracts/BuiltinKeysTest.php",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Feature/Cleanup/ProcessWorkAndIntentsRetentionTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Cleanup/ProcessWorkAndIntentsRetentionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Cleanup/OperationalRetentionFoundationTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineLivenessTest.php",
+      "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/ProcessWorkAndIntentsRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/OperationalRetentionFoundationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineLivenessTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M1.5b.json",
+    "context_scout_required": true
+  },
+  {
+    "id": "M1.5c",
+    "wave": 26,
+    "phase": "00e",
+    "title": "[PLAN_GAP] TTL-очистка vendor/финансовых таблиц (pxm_permits/demands/operations/reservations и llm_budget_reservations + llm_budget_daily)",
+    "file": "cards/M1.5c.md",
+    "after": [
+      "M1.5b",
+      "M2.2",
+      "M2.4"
+    ],
+    "integrationAfter": [],
+    "executor": {
+      "model": "gemini-4-neon-high",
+      "family": "gemini"
+    },
+    "review_gate": "astra_r7a",
+    "touches_migrations": true,
+    "requires_rig": true,
+    "writeSet": [
+      "database/migrations/*_llm_budget_daily_and_pxm_retention*",
+      "config/retention.php",
+      "app/Services/Cleanup/Handlers/Operational/BudgetReservationsRetention.php",
+      "app/Repositories/Cleanup/OperationalRetentionRepository.php",
+      "tests/Support/ProcessCore/SchemaInventory.php",
+      "tests/Support/ProcessCore/schema-inventory.json",
+      "docs/dev/process-schema.md",
+      "docker/tests/process-core/test_schema_inventory.py",
+      "tests/Feature/Cleanup/BudgetAndProxymaRetentionTest.php"
+    ],
+    "new_test_files": [
+      "tests/Feature/Cleanup/BudgetAndProxymaRetentionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Cleanup/ProxymaReplayTest.php",
+      "tests/Feature/Llm/Accounting/BudgetLedgerTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/BudgetAndProxymaRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/ProxymaReplayTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Accounting/BudgetLedgerTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "phase_file": "phases/00e-db-hygiene.md",
+    "materials": [
+      "phases/00e-db-hygiene.md",
+      "specs/13-db-retention-and-hygiene.md",
+      "specs/14-invariants-and-non-regression.md"
+    ],
+    "card_contract": {
+      "self_contained": true,
+      "mechanical_scope": true,
+      "max_fix_rounds": 2,
+      "semantic_blocked_terminal": true,
+      "review_same_candidate_sha": true,
+      "review_findings_must_reference_acceptance_item": true,
+      "r2_new_requirements_forbidden": true
+    },
+    "forbiddenSet": [
+      ".env",
+      "vendor/**",
+      "resources/proxies/list.json",
+      "*.pem",
+      "*.crx"
+    ],
+    "reviewer": {
+      "model": "gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "family": "codex"
+    },
+    "impact_inventory_required": true,
+    "preflight_required": true,
+    "context_inventory": "context-inventory/M1.5c.json",
+    "context_scout_required": true
+  }
+]

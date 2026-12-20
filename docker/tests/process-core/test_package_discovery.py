@@ -2,12 +2,31 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def compatible_php_binary():
+    requested = os.environ.get("PHP_BINARY")
+    candidates = [requested] if requested else ["php8.6", "php"]
+    for candidate in candidates:
+        if not candidate:
+            continue
+        binary = shutil.which(candidate)
+        if binary is None:
+            continue
+        result = subprocess.run(
+            [binary, "-r", "echo PHP_VERSION_ID;"], capture_output=True, text=True, timeout=15,
+        )
+        version = result.stdout.strip()
+        if result.returncode == 0 and version.isdecimal() and int(version) >= 80600:
+            return binary
+    return "php"
 
 BRIDGE = r"""
 require $argv[1].'/vendor/autoload.php';
@@ -58,7 +77,7 @@ class PackageDiscoveryCacheTest(unittest.TestCase):
                 "<?php return ['providers'=>[" + repr(core) + "], 'eager'=>[" + repr(core)
                 + "], 'deferred'=>[], 'when'=>[]];")
             result = subprocess.run(
-                [os.environ.get("PHP_BINARY", "php"), "-r", BRIDGE, str(ROOT), str(root)],
+                [compatible_php_binary(), "-r", BRIDGE, str(ROOT), str(root)],
                 capture_output=True, text=True, cwd=ROOT)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             actual = json.loads(result.stdout)

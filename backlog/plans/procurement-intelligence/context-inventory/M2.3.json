@@ -1,0 +1,67 @@
+{
+  "id": "M2.3",
+  "status": "PLAN_GAP",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§3 — prc_process_attempts 30d + prc_process_failures)",
+    "database/migrations/2026_10_25_100000_create_prc_process_ledger_tables.php (PK(id), UNIQUE(id, work_id), UNIQUE(work_id, generation)!)",
+    "docs/dev/process-schema.md (все 8 входящих FK из 6 таблиц: prc_admission_groups, prc_analysis_llm_requests, prc_observations, prc_outbound_operations, prc_process_work.last_failure_attempt_id, prc_storage_reservations[3 FK])",
+    "app/Repositories/Procurement/Process/Diagnostics/QuarantineReadRepository.php (JOIN по prc_process_work.last_failure_attempt_id!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "prc_process_attempts (8 incoming FKs + UNIQUE(work_id, generation) fencing)",
+    "prc_process_failures (new compact failure summary table)"
+  ],
+  "readers": [
+    "WorkStoreRepository, WorkFinalizationRepository, RecoveryRepository, AttemptFailureRepository, WorkChainReadRepository, QuarantineReadRepository"
+  ],
+  "writers": [
+    "WorkMutationRepository, WorkFinalizationRepository, AttemptFailureRepository, AttemptsRetentionRepository"
+  ],
+  "direct_sql_references": [
+    "8 incoming FKs blocking PG partitioning: prc_admission_groups.attempt_id, prc_analysis_llm_requests.attempt_id, prc_observations.attempt_id, prc_outbound_operations.parent_attempt_id, prc_process_work.last_failure_attempt_id, prc_storage_reservations.(attempt_id | (attempt_id,work_id) | repair_attempt_id)",
+    "Fencing invariant: UNIQUE (work_id, generation) CANNOT include started_at without breaking cross-month fencing!"
+  ],
+  "migrations_and_indexes": [
+    "Заблокировано выбором между Вариантом A (без партиционирования + prc_process_failures + FK-safe батч-очистка) и Вариантом B (ADR на снятие 8 FK + вынос fencing-уникальности в отдельную таблицу)."
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Cleanup/ProcessAttemptsRetentionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Process/Execution/FinalizeFenceTest.php",
+      "tests/Feature/Procurement/Process/Diagnostics/AttemptFailureClassificationTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/ProcessAttemptsRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Execution/FinalizeFenceTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Diagnostics/AttemptFailureClassificationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Глобальный fencing UNIQUE(work_id, generation) не нарушается через границу месяца",
+    "Активные attempts и attempts со ссылками из незавершённых storage_reservations/quarantined works не удаляются"
+  ],
+  "concurrency_cases": [
+    "Конкурентная финализация попытки и retention-очистка не дают 23503 или потери сбоев"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "После принятия ADR 0013.",
+    "idempotency": "Повторный перенос сбоев в prc_process_failures идемпотентен по attempt_id.",
+    "rollback": "Откат миграции prc_process_failures и отключение хэндлера."
+  },
+  "write_set_closure": {
+    "closed": false,
+    "notes": "PLAN_GAP: прямое месячное партиционирование prc_process_attempts из S13 невозможно в PostgreSQL без нарушения fencing-инварианта UNIQUE(work_id, generation) и удаления 8 входящих FK из 6 таблиц Process Core. Требуется решение владельца (Вариант A vs Вариант B)."
+  },
+  "open_questions": [
+    "Выбор архитектуры для prc_process_attempts (528 МБ): Вариант A (рекомендовано — оставить таблицу непартиционированной, сохранить UNIQUE(work_id, generation) и все 8 FK, добавить prc_process_failures + bounded FK-safe батч-очистку >30д для терминальных attempts без ссылок после обнуления last_failure_attempt_id у терминальных works) ИЛИ Вариант B (ADR 0013 на снятие 8 входящих FK и вынос fencing-уникальности в отдельную таблицу ради месячных партиций)?"
+  ]
+}

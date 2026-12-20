@@ -1,0 +1,85 @@
+{
+  "id": "03.1a",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/03-tech-spec.md (раздел 03.1 п.1 и п.2)",
+    "backlog/plans/procurement-intelligence/specs/01-integration.md (§1-§3 — in-flight kill-switch и изоляция хэша смет)",
+    "app/Enums/Procurement/Ai/TaskPurpose.php (L9-43 — 6 cases + label(), проверяется EnumPresentationTest!)",
+    "app/Enums/Procurement/Analyzers/TechSpec/TechSpecLlmPurpose.php (сохранить ExtractTechSpecSummary!)",
+    "app/Dto/Procurement/Ai/Execution/AnalysisRecipe.php (L103 restoreTasks() — хэшируется в acceptance-v1.json!)",
+    "app/Services/Procurement/Contracts/DocumentAnalyzerRegistry.php (L95-100 — pipeline() с hasExtraction() роняет in-flight работы при выключении флага!)",
+    "app/Services/Procurement/Extraction/Orchestration/AnalysisStageRouter.php (L26-81 — pipeline() и preparePublication())",
+    "app/Services/Procurement/Extraction/Orchestration/ExtractionStageCodec.php (L20-212 — schema v1-v5)",
+    "tests/Fixtures/ProcessCore/Llm/acceptance-v1.json & tests/Fixtures/ProcessCore/manifest.json (L68-95)"
+  ],
+  "symbols_to_change_or_verify": [
+    "TaskPurpose: + case ExtractTechSpecProposal = 'extract_tech_spec_proposal' + русский label() в match",
+    "TechSpecLlmPurpose: + case ExtractTechSpecProposal = 'extract_tech_spec_proposal' + русский label() (не трогать ExtractTechSpecSummary!)",
+    "AnalysisRecipe: restoreTasks() корректно валидирует/десериализует TaskPurpose::ExtractTechSpecProposal (кидает InvalidArgumentException на неизвестный purpose, не ValueError!)",
+    "app/Dto/Procurement/Ai/Extraction/DocumentExtractionProgress.php (NEW, dir 12->13/25): inputHash, receiptId, reaskOrdinal, blockedReason, intelSynthesisId, epochMonth, payloadSha256",
+    "app/Dto/Procurement/Ai/Extraction/DocumentExtractionEnvelope.php (NEW, dir 13->14/25): schema='document-extraction/1', sections[], coverage, sourceObservedAt",
+    "DocumentAnalyzerRegistry: сохранить pipeline(AiDocumentType) (с hasExtraction() для admission) + добавить registeredPipeline(AiDocumentType): ?SupportsAnalysisPipeline (без проверки hasExtraction() для уже поставленных работ!)",
+    "AnalysisStageRouter::pipeline(): перевести на $this->registry->registeredPipeline($type), сохранив строгий guard против ExtractionWindowInput для usesWindowPlan() === false",
+    "ExtractionStageCodec: добавить schema v6 encode/decode для DocumentExtractionProgress без единого изменения семантики v1-v5",
+    "tests/Fixtures/ProcessCore/{Llm/acceptance-v1.json,manifest.json}: синхронизация хэшей после правки AnalysisRecipe.php (make core-manifest-sync)"
+  ],
+  "readers": [
+    "AnalysisStageRouter -> reads DocumentAnalyzerRegistry::registeredPipeline() & ExtractionStageCodec",
+    "AnalysisRecipe::restore() -> reads TaskPurpose::fromPurpose() (post-M1.7 читает из prc_analysis_recipes, 0 ссылок на recipe_json!)",
+    "EnumPresentationTest -> reads TaskPurpose::cases() & TechSpecLlmPurpose::cases()"
+  ],
+  "writers": [
+    "ExtractionStageCodec -> serializes DocumentExtractionProgress v6 into prc_process_work.checkpoint"
+  ],
+  "direct_sql_references": [
+    "Нет новых SQL-запросов (post-M1.7: AnalysisRepository::screenedType уже читает из prc_analysis_recipes через recipe_hash)."
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/TaskPurposeAndStageRouterTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/TaskManifestTest.php",
+      "tests/Feature/Procurement/Extraction/AnalysisStageRouterTest.php",
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
+      "tests/Unit/Support/EnumPresentationTest.php",
+      "tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/TaskPurposeAndStageRouterTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/TaskManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisStageRouterTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Неизвестный task_purpose в рецепте -> AnalysisRecipe::restore() кидает InvalidArgumentException (не необработанный ValueError), AnalysisStageRouter возвращает StageBlocked(InvalidRecipeConfiguration)",
+    "ExtractionStageCodec::decodeCheckpoint() отвергает неизвестную версию схемы (v99) и повреждённый v6; legacy v1–v5 декодируются побитово идентично",
+    "ExtractionWindowInput, направленный в анализатор с usesWindowPlan() === false -> PublicationBlocked(InvalidRecipeConfiguration)",
+    "Выключение hasExtraction() (AI_TECH_SPEC_EXTRACTION_ENABLED=false) ПОСЛЕ постановки работы НЕ ломает выполнение/финализацию in-flight DocumentExtractionInput и PublicationInput через registeredPipeline()"
+  ],
+  "concurrency_cases": [
+    "Параллельное декодирование v1–v5 (сметы) и v6 (ТЗ) на одном воркере не конфликтует и не портит состояние"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД; строго после M1.7 (recipe_json уже удалён) и I0.2.",
+    "idempotency": "Чистые DTO/enum/codec изменения; encode->decode->encode даёт побитово идентичный JSON.",
+    "rollback": "Откатить коммит 03.1a (включая manifest hashes); сметные рецепты не затрагиваются."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Выделена из монолитной 199-файловой 03.1 в точный 11-файловый writeSet! Закрыты утечки: TechSpecLlmPurpose, DocumentAnalyzerRegistry, AnalysisStageRouter, ExtractionStageCodec, acceptance-v1.json, manifest.json. Соблюдён DirectorySizeGuard (0 новых файлов в Orchestration 24/25 и Repositories/Ai 25/25!). TaskManifestTest и AnalysisStageRouterTest остаются нетронутыми по S14."
+  },
+  "open_questions": []
+}

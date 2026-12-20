@@ -1,0 +1,83 @@
+{
+  "id": "05.2b",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/05-reconcile.md (раздел 05.2 — contract_draft и schedule)",
+    "app/Enums/Procurement/Ai/AiDocumentType.php & database/migrations/2026_12_12_010100_add_prc_ai_document_axis_checks.php ('contract_draft' УЖЕ в DB CHECK!)",
+    "app/Services/Procurement/Contracts/DocumentAnalyzerRegistry.php (L27-88 — требования к promptSteps/purposes нового анализатора)",
+    "app/Filament/Support/LlmPresentation.php (L29-43) & app/Services/Procurement/ControLlm/Filament/AgeltoPromptScopePresentation.php (L55-64)",
+    "app/Services/Procurement/Screening/ScreeningPolicy.php (L86-97 — fallback hasExtractionAnalyzer)",
+    "local/vendors/controllm/packages/core/src/Application/Prompts/PromptCanonReader.php (L22-25, L125-133 — строгий паттерн */ai/prompts/*/*.md!)",
+    "tests/Feature/Llm/Prompts/PromptSeederTest.php (L15-31 — S14 расширение списка enum'ов!) & tests/Unit/Support/EnumPresentationTest.php (L125-147)"
+  ],
+  "symbols_to_change_or_verify": [
+    "config/ai.php & .env.example: 'contract_draft_extraction_enabled' => (bool) env('AI_CONTRACT_DRAFT_EXTRACTION_ENABLED', false) + регистрация AiDocumentType::ContractDraft->value => ContractDraftAnalyzer::class",
+    "app/Enums/Procurement/Ai/TaskPurpose.php: + ExtractContractDraft = 'extract_contract_draft' + label()",
+    "app/Enums/Procurement/Analyzers/ContractDraft/{ContractDraftPromptStep,ContractDraftLlmPurpose}.php (NEW — без пересечений с Core/Estimate/TechSpec!)",
+    "app/Services/Procurement/Analyzers/ContractDraft/{ContractDraftAnalyzer,Pipeline/*}.php (NEW — implements DocumentAnalyzer + SupportsAnalysisPipeline, usesWindowPlan() => false, публикует в agelto_intel через IntelPublicationRepository + секция schedule section_role_id=5)",
+    "app/Filament/Support/LlmPresentation.php & AgeltoPromptScopePresentation.php & ScreeningPolicy.php (L86-97): добавить поддержку ContractDraftPromptStep / ContractDraftLlmPurpose / contract_draft_extraction_enabled",
+    "resources/contract_drafts/ai/prompts/extraction-contract-draft/0-extraction-contract-draft.md (NEW — строго 1 уровень под resources/ и 1 уровень под ai/prompts/) & resources/ai/schemas/agelto_contract_draft_proposal.v1.schema.json (NEW)",
+    "tests/Support/IsolatedPromptCanon.php: + 'contract_drafts/ai/prompts'",
+    "tests/Feature/Llm/Prompts/PromptSeederTest.php & tests/Unit/Support/EnumPresentationTest.php: S14-добавление ContractDraftPromptStep / ContractDraftLlmPurpose (без удаления/ослабления старых 11 промптов и проверок!)",
+    "tests/Fixtures/ProcessCore/{runtime-inputs.json,manifest.json}: синхронизация хэшей"
+  ],
+  "readers": [
+    "DocumentAnalyzerRegistry -> discovers ContractDraftAnalyzer from config('ai.analyzers')",
+    "PromptCanonReader -> scans resources/contract_drafts/ai/prompts/*/*.md"
+  ],
+  "writers": [
+    "ContractDraftAnalyzer pipeline -> writes contract_draft + schedule (section_role_id=5) to agelto_intel via IntelSynthesisRepository / IntelPublicationRepository (0 записей в prc_estimates!)"
+  ],
+  "direct_sql_references": [
+    "Новых миграций БД нет: AiDocumentType::ContractDraft ('contract_draft') уже разрешён во всех 6 CHECK-ограничениях 2026_12_12_010100!"
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/ContractDraftAndScheduleAdmissionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "tests/Feature/Procurement/Extraction/SecondDocumentTypeTest.php",
+      "tests/Feature/Procurement/Extraction/TaskManifestTest.php",
+      "tests/Feature/Procurement/Extraction/AnalysisStageRouterTest.php",
+      "tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "tests/Unit/Config/EnvExampleContractTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/ContractDraftAndScheduleAdmissionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/SecondDocumentTypeTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/TaskManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisStageRouterTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Config/EnvExampleContractTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "При дефолтном AI_CONTRACT_DRAFT_EXTRACTION_ENABLED=false ScreeningPolicy::decideForRun() возвращает Retain/KnownTypeNoAnalyzer, 0 задач извлечения, сметные рецепты и хэши не затронуты",
+    "PromptSeeder идемпотентен, ai:prompts:sync --check === 0, все 11 промптов 2026 сохраняют прежние версии",
+    "Конфликт/пересечение ContractDraftPromptStep или ContractDraftLlmPurpose с Core/Estimate/TechSpec невозможен (DocumentAnalyzerRegistryTest зелёный)"
+  ],
+  "concurrency_cases": [
+    "Выключение AI_CONTRACT_DRAFT_EXTRACTION_ENABLED во время полёта останавливает новые постановки, а уже поставленные работы доходят через registeredPipeline()"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД; строго после 05.2a.",
+    "idempotency": "Повторный PromptSeeder и повторная публикация contract_draft/schedule идемпотентны.",
+    "rollback": "AI_CONTRACT_DRAFT_EXTRACTION_ENABLED=false или откат коммита 05.2b."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из 05.2 (2/3) по правилу S05. Закрыты все 9 ранее пропущенных обязательных точек (config/ai.php, .env.example, TaskPurpose, Enums/ContractDraft, LlmPresentation, AgeltoPromptScopePresentation, ScreeningPolicy, PromptSeederTest, EnumPresentationTest, IsolatedPromptCanon, runtime-inputs.json, manifest.json). Привязан ревьюер Astra r5 за S14-расширение PromptSeederTest и EnumPresentationTest."
+  },
+  "open_questions": []
+}

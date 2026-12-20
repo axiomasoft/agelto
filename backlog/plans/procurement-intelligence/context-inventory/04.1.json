@@ -1,0 +1,76 @@
+{
+  "id": "04.1",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/04-search.md (раздел 04.1)",
+    "app/Filament/Resources/Procurement/Ai/Analyses/Schemas/AnalysisResultSection.php (L1-207 — unreadableResult на L176, нельзя ломать AnalysisResourceTest:250-264!)",
+    "app/Filament/Resources/Procurement/Ai/Analyses/Pages/ViewAnalysis.php (L105-160 — approveAction, rejectWithCorrectionAction)",
+    "app/Actions/Procurement/Ai/ReviewAnalysisAction.php (L1-74) & app/Repositories/Procurement/Ai/AnalysisReviewRepository.php (L1-61 — whitelist 4 колонок + storeCorrectionLocked)",
+    "app/Enums/Procurement/Ai/CorrectionReason.php (L1-30) & database/migrations/2026_07_09_100052_create_prc_ai_corrections_table.php (reason — text без CHECK!)",
+    "app/Services/Procurement/Analyzers/Estimate/Eval/GoldExampleRecorder.php (L34-54 — read-only: подтверждает безопасный no-op для не-смет)",
+    "tests/Feature/Procurement/Extraction/AnalysisResourceTest.php (L250-355 — S14 проверки точной фразы и имён экшенов approve/rejectWithCorrection!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "app/Enums/Procurement/Ai/CorrectionReason.php: + SourceError = 'source_error', UnitError = 'unit_error', WrongProduct = 'wrong_product' с русскими label()",
+    "app/Repositories/Procurement/Intelligence/Synthesis/IntelSynthesisRepository.php: read-метод loadForAnalysisView(IntelPointerProjection): ?TechSpecReviewPayload (мягкий catch при недоступности intel / удалённом S3 payload -> degraded state без 500)",
+    "app/Filament/Resources/Procurement/Ai/Analyses/Schemas/AnalysisResultSection.php: рендер intel-pointer/1 (секции, claims, null_reason, фрагмент-ссылка через HtmlString+e() с проверкой DocumentPermission::View) + предупреждение «ограниченная доказательность» для legacy tech_spec_summary/1 + нетронутый unreadableResult() для битого JSON",
+    "app/Filament/Resources/Procurement/Ai/Analyses/Pages/ViewAnalysis.php & ReviewAnalysisAction.php & AnalysisReviewRepository.php: разделённые опции «ошибка источника / ошибка единицы / не тот товар» (пишутся в prc_ai_corrections с версией результата, не трогая result и не создавая сметный gold!) + явный отказ при superseded_at !== null"
+  ],
+  "readers": [
+    "AnalysisResultSection -> reads IntelSynthesisRepository::loadForAnalysisView() (zero DB::* inside Filament!)",
+    "ViewAnalysis -> checks DocumentPermission::View before rendering document link"
+  ],
+  "writers": [
+    "ReviewAnalysisAction / AnalysisReviewRepository -> updates ONLY 4 whitelisted review columns on prc_ai_analyses (honors trigger prc_ai_accepted_result_immutable) + inserts into prc_ai_corrections"
+  ],
+  "direct_sql_references": [
+    "Trigger prc_ai_accepted_result_immutable (2026_07_04_100025:97-109): запрещает менять result/document_type на prc_ai_analyses (SQLSTATE 23514)",
+    "prc_ai_corrections.reason: plain text column (2026_07_09_100052) без DB CHECK — добавление 3 CorrectionReason не требует миграции БД"
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/TechSpecReviewViewTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "tests/Integration/Procurement/Concurrency/AnalysisReviewConcurrencyTest.php",
+      "tests/Feature/Procurement/Evaluation/HoldoutAndReviewIntegrityTest.php",
+      "tests/Feature/Procurement/Extraction/AiCorrectionTest.php",
+      "tests/Unit/Support/EnumPresentationTest.php",
+      "tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/TechSpecReviewViewTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "make core-test-file TEST_FILE=tests/Integration/Procurement/Concurrency/AnalysisReviewConcurrencyTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Evaluation/HoldoutAndReviewIntegrityTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AiCorrectionTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "intel-pointer/1 при отсутствующей записи в intel_document_syntheses или недоступной БД intel -> мягкий degraded-вид без 500 со ссылкой на документ (если есть DocumentPermission::View)",
+    "Удалённый GC исходник/представление -> fallback на сохранённый фрагмент без 500; ссылка в документ скрыта при отсутствии DocumentPermission::View",
+    "Legacy tech_spec_summary/1 -> отображается с явным предупреждением «ограниченная доказательность»; повреждённый JSON -> прежнее сообщение unreadableResult() из AnalysisResourceTest:250-264",
+    "Попытка подтвердить или внести правку на устаревшую (superseded_at IS NOT NULL) версию анализа -> отказ без перетирания нового результата"
+  ],
+  "concurrency_cases": [
+    "Два оператора одновременно фиксируют решение / появляется новая версия анализа во время ревью -> lockForReview() сериализует и не нарушает prc_ai_accepted_result_immutable",
+    "Операторские действия SourceError/UnitError/WrongProduct пишут prc_ai_corrections с привязкой к версии и НЕ создают сметный gold в prc_ai_dataset_examples"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД; строго после I0.2, 01.2, 02.3, 03.1b, 03.2.",
+    "idempotency": "Повторный рендер детерминирован; повторное ревью уважает state machine review_status.",
+    "rollback": "Откатить коммит 04.1; существующие экшены approve/rejectWithCorrection и схемы смет не ломались."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Исправлены зависимости (добавлены I0.2, 03.1b, 03.2), закрыты writeSet-утечки (AnalysisReviewRepository.php, CorrectionReason.php, IntelSynthesisRepository.php для соблюдения check-domain-boundaries.php), добавлены 4 пропущенных регрессии (AnalysisReviewConcurrencyTest, HoldoutAndReviewIntegrityTest, AiCorrectionTest, EnumPresentationTest). Обязателен RefreshesIntelDatabase в TechSpecReviewViewTest."
+  },
+  "open_questions": []
+}

@@ -1,0 +1,96 @@
+{
+  "id": "M2.1",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§3 — prc_process_outbox daily + dedup + DLQ + 48-72h TTL + premake>=4)",
+    "database/migrations/2026_10_25_100000_create_prc_process_ledger_tables.php & 2026_12_18_180000_tune_process_outbox_autovacuum.php",
+    "app/Dto/Procurement/Process/Execution/ClaimedOutboxMessage.php",
+    "app/Repositories/Procurement/Process/Work/OutboxRepository.php (все enqueue*, claim, markPublished*, defer, releaseClaims, quarantine, recordProjectionFailure, wakeAdmittedForLane)",
+    "app/Services/Procurement/Process/Daemons/{OutboxDelivery,RelayDaemon,FeederDaemon,ProjectorDaemon}.php",
+    "app/Repositories/Procurement/Process/Projection/ProjectionRepository.php (L315 pruneEventStatus — JOIN по dedup_key AND published_at IS NULL!)",
+    "app/Repositories/Procurement/Process/Diagnostics/ProcessHealthReadRepository.php (L55-59 deadTuples — pg_stat_user_tables не видит relkind='p'!)",
+    "tests/Support/ProcessCore/SchemaInventory.php (L488 — strstr(..., 'WITH (') падает на relkind='p'!)",
+    "tests/Feature/Cleanup/CleanupIntegrationTest.php (L93-101 — autovacuum test on parent!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "database/migrations/*_partition_prc_process_outbox*: partitioned prc_process_outbox (PK(created_at,message_id), partial index (dedup_key) WHERE published_at IS NULL, pending/published/quarantined indexes, default + daily partitions [-1..+4d]), prc_process_outbox_dedup(dedup_key PK, created_at), prc_process_outbox_dead(DLQ)",
+    "ClaimedOutboxMessage: + public string $createdAt (partition key for pruning on markPublished/defer/release/recordProjectionFailure)",
+    "OutboxRepository: insert-first into prc_process_outbox_dedup (ON CONFLICT DO NOTHING для feeder/work wakes; 23505 для enqueueProjection); partition-pruned WHERE (created_at, message_id)",
+    "OutboxDelivery / RelayDaemon / FeederDaemon / ProjectorDaemon: pass (createdAt, messageId) to OutboxRepository",
+    "OutboxPartitionPreDropHook: check 0 unpublished -> move unpublished >72h to prc_process_outbox_dead + log alert -> prune matching prc_process_outbox_dedup rows -> allow DETACH CONCURRENTLY + DROP",
+    "ProcessHealthReadRepository::deadTuples(): aggregate child partitions via pg_inherits for relkind='p'",
+    "SchemaInventory.php:488: handle partitioned prc_process_outbox without parent WITH (...)",
+    "CleanupIntegrationTest.php (L93-101) & ProcessLedgerSchemaTest.php (L58): S14-обновление под partitioned parent/child (хранение storage params на child/template!)"
+  ],
+  "readers": [
+    "OutboxRepository::claim(), wakeAdmittedForLane()",
+    "ProjectionRepository::pruneEventStatus() (uses partial index (dedup_key) WHERE published_at IS NULL!)",
+    "ProcessHealthReadRepository::deadTuples(), ProcessLedgerReadRepository::staleOutbox()",
+    "OutboxCleanup, OutboxPartitionPreDropHook"
+  ],
+  "writers": [
+    "OutboxRepository (writes prc_process_outbox_dedup + prc_process_outbox atomically inside caller Process Core TX)",
+    "OutboxPartitionPreDropHook (moves expired unpublished -> prc_process_outbox_dead + deletes expired prc_process_outbox_dedup)",
+    "PublishedOutbox / OutboxCleanup (сохраняет bounded row-level cleanup для режима immediate и горячих партиций — совместимость с CleanupOutsideTransactionTest, OutboxAndHistoryRetentionTest, PipelineLivenessTest!)"
+  ],
+  "direct_sql_references": [
+    "INSERT INTO prc_process_outbox_dedup (dedup_key, created_at) VALUES (?, clock_timestamp()) ON CONFLICT (dedup_key) DO NOTHING RETURNING created_at",
+    "CREATE INDEX prc_process_outbox_pending_dedup_idx ON prc_process_outbox (dedup_key) WHERE published_at IS NULL",
+    "ProcessHealthReadRepository::deadTuples(): SUM(n_dead_tup) across pg_stat_user_tables joined via pg_inherits"
+  ],
+  "migrations_and_indexes": [
+    "prc_process_outbox: PARTITION BY RANGE (created_at), PK (created_at, message_id), default partition + daily partitions [today-1 .. today+4], fillfactor=75 & autovacuum tuning applied to child/template partitions (NOT parent relkind='p'!)",
+    "Indexes: prc_process_outbox_pending_idx, prc_process_outbox_published_idx, prc_process_outbox_quarantined_idx, prc_process_outbox_pending_dedup_idx (dedup_key WHERE published_at IS NULL)",
+    "prc_process_outbox_dedup: PK (dedup_key), INDEX (created_at)",
+    "prc_process_outbox_dead: PK (message_id), INDEX (moved_at)"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Cleanup/OutboxPartitionRetentionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Cleanup/CleanupOutsideTransactionTest.php",
+      "tests/Feature/Procurement/Process/Execution/OutboxAndHistoryRetentionTest.php",
+      "tests/Feature/Procurement/Process/Liveness/FeederSelectionTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineLivenessTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/OutboxPartitionRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/CleanupIntegrationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/CleanupOutsideTransactionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Execution/OutboxAndHistoryRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Execution/ProcessLedgerSchemaTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/FeederSelectionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineLivenessTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Дубль enqueueFeederWake через границу суток (23:59 -> 00:01) ловится prc_process_outbox_dedup (0 дублей); дубль enqueueProjection даёт SQLSTATE 23505",
+    "Попытка DROP дневной партиции с хотя бы 1 строкой published_at IS NULL переносит её в prc_process_outbox_dead (DLQ) с алертом и только затем разрешает DETACH CONCURRENTLY + DROP (0 потерь сообщений)",
+    "Попытка DROP партиции моложе 48-72ч отклоняется",
+    "ProcessHealthReadRepository::deadTuples() возвращает статистику по дочерним партициям prc_process_outbox (не пустой 0!)"
+  ],
+  "concurrency_cases": [
+    "Атомарность work + transition + outbox в одной транзакции на партиционированном prc_process_outbox",
+    "Конкурентный claim 2 воркеров (FOR UPDATE SKIP LOCKED) через границу суток (23:59/00:01 UTC) не выдаёт одно сообщение дважды",
+    "DETACH CONCURRENTLY старой дневной партиции не блокирует параллельные вставки в сегодняшнюю партицию"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "После M2.0 (использует daily + DETACH CONCURRENTLY + PartitionPreDropHook). На живом проде cutover выполняется в короткое maintenance-окно (перенос только горячих/недоставленных строк).",
+    "idempotency": "Повторный запуск OutboxPartitionPreDropHook и partitions:maintain идемпотентен.",
+    "rollback": "down() восстанавливает unpartitioned prc_process_outbox из горячих партиций + удаляет dedup/dead таблицы."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из M2 (часть 2/5). Убран несуществующий путь app/Services/Procurement/Process/Outbox/**. Закрыты все реальные читатели/писатели: ClaimedOutboxMessage, OutboxRepository, OutboxDelivery, Relay/Feeder/ProjectorDaemon, ProcessHealthReadRepository::deadTuples(), SchemaInventory.php:488, CleanupIntegrationTest & ProcessLedgerSchemaTest. Сохранение bounded PublishedOutbox (immediate/hot) оставляет CleanupOutsideTransactionTest, OutboxAndHistoryRetentionTest и PipelineLivenessTest 100% зелёными без ослабления!"
+  },
+  "open_questions": []
+}

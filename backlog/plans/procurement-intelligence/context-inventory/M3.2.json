@@ -1,0 +1,92 @@
+{
+  "id": "M3.2",
+  "status": "PLAN_GAP",
+  "exact_starting_reads": [
+    "docs/dev/adr/0012-process-transitions-partitioning-and-checkpoints.md (из M3.1)",
+    "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§3 — transitions 30-90d + cold archive + receipts TTL 7d)",
+    "app/Dto/Procurement/Process/Projection/ProjectedEvent.php (добавить occurredAt для партиционированных receipts)",
+    "app/Services/Procurement/Process/Projection/MetricProjector.php (guard: occurred_at < checkpoint.covered_until -> skip idempotently!)",
+    "config/process.php (L136-139 transition_days/audit_days), config/cleanup.php (L32), app/Services/Cleanup/Handlers/Transitions.php",
+    "6 S14-конфликтующих тестов: RetentionServiceTest, ProjectionRetentionTest, ProjectionRebuildTest, ProjectionConcurrencyTest, OutboxAndHistoryRetentionTest, ProcessLedgerSchemaTest"
+  ],
+  "symbols_to_change_or_verify": [
+    "prc_process_transitions: PARTITION BY RANGE (occurred_at), PK (occurred_at, event_id), drop duplicate occurred_idx, add occurred_at to 4 partial *_seq_unique",
+    "prc_process_projection_receipts: PARTITION BY RANGE (event_occurred_at), PK (projector_key, event_occurred_at, event_id), drop FK ON DELETE RESTRICT",
+    "ProjectedEvent (+occurredAt), MetricProjector (ignore events < checkpoint.covered_until), ProjectionRepository::insertReceipt/insertReceipts",
+    "TransitionsPartitionPreDropHook (S3 cold archive + row count/sha256 verify + upper_bound <= min(checkpoint.covered_until))",
+    "ProjectionReceiptsPreDropHook (upper_bound <= min(checkpoint.covered_until))",
+    "RetentionPolicy::MINIMUM_DAYS, config/process.php, config/cleanup.php, Transitions.php, PruneHistoryCommand.php"
+  ],
+  "readers": [
+    "MetricProjector, ProjectionRebuilder, PlatformMetricsReadRepository, ProcessLedgerReadRepository, PipelineDiagnosticsRepository"
+  ],
+  "writers": [
+    "TransitionRepository, ProjectionRepository, TransitionsPartitionPreDropHook, ProjectionReceiptsPreDropHook"
+  ],
+  "direct_sql_references": [
+    "INSERT INTO prc_process_projection_receipts (projector_key, event_occurred_at, event_id, applied_generation, applied_at) VALUES (...) ON CONFLICT (projector_key, event_occurred_at, event_id) DO NOTHING"
+  ],
+  "migrations_and_indexes": [
+    "prc_process_transitions (monthly RANGE occurred_at, PK (occurred_at, event_id), drop occurred_idx -196 MB, 4 partial *_seq_unique include occurred_at)",
+    "prc_process_projection_receipts (daily/monthly RANGE event_occurred_at, PK (projector_key, event_occurred_at, event_id), drop FK prc_process_projection_receipts_event_id_fkey)"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Process/Projection/TransitionPartitionAndCheckpointTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Process/Projection/ProjectionApplyTest.php",
+      "tests/Feature/Procurement/Process/Projection/ProjectionCheckpointRebuildTest.php",
+      "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php",
+      "tests/Feature/Procurement/Process/Projection/AuditObservabilityRegressionTest.php",
+      "tests/Feature/Procurement/Process/Liveness/FeederSelectionTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineLivenessTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/TransitionPartitionAndCheckpointTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionApplyTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionCheckpointRebuildTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/ProjectionRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/RetentionServiceTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Execution/OutboxAndHistoryRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Execution/ProcessLedgerSchemaTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/AuditObservabilityRegressionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/FeederSelectionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineLivenessTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Попытка DROP партиции transitions или receipts при checkpoint.covered_until < partition.upper_bound -> отказ pre-DROP hook",
+    "Ошибка cold archive export (S3 error / несовпадение row count или sha256) -> отказ DROP партиции transitions",
+    "Повторная доставка события старше checkpoint.covered_until после дропа receipts -> MetricProjector идемпотентно игнорирует без удвоения счётчика",
+    "Out-of-order доставка (seq4 -> seq3 -> seq2) через границу партиции -> exact-once без дублей"
+  ],
+  "concurrency_cases": [
+    "Конкурентный apply 2 проекторов + DETACH CONCURRENTLY старой партиции receipts вне транзакции не блокирует горячие вставки",
+    "После DROP партиций transitions старше TTL ProjectionRebuilder остаётся доступным от checkpoint и воспроизводит точные totals"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "После M2.1 и M3.1.",
+    "idempotency": "Повторный pre-DROP / export / rebuild идемпотентны.",
+    "rollback": "Восстановление партиций из cold archive; down() возвращает unpartitioned схему из горячих партиций."
+  },
+  "write_set_closure": {
+    "closed": false,
+    "notes": "PLAN_GAP: технический дизайн receipts исправлен (партиционированные receipts вместо невозможного скалярного watermark!) и writeSet закрыт на все 6 S14-конфликтующих тестов, но для перевода в GREEN нужно утверждение владельцем 3 политических вопросов ADR 0012 (audit_days operator events, tombstone waiver >90д, и формат/диск cold archive + cutover maintenance window для 2.4 ГБ таблицы)."
+  },
+  "open_questions": [
+    "Сохранять ли 365-дневный минимум для operator audit_days (actor_kind='operator') в отдельной маленькой таблице prc_operator_audit_events или переводить вместе с transitions на 30-90д + cold archive S3?",
+    "Подтверждает ли владелец в ADR 0012 отказ от хранения последнего tombstone-события каждой сущности старше TTL в transitions (т.к. authoritative state хранится в prc_process_work/runs/incidents/control_scopes)?",
+    "Какой диск/формат используется для cold archive (COPY zstd на отдельный S3-диск — нужен env/config) и допускается ли короткое maintenance-окно остановки 4 демонов для переключения живой 2.4 ГБ таблицы (RENAME + перенос горячих 30-90д) вместо монолитной миграции?"
+  ]
+}

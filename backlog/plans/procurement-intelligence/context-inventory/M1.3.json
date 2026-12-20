@@ -1,0 +1,73 @@
+{
+  "id": "M1.3",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "app/Models/Procurement/Ai/AnalysisRun.php (L22, L51 — связь recipe() -> BelongsTo AnalysisRecipeRecord + eager loading при Model::preventLazyLoading)",
+    "app/Repositories/Procurement/Ai/AnalysisRepository.php (L488-490 screenedType, L503-505 getRun)",
+    "app/Repositories/Procurement/Ai/AnalysisRunReadRepository.php (L337-338 decorate, L369-370 estimateSummary)",
+    "app/Repositories/Procurement/Ai/Reuse/AnalysisReuseRepository.php (L42-50 findSource)",
+    "app/Repositories/Procurement/Process/Diagnostics/AttemptFailureRepository.php (L84 record)",
+    "app/Repositories/Procurement/Process/Projection/RecoveryQueryRepository.php (L132 unavailableCatalogAccountPredicate)",
+    "app/Filament/Resources/Procurement/Documents/RelationManagers/AnalysisHistoryRelationManager.php (L86 model)",
+    "app/Filament/Resources/Procurement/Estimates/Tables/EstimatesTable.php (L141 analysisRun?->recipe_json — найденный аудит-скриптом 10-й читатель!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "AnalysisRun::recipe(): BelongsTo (ownerKey recipe_hash, foreignKey recipe_hash) + helper resolvedRecipeJson()",
+    "AnalysisRepository::{screenedType,getRun}: LEFT JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash",
+    "AnalysisRunReadRepository::{decorate,estimateSummary}: LEFT JOIN prc_analysis_recipes",
+    "AnalysisReuseRepository::findSource: LEFT JOIN prc_analysis_recipes",
+    "AttemptFailureRepository::record: LEFT JOIN prc_analysis_recipes",
+    "RecoveryQueryRepository::unavailableCatalogAccountPredicate: LEFT JOIN prc_analysis_recipes",
+    "AnalysisHistoryRelationManager::table/model: eager-load recipe + read resolvedRecipeJson()",
+    "EstimatesTable::configure: eager-load analysisRun.recipe + read resolvedRecipeJson()"
+  ],
+  "readers": [
+    "All 10 verified production readers listed above (0 remaining readers in app/** verified by repo-wide grep)"
+  ],
+  "writers": [],
+  "direct_sql_references": [
+    "COALESCE(d.recipe_json, r.recipe_json) via LEFT JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash in AnalysisRepository, AnalysisRunReadRepository, AnalysisReuseRepository, AttemptFailureRepository, RecoveryQueryRepository"
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeReaderCompatibilityTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php",
+      "tests/Feature/Procurement/Document/Storage/ChildDocumentsRelationManagerTest.php",
+      "tests/Feature/Procurement/Process/Diagnostics/AttemptFailureClassificationTest.php",
+      "tests/Feature/Admin/Panel/FilamentPerformanceAndRerunTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeReaderCompatibilityTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/ChildDocumentsRelationManagerTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Diagnostics/AttemptFailureClassificationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/FilamentPerformanceAndRerunTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "При Model::preventLazyLoading(true) рендер AnalysisHistoryRelationManager и EstimatesTable не выбрасывает LazyLoadingViolationException и не делает N+1 по prc_analysis_recipes",
+    "Все 6 SQL-читателей отдают данные из prc_analysis_recipes (а не из r.recipe_json), но сохраняют совместимость до M1.7; тест совместим с последующим DROP COLUMN в M1.7 (проверяет Schema::hasColumn перед fallback-кейсом!)"
+  ],
+  "concurrency_cases": [
+    "Параллельное чтение одного рецепта из prc_analysis_recipes несколькими воркерами не берёт write-блокировок и не деградирует планы (PK lookup по bytea recipe_hash)"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД (исправлено touches_migrations: false).",
+    "idempotency": "Чистые read-изменения, повторный прогон детерминирован.",
+    "rollback": "Откатить коммит M1.3; колонка prc_analysis_runs.recipe_json ещё существует."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Заменён 47-файловый glob app/Repositories/Procurement/Ai/** на 8 точных production-файлов (включая ранее пропущенные AnalysisRun.php и EstimatesTable.php!). Убрано ошибочное touches_migrations: true. Добавлены регрессии Reuse, ChildDocuments, AttemptFailure, FilamentPerformance."
+  },
+  "open_questions": []
+}

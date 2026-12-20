@@ -1,0 +1,66 @@
+{
+  "id": "H2a.1",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "app/Services/Procurement/Prepare/DocumentFormatRegistry.php (L16-61 — маппинг DocumentFormat::Xml -> NativeEstimateStrategy)",
+    "app/Services/Procurement/Prepare/NativeEstimateFormatDetector.php (L32-93 — GrandSmetaXml, ArpsXml, GgeXml, Gsfx; null для не-сметных XML)",
+    "app/Services/Procurement/Prepare/NativeEstimateParser.php (L62-66 — бросает RuntimeException при null)",
+    "app/Services/Procurement/Prepare/Dispatcher/NativeEstimatePrepareStrategy.php (L57-91) & Strategies/NativeEstimateStrategy.php (L51-75)",
+    "app/Repositories/Procurement/Ai/ScreeningFinalizer.php (L371 — isStructuredXmlRepresentation проверяет RepresentationKind::StructuredXml -> не-сметный XML ОБЯЗАН выдавать Text, НЕ StructuredXml!)",
+    "tests/Support/Documents/DocumentFormatContract.php, tests/Unit/Architecture/{DocumentFormatRegistryTest,ScreeningContractTest}.php"
+  ],
+  "symbols_to_change_or_verify": [
+    "app/Services/Procurement/Prepare/Tools/GenericXmlTextExtractor.php (NEW): XXE-hardened DOMDocument/XMLReader (LIBXML_NONET, reject <!DOCTYPE/<!ENTITY, deterministic hierarchical text output)",
+    "NativeEstimatePrepareStrategy::execute() & NativeEstimateStrategy::process(): when NativeEstimateFormatDetector::detect() === null -> call GenericXmlTextExtractor and publish RepresentationKind::Text (mime: text/plain, NOT StructuredXml!)",
+    "DocumentFormatInspector / DocumentExtensionDetector: verify UTF-8/UTF-16/Windows-1251 XML with BOM/whitespace passes inspection cleanly"
+  ],
+  "readers": [
+    "PrepareStageDispatcher, DocumentPreparer, ScreeningFinalizer (L371 isStructuredXmlRepresentation)"
+  ],
+  "writers": [
+    "NativeEstimatePrepareStrategy -> PreparedArtifactPublisher::publishString() (StructuredXml for estimates, Text for non-estimate XML)"
+  ],
+  "direct_sql_references": [],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Document/Prepare/DocumentFormatRoutingTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Document/Prepare/DocumentFormatContractTest.php",
+      "tests/Feature/Procurement/Document/Prepare/GsfxStrategyTest.php",
+      "tests/Feature/Procurement/Document/Prepare/PrepareStageDispatcherTest.php",
+      "tests/Unit/Architecture/DocumentFormatRegistryTest.php",
+      "tests/Unit/Architecture/ScreeningContractTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/DocumentFormatRoutingTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/DocumentFormatContractTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/GsfxStrategyTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/PrepareStageDispatcherTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DocumentFormatRegistryTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/ScreeningContractTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "XML с <!DOCTYPE foo [<!ENTITY xxe SYSTEM 'file:///etc/passwd'>]> -> жёстко отклоняется (UnreadableFormat, 0 чтения файлов/сети, 0 XXE expansion)",
+    "Битый/усечённый XML -> UnprocessableReason::UnreadableFormat",
+    "Нативный сметный XML (.gge / GrandSmeta / ARPS / .gsfx) по-прежнему даёт RepresentationKind::StructuredXml (0 регрессий смет!)",
+    "Не-сметный XML (извещение ЕИС / ООЗ / протокол) даёт RepresentationKind::Text (text/plain), НЕ StructuredXml (не попадает в NativeEstimateTrack!)"
+  ],
+  "concurrency_cases": [
+    "Чистый stateless парсер; повторный разбор того же XML даёт побитово одинаковый text и content_hash"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД.",
+    "idempotency": "Детерминированный XML->text вывод.",
+    "rollback": "Откатить коммит H2a.1; сметный NativeEstimateTrack и DocumentFormatContract не менялись."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из H2a (часть 1/2: XML prepare). Сохранение закрытого DocumentFormat enum без добавления нового case оставляет DocumentFormatContract/DocumentFormatRegistryTest/ScreeningContractTest 100% зелёными. Закрыты все утечки: NativeEstimateParser, PrepareStageDispatcher, DocumentPreparer, DocumentExtensionDetector + 3 пропущенных regression теста."
+  },
+  "open_questions": []
+}

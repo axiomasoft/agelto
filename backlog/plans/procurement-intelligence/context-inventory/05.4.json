@@ -1,0 +1,65 @@
+{
+  "id": "05.4",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/05-reconcile.md (раздел 05.4 — PackageDiff)",
+    "backlog/plans/procurement-intelligence/specs/10-decisions.md (D05 — опора на H3-min intel_package_membership_events)",
+    "app/Filament/Resources/Procurement/Procurements/RelationManagers/RevisionsRelationManager.php (L86-125 — comparePrevious через modalContent HtmlString+e(), БЕЗ ->form(!))",
+    "tests/Feature/Procurement/History/ProcurementHistoryTest.php (L105-119 — ЖЁСТКИЙ ЗАПРЕТ 'CreateAction', 'EditAction', 'DeleteAction', 'DeleteBulkAction', '->form(' в RevisionsRelationManager.php!)",
+    "app/Repositories/Procurement/ProcurementReadRepository.php (L139-148 — previousRevision с партиционированием detected_at)",
+    "app/Repositories/Procurement/Intelligence/Membership/** (из H3-min)"
+  ],
+  "symbols_to_change_or_verify": [
+    "app/Repositories/Procurement/Intelligence/Membership/PackageMembershipRepository.php: метод membershipAsOf(int $procurementId, DateTimeImmutable $asOf): MembershipAsOfSnapshot (с флагом historyAvailable = false для дат до первого события)",
+    "app/Services/Procurement/Intelligence/Diff/{PackageDiffService,PackageDiffPresenter}.php (NEW): сравнение состава документов, версий, позиций потребности и смет между двумя ревизиями с экранированием HTML e() и раздельной проверкой прав AzGuard",
+    "app/Filament/Resources/Procurement/Procurements/RelationManagers/RevisionsRelationManager.php: расширить read-only comparePrevious (или добавить read-only action с modalContent() -> HtmlString+e(), КАТЕГОРИЧЕСКИ БЕЗ ->form( и БЕЗ write-actions!)"
+  ],
+  "readers": [
+    "PackageDiffService -> reads PackageMembershipRepository (H3-min), PackageReviewRepository (05.3), ProcurementReadRepository::previousRevision()"
+  ],
+  "writers": [],
+  "direct_sql_references": [
+    "prc_revisions партиционирована по detected_at (PK (id, detected_at)) — сравнения на границе месяцев используют явный detected_at из ProcurementReadRepository::previousRevision()"
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/PackageDiffTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/History/ProcurementHistoryTest.php",
+      "tests/Feature/Procurement/History/RevisionDiffServiceTest.php",
+      "tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/PackageDiffTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/History/ProcurementHistoryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/History/RevisionDiffServiceTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Пользователь с ProcurementPermission::View, но без DocumentPermission::View / AnalysisPermission::View / EstimatePermission::View видит diff полей карточки ProcurementRevision, но 0 заголовков скрытых документов, 0 извлечённых позиций и 0 сметных сумм в PackageDiff",
+    "Ревизия до начала записи H3-min (нет событий членства) честно показывает «состав пакета на эту дату не зафиксирован», не выдумывая «добавлено N документов»",
+    "HTML/JS-инъекция в названии документа/позиции полностью экранируется через e()",
+    "ProcurementHistoryTest.php:105-119 (отсутствие '->form(' и write-экшенов в RevisionsRelationManager.php) проходит без изменений!"
+  ],
+  "concurrency_cases": [
+    "Сравнение ревизий через границу месяцев (разные партиции prc_revisions) и для первой ревизии (previousRevision === null) работает без ошибок"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД; строго после 05.3 и H3-min.",
+    "idempotency": "Чистое read-only сравнение; повторный вызов детерминирован.",
+    "rollback": "Откатить коммит 05.4."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Исправлен критический разрыв DAG (добавлена зависимость H3-min!), добавлен Membership/** в writeSet для membershipAsOf(), добавлены ProcurementHistoryTest и RevisionDiffServiceTest в gates, и явно зафиксирован S14-запрет на '->form(' в RevisionsRelationManager.php! Обязателен RefreshesIntelDatabase."
+  },
+  "open_questions": []
+}

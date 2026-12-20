@@ -1,0 +1,71 @@
+{
+  "id": "04.2",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/04-search.md (раздел 04.2)",
+    "backlog/plans/procurement-intelligence/specs/04-index.md (иерархия taxonomy, aliases, effective_term_ids, фасеты)",
+    "backlog/plans/procurement-intelligence/specs/11-intel-storage.md (§2 DDL intel_searchable_facts/entity_tags/review_sentences/taxonomy_terms, BM25 vs fallback)",
+    "app/Services/Procurement/Intelligence/Storage/{IntelCapabilities,IntelPartitionManager}.php (из I0.1 — авто-дискавери по pg_partitioned_table!)",
+    "app/Models/Procurement/Ai/Analysis.php (L1-333 — scopeWithScreeningTag / scopeWithScreeningSearch, без регрессии 01.3)",
+    "database/migrations/intel/*_create_intel_lot_profiles_table.php (из H1b.2 — целевая таблица для FK primary_category_term_id!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "database/migrations/intel/*_create_intel_search_and_taxonomy_tables.php: (1) intel_taxonomy_terms (id, slug UNIQUE, parent_id REFERENCES intel_taxonomy_terms(id), kind, label, aliases TEXT[]); (2) ALTER TABLE intel_lot_profiles ADD CONSTRAINT intel_lot_profiles_primary_category_fk FOREIGN KEY (primary_category_term_id) REFERENCES intel_taxonomy_terms(id) ON DELETE SET NULL; (3) intel_searchable_facts PARTITION BY RANGE (epoch_month), PK (epoch_month, id), UNIQUE (epoch_month, source_result_id, fact_ordinal), CHECK (pii_state IN (1,2)), effective_term_ids INTEGER[], GIN(effective_term_ids), BM25 index if IntelCapabilities::hasBm25() else search_tsv TSVECTOR GENERATED ALWAYS AS (to_tsvector('russian', search_text)) STORED + GIN + pg_trgm; (4) intel_entity_tags PARTITION BY RANGE (epoch_month), PK (epoch_month, id), UNIQUE (epoch_month, entity_kind_id, entity_id, term_id); (5) intel_review_sentences PARTITION BY RANGE (epoch_month), PK (epoch_month, id), UNIQUE (epoch_month, level_id, subject_id, sentence_ordinal); down() снимает FK с intel_lot_profiles ДО DROP TABLE intel_taxonomy_terms!",
+    "app/Repositories/Procurement/Intelligence/Taxonomy/IntelTaxonomyRepository.php (NEW — перенесён из 04.3 в 04.2!): upsertTerm, expandHierarchy(termIds), resolveAliases, syncEntityTags",
+    "app/Repositories/Procurement/Intelligence/Search/{IntelFactIndexRepository,IntelSearchQueryRepository,AgeltoFactSourceRepository}.php (NEW — соблюдение check-domain-boundaries.php!)",
+    "app/Services/Procurement/Intelligence/Search/{IntelFactProjector,IntelSearchService}.php (NEW — две ветки IntelCapabilities, AzGuard ID intersection без кросс-БД JOIN, фасеты lot_id / industry_category / equipment / material / work_type / document_kind)"
+  ],
+  "readers": [
+    "AgeltoFactSourceRepository -> reads agelto prc_lots, prc_items, prc_documents, prc_ai_analyses, prc_estimates/items/resources (zero cross-DB JOIN!)",
+    "IntelSearchQueryRepository -> reads DB::connection('intel') intel_searchable_facts, intel_taxonomy_terms, intel_entity_tags, intel_review_sentences"
+  ],
+  "writers": [
+    "IntelFactIndexRepository & IntelTaxonomyRepository -> idempotent UPSERT into DB::connection('intel') tables (always pii_state IN (1,2) after PiiRedactor, tenant_id = NULL)"
+  ],
+  "direct_sql_references": [
+    "BM25 branch (if IntelCapabilities::hasBm25()): CREATE INDEX ... USING bm25 (search_text) WITH (text_config = 'russian')",
+    "Fallback branch: search_tsv TSVECTOR GENERATED ALWAYS AS (to_tsvector('russian', search_text)) STORED + GIN(search_tsv) + GIN(search_text gin_trgm_ops)",
+    "Taxonomy expansion: WHERE effective_term_ids && ?::integer[] (GIN index)"
+  ],
+  "migrations_and_indexes": [
+    "intel_taxonomy_terms (UNIQUE slug, self-FK parent_id, GIN aliases)",
+    "intel_lot_profiles: ADD FK primary_category_term_id -> intel_taxonomy_terms(id)",
+    "intel_searchable_facts (PARTITION BY RANGE epoch_month, PK (epoch_month, id), UNIQUE (epoch_month, source_result_id, fact_ordinal), CHECK (pii_state IN (1,2)), GIN effective_term_ids, BM25 or GIN search_tsv + pg_trgm)",
+    "intel_entity_tags (PARTITION BY RANGE epoch_month, PK (epoch_month, id), UNIQUE (epoch_month, entity_kind_id, entity_id, term_id))",
+    "intel_review_sentences (PARTITION BY RANGE epoch_month, PK (epoch_month, id), UNIQUE (epoch_month, level_id, subject_id, sentence_ordinal))"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/IntelSearchIndexTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Intelligence/BaselineSearchTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelSearchIndexTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/BaselineSearchTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Вставка факта с pii_state = 0 -> жёсткий отказ БД по CHECK (pii_state IN (1, 2))",
+    "Пользователь без права DocumentPermission::View / AnalysisPermission::View не получает скрытые факты, фрагменты и заголовки (авторизация в agelto без кросс-БД JOIN)",
+    "Обе ветки IntelCapabilities (hasBm25=true mock/real и hasBm25=false fallback search_tsv+pg_trgm) дают воспроизводимое ранжирование без SQL-ошибок"
+  ],
+  "concurrency_cases": [
+    "Повторная/параллельная переиндексация одного source_result_id идемпотентна по UNIQUE (epoch_month, source_result_id, fact_ordinal) (0 дублей)",
+    "IntelPartitionManager::ensure() автоматически обнаруживает все 3 новые партиционированные таблицы через pg_partitioned_table"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Миграция в database/migrations/intel/ (не затрагивает SchemaInventory agelto!); строго после H1b.2 (существует intel_lot_profiles) и I0.2.",
+    "idempotency": "Повторный upsert фактов, тегов и терминов идемпотентен.",
+    "rollback": "down() снимает FK intel_lot_profiles_primary_category_fk ДО удаления intel_taxonomy_terms и чисто удаляет 4 таблицы."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Исправлен критический разрыв DAG (добавлены I0.2, H1b.2, 01.3, 02.2a, 03.1b, 03.2!), перенесён Taxonomy/** в 04.2, зафиксированы все DDL-инварианты S11, добавлен BaselineSearchTest в gates. Обязателен RefreshesIntelDatabase в IntelSearchIndexTest."
+  },
+  "open_questions": []
+}

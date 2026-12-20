@@ -1,0 +1,63 @@
+{
+  "id": "H2c.2",
+  "status": "PLAN_GAP",
+  "exact_starting_reads": [
+    "app/Services/Procurement/Document/PrepareHandler.php (L116, L191, L220 — ставит 1 файл source.$ext, теряя оригинальное имя part1.rar!)",
+    "app/Repositories/Procurement/Document/PrepareSourceRepository.php (читает ровно 1 DocumentVersion)",
+    "app/Services/Procurement/Prepare/Tools/tool_supervisor.py (L213-218, L325 — Landlock принимает один --input-file)",
+    "app/Repositories/Procurement/Document/PrepareFinalizer.php (L359-372 — 1 parent_version_id)",
+    "app/Services/Procurement/Document/Retention/ArchiveMemberVerification.php (L45-81 — проверяет ровно 1 archive blob при eviction)"
+  ],
+  "symbols_to_change_or_verify": [
+    "PrepareHandler, PrepareSourceRepository, PrepareFinalizer, PrepareStorageRepository, DownloadFinalizer, BlobRetentionRepository, ArchiveMemberVerification, tool_supervisor.py"
+  ],
+  "readers": [
+    "PrepareSourceRepository, ArchiveMemberVerification, BlobRetentionRepository"
+  ],
+  "writers": [
+    "PrepareFinalizer, DownloadFinalizer, PrepareStorageRepository"
+  ],
+  "direct_sql_references": [],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Document/Archive/MultiVolumeArchivePreparationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Document/Archive/RarArchivePreparationTest.php",
+      "tests/Feature/Procurement/Document/Archive/ArchiveStorageAndRecursionTest.php",
+      "tests/Feature/Procurement/Document/Download/NestedBlobRetentionTest.php",
+      "tests/Unit/Cleanup/ToolCleanupUnconfirmedTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Archive/MultiVolumeArchivePreparationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Archive/RarArchivePreparationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Archive/ArchiveStorageAndRecursionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Download/NestedBlobRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Cleanup/ToolCleanupUnconfirmedTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Неполный многотомный архив (есть part1, отсутствует или битый part2) не виснет бесконечно и корректно классифицируется",
+    "GC не удаляет part2.rar раньше, чем извлечённые дочерние файлы проанализированы"
+  ],
+  "concurrency_cases": [
+    "Одновременное завершение download для part1.rar и part2.rar корректно будит prepare ровно один раз"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Может потребоваться колонка/связь volume_group на prc_documents — определить в спеке.",
+    "idempotency": "Повторный prepare многотомного архива не дублирует дочерние документы.",
+    "rollback": "Откатить коммит H2c.2."
+  },
+  "write_set_closure": {
+    "closed": false,
+    "notes": "PLAN_GAP: многотомные архивы нарушают одноверсионную модель 6 подсистем Process Core (PrepareHandler, PrepareSourceRepository, PrepareFinalizer, PrepareStorageRepository, tool_supervisor.py --input-file, ArchiveMemberVerification). Отсутствует нормативная спецификация жизненного цикла companion-томов (part2..partN)."
+  },
+  "open_questions": [
+    "Какой терминальный статус и защиту от GC получают тома-компаньоны (part2.rar..partN.rar), чтобы они не падали в unprocessable и не удалялись BlobRetentionRepository раньше part1.rar?",
+    "Как реализован механизм ожидания и пробуждения (deferral/wake) между DownloadFinalizer и PrepareHandler, когда part1.rar приходит в prepare раньше окончания скачивания part2.rar, и какой таймаут ожидания отсутствующего тома?",
+    "Как рассчитывается временная квота PrepareStorageRepository и монтирование нескольких томов в tool_supervisor.py (повторяемый --input-file vs копирование в real_cwd)?"
+  ]
+}

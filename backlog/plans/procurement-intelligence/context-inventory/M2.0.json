@@ -1,0 +1,75 @@
+{
+  "id": "M2.0",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§1-§2 — pg_partman + DETACH CONCURRENTLY + pre-DROP safety check)",
+    "config/partitioning.php (L1-75 — текущий формат tables/interval/premake/retention/eternal)",
+    "app/Services/Storage/PartitionMaintenanceService.php (L1-259 — только месяцы, DROP внутри DB::transaction!)",
+    "app/Services/PartitionCoverage.php (L1-128 — createGap только по Y_m)",
+    "app/Console/Commands/MaintainPartitions.php (L1-51)",
+    "app/Services/Health/ApplicationReadiness.php (L129-144 — жёстко проверяет $now->startOfMonth()->addMonthNoOverflow()!)",
+    "scripts/check-domain-boundaries.php (L27-53 — точные счётчики SQL-исключений для PartitionCoverage и PartitionMaintenanceService!)",
+    "tests/Feature/Infra/{MaintainPartitionsTest,PartitionCoverageTest,PartitionRetentionTest}.php и tests/Feature/Health/PartitionReadinessTest.php"
+  ],
+  "symbols_to_change_or_verify": [
+    "config/partitioning.php: per-table config (column, interval: daily|monthly, premake, retention_days/months, pre_drop_hook) с 100% обратной совместимостью legacy string формата 'table' => 'col'!",
+    "app/Repositories/Storage/PartitionRepository.php (NEW): advisory lock, pg_partman detection, createDaily/MonthlyPartition, detachPartitionConcurrently() (CallerTransaction::forbid!), dropDetachedPartition()",
+    "app/Services/Storage/PartitionPreDropHook.php (NEW interface): verifyAndPrepareBeforeDetach(string $parentTable, string $partitionName, DateTimeImmutable $from, DateTimeImmutable $to): PreDropVerdict",
+    "app/Services/Storage/PartitionMaintenanceService.php: daily+monthly premake + pre-DROP hook + DETACH CONCURRENTLY outside TX",
+    "app/Services/PartitionCoverage.php: daily+monthly coverage & gap helpers",
+    "app/Services/Health/ApplicationReadiness.php: interval-aware next-window partition check (now + 1 day для daily, now + 1 month для monthly)",
+    "scripts/check-domain-boundaries.php: снять старые SQL-исключения после переноса SQL в PartitionRepository",
+    "MaintainPartitionsTest / PartitionCoverageTest / PartitionRetentionTest / PartitionReadinessTest: добавить покрытие daily+DETACH без ослабления существующих месячных проверок"
+  ],
+  "readers": [
+    "ApplicationReadiness::checkPartitions() -> reads config('partitioning.tables') and pg_inherits/pg_class",
+    "PartitionMaintenanceService -> reads config('partitioning.*') & partman.part_config"
+  ],
+  "writers": [
+    "PartitionRepository -> CREATE TABLE ... PARTITION OF, ALTER TABLE ... DETACH PARTITION ... CONCURRENTLY (outside TX!), DROP TABLE"
+  ],
+  "direct_sql_references": [
+    "ALTER TABLE <parent> DETACH PARTITION <child> CONCURRENTLY (PG 19: ЗАПРЕЩЕНО внутри BEGIN..COMMIT -> SQLSTATE 25001!)",
+    "pg_try_advisory_lock / pg_advisory_unlock (session-level lock для non-TX detach)"
+  ],
+  "migrations_and_indexes": [
+    "Нет миграций БД; подготавливает движок для M2.1 (prc_process_outbox daily) и M3.2 (prc_process_transitions monthly + receipts)."
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Infra/PartitionDetachConcurrentlyTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Infra/PartitionDetachConcurrentlyTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Infra/MaintainPartitionsTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Infra/PartitionCoverageTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Infra/PartitionRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Health/PartitionReadinessTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Попытка вызвать detachPartitionConcurrently() внутри открытой DB::transaction() -> явный guard/исключение до SQL (не 25001 на проде)",
+    "PartitionPreDropHook возвращает Block/бросает исключение -> партиция НЕ отцепляется и НЕ удаляется",
+    "ApplicationReadiness на 1-м числе месяца с дневной таблицей (premake=4 дня) возвращает READY (а при отсутствии завтрашней дневной партиции — missing_partition)",
+    "Таблицы из config('partitioning.eternal') НИКОГДА не отцепляются и не удаляются"
+  ],
+  "concurrency_cases": [
+    "Два параллельных запуска partitions:maintain сериализуются session-level advisory lock без падения",
+    "DETACH CONCURRENTLY выполняется без транзакции и не держит ACCESS EXCLUSIVE блокировку на горячих вставках в другие партиции (проверено в PartitionDetachConcurrentlyTest вне RefreshDatabase tx!)"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД; предусловие для M2.1 и M3.2.",
+    "idempotency": "Повторный partitions:maintain на уже созданных/отцепленных партициях идемпотентен (подхватывает уже detached-таблицы).",
+    "rollback": "Откатить коммит M2.0; prc_events и prc_revisions работают как раньше."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Выделена из M2 как фундамент движка (часть 1/5). Закрыты 100% скрытых потребителей: PartitionMaintenanceService, PartitionCoverage, config/partitioning.php, ApplicationReadiness, scripts/check-domain-boundaries.php, и все 4 существующих теста движка."
+  },
+  "open_questions": []
+}

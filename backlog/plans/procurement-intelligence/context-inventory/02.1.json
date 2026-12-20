@@ -1,0 +1,58 @@
+{
+  "id": "02.1",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/02-evidence.md (раздел 02.1 — 3 страницы, повтор заголовка, пропуск стр. 2, второе представление, длинное приложение вне превью)",
+    "backlog/plans/procurement-intelligence/specs/02-model.md (SourcePart, Coverage)",
+    "app/Repositories/Procurement/Ai/Execution/AnalysisInputRepository.php (L14-33, L130-158 — preparedReference, textSource, textCoverage, kind, screeningMetrics — READ-ONLY, не менять!)",
+    "app/Services/Procurement/Extraction/Orchestration/AnalysisRepresentation.php (L88-108 — реальный формат якорей [page:1], [page:2])",
+    "app/Services/Procurement/Prepare/PrepareReuseService.php (L234-294 — формат coverage_manifest v1)",
+    "app/Services/Procurement/Screening/ScreeningPreviewBuilder.php (MAX_PREVIEW_CHARS=32768, DEFAULT_HEAD_PAGES=4, DEFAULT_TAIL_PAGES=2)"
+  ],
+  "symbols_to_change_or_verify": [
+    "app/Services/Procurement/Analyzers/TechSpec/Input/FragmentMetadataReader.php (NEW interface) & AnalysisInputFragmentMetadataReader.php (NEW thin wrapper around AnalysisInputRepository)",
+    "app/Services/Procurement/Analyzers/TechSpec/Input/{FragmentManifest,FragmentPart,FragmentLocator,FragmentLocatorResult,ManifestHashDriftException}.php (NEW)"
+  ],
+  "readers": [
+    "02.2b (TechSpecProposalValidator verifies evidence fragment_ids & quotes via FragmentManifest/FragmentLocator)",
+    "03.2 (TechSpecExtractionHandler builds FragmentManifest for prompt & validation)",
+    "AnalysisInputFragmentMetadataReader -> reads AnalysisInputRepository (read-only)"
+  ],
+  "writers": [],
+  "direct_sql_references": [],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Unit/Procurement/Intelligence/FragmentManifestTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/FragmentManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Пропуск страницы 2 (есть [page:1] и [page:3]) -> фиксирует явный пробел в Coverage, не склеивает страницы молча",
+    "Повтор заголовка таблицы на разрыве страницы -> распознаётся как контекстный заголовок, не удваивает строку/количество",
+    "Чужой fragment_id или второе представление той же версии -> FragmentLocator отказывает в разрешении",
+    "Разметка без достоверной нумерации страниц (unit='section'/'row') -> выдаёт representation_block, НИКОГДА не выдумывает номер страницы оригинала",
+    "Изменение content_hash того же representation_id -> немедленно останавливает операцию (ManifestHashDriftException)"
+  ],
+  "concurrency_cases": [
+    "Детерминированные fragment_id и диапазоны на одинаковом (representation_id, content_hash, coverage_manifest, text)",
+    "Длинное приложение (>6 страниц / >32 768 симв. за пределами окна ScreeningPreviewBuilder) индексирует и находит пункт в середине документа"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД.",
+    "idempotency": "Чистые детерминированные unit-классы.",
+    "rollback": "Откатить коммит 02.1."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Зафиксирована обёртка FragmentMetadataReader над существующим final readonly AnalysisInputRepository без модификации 36-caller класса. Зафиксирован импорт SubjectRef из 01.1 (App\\Dto\\Procurement\\Intelligence\\SubjectRef). Добавлены specs/02-model.md и check-domain-boundaries.php."
+  },
+  "open_questions": []
+}

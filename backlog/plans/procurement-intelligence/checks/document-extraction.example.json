@@ -1,0 +1,108 @@
+{
+  "schema": "document-extraction/1",
+  "subject": {
+    "subject_kind": "procurement",
+    "subject_id": 100001,
+    "tenant_id": null
+  },
+  "epoch_month": "2026-12-01",
+  "document": {
+    "document_id": 500012,
+    "document_version_id": 800045,
+    "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "pii": {
+    "pii_state": "redacted",
+    "redactor_version": "1"
+  },
+  "core_pointer": {
+    "schema": "intel-pointer/1",
+    "intel_synthesis_id": "019b3c4d-0000-7000-8000-000000000001",
+    "epoch_month": "2026-12-01",
+    "payload_storage": "inline",
+    "payload_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "pii_state": "redacted",
+    "sections_summary": [
+      {"role": "tech_spec", "status": "accepted", "claims_count": 2, "issues_count": 0},
+      {"role": "estimate_ref", "status": "ref_only", "estimate_id": 750, "claims_count": 0, "issues_count": 0},
+      {"role": "marketplace_offer", "status": "accepted", "source_channel": "ozon", "claims_count": 1, "issues_count": 0}
+    ]
+  },
+  "sections": [
+    {
+      "role": "tech_spec",
+      "section_schema": "tech-spec-review/2",
+      "status": "accepted",
+      "null_reason": null,
+      "fragment_span": {"pages": [1, 2, 3, 4]},
+      "payload": {
+        "fragments": [
+          {
+            "id": "p4-7",
+            "page": 4,
+            "clause": "7",
+            "quote": "Подрядчик поставляет для НС-1 4 насоса. Подача каждого не менее 40 м³/ч."
+          }
+        ],
+        "claims": [
+          {
+            "id": "a1",
+            "value_kind": "quantity",
+            "item": "n1",
+            "name": "насос",
+            "role": "required",
+            "actor": "contractor",
+            "provenance_tier": "text",
+            "null_reason": null,
+            "quantity": "4",
+            "unit_raw": "шт",
+            "canonical_unit_code": "796",
+            "value_si": "4",
+            "evidence": ["p4-7"]
+          },
+          {
+            "id": "a2",
+            "value_kind": "numeric_range",
+            "item": "n1",
+            "parameter": "flow_per_unit",
+            "operator": "gte",
+            "num_min_si": "0.011111",
+            "num_max_si": null,
+            "min_inclusive": true,
+            "unit_raw": "м³/ч",
+            "canonical_unit_code": "113_PER_356",
+            "provenance_tier": "text",
+            "null_reason": null,
+            "evidence": ["p4-7"]
+          }
+        ],
+        "review": [
+          {"text": "Подрядчик поставляет четыре насоса для НС-1.", "claim_ids": ["a1"]},
+          {"text": "Минимальная подача каждого насоса составляет 40 м³/ч.", "claim_ids": ["a2"]}
+        ],
+        "issues": []
+      }
+    },
+    {
+      "role": "estimate_ref",
+      "section_schema": "estimate-ref/1",
+      "status": "ref_only",
+      "null_reason": null,
+      "estimate_id": 750,
+      "fragment_span": {"pages": [5, 6, 7]},
+      "payload": null
+    },
+    {
+      "role": "marketplace_offer",
+      "section_schema": "marketplace-offer/1",
+      "status": "accepted",
+      "null_reason": null,
+      "source_channel": "ozon",
+      "fragment_span": {"pages": [8]},
+      "payload": {
+        "role": "example",
+        "note": "Скриншот карточки товара Ozon внутри файла сметы; исходное фото не републикуется."
+      }
+    }
+  ]
+}

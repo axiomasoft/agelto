@@ -1,0 +1,69 @@
+{
+  "id": "01.1",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/01-package.md (раздел 01.1 — таблица фикстур A-F + вложенный файл с недоступным предком)",
+    "backlog/plans/procurement-intelligence/specs/02-model.md (SubjectRef, PackageSnapshot, PackageDocument, Zero Silent Loss)",
+    "app/Repositories/Procurement/Estimate/EstimateSummaryRepository.php (L19-83 — documents(), currentEstimates(), live prc_procurement_documents predicate)",
+    "app/Repositories/Procurement/Document/DocumentAccessReadRepository.php (L37-43 LIVE_REFERENCE_SQL) & DocumentCatalogRepository.php (L100-168 recursive parent CTE)",
+    "app/Models/Procurement/Ai/Analysis.php & app/Models/Procurement/Estimate/Estimate.php (L177-189 scopePrimary)",
+    "app/Enums/Procurement/Document/{DocumentStatus,UnprocessableReason}.php & app/Enums/Procurement/Ai/{AnalysisStep,AnalysisStatus,AiDocumentType}.php",
+    "tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php & tests/Unit/Architecture/AdminGuardDiscoveryTest.php (L23-25 — не трогать app/Guards/**!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "app/Dto/Procurement/Intelligence/SubjectRef.php (NEW): subjectKind, subjectId, ?tenantId = null (assertV1Public(): throws InvalidArgumentException if tenantId !== null)",
+    "app/Dto/Procurement/Intelligence/Package/{PackageSnapshot,PackageDocument,PackageCoverage,ZeroSilentLossCounts,PackageReadScope}.php (NEW)",
+    "app/Repositories/Procurement/Intelligence/Package/PackageReadRepository.php (NEW): forProcurement(PackageReadScope $scope, int $procurementId, int $limit = 20, ?string $cursor = null): PackageSnapshot (accepts pre-scoped Builders from AzGuard ownerVisibilityQuery without importing Filament resources!)"
+  ],
+  "readers": [
+    "01.2 (ProcurementInfolist & ViewProcurement), 01.3 (BaselineSearch), 05.1 (DemandLedger), 06.1a (agent package op)",
+    "PackageReadRepository reads prc_procurements, prc_documents, prc_procurement_documents, prc_document_versions, prc_document_representations, prc_document_blobs, prc_ai_analyses, prc_estimates, prc_process_work"
+  ],
+  "writers": [],
+  "direct_sql_references": [
+    "Live link predicate: d.removed_at IS NULL AND d.deduplicated_by_document_id IS NULL AND NOT EXISTS (SELECT 1 FROM prc_procurement_documents pd WHERE pd.procurement_id = ? AND pd.document_id = d.id AND pd.removed_at IS NOT NULL)",
+    "Recursive ancestor check: verify every parent_document_id up to root belongs to visible document scope and has removed_at IS NULL",
+    "Deterministic 5-bucket Zero Silent Loss (sum === total_docs on leaf/working docs; DocumentStatus::Expanded archive parents are counted separately as expanded_archives, not double-counted with children): (1) source_unavailable: failed_permanently && current_version_id IS NULL (or evicted original WITH no live representation); (2) classified_skip: UnprocessableReason::SignatureFile OR (active screening disposition IN ('ignore','retain') when caller has analysis visibility); (3) tool_failure: other UnprocessableReason OR terminal failed_item work; (4) analyzed: has active primary estimate OR active succeeded screening/extraction (when caller has analysis visibility; evicted original with live text rep D02 stays analyzed/pending, NOT source_unavailable!); (5) pending: everything else incl. fixture C (current_version_id IS NULL && !failed_permanently). When caller lacks analysis.view, screening-derived counters & summaries are nulled/hidden (zero leakage!)."
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Registry/ProcurementPackageReadTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "tests/Feature/Admin/Panel/AzGuardAndNPlusOneTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ProcurementPackageReadTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/AzGuardAndNPlusOneTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Пользователь без права procurement.view -> отказ ДО выполнения любых запросов пакета (0 SQL после auth)",
+    "Пользователь без права analysis.view -> 0 утечек document_type, summary, числа ТЗ и screening-разбивки",
+    "Документ D (снятая связь), E (подавленный дубль), F (скрытая площадка / чужая закупка) полностью отсутствуют в строках и счётчиках",
+    "Вложенный файл с недоступным/снятым предком parent_document_id -> ни имя предка, ни сам дочерний файл не раскрываются",
+    "SubjectRef с ненулевым tenant_id -> InvalidArgumentException; поддельный/просроченный cursor -> отказ/stale"
+  ],
+  "concurrency_cases": [
+    "Смена head_generation / current_version_id или removed_at между чтением документов и дочиткой анализов/смет -> 1 перечитка или явный флаг stale=true (никогда не склеивает v1 анализ с v2 документом!)",
+    "Постоянное число SQL-запросов: Q(25 документов) === Q(1 документ) (0 N+1), 0 сетевых вызовов и 0 вставок в prc_process_work"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД.",
+    "idempotency": "Чистое read-only чтение; повторный вызов даёт побитово идентичный PackageSnapshot.",
+    "rollback": "Откатить коммит 01.1."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Зафиксирован общий путь SubjectRef.php, добавлен курсор limit/cursor для 01.2 (чтобы 01.2 не нарушала domain boundaries), формализован точный приоритет 5 бакетов Zero Silent Loss (включая Expanded, fixture C, D02 evicted original + live text, отсутствие analysis.view), подтверждено 0 правок app/Guards/**, добавлены specs/02-model.md, specs/10-decisions.md и AzGuardAndNPlusOneTest."
+  },
+  "open_questions": []
+}

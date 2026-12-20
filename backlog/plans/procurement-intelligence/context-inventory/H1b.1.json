@@ -1,0 +1,61 @@
+{
+  "id": "H1b.1",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "database/migrations/2026_07_04_100015_create_prc_items_table.php (L36 — characteristics TEXT NULL!)",
+    "app/Services/Platforms/Eis/Card/CommonInfoParser.php (buildPurchaseItems — сейчас characteristics: null)",
+    "app/Services/Platforms/Eis/Card/EisXmlNoticeParser.php (KTRU characteristics nodes в XML 44-ФЗ)",
+    "app/Dto/Procurement/Details/PurchaseItemRowData.php & app/Services/Procurement/Detail/CommonInfoProcessor.php",
+    "app/Services/Procurement/Acquisition/Detail/DetailValueCodec.php"
+  ],
+  "symbols_to_change_or_verify": [
+    "CommonInfoParser::buildPurchaseItems() & EisXmlNoticeParser::extractPurchaseItems(): parse KTRU characteristics list -> canonical JSON string {'schema':'ktru-characteristics/1','items':[{'code','name','value_type','values':[...],'min','max','unit','mandatory','filling_instruction'}]}",
+    "PurchaseItemRowData & CommonInfoProcessor: pass characteristics JSON string into prc_items.characteristics (null if absent)",
+    "DetailValueCodec: preserve backwards-compatible unpack of legacy PurchaseItemRowData"
+  ],
+  "readers": [
+    "04.2 (intel_searchable_facts projection reads prc_items.characteristics JSON)",
+    "PurchaseItem model (app/Models/Procurement/PurchaseItem.php)"
+  ],
+  "writers": [
+    "CommonInfoProcessor -> ProcurementDetailStoreRepository::upsertItem() -> prc_items.characteristics"
+  ],
+  "direct_sql_references": [],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Acquisition/Details/EisKtruCharacteristicsTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Platforms/Eis/Card/CommonInfoParserTest.php",
+      "tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "tests/Unit/Platforms/Eis/EisAlternativeSourcesTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/EisKtruCharacteristicsTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/Card/CommonInfoParserTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/EisAlternativeSourcesTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Позиция без таблицы характеристик КТРУ оставляет characteristics = null (НЕ пустой JSON)",
+    "Неполные/частичные XML-узлы характеристик не роняют парсинг всей позиции",
+    "Старый снимок PurchaseItemRowData декодируется DetailValueCodec без ошибок"
+  ],
+  "concurrency_cases": [
+    "Повторный CommonInfoProcessor идемпотентно сохраняет идентичный канонический JSON характеристик"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД (использует существующую prc_items.characteristics TEXT NULL).",
+    "idempotency": "Каноническая сериализация даёт идентичную строку при повторе.",
+    "rollback": "Откатить коммит H1b.1."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из H1b (часть 1/2: характеристики КТРУ 44-ФЗ отвязаны от H0 и не требуют миграции БД!). Зафиксирован формат канонического JSON в существующей TEXT NULL колонке prc_items.characteristics."
+  },
+  "open_questions": []
+}

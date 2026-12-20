@@ -1,0 +1,67 @@
+{
+  "id": "05.2c",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/05-reconcile.md (раздел 05.2 — marketplace_offer / kac и смешанные файлы)",
+    "backlog/plans/procurement-intelligence/specs/05-reconciliation.md (правило строгого offer/example и изоляции смет)",
+    "backlog/plans/procurement-intelligence/specs/11-intel-storage.md (section_role_id=6,7 и source_channel_id=1..4)",
+    "app/Services/Procurement/Intelligence/Demand/DemandLedgerBuilder.php (из 05.1/05.2a)",
+    "app/Services/Procurement/Analyzers/TechSpec/Pipeline/TechSpecExtractionHandler.php"
+  ],
+  "symbols_to_change_or_verify": [
+    "app/Services/Procurement/Analyzers/TechSpec/Pipeline/MixedOfferSectionExtractor.php (NEW): распознавание/валидация секций kac (role=6) и marketplace_offer (role=7) с source_channel_id (ozon|wildberries|vendor_kp|price_list) рядом с estimate_ref без затрагивания EstimateAnalyzer",
+    "DemandLedgerBuilder: жёсткое правило — любая строка из секции kac/marketplace_offer или EstimateType::MarketAnalysis/CommercialProposal всегда получает DemandKind::OfferExample и никогда не суммируется с supply / ЛСР",
+    "tests/Fixtures/ProcessCore/{runtime-inputs.json,manifest.json}: синхронизация хэшей при правке промпта"
+  ],
+  "readers": [
+    "DemandLedgerBuilder -> reads kac/marketplace_offer sections from IntelSynthesisRepository"
+  ],
+  "writers": [
+    "TechSpecExtractionHandler / MixedOfferSectionExtractor -> writes kac/marketplace_offer sections into intel_document_sections"
+  ],
+  "direct_sql_references": [
+    "Новых миграций и новых AiDocumentType нет (используются section_role_id=6,7 и source_channel_id=1..4 в intel_document_sections)."
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/MarketplaceOfferAndKacAdmissionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/EstimateWriterRoundTripTest.php",
+      "tests/Feature/Procurement/Extraction/CandidateRunsAndPrimarySelectionTest.php",
+      "tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/MarketplaceOfferAndKacAdmissionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/EstimateWriterRoundTripTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/CandidateRunsAndPrimarySelectionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Смешанный файл (смета + КП/КАЦ/скриншот Ozon/Wildberries): итоговая сумма в ProcurementEstimateSummaryService побитово совпадает с baseline, а оферты идут строго как DemandKind::OfferExample",
+    "Попытка протолкнуть marketplace_offer или kac в demand_kind = supply -> отклоняется жёстким инвариантом"
+  ],
+  "concurrency_cases": [
+    "Повторная публикация смешанного документа идемпотентна по UNIQUE(epoch_month, synthesis_id, section_role_id, section_schema, span_hash)"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД; строго после 05.2b.",
+    "idempotency": "Повторный прогон детерминирован.",
+    "rollback": "Откатить коммит 05.2c."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из 05.2 (3/3) по правилу S05. Добавлен новый тест MarketplaceOfferAndKacAdmissionTest и все 6 сметных/реестровых регрессий."
+  },
+  "open_questions": []
+}

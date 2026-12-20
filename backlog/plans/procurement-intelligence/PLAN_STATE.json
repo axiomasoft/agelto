@@ -1,0 +1,24 @@
+{
+  "plan": "procurement-intelligence",
+  "audited_at": "2026-12-20",
+  "audited_commit_sha": "48587d080d37ae88b2aaa08e3605a2fd9f1c5657",
+  "cards": 56,
+  "green_cards": 47,
+  "open_gaps": 9,
+  "open_gap_ids": [
+    "H0",
+    "H2b",
+    "H2a.2",
+    "H2c.2",
+    "M3.2",
+    "M2.2",
+    "M2.3",
+    "M1.5b",
+    "M1.5c"
+  ],
+  "status": "PLAN_GAP",
+  "allow_execution": false,
+  "reason": "Independent Neon audit completed at commit 48587d080d37ae88b2aaa08e3605a2fd9f1c5657: 47/56 cards are GREEN with verified 14-field context inventories, while 9 cards remain PLAN_GAP due to real external, data-specimen, or owner-ADR blockers (H0, H2b, H2a.2, H2c.2, M3.2, M2.2, M2.3, M1.5b, M1.5c). See NEON-PLAN-AUDIT.md.",
+  "audit_report": "NEON-PLAN-AUDIT.md",
+  "required_green_marker": "PLAN_AUDIT=GREEN"
+}

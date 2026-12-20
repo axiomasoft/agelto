@@ -1,0 +1,66 @@
+{
+  "id": "01.2",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/01-package.md (раздел 01.2 — верхняя строка Zero Silent Loss, первые 20 строк с курсором, заглушка для битого JSON)",
+    "app/Filament/Resources/Procurement/Procurements/Pages/ViewProcurement.php (L53-101 — паттерн authorize + abort_unless 403)",
+    "app/Filament/Resources/Procurement/Procurements/Schemas/ProcurementInfolist.php (L54 configure, L435-496 WeakMap кэширование)",
+    "tests/Feature/Admin/Panel/FilamentSchemaContractTest.php (L58 — вызывает ProcurementInfolist::configure на НЕсохранённом new Procurement и требует ->label()/->hiddenLabel() на каждом Entry!)",
+    "tests/Feature/Admin/Panel/FilamentPerformanceAndRerunTest.php (L246-260 — запрет static array кэша по $record->id!) & AzGuardAndNPlusOneTest.php (L235-318)"
+  ],
+  "symbols_to_change_or_verify": [
+    "ProcurementInfolist::configure(): добавить Section «Что разобрано» (с явным ->label()/->hiddenLabel() на каждом Entry/RepeatableEntry; short-circuit при !$record->exists || $record->id === null!; WeakMap<Procurement, PackageSnapshot>)",
+    "ViewProcurement: Livewire cursor pagination state/action с abort_unless(..., 403) и передачей ownerVisibilityQuery() в PackageReadRepository::forProcurement()"
+  ],
+  "readers": [
+    "PackageReadRepository::forProcurement() (из 01.1)",
+    "DocumentResource::canViewAny() / getUrl('view'), AnalysisResource::canViewAny() / getUrl('view') (без N+1 per-row canView!)"
+  ],
+  "writers": [],
+  "direct_sql_references": [
+    "0 прямых SQL-запросов в app/Filament/** (строгий контроль scripts/check-domain-boundaries.php!)"
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Registry/ProcurementPackageViewTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "tests/Feature/Admin/Panel/FilamentSchemaContractTest.php",
+      "tests/Feature/Admin/Panel/AzGuardAndNPlusOneTest.php",
+      "tests/Feature/Admin/Panel/FilamentPerformanceAndRerunTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ProcurementPackageViewTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/FilamentSchemaContractTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/AzGuardAndNPlusOneTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/Panel/FilamentPerformanceAndRerunTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Прямой Livewire-вызов действия пагинации/перехода пользователем без прав -> HTTP 403",
+    "XSS/HTML (<script>alert(1)</script>) в title документа и screening summary строго экранируется",
+    "Повреждённый/устаревший JSON анализа -> безопасная заглушка, 0 сырого JSON в HTML",
+    "Пустая закупка (0 документов) и несохранённый new Procurement (FilamentSchemaContractTest) рендерятся без TypeError/SQL",
+    "Чужой/скрытый текст не попадает в ответ страницы"
+  ],
+  "concurrency_cases": [
+    "Смена head_generation / current_version_id между рендером страницы и кликом курсора обновляет снимок или показывает пометку устаревания без склейки со старым анализом",
+    "Переоткрытие ViewProcurement в новом Livewire::test видит свежие строки БД (WeakMap, не static array по ID)"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД.",
+    "idempotency": "Чисто read-only UI-блок (без кнопок загрузки и запуска разбора).",
+    "rollback": "Удалить секцию из ProcurementInfolist и состояние курсора из ViewProcurement."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Сужен glob до 2 точных Filament-файлов + тест. Добавлены 3 критические пропущенные регрессии (FilamentSchemaContractTest, AzGuardAndNPlusOneTest, FilamentPerformanceAndRerunTest) и зафиксировано использование стандартных Filament Infolist entries (0 Blade-шаблонов)."
+  },
+  "open_questions": []
+}

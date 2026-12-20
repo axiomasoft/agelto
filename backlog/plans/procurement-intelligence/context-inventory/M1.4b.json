@@ -1,0 +1,59 @@
+{
+  "id": "M1.4b",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§1, §3 — pulse:work вызывает Pulse::trim(), UNLOGGED только в отдельной БД)",
+    "docker-compose.yml (L1-250 — существующие сервисы scheduler/horizon/process-*)",
+    "docker/tests/compose-contract.sh и docker/tests/ci_contract.py",
+    "database/migrations/2026_07_09_000001_create_pulse_tables.php (L1-84 — PulseMigration::getConnection())"
+  ],
+  "symbols_to_change_or_verify": [
+    "docker-compose.yml: service pulse-work (profiles: ['observability'], command: php artisan pulse:work)",
+    "docker/postgres/init/02-pulse-db.sql: idempotent CREATE DATABASE agelto_pulse (dev bootstrap)",
+    "app/Repositories/Observability/PulseStorageRepository.php (NEW): executes ALTER TABLE pulse_* SET UNLOGGED strictly on dedicated pulse connection (соблюдение scripts/check-domain-boundaries.php!)",
+    "app/Console/Commands/Observability/PulseEnsureUnloggedCommand.php: fails closed if pulse connection === default pgsql database; delegates DDL to PulseStorageRepository"
+  ],
+  "readers": [
+    "docker/tests/compose-contract.sh -> validates docker-compose.yml structure"
+  ],
+  "writers": [
+    "pulse-work container -> consumes Redis Pulse stream, writes to PULSE_DB_CONNECTION, periodically calls Pulse::trim()"
+  ],
+  "direct_sql_references": [
+    "docker/postgres/init/02-pulse-db.sql: SELECT 'CREATE DATABASE agelto_pulse' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'agelto_pulse')\\gexec"
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Observability/PulseWorkerIsolationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Observability/PulseIsolationTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "bash docker/tests/compose-contract.sh",
+      "bash docker/tests/ci-contract.sh",
+      "make core-test-file TEST_FILE=tests/Feature/Observability/PulseWorkerIsolationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Запуск pulse:ensure-unlogged при PULSE_DB_CONNECTION=null или совпадении базы с pgsql (agelto) -> жёсткий отказ exit 1, 0 ALTER TABLE на основной БД",
+    "compose-contract.sh и ci-contract.sh проходят без нарушений безопасности/портов"
+  ],
+  "concurrency_cases": [
+    "Сервис pulse-work использует stop_grace_period и штатный SIGTERM (без kill -9)"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций основной БД agelto.",
+    "idempotency": "02-pulse-db.sql идемпотентен; повторный pulse:ensure-unlogged безопасен.",
+    "rollback": "Остановить сервис pulse-work и откатить коммит M1.4b."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из M1.4 (часть 2/2: Docker/инфра отдельно от PHP-конфига). Весь SQL для UNLOGGED вынесен в app/Repositories/Observability/PulseStorageRepository.php для соблюдения scripts/check-domain-boundaries.php."
+  },
+  "open_questions": []
+}

@@ -1,0 +1,66 @@
+{
+  "id": "M2.4",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§3 — llm_cost_daily агрегаты стоимости вечно)",
+    "config/partitioning.php (L39 — permanent policy for llm_provider_calls)",
+    "database/migrations/2026_11_02_100001_create_llm_request_ledger.php & 2026_12_11_235900_adopt_controllm_schema.php (колонки llm_provider_calls: provider, model, billing_mode, input_tokens, output_tokens, cost_micros, response_at)",
+    "app/Repositories/Procurement/Ai/Batch/DirectBatchBillingRepository.php (образец агрегации без USD для subscription_quota!)",
+    ".agents/guidelines.md (§2 — для subscription_quota НЕ считать USD, только вызовы и токены!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "database/migrations/*_create_llm_cost_daily*: table llm_cost_daily (day DATE, provider TEXT, model TEXT, billing_mode TEXT, calls_count BIGINT, input_tokens BIGINT, output_tokens BIGINT, cost_micros BIGINT NULL, PRIMARY KEY (day, provider, model, billing_mode))",
+    "app/Repositories/Llm/CostDailyRepository.php: rollupDate(DateTimeImmutable $day): int (INSERT ... ON CONFLICT DO UPDATE; cost_micros = NULL/0 для subscription_quota!)",
+    "app/Console/Commands/Llm/RollupLlmCostDailyCommand.php: llm:cost:rollup-daily [--date=] [--days=]",
+    "routes/console.php: daily schedule llm:cost:rollup-daily --days=2"
+  ],
+  "readers": [
+    "CostDailyRepository -> reads llm_provider_calls (read-only, zero DDL changes to controllm tables!)"
+  ],
+  "writers": [
+    "CostDailyRepository -> idempotent upsert into llm_cost_daily"
+  ],
+  "direct_sql_references": [
+    "INSERT INTO llm_cost_daily (...) SELECT (response_at AT TIME ZONE 'UTC')::date AS day, ... FROM llm_provider_calls WHERE response_at >= ? AND response_at < ? GROUP BY ... ON CONFLICT (day, provider, model, billing_mode) DO UPDATE SET ..."
+  ],
+  "migrations_and_indexes": [
+    "NEW TABLE llm_cost_daily (PRIMARY KEY (day, provider, model, billing_mode)) — zero changes to llm_provider_calls"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Llm/Accounting/LlmCostDailyRollupTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Llm/Accounting/BillingSyncAndSpendGuardTest.php",
+      "tests/Feature/Llm/Accounting/LlmLedgerAndReceiptRegressionTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Accounting/LlmCostDailyRollupTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Accounting/BillingSyncAndSpendGuardTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Accounting/LlmLedgerAndReceiptRegressionTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Вызовы с billing_mode='subscription_quota' агрегируют calls_count и токены, но cost_micros остаётся NULL (правило guidelines.md §2)",
+    "Незавершённые вызовы с response_at IS NULL не ломают rollup и не попадают в финализированный день",
+    "llm_provider_calls остаётся непартиционированной и нетронутой (0 изменений в local/vendors/controllm)"
+  ],
+  "concurrency_cases": [
+    "Повторный/параллельный запуск llm:cost:rollup-daily на один день идемпотентен через ON CONFLICT DO UPDATE (0 дублей, точные суммы)"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "После M2.1 (обновляет SchemaInventory).",
+    "idempotency": "Повторный rollup пересчитывает день детерминированно.",
+    "rollback": "down() удаляет llm_cost_daily; llm_provider_calls не затрагивалась."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из M2 (часть 5/5). Партиционирование llm_provider_calls осознанно исключено по 5 доказанным блокерам (111 МБ < 100K/сут, vendor controllm, 11 FK, нет NOT NULL timestamp, триггер identity_guard). Выделена чистая, полезная и безопасная карточка llm_cost_daily."
+  },
+  "open_questions": []
+}

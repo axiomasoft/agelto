@@ -1,0 +1,64 @@
+{
+  "id": "06.2",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/06-agents.md (раздел 06.2 — сохранённый поиск и отзыв)",
+    "backlog/plans/procurement-intelligence/specs/06-agent.md (сохранённый поиск, повторная проверка прав, retraction)",
+    "backlog/plans/procurement-intelligence/specs/11-intel-storage.md (§2 DDL intel_saved_searches)",
+    "app/Services/Procurement/Intelligence/Agent/AuthorizedIntelligenceReadGate.php (из 06.1a)"
+  ],
+  "symbols_to_change_or_verify": [
+    "database/migrations/intel/*_create_intel_saved_searches_table.php: intel_saved_searches (id uuid PK, owner_user_id bigint NOT NULL, tenant_id uuid NULL CHECK (tenant_id IS NULL), title text NOT NULL, query_spec jsonb NOT NULL, last_snapshot_refs jsonb NOT NULL DEFAULT '[]', retracted_count int NOT NULL DEFAULT 0, last_executed_at timestamptz NULL, created_at/updated_at) + index (owner_user_id, created_at DESC)",
+    "app/Repositories/Procurement/Intelligence/SavedSearch/SavedSearchRepository.php (NEW — соблюдение scripts/check-domain-boundaries.php!): create, findOwned(id, userId), updateExecutionSnapshot, deleteOwned",
+    "app/Services/Procurement/Intelligence/SavedSearch/SavedSearchService.php (NEW): save(), reopen() — на каждом повторном открытии прогоняет query_spec через AuthorizedIntelligenceReadGate, вычисляет diff с last_snapshot_refs и фиксирует retraction (сколько элементов скрыто из-за отзыва прав, removed_at или 152-ФЗ takedown без раскрытия скрытых заголовков!)"
+  ],
+  "readers": [
+    "SavedSearchService -> reads SavedSearchRepository + AuthorizedIntelligenceReadGate (06.1a)"
+  ],
+  "writers": [
+    "SavedSearchRepository -> writes ONLY intel_saved_searches in DB::connection('intel')"
+  ],
+  "direct_sql_references": [
+    "intel_saved_searches: CHECK (tenant_id IS NULL), WHERE id = ? AND owner_user_id = ?"
+  ],
+  "migrations_and_indexes": [
+    "NEW TABLE in agelto_intel: intel_saved_searches (PK id uuid, CHECK tenant_id IS NULL, index (owner_user_id, created_at DESC))"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/SavedSearchRetractionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Intelligence/AgentReadContractTest.php",
+      "tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/SavedSearchRetractionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/AgentReadContractTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "После снятия права AzGuard (removeRole / отзыв DocumentPermission::View или ProcurementPermission::View) повторное открытие сохранённого поиска НЕ возвращает отозванные закупки/документы/заголовки и фиксирует retraction",
+    "После 152-ФЗ takedown или removed_at ранее попавшие в сохранённый поиск сущности исчезают из выдачи с фиксацией retraction (без раскрытия скрытых данных)",
+    "Попытка другого пользователя открыть/удалить чужой saved_search -> жёсткий отказ (0 утечки query_spec и результатов)"
+  ],
+  "concurrency_cases": [
+    "Повторное открытие одного saved_search после takedown идемпотентно обновляет snapshot и retracted_count без гонок и без утечки старого кэша"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Миграция в database/migrations/intel/; строго после 06.1a.",
+    "idempotency": "Повторный reopen() при неизменных правах и данных даёт побитово идентичную выдачу.",
+    "rollback": "down() чисто удаляет intel_saved_searches без затрагивания других таблиц."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Устранено нарушение scripts/check-domain-boundaries.php (добавлен app/Repositories/Procurement/Intelligence/SavedSearch/**!) и отделено от 3 метрик (перенесены в 06.1b). Обязателен RefreshesIntelDatabase."
+  },
+  "open_questions": []
+}

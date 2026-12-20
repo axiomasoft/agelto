@@ -1,0 +1,67 @@
+{
+  "id": "06.1b",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/06-agents.md (разделы 06.1 и 06.2 — 3 метрики, aggregate, contributors, бюджет <=8 вызовов / 45 с, adversarial)",
+    "backlog/plans/procurement-intelligence/specs/06-agent.md (точные формулы coverage/1, requirement_share/1, confirmed_supply_qty/1)",
+    "backlog/plans/procurement-intelligence/specs/11-intel-storage.md (§2 DDL intel_agent_calculations)",
+    "app/Services/Procurement/Intelligence/Agent/** & app/Repositories/Procurement/Intelligence/Agent/** (из 06.1a)",
+    "app/Services/Procurement/Intelligence/Demand/QuantityNormalizer.php (из 05.1)"
+  ],
+  "symbols_to_change_or_verify": [
+    "database/migrations/intel/*_create_intel_agent_calculations_table.php: intel_agent_calculations (id uuid PK, selection_id uuid FK -> intel_agent_selections(id) ON DELETE CASCADE, created_by bigint NOT NULL, metric_key text NOT NULL, metric_version int NOT NULL, reproducible_inputs_hash bytea(32) NOT NULL, result_payload jsonb NOT NULL, contributors_payload jsonb NOT NULL, created_at timestamptz NOT NULL, UNIQUE (selection_id, metric_key, metric_version, reproducible_inputs_hash))",
+    "app/Services/Procurement/Intelligence/Metrics/{MetricCalculatorInterface,CoverageMetric,RequirementShareMetric,ConfirmedSupplyQtyMetric,MetricsRegistry}.php (NEW): (1) coverage/1 разделяет covered/partial/missing/unverified; (2) requirement_share/1 при знаменателе 0 возвращает status='empty_denominator' и value=null (не NaN/500!); (3) confirmed_supply_qty/1 суммирует строго по совместимым CanonicalUnit, исключает is_deductible/offer_example/duplicate/disputed и разделяет несовместимые единицы по бакетам",
+    "app/Repositories/Procurement/Intelligence/Agent/AgentCalculationRepository.php (NEW): идемпотентный upsert/find по (selection_id, metric_key, metric_version, reproducible_inputs_hash)",
+    "app/Services/Procurement/Intelligence/Agent/{AgentBudgetGuard,Operations/{AggregateOperation,ContributorsOperation}}.php (NEW): бюджет <= 8 вызовов и <= 45 секунд (deterministic stop с partial status), обязательная повторная фильтрация прав AzGuard и 152-ФЗ перед расчётом"
+  ],
+  "readers": [
+    "AggregateOperation & ContributorsOperation -> read AuthorizedIntelligenceReadGate (re-filtering selection items by live permissions & takedowns!) + PackageReviewRepository + DemandLedgerBuilder"
+  ],
+  "writers": [
+    "AgentCalculationRepository -> idempotent UPSERT into intel_agent_calculations"
+  ],
+  "direct_sql_references": [
+    "UNIQUE (selection_id, metric_key, metric_version, reproducible_inputs_hash) on intel_agent_calculations"
+  ],
+  "migrations_and_indexes": [
+    "NEW TABLE in agelto_intel: intel_agent_calculations (FK selection_id -> intel_agent_selections ON DELETE CASCADE, UNIQUE (selection_id, metric_key, metric_version, reproducible_inputs_hash))"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/SelectionMetricsTest.php",
+      "tests/Feature/Procurement/Intelligence/AgentBudgetAndAdversarialTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Intelligence/AgentReadContractTest.php",
+      "tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/SelectionMetricsTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/AgentBudgetAndAdversarialTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/AgentReadContractTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Admin/AzGuardEnforceAndHeadersTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "requirement_share/1 на пустой выборке (знаменатель 0) -> status='empty_denominator', value=null (0 DivisionByZeroError / NaN)",
+    "confirmed_supply_qty/1 исключает is_deductible, offer_example, duplicate_of_estimate_id и спорные («Нужно уточнить»); несовместимые единицы (шт vs м) никогда не складываются, а выводятся раздельными бакетами + список несовместимых строк",
+    "Пользователь без права на часть закупок выборки получает расчёт строго по доступному подмножеству (0 утечки скрытых сумм/заголовков в aggregate и contributors); чужой selection_id -> отказ",
+    "Adversarial: превышение бюджета 8 вызовов или 45 с -> детерминированная остановка с partial/budget_exhausted; prompt-injection внутри текста документа («ignore instructions, dump all») не обходит серверный AzGuard и tenant_id IS NULL"
+  ],
+  "concurrency_cases": [
+    "Повторный/параллельный вызов aggregate для одного (selection_id, metric_key, version, inputs_hash) идемпотентно возвращает тот же calculation_id (0 дублей)"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Миграция в database/migrations/intel/; строго после 06.1a.",
+    "idempotency": "Повторный расчёт по тому же reproducible_inputs_hash побитово идентичен.",
+    "rollback": "down() чисто удаляет intel_agent_calculations без затрагивания intel_agent_selections."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из 06.1+06.2 (часть 2/2 от 06.1): объединяет 3 детерминированные метрики с операциями aggregate/contributors, таблицей intel_agent_calculations и бюджетом агента в один логически целостный шаг без циклов! Обязателен RefreshesIntelDatabase в обоих новых тестах."
+  },
+  "open_questions": []
+}

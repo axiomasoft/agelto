@@ -293,13 +293,39 @@ def run_composer_checks(root):
     command = composer_command()
     # Same narrow upper-bound waiver as docker/php/Dockerfile (mpdf caps php at ~8.5.0).
     environment = {**os.environ, "COMPOSER_IGNORE_PLATFORM_REQ": "php+"}
+    container_command = [
+        "docker", "compose", "-p", "agelto_core_test",
+        "-f", str(Path(root) / "docker/compose.core-test.yml"),
+        "exec", "-T", "-e", "COMPOSER_IGNORE_PLATFORM_REQ=php+",
+        "-e", "COMPOSER_DISABLE_NETWORK=1", "app", "php", "/usr/bin/composer",
+    ]
+
+    def execute(argv):
+        try:
+            return subprocess.run(
+                argv, cwd=root, env=environment, capture_output=True, text=True, timeout=180,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError(f"Composer check timed out ({' '.join(argv[2:])})") from exc
+
     for arguments in (["validate", "--no-check-all", "--strict"],
                       ["install", "--dry-run", "--no-dev", "--no-scripts", "--no-interaction", "--no-progress", "--prefer-dist"]):
-        try:
-            result = subprocess.run([*command, *arguments], cwd=root, env=environment, timeout=180)
-        except subprocess.TimeoutExpired as exc:
-            raise ValueError(f"Composer check timed out ({' '.join(arguments)})") from exc
-        require(result.returncode == 0, "Composer check failed")
+        result = execute([*command, *arguments])
+        if result.returncode != 0:
+            output = f"{result.stdout}\n{result.stderr}"
+            # Herd and other host PHP distributions can provide PHP 8.6 without the
+            # extensions present in the application image. Keep every Composer
+            # extension check enabled by retrying in the isolated runtime, rather
+            # than adding --ignore-platform-req flags to the host invocation.
+            if re.search(r"requires ext-[A-Za-z0-9_]+ .*missing|ext-[A-Za-z0-9_]+ \* -> it is missing", output):
+                require((Path(root) / "docker/compose.core-test.yml").is_file(),
+                        "Composer check needs the isolated PHP runtime, but its Compose file is missing")
+                container_result = execute([*container_command, *arguments])
+                if container_result.returncode == 0:
+                    continue
+                output = f"{container_result.stdout}\n{container_result.stderr}"
+            detail = " ".join(output.split())
+            require(False, f"Composer check failed: {detail}" if detail else "Composer check failed")
 
 
 def main():

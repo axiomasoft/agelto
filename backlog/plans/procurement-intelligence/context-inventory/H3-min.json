@@ -1,0 +1,69 @@
+{
+  "id": "H3-min",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/11-intel-storage.md (§3 табл. 1 — точный DDL intel_package_membership_events, PARTITION BY RANGE (epoch_month), PK (epoch_month, id))",
+    "app/Repositories/Procurement/Crawler/DetailFinalizer.php (L166-171 — вызывает DocumentCatalogRepository внутри TX WorkFinalizer!)",
+    "app/Repositories/Procurement/Document/DocumentCatalogRepository.php (L37-168 upsertReference & reconcile — НЕ создавать новые файлы в этом каталоге, он на 23/25!)",
+    "app/Repositories/Procurement/Document/DocumentVersionRepository.php (L42-134 observeBlobLocked — единственное место, где возникает hash_changed!) и DownloadFinalizer.php (L75-78)",
+    "app/Services/Procurement/Process/Infrastructure/PostCommitSinks.php (L31-49 — идиома DB::afterCommit в Agelto)",
+    "database/migrations/2026_07_04_100011_create_prc_procurements_table.php (L51 — published_at TIMESTAMPTZ NOT NULL -> epoch_month = date_trunc('month', published_at AT TIME ZONE 'UTC')::date)"
+  ],
+  "symbols_to_change_or_verify": [
+    "database/migrations/intel/*_intel_package_membership_events*: PARTITION BY RANGE (epoch_month), PK (epoch_month, id), event_kind_id SMALLINT (1=added, 2=removed, 3=hash_changed, 4=restored), indexes (epoch_month, subject_kind_id, subject_id, observed_at) & (epoch_month, document_id, observed_at), initial partitions (динамически подхватывается IntelPartitionManager из I0.2!)",
+    "app/Repositories/Procurement/Intelligence/Membership/PackageMembershipEventRepository.php (NEW): recordBatchFailOpen(list<MembershipEvent>), membershipAsOf(int $procurementId, DateTimeImmutable $asOf) (для 05.4!)",
+    "DocumentCatalogRepository::{upsertReference,reconcile}: точно различать newly inserted (added) vs previously removed (restored) vs idempotent no-op (0 событий!) и возвращать список дельт",
+    "DetailFinalizer::storeResult() & DownloadFinalizer::storeResult() + DocumentVersionRepository::observeBlobLocked(): регистрируют DB::afterCommit(fn () => $membershipRepo->recordBatchFailOpen(...))"
+  ],
+  "readers": [
+    "PackageMembershipEventRepository::membershipAsOf() -> используется в 05.4 (PackageDiff) и 06.1a (as_of)"
+  ],
+  "writers": [
+    "PackageMembershipEventRepository::recordBatchFailOpen() -> writes intel.intel_package_membership_events strictly inside DB::afterCommit() with try/catch fail-open"
+  ],
+  "direct_sql_references": [
+    "DocumentCatalogRepository::upsertReference(): detect transition via CTE/RETURNING ((xmax = 0) AS inserted, old_removed_at) so idempotent re-sync emits 0 duplicate events",
+    "PackageMembershipEventRepository: INSERT INTO intel_package_membership_events (...) ON connection 'intel'"
+  ],
+  "migrations_and_indexes": [
+    "database/migrations/intel/*_intel_package_membership_events* (connection 'intel', PARTITION BY RANGE (epoch_month), PK (epoch_month, id), indexes (epoch_month, subject_kind_id, subject_id, observed_at) & (epoch_month, document_id, observed_at), initial partitions [-1..+3m])"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Acquisition/Details/PackageMembershipEventsTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "tests/Feature/Procurement/Document/Storage/DocumentIndexerTest.php",
+      "tests/Feature/Procurement/Document/Download/DownloadHandlerTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/PackageMembershipEventsTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/DocumentIndexerTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Download/DownloadHandlerTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Повторная синхронизация detail с неизменным списком документов генерирует ровно 0 дублирующих added-событий",
+    "Rollback транзакции pgsql после upsertReference/reconcile/observeBlobLocked генерирует ровно 0 фантомных строк в intel_package_membership_events",
+    "Отказ/недоступность DB::connection('intel') (или отсутствующая партиция) перехватывается fail-open (лог/метрика), транзакция detail/download в pgsql коммитится успешно"
+  ],
+  "concurrency_cases": [
+    "DB::afterCommit() гарантирует отсутствие обращений к agelto_intel внутри pgsql транзакции WorkFinalizer",
+    "Полная последовательность added -> hash_changed -> removed -> restored корректно восстанавливается через membershipAsOf($procurementId, $asOf)"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "После I0.2 (автоматически подхватывается IntelPartitionManager через pg_partitioned_table).",
+    "idempotency": "Повторный detail/download без изменений создаёт 0 событий.",
+    "rollback": "down() удаляет партиционированную intel_package_membership_events; основная БД agelto не менялась."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Сужены широкие 45-файловые glob'ы Crawler/** и Document/** до 4 точных файлов + Membership/**. Исправлены 3 критических пробела: (1) DocumentIndexer не существует — реальные писатели DocumentCatalogRepository + DetailFinalizer; (2) hash_changed происходит в DocumentVersionRepository + DownloadFinalizer; (3) обязательный DB::afterCommit() fail-open (тест без оборачивающей RefreshDatabase транзакции, с RefreshesIntelDatabase!) + публичный метод membershipAsOf() для 05.4."
+  },
+  "open_questions": []
+}

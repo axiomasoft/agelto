@@ -1,0 +1,74 @@
+{
+  "id": "I0.2",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/11-intel-storage.md (§2 — все 14 SMALLINT-словарей, правила pre-allocation на 3 мес. вперёд и GIN fastupdate=off)",
+    "backlog/plans/procurement-intelligence/phases/00c-intel-storage.md (шаг 2 и шаг 3 — AnalysisPayloadStore, IntelCapabilities, IntelPartitionManager)",
+    "scripts/check-domain-boundaries.php (L66-149 — запрет SQL вне app/Repositories/**)",
+    "tests/Support/TestFilesystemIsolation.php (L31-43 — почему для реального теста Silo core-test-intel нужен Storage::build() с явной проверкой endpoint/bucket)",
+    "bootstrap/app.php (L19 — авто-обнаружение app/Console/Commands/**)",
+    "docker/tests/process-core/rig.py (L644-685 — добавление intel:partitions:ensure с отдельным логом intel-partitions-ensure.log)"
+  ],
+  "symbols_to_change_or_verify": [
+    "app/Enums/Procurement/Intelligence/Storage/{SubjectKindCode,SourceFamilyCode,ValueKindCode,RoleCode,ActorCode,PolarityCode,ProvenanceTierCode,PiiStateCode,PayloadStorageCode,SectionRoleCode,SectionStatusCode,SourceChannelCode,SynthesisStateCode,ArchiveStateCode}.php (14 BackedEnums int)",
+    "app/Repositories/Procurement/Intelligence/Storage/IntelCapabilitiesRepository.php: installedExtensions(): list<string>",
+    "app/Repositories/Procurement/Intelligence/Storage/IntelPartitionRepository.php: discoverPartitionedTables() (via pg_partitioned_table!), ensureMonthlyPartition(), freezeOldGinIndexes()",
+    "app/Services/Procurement/Intelligence/Storage/AnalysisPayloadStore.php: put(), get(), delete() (strictly NO ListObjectsV2!)",
+    "app/Services/Procurement/Intelligence/Storage/{StoredPayloadRef,PayloadIntegrityException,IntelCapabilities,IntelPartitionManager}.php",
+    "app/Console/Commands/Procurement/Intelligence/EnsureIntelPartitionsCommand.php: signature 'intel:partitions:ensure'",
+    "docker/tests/process-core/rig.py: call intel:partitions:ensure in reset() -> intel-partitions-ensure.log"
+  ],
+  "readers": [
+    "IntelCapabilitiesRepository -> reads pg_extension on connection 'intel'",
+    "IntelPartitionRepository -> reads pg_partitioned_table, pg_inherits, pg_class, pg_indexes on connection 'intel'",
+    "AnalysisPayloadStore -> reads config('intel.payload.*') and intel_s3 disk"
+  ],
+  "writers": [
+    "IntelPartitionRepository -> CREATE TABLE IF NOT EXISTS ... PARTITION OF ..., ALTER INDEX ... SET (fastupdate = off), SELECT gin_clean_pending_list(...)",
+    "AnalysisPayloadStore -> Storage disk put/delete (strictly without files()/allFiles()/ListObjectsV2)"
+  ],
+  "direct_sql_references": [
+    "app/Repositories/Procurement/Intelligence/Storage/IntelCapabilitiesRepository.php: SELECT extname FROM pg_extension",
+    "app/Repositories/Procurement/Intelligence/Storage/IntelPartitionRepository.php: SELECT c.relname FROM pg_partitioned_table pt JOIN pg_class c ON c.oid = pt.partrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname LIKE 'intel_%'"
+  ],
+  "migrations_and_indexes": [
+    "Нет новых миграций; использует таблицы из I0.1. Динамическое обнаружение через pg_partitioned_table гарантирует, что H3-min и 04.2 автоматически подхватятся intel:partitions:ensure без правки реестра в I0.2."
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/IntelStorageServicesTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Intelligence/IntelDatabaseIsolationTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "python3 -B -m unittest docker/tests/process-core/test_rig.py",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelStorageServicesTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelDatabaseIsolationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "AnalysisPayloadStore: подмена 1 байта в inline или S3 объекте -> PayloadIntegrityException",
+    "AnalysisPayloadStore (inline_only): payload > 8 КБ сохраняется inline и делает 0 вызовов к S3-диску",
+    "AnalysisPayloadStore (hybrid_s3): mock Filesystem подтверждает 0 вызовов files()/allFiles() (запрет ListObjectsV2); fallback на gzip при отключённом zstd-кодеке работает и верифицирует sha256",
+    "IntelCapabilities: в agelto_core_test pgcrypto/pg_trgm=true, а pg_textsearch/vector/pg_duckdb/pg_repack=false без исключений",
+    "Некорректное имя таблицы в IntelPartitionRepository -> InvalidArgumentException (защита от SQL-инъекции идентификатора)"
+  ],
+  "concurrency_cases": [
+    "Параллельный/повторный запуск intel:partitions:ensure идемпотентен (CREATE TABLE IF NOT EXISTS + обработка duplicate_table без падения)",
+    "delete() в AnalysisPayloadStore идемпотентен при повторном удалении уже отсутствующего S3-ключа (152-ФЗ retry)"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД.",
+    "idempotency": "Повторный intel:partitions:ensure создаёт 0 дубликатов; put() канонически сериализует JSON и даёт детерминированный payload_sha256.",
+    "rollback": "Откатить коммит I0.2; базовые таблицы I0.1 и основная БД agelto не затронуты."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из I0 (часть 2/2). Добавлен app/Repositories/Procurement/Intelligence/Storage/** для соблюдения scripts/check-domain-boundaries.php. Динамическое обнаружение таблиц через pg_partitioned_table закрывает межкарточную зависимость с H3-min и 04.2. Все новые каталоги <= 14 файлов (лимит 25). Для реального Silo теста core-test-intel зафиксирован Storage::build() в обход TestFilesystemIsolation (с жёсткой проверкой PROCESS_CORE_TEST=1 и endpoint=http://object-storage:9000)."
+  },
+  "open_questions": []
+}

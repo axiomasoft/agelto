@@ -1,0 +1,66 @@
+{
+  "id": "M1.1",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§5 — инварианты SchemaInventory для партиций)",
+    "tests/Support/ProcessCore/catalog.sql (L1-30 — реальные SQL-запросы columns/constraints/indexes/partitions)",
+    "tests/Support/ProcessCore/SchemaInventory.php (L320-340 provenance projection_sha256, L420-450 catalogTables)",
+    "tests/Support/ProcessCore/verify-schema.php и tests/Support/ProcessCore/verify-baseline.php",
+    "docker/tests/process-core/test_schema_inventory.py (L1-373 — проверки baseline и счётчиков)",
+    "tests/Unit/Support/SchemaInventoryRenderTest.php и tests/Unit/Support/SchemaContractTest.php"
+  ],
+  "symbols_to_change_or_verify": [
+    "tests/Support/ProcessCore/catalog.sql: columns, constraints, indexes, partitions (JOIN pg_class + NOT c.relispartition + exclude partman.template_*)",
+    "tests/Support/ProcessCore/SchemaInventory.php: catalogTables(), provenance(), renderMarkdown()",
+    "tests/Support/ProcessCore/schema-inventory.json: updated projection_sha256",
+    "docker/tests/process-core/test_schema_inventory.py: add relispartition/template_* unit assertions",
+    "docs/dev/process-schema.md: regenerated via verify-schema.php --render"
+  ],
+  "readers": [
+    "tests/Support/ProcessCore/verify-baseline.php (invoked by make core-manifest-check & make ci-fast)",
+    "docker/tests/process-core/rig.py (L431-452 — executes catalog.sql and pipes to verify-schema.php --catalog-stdin)",
+    "tests/Feature/Procurement/Process/Execution/Cp6AcceptanceTest.php (L140-156 — calls SchemaInventory::violations())"
+  ],
+  "writers": [
+    "tests/Support/ProcessCore/verify-schema.php --write / --render"
+  ],
+  "direct_sql_references": [
+    "tests/Support/ProcessCore/catalog.sql: JOIN pg_class c / pg_namespace n ON ... WHERE NOT c.relispartition AND NOT (n.nspname = 'partman' AND c.relname LIKE 'template_%')"
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/ProcessCore/SchemaInventoryPartitionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Support/SchemaInventoryRenderTest.php",
+      "tests/Unit/Support/SchemaContractTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/ProcessCore/SchemaInventoryPartitionTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/SchemaInventoryRenderTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/SchemaContractTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Незарегистрированная обычная таблица (relispartition=false) в public по-прежнему ловится SchemaInventory::violations() — фильтр не скрывает обычные таблицы",
+    "Дочерняя партиция (relispartition=true) с собственными индексами/ограничениями и таблица partman.template_* не дают ложных расхождений в catalog.sql и verify-schema.php"
+  ],
+  "concurrency_cases": [
+    "Параллельное создание дочерней партиции во время чтения catalog.sql не ломает baseline проверку родительской таблицы"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД.",
+    "idempotency": "Повторный verify-schema.php --check и renderMarkdown() дают побитово одинаковый результат и одинаковый projection_sha256.",
+    "rollback": "Откат коммита M1.1 восстанавливает прежний catalog.sql и schema-inventory.json."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Критический фикс: добавлен tests/Support/ProcessCore/catalog.sql (где физически находятся все SQL-запросы каталога!). Добавлены SchemaInventoryRenderTest, SchemaContractTest и make core-manifest-check."
+  },
+  "open_questions": []
+}

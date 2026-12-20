@@ -1,0 +1,70 @@
+{
+  "id": "04.3",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/04-search.md (раздел 04.3 и Приёмка — включая проверку статуса актуальности/отзыва в TechSpecReviewViewTest и повтор AnalysisResourceTest!)",
+    "backlog/plans/procurement-intelligence/specs/11-intel-storage.md (§6 — 152-ФЗ intel_archive_takedowns, takedown_state=2, запрет повторного воскрешения)",
+    "app/Repositories/Procurement/Intelligence/Search/** & Taxonomy/** (из 04.2)",
+    "app/Services/Procurement/Intelligence/Storage/AnalysisPayloadStore.php (из I0.2 — удаление объекта S3 при takedown)"
+  ],
+  "symbols_to_change_or_verify": [
+    "app/Repositories/Procurement/Intelligence/Search/IntelTakedownRepository.php (NEW): recordTakedown(subject/document_version_id, reason), isTakedownActive(), purgeEntityFromSearchAndSynthesis()",
+    "app/Services/Procurement/Intelligence/Search/IntelArchiveTakedownService.php (NEW): атомарно фиксирует intel_archive_takedowns (takedown_state=2), вычищает intel_searchable_facts/entity_tags/review_sentences/document_syntheses/sections и удаляет объект из AnalysisPayloadStore",
+    "IntelFactProjector & IntelSearchQueryRepository & IntelTaxonomyRepository: обязательная проверка !isTakedownActive() ПЕРЕД любой записью, удаление устаревших фактов при superseded_at / новой current_version_id / removed_at, жёсткий фильтр tenant_id IS NULL во всех запросах",
+    "TechSpecReviewViewTest.php: дополнить проверкой статуса актуальности/отзыва и ограниченных прав (как требует phases/04-search.md Приёмка!)"
+  ],
+  "readers": [
+    "IntelFactProjector -> checks intel_archive_takedowns BEFORE writing any fact/tag/sentence",
+    "IntelSearchQueryRepository -> enforces tenant_id IS NULL and active non-takedown status"
+  ],
+  "writers": [
+    "IntelTakedownRepository -> writes intel_archive_takedowns + deletes/marks redacted in intel_searchable_facts, intel_entity_tags, intel_review_sentences, intel_document_syntheses",
+    "AnalysisPayloadStore -> deletes S3 payload object on 152-ФЗ takedown"
+  ],
+  "direct_sql_references": [
+    "SELECT EXISTS (SELECT 1 FROM intel_archive_takedowns WHERE takedown_state = 2 AND (document_version_id = ? OR procurement_id = ?))",
+    "WHERE tenant_id IS NULL (обязательный предикат в v1 во всех поисковых и таксономических запросах)"
+  ],
+  "migrations_and_indexes": [
+    "Использует таблицу intel_archive_takedowns из I0.1 и таблицы 04.2; новых миграций нет."
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "tests/Feature/Procurement/Intelligence/BaselineSearchTest.php",
+      "tests/Feature/Procurement/Intelligence/IntelSearchIndexTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelSearchFreshnessAndTakedownTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/TechSpecReviewViewTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelSearchIndexTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/BaselineSearchTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "После 152-ФЗ takedown (takedown_state=2) повторный запуск IntelFactProjector / переиндексации НЕ воскрешает отозванный факт, тег или синтез; S3-объект удалён",
+    "Запрос с подстановкой чужого tenant_id не возвращает чужих данных; все платформенные факты пишутся с tenant_id IS NULL",
+    "При недоступности DB::connection('intel') AnalysisResource и базовый поиск 01.3 (agelto) продолжают работать без 500"
+  ],
+  "concurrency_cases": [
+    "Гонка индексации старой версии v1 после активации v2 (или после takedown): старые факты v1 не воскрешают голову v2 и не обходят takedown",
+    "Синхронное удаление/скрытие фактов при замене current_version_id, superseded_at или removed_at"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД; строго после I0.2 и 04.2.",
+    "idempotency": "Повторный вызов takedown для уже отозванной сущности идемпотентен (0 ошибок даже если S3-объект уже удалён).",
+    "rollback": "Откатить коммит 04.3 (таблица intel_archive_takedowns в I0.1 остаётся)."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Исправлены все 3 бага старой 04.3: (1) добавлена явная зависимость I0.2; (2) добавлен TechSpecReviewViewTest.php в writeSet и gate_commands (по требованию phases/04-search.md Приёмка); (3) добавлен AnalysisResourceTest.php в gate_commands (ранее был забыт!). Обязателен RefreshesIntelDatabase."
+  },
+  "open_questions": []
+}

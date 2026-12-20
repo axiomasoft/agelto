@@ -1,0 +1,68 @@
+{
+  "id": "M1.5b",
+  "status": "PLAN_GAP",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§3 — prc_process_work 30d, prc_operation_intents 7d)",
+    "docs/dev/process-schema.md (все 9 входящих FK на prc_process_work и 2 входящих FK на prc_operation_intents)",
+    "app/Repositories/Procurement/Process/Projection/PlatformMetricsReadRepository.php (L207 dueLag читает terminal detail intents с next_due_at IS NOT NULL!)",
+    "app/Repositories/Procurement/Crawler/StatusFinalizer.php (L69 обновляет terminal detail intent)"
+  ],
+  "symbols_to_change_or_verify": [
+    "ProcessWorkRetention, OperationIntentsRetention, OperationalRetentionRepository (FK-safe NOT EXISTS eligibility + partial indexes)"
+  ],
+  "readers": [
+    "PlatformMetricsReadRepository::dueLag() -> prc_operation_intents WHERE stage='detail' AND state='terminal' AND next_due_at IS NOT NULL",
+    "WorkChainReadRepository, ProcessHealthReadRepository, RecoveryQueryRepository"
+  ],
+  "writers": [
+    "OperationalRetentionRepository -> FK-safe batch deletion only after M2.3 (attempts) and M3.2 (transitions) unblock incoming FKs"
+  ],
+  "direct_sql_references": [
+    "9 incoming NO ACTION/RESTRICT FKs to prc_process_work: prc_process_attempts, prc_process_transitions, prc_admission_groups, prc_process_reservations, prc_process_run_work, prc_storage_reservations(work_id, repair_restore_work_id), prc_analysis_llm_requests (financial!), prc_browsehub_task_links (RESTRICT), prc_direct_batch_items (RESTRICT, financial!)",
+    "2 incoming NO ACTION FKs to prc_operation_intents: prc_process_work.intent_id, prc_status_refreshes.intent_id (NOT NULL UNIQUE); prc_operation_intents has NO updated_at/finished_at column"
+  ],
+  "migrations_and_indexes": [
+    "Требует partial index на prc_operation_intents(requested_at, id) WHERE state = 'terminal' и prc_process_work(updated_at, id) WHERE state IN ('succeeded','failed_item','cancelled','superseded') + архитектурное решение по финансовым FK (prc_analysis_llm_requests, prc_direct_batch_items, prc_status_refreshes)."
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Cleanup/ProcessWorkAndIntentsRetentionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Cleanup/OperationalRetentionFoundationTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineLivenessTest.php",
+      "tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/ProcessWorkAndIntentsRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Cleanup/OperationalRetentionFoundationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineLivenessTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Projection/PlatformMetricsProjectionTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Удаление prc_process_work с живой ссылкой в prc_analysis_llm_requests или prc_direct_batch_items запрещено (0 ошибок FK 23503)",
+    "Последний terminal detail intent с next_due_at IS NOT NULL не удаляется (не ломает dueLag() и StatusFinalizer)"
+  ],
+  "concurrency_cases": [
+    "Параллельный StatusFinalizer и OperationIntentsRetention не конфликтуют на terminal detail intent"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Строго после M2.3 и M3.2 (до них 100% строк заблокированы FK prc_process_transitions 365d и prc_process_attempts).",
+    "idempotency": "Повторный прогон удаляет 0 строк.",
+    "rollback": "Отключить хэндлеры в config/cleanup.php и откатить миграцию индексов."
+  },
+  "write_set_closure": {
+    "closed": false,
+    "notes": "PLAN_GAP: физическая невозможность удаления строк prc_process_work/prc_operation_intents, пока финансовые таблицы (prc_analysis_llm_requests, prc_direct_batch_items) и prc_status_refreshes держат NO ACTION/RESTRICT FK, а у prc_operation_intents нет finished_at и PlatformMetricsReadRepository::dueLag() зависит от terminal intents. Требуется решение владельца до запуска."
+  },
+  "open_questions": [
+    "Как поступать с prc_process_work, на которые ссылаются постоянные финансовые таблицы prc_analysis_llm_requests и prc_direct_batch_items (ON DELETE RESTRICT): оставлять такие works навсегда (NOT EXISTS фильтр) или заменить FK на мягкую ссылку через ADR?",
+    "Какой точный критерий возраста использовать для prc_operation_intents (нет колонки finished_at/updated_at — только requested_at и next_due_at) и как сохранить инвариант PlatformMetricsReadRepository::dueLag() + prc_status_refreshes.intent_id?"
+  ]
+}

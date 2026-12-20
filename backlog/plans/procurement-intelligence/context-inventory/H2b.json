@@ -1,0 +1,74 @@
+{
+  "id": "H2b",
+  "status": "PLAN_GAP",
+  "exact_starting_reads": [
+    "app/Services/Procurement/Prepare/Tools/LibreOfficeConverter.php (L34-103 — путь LOK libmergedlo.so vs CLI soffice)",
+    "app/Services/Procurement/Prepare/Tools/libreoffice_export.py (L42-73 — ctypes libmergedlo.so + os._exit(0))",
+    "app/Services/Procurement/Prepare/Tools/BoundedToolProcess.php (L25-41 DEFAULT_MEMORY_BYTES=2GiB, ALLOWED_ENV; L337-373)",
+    "app/Services/Procurement/Prepare/Tools/tool_supervisor.py (L255-437 — RLIMIT_AS, Landlock /tmp denied, Seccomp bind/connect denied, stripped env SAL_USE_VCLPLUGIN/XDG_*)",
+    "app/Services/Procurement/Prepare/LibreOfficeRetryPolicy.php",
+    "docker/php/install-prepare-tools.sh (установка libreoffice-writer/calc + 99-agelto-hardening.xcd в prepare-base)",
+    "tests/Feature/Procurement/Document/Prepare/{LibreOfficeConverterTest,LibreOfficeKitTest,PrepareSandboxTest}.php"
+  ],
+  "symbols_to_change_or_verify": [
+    "LibreOfficeConverter::toPdf(), libreoffice_export.py, BoundedToolProcess (memoryBytes / ALLOWED_ENV: SAL_USE_VCLPLUGIN, XDG_CONFIG_HOME, XDG_CACHE_HOME), tool_supervisor.py (allowed_env без ослабления Landlock/Seccomp!), LibreOfficeRetryPolicy::outcome()"
+  ],
+  "readers": [
+    "PrepareHandler -> PrepareStageDispatcher -> WordPrepareStrategy -> LibreOfficeTextPreparer -> LibreOfficeConverter",
+    "DocumentPreparer -> WordStrategy -> LibreOfficeConverter"
+  ],
+  "writers": [
+    "WordPrepareStrategy -> PreparedArtifactPublisher::publishString() (RepresentationKind::Text)"
+  ],
+  "direct_sql_references": [
+    "Verified dev-DB evidence: 2700 rows prc_documents WHERE extension='doc' AND unprocessable_reason='conversion_failed' -> 'Fatal exception: Signal 11 Stack: #0 /usr/lib/libreoffice/program/libuno_sal.so.3'"
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Document/Prepare/WordDocConversionTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Document/Prepare/LibreOfficeConverterTest.php",
+      "tests/Feature/Procurement/Document/Prepare/LibreOfficeKitTest.php",
+      "tests/Feature/Procurement/Document/Prepare/PrepareSandboxTest.php",
+      "tests/Feature/Procurement/Document/Prepare/PrepareStageDispatcherTest.php",
+      "tests/Unit/Procurement/Document/Prepare/PrepareRecoveryTest.php",
+      "tests/Unit/Procurement/Document/Prepare/GsfxAndWordStrategyTest.php",
+      "tests/Unit/Cleanup/ToolCleanupUnconfirmedTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/WordDocConversionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/LibreOfficeConverterTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/LibreOfficeKitTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/PrepareSandboxTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Prepare/PrepareStageDispatcherTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Document/Prepare/PrepareRecoveryTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Document/Prepare/GsfxAndWordStrategyTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Cleanup/ToolCleanupUnconfirmedTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Битый/усечённый OLE2 .doc -> детерминированный UnprocessableReason::ConversionFailed без зомби soffice.bin и без ToolCleanupUnconfirmed",
+    "Имитация Signal 11 (exit -11/139) проверяет LibreOfficeRetryPolicy::outcome()",
+    "Landlock и Seccomp в PrepareSandboxTest остаются строгими (запись в /tmp и сеть по-прежнему заблокированы)"
+  ],
+  "concurrency_cases": [
+    "Параллельная конвертация 2 файлов .doc в раздельных workspace не сталкивается на UserInstallation/profile"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД.",
+    "idempotency": "Детерминированная конвертация + полная очистка временного каталога после каждого запуска.",
+    "rollback": "Откат коммита H2b; sandbox-ограничения и существующие стратегии не ослаблялись."
+  },
+  "write_set_closure": {
+    "closed": false,
+    "notes": "PLAN_GAP: writeSet расширен на BoundedToolProcess.php и tool_supervisor.py (+ добавлены LibreOfficeKitTest, PrepareRecoveryTest, PrepareStageDispatcherTest, GsfxAndWordStrategyTest), но в репозитории НЕТ 2-3 обезличенных воспроизводящих .doc-образцов из 2700 провалов dev-БД (изолированный rig не имеет доступа к dev MinIO; также нужно подтвердить, включать ли HTML-as-.doc через DocumentFormatInspector в H2b или в отдельную карточку)."
+  },
+  "open_questions": [
+    "Приложить в tests/Fixtures/Documents/Prepare/ 2-3 обезличенных реальных .doc файла из 2700 провалов dev-БД (подтвердив, воспроизводится ли Signal 11 на текущем libreoffice_export.py под RLIMIT_AS=2 GiB и отсутствующих SAL_USE_VCLPLUGIN/XDG_* в horizon-prepare), чтобы автономный воркер в изолированном rig проверял реальный reproducer, а не синтетический .doc.",
+    "Подтвердить, включает ли H2b маскированный HTML/WordML под расширением .doc (требует расширения writeSet на DocumentFormatInspector.php и DocumentExtensionDetector.php) или ограничивается только OLE2/RTF .doc Signal 11."
+  ]
+}

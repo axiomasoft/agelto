@@ -1,0 +1,79 @@
+{
+  "id": "H1b.2",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/evidence/eis-lots-and-fields-audit.md (результат H0) & tests/Fixtures/Platforms/Eis/field-audit/**",
+    "backlog/plans/procurement-intelligence/specs/11-intel-storage.md (§3 табл. 8 — DDL intel_lot_profiles, primary_category_term_id INTEGER NULL без FK до 04.2!)",
+    "database/migrations/2026_07_04_100014_create_prc_lots_table.php & 2026_07_04_100021_create_prc_bids_table.php (L59-67 — UNIQUE индексы prc_bids БЕЗ lot_id!)",
+    "app/Repositories/Procurement/ProcurementDetailStoreRepository.php (L37-60 — upsertItem без lot_id!)",
+    "app/Repositories/Procurement/Crawler/DetailFinalizer.php (L68 hasMultipleWinners!) & app/Services/Platforms/Eis/EisDetailSource.php (L84, L520)",
+    "app/Services/Procurement/Detail/{CommonInfoProcessor,OrganizationPartiesProcessor,SupplierResultsProcessor}.php"
+  ],
+  "symbols_to_change_or_verify": [
+    "database/migrations/*_prc_bids_lot_unique*: recreate prc_bids_identified_participant_unique & prc_bids_anonymous_participant_unique including lot_id NULLS NOT DISTINCT",
+    "database/migrations/intel/*_intel_lot_profiles*: non-partitioned intel_lot_profiles (PK id UUID, UNIQUE(procurement_id, lot_external_key), index (primary_category_term_id, procurement_id) WHERE tenant_id IS NULL)",
+    "ProcurementDetailStoreRepository: upsertLot(), deleteLotsMissing(), lot-aware upsertItem(procurement_id, lot_id, position_number), lot-aware bids/awards",
+    "SupplierResultsData (+ list<AwardData> $awards alongside legacy ?AwardData $award), DetailFinalizer & EisDetailSource (allow distinct winner per lot while still flagging multiple winners within ONE lot!)",
+    "app/Repositories/Procurement/Intelligence/Lots/LotProfileRepository.php: upsertProfilesFailOpen() via DB::afterCommit()"
+  ],
+  "readers": [
+    "04.2 (adds FK intel_lot_profiles.primary_category_term_id -> intel_taxonomy_terms(id))",
+    "05.3 (updates intel_lot_profiles coverage/summary), 06.1a (lot_id facet)"
+  ],
+  "writers": [
+    "ProcurementDetailStoreRepository -> prc_lots, prc_items.lot_id, prc_bids.lot_id, prc_awards.lot_id (inside pgsql TX)",
+    "LotProfileRepository -> intel.intel_lot_profiles (strictly via DB::afterCommit() fail-open!)"
+  ],
+  "direct_sql_references": [
+    "CREATE UNIQUE INDEX prc_bids_identified_participant_unique ON prc_bids (procurement_id, lot_id, protocol_id, organization_id) NULLS NOT DISTINCT WHERE organization_id IS NOT NULL",
+    "CREATE UNIQUE INDEX prc_bids_anonymous_participant_unique ON prc_bids (procurement_id, lot_id, protocol_id, participant_ordinal) NULLS NOT DISTINCT WHERE organization_id IS NULL AND participant_ordinal IS NOT NULL",
+    "INSERT INTO intel_lot_profiles (...) ON CONFLICT (procurement_id, lot_external_key) DO UPDATE SET ... WHERE intel_lot_profiles.input_signature_hash IS DISTINCT FROM EXCLUDED.input_signature_hash"
+  ],
+  "migrations_and_indexes": [
+    "agelto (pgsql): update 2 partial UNIQUE indexes on prc_bids to include lot_id NULLS NOT DISTINCT (synchronized in SchemaInventory!)",
+    "agelto_intel (intel): CREATE TABLE intel_lot_profiles (PK id UUID, UNIQUE (procurement_id, lot_external_key), INDEX (primary_category_term_id, procurement_id) WHERE tenant_id IS NULL)"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Acquisition/Details/EisLotsAndJointProcurementTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Acquisition/Details/SupplierResultsProcessorTest.php",
+      "tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "tests/Feature/Procurement/Acquisition/Details/ProtocolAwardTest.php",
+      "tests/Unit/Platforms/Eis/Card/SupplierResultsParserTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/EisLotsAndJointProcurementTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/CommonInfoProcessorTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/SupplierResultsProcessorTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Acquisition/Details/ProtocolAwardTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Platforms/Eis/Card/SupplierResultsParserTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Однолотовая закупка 44-ФЗ без явных лотов: 0 строк в prc_lots и ровно 1 строка в intel_lot_profiles (binding_id=2 single_procurement_scope, lot_id=NULL)",
+    "Многолотовая закупка с 1 участником на Лот 1 и Лот 2 + разными победителями по Лоту 1 и Лоту 2: нет PG 23505 на prc_bids и нет ложного hasMultipleWinners()",
+    "Два победителя внутри ОДНОГО лота по-прежнему детектируются как неоднозначность",
+    "Отказ DB::connection('intel') не срывает detail sync (fail-open); rollback pgsql эмитит 0 строк в intel_lot_profiles"
+  ],
+  "concurrency_cases": [
+    "Повторный detail sync с неизменным input_signature_hash идемпотентно не перезаписывает intel_lot_profiles",
+    "Совместная закупка (Организатор + N заказчиков) сохраняет organizer + N customer в prc_procurement_parties без схлопывания"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "После H0, H1b.1 и I0.2 (предусловие для 04.2 FK на intel_lot_profiles!).",
+    "idempotency": "Повторная синхронизация лотов/позиций/профилей не создаёт дублей.",
+    "rollback": "down() откатывает intel_lot_profiles в intel и возвращает прежние 2 индекса prc_bids в pgsql."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из H1b (часть 2/2). Закрыты ВСЕ найденные пробелы: добавлена pgsql-миграция prc_bids (lot_id в UNIQUE!), SchemaInventory, ProcurementDetailStoreRepository, Dto/Procurement/Details/**, ProcurementSnapshot, DetailValueCodec, DetailFinalizer, EisDetailSource, CommonInfoProcessorTest & ProtocolAwardTest & SupplierResultsParserTest в gates. Исполнение в DAG автоматически ждёт закрытия H0."
+  },
+  "open_questions": []
+}

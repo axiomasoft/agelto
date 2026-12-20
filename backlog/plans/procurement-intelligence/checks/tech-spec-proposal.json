@@ -1,0 +1,64 @@
+{
+  "schema": "tech-spec-proposal/2",
+  "claims": [
+    {
+      "id": "a1",
+      "value_kind": "quantity",
+      "item": "n1",
+      "name": "насос",
+      "role": "required",
+      "actor": "contractor",
+      "provenance_tier": "text",
+      "null_reason": null,
+      "quantity": "4",
+      "unit_raw": "шт",
+      "evidence": [
+        {
+          "fragment_id": "p4-7",
+          "quote": "Подрядчик поставляет для НС-1 4 насоса."
+        }
+      ]
+    },
+    {
+      "id": "a2",
+      "value_kind": "numeric_range",
+      "item": "n1",
+      "parameter": "flow_per_unit",
+      "operator": "gte",
+      "value": "40",
+      "unit_raw": "м³/ч",
+      "provenance_tier": "text",
+      "null_reason": null,
+      "evidence": [
+        {
+          "fragment_id": "p4-7",
+          "quote": "Подача каждого не менее 40 м³/ч."
+        }
+      ]
+    }
+  ],
+  "tags": [
+    {
+      "axis": "equipment",
+      "label": "насос",
+      "claim_ids": [
+        "a1"
+      ]
+    }
+  ],
+  "review": [
+    {
+      "text": "Подрядчик поставляет четыре насоса для НС-1.",
+      "claim_ids": [
+        "a1"
+      ]
+    },
+    {
+      "text": "Минимальная подача каждого насоса составляет 40 м³/ч.",
+      "claim_ids": [
+        "a2"
+      ]
+    }
+  ],
+  "issues": []
+}

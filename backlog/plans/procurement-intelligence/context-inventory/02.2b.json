@@ -1,0 +1,62 @@
+{
+  "id": "02.2b",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/checks/tech-spec-proposal.schema.json (L1-408 — канонический Draft 2020-12)",
+    "backlog/plans/procurement-intelligence/checks/tech-spec-proposal.json (L1-64 — положительный пример п. 7, a1/a2)",
+    "backlog/plans/procurement-intelligence/specs/03-extraction.md (таблица отрицательных подмен: schema reject, unknown_fragment, dangling_ref, id_collision, input_changed, unsupported_value, actor_conflict, bound_mismatch, scope_mismatch, review_unsupported, coverage_gap)",
+    "app/Services/Procurement/Parsing/Validation/ParsingRuleValidator.php (L24-25, L162-195 — паттерн Opis CompliantValidator с stdClass, НЕ assoc array!)",
+    "resources/ai/schemas/agelto_tech_spec_summary.v1.schema.json (READ-ONLY! Не перезаписывать!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "resources/ai/schemas/agelto_tech_spec_proposal.v2.schema.json (NEW — копия checks/tech-spec-proposal.schema.json)",
+    "app/Services/Procurement/Analyzers/TechSpec/Contract/{TechSpecProposal,ValidatedTechSpecProposal,ProposalValidationError,ProposalErrorCode}.php (NEW)",
+    "app/Services/Procurement/Analyzers/TechSpec/Validation/{TechSpecProposalSchemaValidator,TechSpecProposalValidator}.php (NEW — Opis CompliantValidator на stdClass -> FragmentManifest check -> semantic grounding -> CanonicalUnit + PiiRedactor)"
+  ],
+  "readers": [
+    "02.3 (TechSpecReviewBuilder consumes ValidatedTechSpecProposal)",
+    "03.2 (TechSpecExtractionHandler invokes TechSpecProposalValidator)"
+  ],
+  "writers": [],
+  "direct_sql_references": [],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Unit/Procurement/Intelligence/TechSpecProposalTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Procurement/Intelligence/FragmentManifestTest.php",
+      "tests/Unit/Procurement/Intelligence/CanonicalUnitTest.php",
+      "tests/Unit/Procurement/Intelligence/PiiRedactorTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/TechSpecProposalTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/FragmentManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/CanonicalUnitTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/PiiRedactorTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Структурный слой: published=true, confidence, contact_phone/PII-ключ, число вместо строки decimal_str, operator='about', пустые claims+issues -> отклоняются TechSpecProposalSchemaValidator ДО проверки смысла",
+    "Манифест-слой: unknown_fragment, dangling_ref, id_collision, input_changed (смена content_hash) -> отдельные коды ошибок",
+    "Семантический слой: подмена 4->40 (unsupported_value), contractor->customer (actor_conflict), gte->gt (bound_mismatch), 'каждого'->сумма (scope_mismatch), неподтверждённый обзор (review_unsupported), неполный охват 2/4 стр. (coverage_gap) -> форма PASS, смысл FAIL с точным кодом!",
+    "Случаи pi-004..010 (5 отложенных value_kind: categorical/dimension_tuple/schedule/money_price/regulatory) -> детерминированный unsupported_kind и невозможность ложной поставки",
+    "Теги из proposal.tags НИКОГДА не превращаются в числовые фильтры"
+  ],
+  "concurrency_cases": [
+    "Stateless валидатор: идентичный вход всегда возвращает тот же порядок ошибок и тот же ValidatedTechSpecProposal"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД.",
+    "idempotency": "Повторная валидация того же предложения детерминирована; 3 SHA-pinned схемы в runtime-inputs.json не затронуты (make core-manifest-check).",
+    "rollback": "Удалить новую схему и классы Contract/Validation."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из 02.2 (часть 2/2). Убран широкий glob resources/ai/schemas/** -> точный путь нового файла (защита runtime-inputs.json и v1 схемы!). Удалена ошибочная строка про TechSpecReviewBuilder (перенесена в 02.3!). Согласован scope pi-004..010 (тестируются как unsupported_kind/не-поставка)."
+  },
+  "open_questions": []
+}

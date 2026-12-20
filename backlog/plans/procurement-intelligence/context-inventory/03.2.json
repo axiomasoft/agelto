@@ -1,0 +1,100 @@
+{
+  "id": "03.2",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/03-tech-spec.md (раздел 03.2 — все 9 границ допуска, квитанция, приоритет смет)",
+    "backlog/plans/procurement-intelligence/specs/01-integration.md (§1-§3 — изоляция recipe_hash смет и kill-switch)",
+    "app/Services/Procurement/Analyzers/TechSpec/TechSpecAnalyzer.php & app/Enums/Procurement/Analyzers/TechSpec/TechSpecPromptStep.php",
+    "app/Services/Procurement/Screening/{ScreeningPolicy,ScreeningHandler}.php & app/Repositories/Procurement/Ai/ScreeningFinalizer.php (L253-255 — пропуск pin модели для !usesWindowPlan()!)",
+    "app/Services/Procurement/Extraction/Orchestration/AnalysisRecipeFactory.php (L52-57 — Вариант A: НЕ включать TechSpec tasks в сметный recipe_hash!)",
+    "app/Services/Procurement/Extraction/Orchestration/{AnalysisGeneration.php,Generation/GenerationPrompt.php,Generation/GenerationPlanBuilder.php,Generation/GenerationAttachments.php}",
+    "app/Services/Procurement/Extraction/Provider/{AnalysisCallCoordinator.php (L152-186!),AnalysisProviderSendGate.php (L345-371)}",
+    "app/Repositories/Procurement/Ai/Execution/ExtractionQueueGroup.php (L21-45) & config/horizon.php (L321-323 — balance=off, strict order!)",
+    "app/Services/Procurement/ControLlm/{Rules/AgeltoPurposeAliasResolver.php,AgentHub/AgentHubWireCodec.php (L78-92, L256-262)}",
+    "app/Services/Procurement/Document/Retention/BlobRetentionPolicy.php (L63 — read-only: подтверждает переиспользование KnownTypeNoAnalyzer)",
+    "tests/Feature/Llm/Prompts/PromptSeederTest.php (L15-131 — авто-проверка TechSpecPromptStep::cases() и сохранность extraction:tech_spec_summary v1!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "config/ai.php & .env.example: ai.tech_spec.{pilot_procurement_ids,pilot_document_ids,max_text_bytes} (AI_TECH_SPEC_EXTRACTION_ENABLED по умолчанию false)",
+    "TechSpecPromptStep: + case ExtractionProposalV2 = 'extraction:tech_spec_proposal_v2' + label() (v1 ExtractionSummary не трогать!)",
+    "resources/tech_specs/ai/prompts/extraction-tech-spec-proposal-v2/0-extraction-tech-spec-proposal-v2.md (NEW)",
+    "app/Services/Procurement/Analyzers/TechSpec/TechSpecAnalyzer.php: implements SupportsAnalysisPipeline (usesWindowPlan() => false, delegates to Pipeline/*)",
+    "app/Services/Procurement/Analyzers/TechSpec/Pipeline/{TechSpecEligibilityPolicy,TechSpecExtractionHandler,TechSpecPublicationHandler,TechSpecExtractionResultRepository}.php (NEW — 4 файла в подпапке, Orchestration 24/25 НЕ трогать!)",
+    "TechSpecEligibilityPolicy: единая чистая проверка для ScreeningHandler И ScreeningFinalizer (флаг, обработчик, пилотный allowlist, нет подозрения на смету, не review, есть маршрут, representation.kind !== 'text_grid', size <= max_text_bytes); при отказе возвращает Retain + ScreeningDecisionReason::KnownTypeNoAnalyzer с детальным под-пояснением в classification_note (сохраняя BlobRetentionPolicy::agreeOnNonEstimate() нетронутым!)",
+    "ScreeningFinalizer.php (L253-255): для !usesWindowPlan() сохраняет DocumentRoutingInputs и resolveAndStoreExtractionContext() (не оставлять модель скрининга!)",
+    "AnalysisRecipeFactory.php (Вариант A по S01 §3): сметный AnalysisRecipe формируется только из Screening + Estimate tasks -> включение AI_TECH_SPEC_EXTRACTION_ENABLED=true оставляет $recipe->hash смет 100% неизменным!",
+    "AnalysisCallCoordinator.php (L152-186) & AnalysisProviderSendGate.php & AnalysisGeneration.php: ветка DocumentExtractionInput для non-windowed document pipeline (проверка DocumentExtractionProgress v6, inputHash, TaskPurpose::ExtractTechSpecProposal, semanticReaskOrdinal, targetIdentity) + защита GenerationPlanBuilder/GenerationAttachments от Gemini PDF vision",
+    "ExtractionQueueGroup.php: новая очередь 'process-ai-tech-spec' СТРОГО ПОСЛЕ всех EstimatePromptPack очередей; AgentHubWireCodec: приоритет < 100 и отказ от estimate-валидаторов; IsolatedPromptCanon: + 'tech_specs/ai/prompts'",
+    "tests/Fixtures/ProcessCore/{Llm/acceptance-v1.json,runtime-inputs.json,manifest.json}: синхронизация хэшей (make core-manifest-sync)"
+  ],
+  "readers": [
+    "ScreeningHandler & ScreeningFinalizer -> read TechSpecEligibilityPolicy & config('ai.tech_spec.*')",
+    "Horizon ProcessSupervisor::Ai -> reads ExtractionQueueGroup::queues() with balance=off (estimate > tech_spec)",
+    "PromptSeeder -> reads resources/tech_specs/ai/prompts/*/*.md via PromptCanonReader"
+  ],
+  "writers": [
+    "TechSpecExtractionHandler -> writes candidate into agelto_intel via IntelSynthesisRepository::upsertCandidate() (after PiiRedactor + CanonicalUnit + TechSpecProposalValidator from 02.2/02.3)",
+    "TechSpecExtractionResultRepository -> stores DocumentExtractionProgress v6 & emits PublicationInput",
+    "TechSpecPublicationHandler -> delegates to IntelPublicationRepository (03.1b)"
+  ],
+  "direct_sql_references": [
+    "ExtractionQueueGroup::forWork() routes document_type='tech_spec' to 'process-ai-tech-spec' (strictly after all estimate queues); zero direct SQL added outside repositories."
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/TechSpecPipelineTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisStageRouterTest.php",
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
+      "tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "tests/Feature/Procurement/Extraction/NativeEstimateTrackTest.php",
+      "tests/Feature/Procurement/Extraction/SecondDocumentTypeTest.php",
+      "tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "tests/Unit/Support/EnumPresentationTest.php",
+      "tests/Feature/Admin/Panel/EnumPresentationTest.php",
+      "tests/Unit/Config/EnvExampleContractTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/TechSpecPipelineTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisStageRouterTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AcceptanceManifestTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentAnalyzerRegistryTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/DocumentTypeAxisTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/NativeEstimateTrackTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/SecondDocumentTypeTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Llm/Prompts/PromptSeederTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/EnumPresentationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Config/EnvExampleContractTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Полная матрица допуска (идентичный вердикт в ScreeningHandler И ScreeningFinalizer): flag=false -> Retain; вне пилотного allowlist -> Retain; unknown -> Ignore; is_estimate_candidate/estimate_cardinality!='none' -> Review (никогда в TechSpec!); borderline -> Review; нет маршрута -> Retain/Deferred (0 LLM вызовов); только text_grid -> Retain; текст > max_text_bytes -> Retain",
+    "Включение AI_TECH_SPEC_EXTRACTION_ENABLED=true НЕ меняет $recipe->hash для смет (0 промахов estimate reuse, AnalysisRecipeTest зелёный!)",
+    "Повреждённый JSON / нарушение схемы ответа -> ровно 1 ограниченный reask, далее Blocked(AiResponseInvalid), 0 публикаций в intel",
+    "Потерянный ответ (provider_result_unknown / обрыв после отправки) -> GenerationReceiptRecovery восстанавливает результат по квитанции без повторной отправки и двойной оплаты"
+  ],
+  "concurrency_cases": [
+    "Mid-flight kill-switch (AI_TECH_SPEC_EXTRACTION_ENABLED true -> false после постановки работы): уже поставленные DocumentExtractionInput и PublicationInput доходят до конца, новые ТЗ получают Retain",
+    "Приоритет очередей: ExtractionQueueGroup::queues() ставит 'process-ai-tech-spec' строго ПОСЛЕ всех EstimatePromptPack очередей; AgentHubWireCodec::resolveJobPriority() < 100",
+    "Смена current_version_id во время полёта -> устаревший ответ ТЗ получает Superseded, никогда не перетирает голову"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД; строго после 03.1b и 02.3.",
+    "idempotency": "Повторная доставка PublicationInput создаёт ровно 1 активный синтез в intel и 1 intel-pointer/1 в agelto.",
+    "rollback": "Выставить AI_TECH_SPEC_EXTRACTION_ENABLED=false мгновенно останавливает новый допуск (in-flight завершаются штатно) или откатить коммит 03.2."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Заменён 220-файловый glob на точные файлы и закрыты все 8 утечек, найденных аудитом (acceptance-v1.json, runtime-inputs.json, manifest.json, ScreeningFinalizer.php, TechSpecPromptStep.php, config/ai.php, .env.example, ExtractionQueueGroup.php, AgeltoPurposeAliasResolver.php, AgentHubWireCodec.php, IsolatedPromptCanon.php). Зафиксирован Вариант A для AnalysisRecipeFactory и переиспользование KnownTypeNoAnalyzer (0 правок BlobRetentionPolicy). Проверено: PromptSeederTest проходит без правок, т.к. автоматически подхватывает TechSpecPromptStep::cases() и сохраняет v1=1!"
+  },
+  "open_questions": []
+}

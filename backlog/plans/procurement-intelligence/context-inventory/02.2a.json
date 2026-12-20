@@ -1,0 +1,53 @@
+{
+  "id": "02.2a",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/02-model.md (Assertion v2, CanonicalUnit, минимальный контур 152-ФЗ / PiiRedactor)",
+    "backlog/plans/procurement-intelligence/specs/03-extraction.md (требования к нормализации и PII в 02.2)",
+    "backlog/plans/procurement-intelligence/checks/document-extraction.example.json (L55-62 — 113_PER_356, num_min_si '0.011111' для 40 м³/ч)",
+    "app/Support/Numbers/UnitNormalizer.php (L1-102 — существующий BCMath-подход в Agelto)"
+  ],
+  "symbols_to_change_or_verify": [
+    "app/Enums/Procurement/Intelligence/Contract/{ValueKind,ProvenanceTier,NullReason,AssertionRole,AssertionActor,AssertionPolarity,PiiState}.php (NEW BackedEnums)",
+    "app/Services/Procurement/Intelligence/Contract/CanonicalUnit.php & CanonicalUnitRegistry.php & NormalizedQuantity.php (NEW — ~50 базовых ОКЕИ/SI + реальные DISTINCT unit из prc_estimate_resources/prc_items: чел.-ч/чел.-ч./чел-ч, маш.час/маш.-ч, шт/шт./Штука, 10/100/1000 шт/м/м2/м3, Тонна;^..., м³/ч -> 113_PER_356, BCMath без float!)",
+    "app/Services/Procurement/Intelligence/Contract/PiiRedactor.php & RedactionResult.php (NEW — LOCKED FQCN & signature: redactText(string): RedactionResult, redactPayload(array): RedactionResult(payload, piiState: PiiState::Clean|Redacted, redactorVersion: int))"
+  ],
+  "readers": [
+    "02.2b (TechSpecProposalValidator), IR0.1 (DocumentIrBuilder), 03.2 (TechSpecExtractionHandler), 04.2 (SearchFactProjector), 05.1 (QuantityNormalizer)"
+  ],
+  "writers": [],
+  "direct_sql_references": [],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Unit/Procurement/Intelligence/CanonicalUnitTest.php",
+      "tests/Unit/Procurement/Intelligence/PiiRedactorTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/CanonicalUnitTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Procurement/Intelligence/PiiRedactorTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "CanonicalUnit: неизвестные/мусорные строки ('не применяется', '-', 'Условный ремонт', 'foo_unit') -> canonical_unit_code = null, unit_raw сохраняется неизменным (0 догадок!)",
+    "PiiRedactor: маскирует телефоны (+7/8), email, СНИЛС, паспорт, ИНН-12 и ФИО у контактных маркеров ('контактное лицо', 'исполнитель', 'подписал'), но НЕ портит 10-значный ИНН юрлица, ГОСТы, марки насосов и числа '40 м³/ч'",
+    "PiiRedactor: на чистом тексте возвращает PiiState::Clean, при наличии замен — PiiState::Redacted (никогда Unchecked!)"
+  ],
+  "concurrency_cases": [
+    "PiiRedactor идемпотентен: redact(redact($x)) === redact($x); CanonicalUnitRegistry stateless и использует BCMath (0 float drift)"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД.",
+    "idempotency": "Чистые детерминированные unit-компоненты.",
+    "rollback": "Откатить коммит 02.2a."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из 02.2 (часть 1/2: общие примитивы). Добавлен app/Enums/Procurement/Intelligence/Contract/**. Зафиксированы точный FQCN и сигнатура PiiRedactor для IR0.1/03.2/04.2 (устранён межкарточный пробел!)."
+  },
+  "open_questions": []
+}

@@ -1,0 +1,76 @@
+{
+  "id": "M1.7",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§3 — DROP COLUMN recipe_json после 100% backfill)",
+    "backlog/plans/procurement-intelligence/specs/14-invariants-and-non-regression.md (правило эскалации S14 для адаптации raw-SQL тестов)",
+    "database/migrations/2026_11_02_100000_create_prc_analysis_tables.php (L103-139 — prc_analysis_runs_immutable trigger! Обязательно DISABLE/ENABLE в down()!)",
+    "tests/Support/ProcessCore/SchemaInventory.php (L42 — REQUIRED_COLUMNS['prc_analysis_runs'] содержит 'recipe_json'!)",
+    "app/Models/Procurement/Ai/AnalysisRun.php, AnalysisRepository.php, AnalysisRunReadRepository.php, AnalysisReuseRepository.php, AttemptFailureRepository.php, RecoveryQueryRepository.php, AnalysisHistoryRelationManager.php, EstimatesTable.php",
+    "Все 17 raw-SQL тестов в writeSet (AdminSafetyRegressionTest..LaunchCandidateFallbackTest) + DocumentResourceTest.php (читает $run->recipe_json через Eloquent accessor!)"
+  ],
+  "symbols_to_change_or_verify": [
+    "database/migrations/*_analysis_recipes_drop_json*: up() (fail-closed backfill check -> drop transitional trigger -> DROP COLUMN recipe_json); down() (ADD COLUMN NULL -> DISABLE TRIGGER prc_analysis_runs_immutable -> UPDATE FROM prc_analysis_recipes -> SET NOT NULL -> ENABLE TRIGGER -> restore transitional trigger)",
+    "AnalysisRun: Attribute accessor recipeJson() reading $this->recipe->recipe_json (keeps DocumentResourceTest $run->recipe_json working cleanly!)",
+    "All 6 SQL repos + 2 Filament tables: remove r.recipe_json fallback -> INNER/LEFT JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash",
+    "SchemaInventory.php (L42): remove recipe_json from REQUIRED_COLUMNS['prc_analysis_runs'], add prc_analysis_recipes",
+    "17 raw-SQL test files: insert into prc_analysis_recipes before prc_analysis_runs (and in AnalysisRecipeTest:146 assert immutability via recipe_hash + prc_analysis_recipes.recipe_json!)"
+  ],
+  "readers": [
+    "Zero direct SQL references to prc_analysis_runs.recipe_json remain anywhere in app/** or tests/** (verified by static scan in AnalysisRecipeDropJsonTest)"
+  ],
+  "writers": [
+    "AnalysisRepository::insertRunLocked & startReusedRunLocked write prc_analysis_recipes + prc_analysis_runs (without recipe_json column)"
+  ],
+  "direct_sql_references": [
+    "Pre-drop guard: SELECT 1 FROM prc_analysis_runs r LEFT JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash WHERE d.recipe_hash IS NULL OR d.recipe_json IS DISTINCT FROM r.recipe_json",
+    "Rollback guard: ALTER TABLE prc_analysis_runs DISABLE TRIGGER prc_analysis_runs_immutable; UPDATE ... FROM prc_analysis_recipes; ALTER TABLE prc_analysis_runs ENABLE TRIGGER prc_analysis_runs_immutable;"
+  ],
+  "migrations_and_indexes": [
+    "DROP TRIGGER IF EXISTS prc_analysis_runs_sync_recipe_before_insert ON prc_analysis_runs",
+    "ALTER TABLE prc_analysis_runs DROP COLUMN recipe_json",
+    "Note: VACUUM FULL on prod runs manually in agreed maintenance window per S13 §3, NEVER inside migration!"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeDropJsonTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeReaderCompatibilityTest.php",
+      "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "tests/Feature/Procurement/Document/Storage/DocumentResourceTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "make core-manifest-check",
+      "python3 -B -m unittest docker/tests/process-core/test_schema_inventory.py",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeDropJsonTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisRecipeReaderCompatibilityTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/DocumentResourceTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Dedup/PrepareAndAnalysisReuseTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/ChildDocumentsRelationManagerTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Registry/ViewProcurementSummaryTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "up() падает fail-closed, если найдена строка prc_analysis_runs без совпадения в prc_analysis_recipes",
+    "down() не падает с 23514 на триггере prc_analysis_runs_immutable, восстанавливает recipe_json NOT NULL и возвращает триггер в включённое состояние",
+    "Статическая проверка: 0 упоминаний колонки prc_analysis_runs.recipe_json в SQL-запросах app/**"
+  ],
+  "concurrency_cases": [
+    "Двойной цикл down() -> up() на заполненной БД сохраняет целостность всех рецептов, FK и immutability triggers"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Финал ветки M1 (после M1.6); предусловие для 03.1a и M2.0.",
+    "idempotency": "Повторный прогон тестов и verify-schema.php детерминирован.",
+    "rollback": "down() полностью восстанавливает prc_analysis_runs.recipe_json из prc_analysis_recipes (включая отключение/включение prc_analysis_runs_immutable внутри транзакции)."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Полностью закрыт 29-файловый impact inventory по recipe_json! В writeSet добавлены SchemaInventory (4 файла), AnalysisHistoryRelationManager, EstimatesTable и ровно 17 raw-SQL тестов (DocumentResourceTest остаётся нетронутым за счёт Eloquent accessor на AnalysisRun!). Убраны широкие glob'ы app/Models/Procurement/Ai/** и app/Repositories/Procurement/Ai/**."
+  },
+  "open_questions": []
+}

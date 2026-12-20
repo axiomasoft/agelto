@@ -1,0 +1,96 @@
+{
+  "id": "I0.1",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/specs/11-intel-storage.md (§1-§4 — подключение intel, матрица 16 таблиц, DDL 4 базовых таблиц I0, тест-контур agelto_intel_test)",
+    "backlog/plans/procurement-intelligence/phases/00c-intel-storage.md (L1-67 — шаги 1, 3, 4, 5)",
+    "config/database.php (L1-214 — $secret('DB_PASSWORD'), pgsql connection, migration_lock_timeout/migration_statement_timeout)",
+    "config/filesystems.php (L1-120 — s3 disk template)",
+    "tests/Unit/Config/EnvExampleContractTest.php (L29-58 — двусторонний строгий контракт .env.example <-> config/*.php)",
+    "docker/compose.core-test.yml (L1-130 — env-переменные контейнеров core-test)",
+    "docker/tests/process-core/rig.py (L250-405, L644-715 — container_identity, target_guard, destructive_guard, readiness, project_lock, reset)",
+    "docker/tests/process-core/test_rig.py (L320-360 — len(installs)==4 assertion)",
+    "tests/Support/TestIdentity.php, tests/Support/TestEnvironmentGuard.php, tests/Support/RefreshTestDatabase.php, tests/Support/Postgres/TestDatabaseBaseline.php, tests/Support/TestFilesystemIsolation.php",
+    "tests/Unit/Support/TestRigIsolationTest.php (L140-220) и tests/Feature/Support/TestEnvironmentGuardTest.php (L40-48)"
+  ],
+  "symbols_to_change_or_verify": [
+    "config/database.php: connections['intel'] (driver=pgsql, no 'url' key or explicit INTEL_DB_URL='', migration timeouts)",
+    "config/filesystems.php: disks['intel_s3'] (bucket => env('AWS_INTEL_BUCKET', 'agelto-intel'))",
+    "config/intel.php: ['payload' => ['storage', 'disk', 'inline_max_bytes'], 'partitions' => ['premake_months', 'gin_freeze_after_months']]",
+    "database/migrations/intel/2026_12_20_000001_create_intel_core_tables.php: up()/down() (pgcrypto, pg_trgm, 4 tables + initial partitions)",
+    "docker/tests/process-core/rig.py: project_lock (CORE_TEST_GLOBAL_LOCK), target_guard, destructive_guard, readiness, reset (agelto_intel_test + migrate-intel.log + bucket core-test-intel)",
+    "docker/tests/process-core/test_rig.py: update len(installs) expectation + add global lock & agelto_intel_test unit tests",
+    "tests/Support/TestIdentity.php: INTEL_SERIAL_DATABASE, intelDatabase()",
+    "tests/Support/TestEnvironmentGuard.php: assertBootstrapTestDatabase, assertActiveTestDatabase, assertActiveIntelDatabase, assertProcessCoreIdentity",
+    "tests/Support/RefreshesIntelDatabase.php: refreshIntelDatabase() (TEST_TOKEN DB provisioning + TestDatabaseBaseline restore/capture)",
+    "tests/Feature/Procurement/Intelligence/IntelDatabaseIsolationTest.php"
+  ],
+  "readers": [
+    "AppServiceProvider::boot() (L375-408) -> MigrationSessionTimeoutRepository reads migration_lock_timeout/statement_timeout on $migrator->getConnection()",
+    "tests/TestCase.php -> calls TestEnvironmentGuard::assertActiveTestDatabase() & assertIsolatedTestFilesystem()",
+    "tests/Unit/Config/EnvExampleContractTest.php -> reads all config/*.php env()/$secret() keys vs .env.example",
+    "tests/Support/ProcessCore/SchemaInventory.php (L173) -> non-recursive glob('database/migrations/*.php') ignores database/migrations/intel/"
+  ],
+  "writers": [
+    "docker/tests/process-core/rig.py::reset() -> drops/recreates agelto_test & agelto_intel_test, migrates intel, creates/clears bucket core-test-intel",
+    "tests/Support/RefreshesIntelDatabase.php -> resets agelto_intel_test(_test_<token>) via TestDatabaseBaseline"
+  ],
+  "direct_sql_references": [
+    "database/migrations/intel/*_intel_core_*: CREATE EXTENSION IF NOT EXISTS pgcrypto/pg_trgm; CREATE TABLE intel_document_syntheses ... PARTITION BY RANGE (epoch_month); CREATE TABLE intel_document_sections ... FOREIGN KEY (epoch_month, synthesis_id) REFERENCES intel_document_syntheses (epoch_month, id) ON DELETE CASCADE; CREATE UNIQUE INDEX intel_doc_syntheses_active_uniq ... WHERE is_active = true AND redacted_at IS NULL; ALTER TABLE ... ALTER COLUMN ... SET COMPRESSION lz4",
+    "docker/tests/process-core/rig.py: pg_terminate_backend + DROP DATABASE IF EXISTS agelto_intel_test + CREATE DATABASE agelto_intel_test OWNER core_test"
+  ],
+  "migrations_and_indexes": [
+    "database/migrations/intel/*_intel_core_* (connection 'intel', isolated from default 'pgsql'):",
+    "  - intel_document_syntheses (PARTITION BY RANGE (epoch_month), PK (epoch_month, id), UNIQUE (epoch_month, document_version_id, analysis_run_id), partial UNIQUE (epoch_month, document_version_id, step) WHERE is_active = true AND redacted_at IS NULL, INDEX (epoch_month, procurement_id) WHERE is_active = true AND redacted_at IS NULL, INDEX (content_sha256), CHECK pii_state IN (0,1,2), CHECK payload_storage IN (1,2), SET COMPRESSION lz4)",
+    "  - intel_document_sections (PARTITION BY RANGE (epoch_month), PK (epoch_month, id), composite FK (epoch_month, synthesis_id) ON DELETE CASCADE, UNIQUE (epoch_month, synthesis_id, section_role_id, section_schema, span_hash))",
+    "  - intel_archive_registry (PK id, UNIQUE (table_name, epoch_month))",
+    "  - intel_archive_takedowns (PK procurement_id)",
+    "  - Initial monthly partitions (current month -1 .. +3 months) created in migration so INSERTs work immediately prior to I0.2"
+  ],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/IntelDatabaseIsolationTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Unit/Config/EnvExampleContractTest.php",
+      "tests/Unit/Support/TestIdentityTest.php",
+      "tests/Feature/Support/TestEnvironmentGuardTest.php",
+      "tests/Feature/Support/TestDatabaseBaselineTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "python3 -B -m unittest discover -s docker/tests/process-core -p 'test_*.py'",
+      "bash docker/tests/ci-contract.sh",
+      "make core-test-up",
+      "make core-test-reset",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/IntelDatabaseIsolationTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Config/EnvExampleContractTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/TestIdentityTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Support/TestEnvironmentGuardTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Support/TestRigIsolationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Support/TestDatabaseBaselineTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "CORE_TEST_GLOBAL_LOCK указывает на symlink -> отказ (O_NOFOLLOW); target_guard отвергает agelto_intel (prod)",
+    "TestEnvironmentGuard: intel.database='agelto_intel' (prod) -> RuntimeException до первого SQL; параллельный TEST_TOKEN=7 с pgsql=agelto_test_test_7 и intel=agelto_intel_test проходит assertActiveTestDatabase(), но отклоняется assertActiveIntelDatabase()",
+    "PG19 DDL: дубль (epoch_month, document_version_id, analysis_run_id), два is_active=true AND redacted_at IS NULL на (epoch_month, document_version_id, step), pii_state=9, payload_storage=3 -> PG UniqueViolation/CheckViolation",
+    "Разрешено: два is_active=false или один redacted_at IS NOT NULL + один is_active=true",
+    "Обычный php artisan migrate на pgsql НЕ видит database/migrations/intel/ (0 таблиц intel_* в agelto_test, 0 таблиц prc_* в agelto_intel_test)"
+  ],
+  "concurrency_cases": [
+    "Два конкурирующих процесса rig.py с общим CORE_TEST_GLOBAL_LOCK сериализуются строго до внутреннего .project.lock",
+    "Транзакция pgsql (rollback) полностью изолирована от DB::connection('intel'); повторный прогон через RefreshesIntelDatabase (включая TEST_TOKEN) не видит хвостов предыдущего запуска"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Только database/migrations/intel/ через --database=intel --path=database/migrations/intel; основная БД agelto и SchemaInventory не изменяются.",
+    "idempotency": "Повторный make core-test-reset и повторный прогон IntelDatabaseIsolationTest на том же SHA дают идентичный результат; migrate-intel.log не перезатирает migrate.log.",
+    "rollback": "down() удаляет intel_document_sections -> intel_document_syntheses -> intel_archive_takedowns -> intel_archive_registry; откат коммита полностью возвращает прежний rig и конфиги."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Разделено из I0 (часть 1/2: БД, DDL 4 таблиц и тест-контур). Перенесён config/intel.php в I0.1 и добавлен AWS_INTEL_BUCKET в .env.example (закрытие EnvExampleContractTest). Добавлен TestRigIsolationTest.php для явного расширения проверки intel host/username без ослабления старых проверок. В gate_commands добавлены make core-test-up и make core-test-reset (иначе container_identity падает на новых env в compose.core-test.yml)."
+  },
+  "open_questions": []
+}

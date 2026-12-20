@@ -1,0 +1,78 @@
+{
+  "id": "03.3",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/03-tech-spec.md (раздел 03.3 — 4 гонки и D02 защита 548 случаев)",
+    "backlog/plans/procurement-intelligence/specs/10-decisions.md (D02 — 548 документов с текстом без оригинала)",
+    "app/Repositories/Procurement/Document/BlobRetentionRepository.php (L290-421 — предикаты защиты активных/опубликованных прогонов)",
+    "app/Repositories/Procurement/Document/EvictedDocumentRepository.php (L58-175 — защита представлений и канонический порядок блокировок)",
+    "app/Repositories/Procurement/Ai/Execution/PreparedAnalysisQuery.php (L141) & app/Repositories/Procurement/Document/DocumentWorkRepository.php (L371-384)",
+    "app/Services/Procurement/Extraction/Orchestration/AnalysisFeeder.php (L154-164)",
+    "database/migrations/2026_11_01_100000_create_prc_document_storage_tables.php (L89-99 — триггер prc_versions_blob_gate!) & 2026_12_12_020200 (prc_expirable_representations)",
+    "app/Services/Procurement/Analyzers/TechSpec/Pipeline/{TechSpecExtractionHandler,TechSpecPublicationHandler}.php & app/Repositories/Procurement/Intelligence/Synthesis/IntelPublicationRepository.php"
+  ],
+  "symbols_to_change_or_verify": [
+    "TechSpecExtractionHandler & TechSpecPublicationHandler: чистая обработка пропавшего представления (StageDeferred(StorageUnavailable) / Blocked(RepresentationMissing)), отказ от публикации повреждённого/пустого синтеза, гарантия освобождения бюджетного резерва при отмене/поздней квитанции",
+    "IntelPublicationRepository: защита от устаревшей головы (Superseded) и гонки с удалённым/помеченным представлением",
+    "BlobRetentionRepository & EvictedDocumentRepository: верифицировать (и при необходимости ужесточить) предикат защиты неопубликованных кандидатов и активных TechSpec работ; НЕ менять политику защиты опубликованных оригиналов ТЗ в 03.3!",
+    "AnalysisFeeder: верифицировать (read-only или guard) 0 авто-скачиваний для 548 версий с evicted_at IS NOT NULL + живым text представлением"
+  ],
+  "readers": [
+    "BlobRetentionRepository & EvictedDocumentRepository -> read prc_analysis_runs, prc_ai_analyses, prc_process_work, prc_document_blobs",
+    "AnalysisFeeder / PreparedAnalysisQuery -> read prc_document_versions + prc_document_blobs (evicted_at IS NULL AND deletion_marked_at IS NULL)"
+  ],
+  "writers": [
+    "GC sweeps (DocumentBlobs, NonEstimateRepresentations, BlobSweep) — проверяются на отсутствие ложного удаления живых TechSpec артефактов и отсутствие удаления объектов AnalysisPayloadStore (отдельный bucket intel_s3!)"
+  ],
+  "direct_sql_references": [
+    "Trigger prc_versions_blob_gate (BEFORE INSERT OR UPDATE ON prc_document_versions) raises 23514 if b.deletion_marked_at IS NOT NULL — подтверждает невозможность авто-привязки новых runs к 548 эвиктированным версиям без отдельного оператора/решения D02",
+    "prc_expirable_representations(days): проверяет max(prc_estimates.created_at), поэтому никогда не списывает представления TechSpec"
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Extraction/TechSpecPipelineGcRaceTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "tests/Feature/Procurement/Extraction/ScreeningRetentionTest.php",
+      "tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php",
+      "tests/Feature/Procurement/Document/Storage/RepresentationRetentionTest.php",
+      "tests/Feature/Procurement/Document/Storage/BlobRetentionGcTest.php",
+      "tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-manifest-check",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/TechSpecPipelineGcRaceTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/PublicationFinalizationTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/ScreeningRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Dedup/AnalysisReuseIntegrityTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/RepresentationRetentionTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Document/Storage/BlobRetentionGcTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Process/Liveness/PipelineConcurrencyInvariantsTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Исчезновение файла представления в S3 до чтения в Extraction/Publication -> defer(storage_unavailable) или blocked(representation_missing), 0 повреждённых публикаций в intel, 0 зависших резервов хранения/бюджета",
+    "D02 (548 документов с живым text-представлением и original.evicted_at IS NOT NULL + deletion_marked_at IS NOT NULL): AnalysisFeeder::reconcile() ставит 0 download intents, 0 analysis runs, 0 LLM вызовов; ручной rerun без restore_version_id не запускает авто-скачивание; существующий screening не портится",
+    "BlobSweep / ArtifactGcRepository никогда не трогает объекты AnalysisPayloadStore в диске intel_s3"
+  ],
+  "concurrency_cases": [
+    "Гонка 1 (скрининг -> предложение GC -> извлечение): мгновенный вызов DocumentBlobEviction::afterScreening() + DocumentBlobs + NonEstimateRepresentations после TechSpec Extract не удаляет ни оригинал, ни представление; извлечение и публикация завершаются успешно",
+    "Гонка 2 (отзыв/cancel -> поздняя квитанция): после cancel/supersede поздний receipt оставляет работу cancelled/superseded, 0 активного синтеза в intel, 0 intel-pointer/1, бюджетный резерв закрыт (нет вечного резерва!)",
+    "Гонка 3 (публикация -> исчезновение представления) и Гонка 4 (замена версии v1 -> v2 во время полёта): старый ответ v1 переходит в Superseded и никогда не перетирает голову v2"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД; строго после 03.2.",
+    "idempotency": "Повторные GC sweeps и reconcile идемпотентны, 0 дрейфа резервов.",
+    "rollback": "Откатить коммит 03.3; инварианты хранения и сметного GC остаются прежними."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Заменён 251-файловый glob на точные 7 файлов реальных владельцев (TechSpec/Pipeline, IntelPublicationRepository, AnalysisFeeder, BlobRetentionRepository, EvictedDocumentRepository, TechSpecPipelineGcRaceTest). Добавлены 4 ранее пропущенных регрессии из phases/03-tech-spec.md (ScreeningRetentionTest, AnalysisReuseIntegrityTest, RepresentationRetentionTest, BlobRetentionGcTest) и make core-manifest-check! Пост-публикационная эвикция оригиналов ТЗ явно выведена за пределы 03.3."
+  },
+  "open_questions": []
+}

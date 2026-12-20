@@ -1,0 +1,62 @@
+{
+  "id": "01.3",
+  "status": "GREEN",
+  "exact_starting_reads": [
+    "backlog/plans/procurement-intelligence/phases/01-package.md (раздел 01.3 — таблица Q01-Q10)",
+    "backlog/plans/procurement-intelligence/specs/04-index.md (базовый запрос и индексы скрининга)",
+    "app/Models/Procurement/Ai/Analysis.php (L172-270 scopePublicPlatform, scopeActiveScreening, scopeWithScreeningDocumentType, scopeWithScreeningTag, scopeWithScreeningSearch — при пустой строке НЕ накладывает activeScreening!)",
+    "database/migrations/2026_12_08_100009_drop_is_shadow_from_prc_ai_analyses.php (3 partial GIN/btree индекса требуют (result ->> 'schema_version') = '2'!)",
+    "app/Models/Procurement/Estimate/{Estimate,Item}.php & tests/Feature/Procurement/Extraction/AnalysisResourceTest.php"
+  ],
+  "symbols_to_change_or_verify": [
+    "app/Dto/Procurement/Intelligence/Baseline/{BaselineSearchMode,BaselineSearchQuery,BaselineSearchHit,BaselineSearchResult}.php (NEW)",
+    "app/Repositories/Procurement/Intelligence/Baseline/BaselineSearchRepository.php (NEW): search(PackageReadScope $scope, BaselineSearchQuery $query): BaselineSearchResult (modes A, B1, B2; explicit activeScreening + schema_version='2' predicate; group by procurement_id BEFORE pagination!)"
+  ],
+  "readers": [
+    "04.2 (использует BaselineSearchTest как регрессию качества/неполомки A/B1/B2)",
+    "Reads prc_procurements, prc_documents, prc_procurement_documents, prc_ai_analyses, prc_estimates, prc_estimate_items"
+  ],
+  "writers": [],
+  "direct_sql_references": [
+    "Variant A: to_tsvector('russian', prc_procurements.title) @@ websearch_to_tsquery('russian', ?)",
+    "Variant B1: Analysis::scopeActiveScreening() + whereRaw(\"(result ->> 'schema_version') = '2'\") + scopeWithScreeningSearch/Tag/DocumentType intersected with live current package versions",
+    "Variant B2: B1 UNION primary non-duplicate prc_estimates -> prc_estimate_items.name FTS"
+  ],
+  "migrations_and_indexes": [],
+  "tests_and_gates": {
+    "new_test_files": [
+      "tests/Feature/Procurement/Intelligence/BaselineSearchTest.php"
+    ],
+    "existing_regression_files": [
+      "tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ],
+    "gate_commands": [
+      "php scripts/check-domain-boundaries.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Intelligence/BaselineSearchTest.php",
+      "make core-test-file TEST_FILE=tests/Feature/Procurement/Extraction/AnalysisResourceTest.php",
+      "make core-test-file TEST_FILE=tests/Unit/Architecture/DirectorySizeGuardTest.php"
+    ]
+  },
+  "negative_cases": [
+    "Q04: префикс тега 'вент' НЕ совпадает с точным тегом 'вентиляция' (0 совпадений)",
+    "Q05: слово 'калорифер' только в прошлой/superseded версии -> 0 совпадений в A/B1/B2",
+    "Q06: 'Поставка компрессора не требуется' -> B1 возвращает mention-причину, НЕ подтверждает обязательную поставку",
+    "Q09: 'рекуператор' только в запрещённом анализе -> 0 карточек, 0 подсказок, total=0",
+    "Q10: пустая строка + фильтр активного ТЗ сохраняет activeScreening и исключает снятые связи/кандидатов; document_type=unknown -> пусто; вариант A не падает на неподдерживаемом фильтре"
+  ],
+  "concurrency_cases": [
+    "Q08: два совпадения в одной закупке при perPage=1 дают total=1, 1 закупку на странице с обеими видимыми причинами (группировка ДО LIMIT)",
+    "Детерминированный порядок (tie-breaker по procurement_id) даёт стабильный top-5 при повторных вызовах"
+  ],
+  "rollback_and_idempotency": {
+    "migration_order": "Нет миграций БД.",
+    "idempotency": "Чисто read-only репозиторий.",
+    "rollback": "Откатить коммит 01.3."
+  },
+  "write_set_closure": {
+    "closed": true,
+    "notes": "Добавлен app/Dto/Procurement/Intelligence/Baseline/** в writeSet (устранена потенциальная утечка DTO), добавлены specs/02-model.md, specs/04-index.md, 07-evaluation.md в materials, зафиксирован предикат (result->>'schema_version')='2' для использования partial GIN индексов PG."
+  },
+  "open_questions": []
+}

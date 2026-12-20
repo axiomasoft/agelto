@@ -47,7 +47,7 @@ timeout_ms = 3000
 
 [[checks]]
 name = "disk_storage"
-critical = true
+critical = false
 type = "disk"
 path = "/var/www/html/storage"
 min_free_percent = 10.0
