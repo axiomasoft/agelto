@@ -82,7 +82,7 @@ return [
             'level' => env('LOG_LEVEL', 'debug'),
             'days' => env('LOG_DAILY_DAYS', 14),
             'replace_placeholders' => true,
-            'tap' => [SafeLogChannelTap::class],
+            'tap' => [SafeLogChannelTap::class, DailyLogFallback::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],
         ],
 
@@ -146,7 +146,7 @@ return [
             'level' => env('LOG_LEVEL', 'debug'),
             'replace_placeholders' => true,
             'formatter' => JsonFormatter::class,
-            'tap' => [SafeLogChannelTap::class],
+            'tap' => [SafeLogChannelTap::class, DailyLogFallback::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],
         ],
 
@@ -194,7 +194,7 @@ return [
             'level' => env('LOG_PROCESS_LEVEL', env('LOG_LEVEL', 'info')),
             'days' => $operationalLogDays,
             'replace_placeholders' => true,
-            'tap' => [SafeLogChannelTap::class],
+            'tap' => [SafeLogChannelTap::class, DailyLogFallback::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],
         ],
 
@@ -214,7 +214,7 @@ return [
             'level' => env('LOG_PLATFORMS_LEVEL', env('LOG_LEVEL', 'warning')),
             'days' => env('LOG_DAILY_DAYS', 14),
             'replace_placeholders' => true,
-            'tap' => [SafeLogChannelTap::class],
+            'tap' => [SafeLogChannelTap::class, DailyLogFallback::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],
         ],
 
@@ -224,7 +224,7 @@ return [
             'level' => env('LOG_PROCUREMENT_LEVEL', env('LOG_LEVEL', 'info')),
             'days' => env('LOG_DAILY_DAYS', 14),
             'replace_placeholders' => true,
-            'tap' => [SafeLogChannelTap::class],
+            'tap' => [SafeLogChannelTap::class, DailyLogFallback::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],
         ],
 
@@ -234,7 +234,7 @@ return [
             'level' => env('LOG_STORAGE_LEVEL', env('LOG_LEVEL', 'warning')),
             'days' => env('LOG_DAILY_DAYS', 14),
             'replace_placeholders' => true,
-            'tap' => [SafeLogChannelTap::class],
+            'tap' => [SafeLogChannelTap::class, DailyLogFallback::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],
         ],
 
@@ -254,7 +254,7 @@ return [
             'level' => 'warning',
             'days' => $operationalLogDays,
             'replace_placeholders' => true,
-            'tap' => [SafeLogChannelTap::class],
+            'tap' => [SafeLogChannelTap::class, DailyLogFallback::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],
         ],
 
@@ -264,7 +264,7 @@ return [
             'level' => 'error',
             'days' => env('LOG_DAILY_DAYS', 30),
             'replace_placeholders' => true,
-            'tap' => [SafeLogChannelTap::class],
+            'tap' => [SafeLogChannelTap::class, DailyLogFallback::class],
             'processors' => [SafeJsonLogProcessor::class, PsrLogMessageProcessor::class],
         ],
 
