@@ -355,6 +355,10 @@ final readonly class BoundedToolProcess
         $env['TMPDIR'] = $directory;
         $env['HOME'] = $directory;
         $env['OMP_THREAD_LIMIT'] = '1';
+        if (! is_string($env['LC_ALL'] ?? null) && ! is_string($env['LC_CTYPE'] ?? null) && ! is_string($env['LANG'] ?? null)) {
+            $env['LANG'] = 'C.UTF-8';
+            $env['LC_CTYPE'] = 'C.UTF-8';
+        }
         $traceId = TraceId::current();
         $env['AGELTO_TRACE_ID'] = $traceId !== null && preg_match('/^[0-9a-f]{32}$/D', $traceId) === 1
             ? $traceId

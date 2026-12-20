@@ -200,6 +200,7 @@ final class ArchiveAdapterSupport
         int $maxOutputBytes = 8388608,
         ?string $workspaceDirectory = null,
         ?ExecutionContext $execution = null,
+        bool $separateMember = false,
     ): string {
         $deadline = Monotonic::seconds() + self::timeout($deadlineAt);
 
@@ -207,6 +208,9 @@ final class ArchiveAdapterSupport
             $source = $tools->inputPath($archivePath);
             $command[] = $source;
             if ($member !== null) {
+                if ($separateMember) {
+                    $command[] = '--';
+                }
                 $command[] = $member;
             }
 
@@ -249,8 +253,14 @@ final class ArchiveAdapterSupport
         $lower = mb_strtolower($output, 'UTF-8');
         if (
             str_contains($lower, 'password')
+            || str_contains($lower, 'passphrase')
             || str_contains($lower, 'can not open encrypted archive')
             || str_contains($lower, 'cannot open encrypted archive')
+            || str_contains($lower, 'encryption is not supported')
+            || str_contains($lower, 'encryption support unavailable')
+            || str_contains($lower, 'encrypted file is unsupported')
+            || str_contains($lower, 'decryption is unsupported')
+            || str_contains($lower, 'cannot decrypt')
             || preg_match('/^encrypted\s*=\s*\+/mi', $output) === 1
         ) {
             throw new ArchivePasswordProtectedException($output !== '' ? $output : 'архив защищён паролем');

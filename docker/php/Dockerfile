@@ -28,7 +28,7 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
     curl \
-    python3 7zip unar \
+    python3 7zip unar libarchive-tools \
     poppler-utils \
     qpdf \
     libicu-dev \
@@ -38,7 +38,7 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-mark manual $(apt-cache depends libicu-dev libpq-dev | awk '/Depends:/{print $2}' | grep -E '^lib(icu|pq)[0-9]') \
     && apt-get purge -y --auto-remove libicu-dev libpq-dev \
     && python3 -c 'import ctypes, fcntl, resource, subprocess' \
-    && command -v 7z && command -v lsar && command -v unar \
+    && command -v 7z && command -v lsar && command -v unar && command -v bsdtar \
     && if ! php -m | grep -qi '^redis$'; then pecl install redis-6.3.0 && docker-php-ext-enable redis; fi \
     && if ! php -m | grep -qi '^gd$'; then install-php-extensions gd; fi \
     && if ! php -m | grep -qi '^zstd$'; then install-php-extensions zstd; fi \
