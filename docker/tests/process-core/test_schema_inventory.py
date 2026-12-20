@@ -1,5 +1,6 @@
 """Negative inventory examples; invokes the same PHP guard used by install/quality, without DB I/O."""
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -367,6 +368,97 @@ class SchemaInventoryTest(unittest.TestCase):
         self.assertIn("numeric(18,2)", original)
         actual["schema"] = actual["schema"].replace(original, original.replace("numeric(18,2)", "numeric(18,1)"))
         self.assertRejected("real column/type/nullability/CHECK DDL differs: prc_procurements", actual=actual)
+
+    def test_catalog_sql_filters_relispartition_and_partman_template_and_matches_provenance(self):
+        catalog_sql = (ROOT / "tests/Support/ProcessCore/catalog.sql").read_text()
+        self.assertEqual(
+            self.inventory["provenance"]["current"]["projection_sha256"],
+            hashlib.sha256(catalog_sql.encode("utf-8")).hexdigest(),
+        )
+        self.assertGreaterEqual(catalog_sql.count("NOT c.relispartition"), 3)
+        self.assertIn("c.relispartition = true", catalog_sql)
+        self.assertGreaterEqual(
+            catalog_sql.count("NOT (n.nspname = 'partman' AND c.relname LIKE 'template\\_%' ESCAPE '\\')"),
+            4,
+        )
+
+    def test_child_partitions_and_partman_template_tables_do_not_cause_drift(self):
+        actual = self.baseline_actual()
+        actual["catalog"]["partitions"].extend([
+            {
+                "parent": "prc_events",
+                "child": "prc_events_2027_01",
+                "bounds": "FOR VALUES FROM ('2027-01-01 00:00:00+00') TO ('2027-02-01 00:00:00+00')",
+            },
+            {
+                "parent": "prc_events",
+                "child": "public.prc_events_2027_02",
+                "bounds": "FOR VALUES FROM ('2027-02-01 00:00:00+00') TO ('2027-03-01 00:00:00+00')",
+            },
+        ])
+        actual["schema"] += (
+            "\nCREATE TABLE public.prc_events_2027_01 (\n    id bigint NOT NULL\n);"
+            "\nCREATE TABLE public.prc_events_2027_02 (\n    id bigint NOT NULL\n);"
+            "\nCREATE TABLE public.prc_events_2027_03 PARTITION OF public.prc_events"
+            " FOR VALUES FROM ('2027-03-01 00:00:00+00') TO ('2027-04-01 00:00:00+00');"
+            "\nCREATE TABLE partman.template_public_prc_events (\n    id bigint NOT NULL\n);"
+        )
+        actual["catalog"]["columns"].extend([
+            {
+                "table_schema": "public",
+                "table_name": "prc_events_2027_01",
+                "column_name": "id",
+                "ordinal_position": 1,
+                "data_type": "bigint",
+                "udt_name": "int8",
+                "is_nullable": "NO",
+                "column_default": None,
+            },
+            {
+                "table_schema": "partman",
+                "table_name": "template_public_prc_events",
+                "column_name": "id",
+                "ordinal_position": 1,
+                "data_type": "bigint",
+                "udt_name": "int8",
+                "is_nullable": "NO",
+                "column_default": None,
+            },
+        ])
+        actual["catalog"]["constraints"].extend([
+            {
+                "schema": "public",
+                "table_name": "prc_events_2027_01",
+                "name": "prc_events_2027_01_local_chk",
+                "type": "c",
+                "definition": "CHECK ((id > 0))",
+            },
+            {
+                "schema": "partman",
+                "table_name": "template_public_prc_events",
+                "name": "template_public_prc_events_pkey",
+                "type": "p",
+                "definition": "PRIMARY KEY (id)",
+            },
+        ])
+        actual["catalog"]["indexes"].extend([
+            {
+                "schemaname": "public",
+                "tablename": "prc_events_2027_01",
+                "indexname": "prc_events_2027_01_local_idx",
+                "indexdef": "CREATE INDEX prc_events_2027_01_local_idx ON public.prc_events_2027_01 USING btree (id)",
+            },
+            {
+                "schemaname": "partman",
+                "tablename": "template_public_prc_events",
+                "indexname": "template_public_prc_events_pkey",
+                "indexdef": "CREATE UNIQUE INDEX template_public_prc_events_pkey ON partman.template_public_prc_events USING btree (id)",
+            },
+        ])
+        self.assertEqual(self.violations(actual=actual), [])
+
+        actual["schema"] += "\nCREATE TABLE public.prc_unregistered_ordinary_table (\n    id bigint NOT NULL\n);"
+        self.assertRejected("real catalog root table set differs", actual=actual)
 
 
 if __name__ == "__main__":

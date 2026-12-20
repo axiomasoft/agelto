@@ -424,7 +424,7 @@
             "migration_sha256": "baf26179ced3ce4cbd2a0631ecff1bca7535061dc6ed7f9ebeffdcef4acf62f0",
             "ddl_sha256": "ea1dc08a1fcd48db30ee99a8b779939de9615e37fe090d5176d1c33ee75902f7",
             "installation_sha256": "419b227f984fceffb8584cda22cb8e566ba937d5cab51eec5515f58317dc6984",
-            "projection_sha256": "5d6ee32534c009f293f3ccb845e70fd443287a28dcd01fcab388d8bf8c247073"
+            "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
     },
     "migrations": [

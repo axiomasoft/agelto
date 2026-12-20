@@ -410,25 +410,57 @@ final class SchemaInventory
         }
     }
 
+    private static function isPartmanTemplate(string $schema, string $relation): bool
+    {
+        return $schema === 'partman' && str_starts_with($relation, 'template_');
+    }
+
     /** Project the same physical fields for generation and verification. */
     public static function catalogTables(array $actual): array
     {
         $catalog = $actual['catalog'];
-        $children = array_map(static fn (array $p): string => preg_replace('/^public\./', '', $p['child']), $catalog['partitions']);
+        $children = [];
+        foreach ($catalog['partitions'] ?? [] as $partition) {
+            $child = preg_replace('/^public\./', '', str_replace('"', '', (string) ($partition['child'] ?? '')));
+            if ($child !== '') {
+                $children[$child] = true;
+            }
+        }
         preg_match_all('/CREATE TABLE (public|discovery)\.(\w+) \(\n[\s\S]*?\n\)[^;]*;/', $actual['schema'], $matches, PREG_SET_ORDER);
         $definitions = [];
         foreach ($matches as $match) {
-            $name = $match[1] === 'public' ? $match[2] : 'discovery.'.$match[2];
-            if (! in_array($name, $children, strict: true)) {
+            [$schema, $relation] = [$match[1], $match[2]];
+            $name = $schema === 'public' ? $relation : $schema.'.'.$relation;
+            if (! isset($children[$name]) && ! self::isPartmanTemplate($schema, $relation)) {
                 $definitions[$name] = self::withoutNotNullConstraintNames($match[0]);
             }
         }
+        $isExcluded = static function (string $schema, string $relation) use ($children): bool {
+            $name = $schema === 'public' ? $relation : $schema.'.'.$relation;
+
+            return isset($children[$name]) || self::isPartmanTemplate($schema, $relation);
+        };
         $tables = [];
         foreach ($definitions as $name => $definition) {
             [$schema, $relation] = str_contains($name, '.') ? explode('.', $name, 2) : ['public', $name];
-            $constraints = array_values(array_filter($catalog['constraints'], static fn (array $r): bool => $r['schema'] === $schema && $r['table_name'] === $relation));
-            $indexes = array_values(array_filter($catalog['indexes'], static fn (array $r): bool => $r['schemaname'] === $schema && $r['tablename'] === $relation));
-            $columns = array_values(array_filter($catalog['columns'], static fn (array $r): bool => $r['table_schema'] === $schema && $r['table_name'] === $relation));
+            $constraints = array_values(array_filter(
+                $catalog['constraints'],
+                static fn (array $r): bool => $r['schema'] === $schema
+                    && $r['table_name'] === $relation
+                    && ! $isExcluded((string) $r['schema'], (string) $r['table_name']),
+            ));
+            $indexes = array_values(array_filter(
+                $catalog['indexes'],
+                static fn (array $r): bool => $r['schemaname'] === $schema
+                    && $r['tablename'] === $relation
+                    && ! $isExcluded((string) $r['schemaname'], (string) $r['tablename']),
+            ));
+            $columns = array_values(array_filter(
+                $catalog['columns'],
+                static fn (array $r): bool => $r['table_schema'] === $schema
+                    && $r['table_name'] === $relation
+                    && ! $isExcluded((string) $r['table_schema'], (string) $r['table_name']),
+            ));
             $tables[$name] = compact('definition', 'columns', 'constraints', 'indexes');
         }
 

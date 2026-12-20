@@ -11,20 +11,36 @@ SELECT json_build_object(
     FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace JOIN pg_enum e ON e.enumtypid = t.oid
     WHERE n.nspname IN ('public','discovery') GROUP BY t.typname) x),
   'columns', (SELECT coalesce(json_agg(x ORDER BY x.table_schema,x.table_name,x.ordinal_position), '[]') FROM
-    (SELECT table_schema,table_name,column_name,ordinal_position,data_type,udt_name,is_nullable,column_default
-     FROM information_schema.columns WHERE table_schema IN ('public','partman','discovery')) x),
+    (SELECT col.table_schema,col.table_name,col.column_name,col.ordinal_position,col.data_type,col.udt_name,col.is_nullable,col.column_default
+     FROM information_schema.columns col
+     JOIN pg_namespace n ON n.nspname = col.table_schema
+     JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = col.table_name
+     WHERE col.table_schema IN ('public','partman','discovery')
+       AND NOT c.relispartition
+       AND NOT (n.nspname = 'partman' AND c.relname LIKE 'template\_%' ESCAPE '\')) x),
   'constraints', (SELECT coalesce(json_agg(x ORDER BY x.schema,x.table_name,x.name), '[]') FROM
     (SELECT n.nspname AS schema,c.relname AS table_name,k.conname AS name,k.contype AS type,
             pg_get_constraintdef(k.oid) AS definition
      FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace
      -- PostgreSQL 18+ also stores NOT NULL as contype 'n'; nullability is already compared via columns.
-     WHERE n.nspname IN ('public','partman','discovery') AND k.contype <> 'n') x),
+     WHERE n.nspname IN ('public','partman','discovery') AND k.contype <> 'n'
+       AND NOT c.relispartition
+       AND NOT (n.nspname = 'partman' AND c.relname LIKE 'template\_%' ESCAPE '\')) x),
   'indexes', (SELECT coalesce(json_agg(x ORDER BY x.schemaname,x.tablename,x.indexname), '[]') FROM
-    (SELECT schemaname,tablename,indexname,indexdef FROM pg_indexes WHERE schemaname IN ('public','partman','discovery')) x),
+    (SELECT idx.schemaname,idx.tablename,idx.indexname,idx.indexdef
+     FROM pg_indexes idx
+     JOIN pg_namespace n ON n.nspname = idx.schemaname
+     JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = idx.tablename
+     WHERE idx.schemaname IN ('public','partman','discovery')
+       AND NOT c.relispartition
+       AND NOT (n.nspname = 'partman' AND c.relname LIKE 'template\_%' ESCAPE '\')) x),
   'partitions', (SELECT coalesce(json_agg(x ORDER BY x.parent,x.child), '[]') FROM
     (SELECT i.inhparent::regclass::text AS parent,i.inhrelid::regclass::text AS child,
             pg_get_expr(c.relpartbound,c.oid) AS bounds
      FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid JOIN pg_namespace n ON n.oid=c.relnamespace
-     WHERE n.nspname='public') x),
+     WHERE n.nspname IN ('public','discovery')
+       AND c.relispartition = true
+       AND c.relkind IN ('r','p','f')
+       AND NOT (n.nspname = 'partman' AND c.relname LIKE 'template\_%' ESCAPE '\')) x),
   'partman', (SELECT coalesce(json_agg(row_to_json(p) ORDER BY p.parent_table), '[]') FROM partman.part_config p)
 );
