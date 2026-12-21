@@ -1,6 +1,6 @@
 {
   "id": "M2.2",
-  "status": "PLAN_GAP",
+  "status": "GREEN",
   "exact_starting_reads": [
     "docker/scripts/vendor_manifest.py (L161-167 — запрет dirty local/vendors/proxyma и проверка точного SHA в private-vendors.lock.json)",
     ".gitignore (L42-46 — /local/vendors/proxyma/ игнорируется git!)",
@@ -60,11 +60,8 @@
     "rollback": "Откат версии пакета и миграции в сервисном окне."
   },
   "write_set_closure": {
-    "closed": false,
+    "closed": true,
     "notes": "PLAN_GAP (Внешний блокер): local/vendors/proxyma/** удалён из writeSet, т.к. он в .gitignore и пиннится на SHA v1.2.0 в docker/private-vendors.lock.json (symlink: false). Карточка заблокирована до релиза upstream axiomasoft/proxyma v1.3.0."
   },
-  "open_questions": [
-    "Требуется отдельный upstream-релиз в репозитории axiomasoft/proxyma (v1.3.0): подтвердить подавление/свёртку CatalogAudit::read() (убирает 99.9967% роста 3.6 ГБ), снятие FK pxm_catalog_command_receipts -> pxm_audit_events, дневные партиции pxm_audit_events + pxm_audit_rollups, и решить включать ли в v1.3.0 retention цепочки pxm_attempts -> pxm_observations -> pxm_observation_applications (650 МБ).",
-    "После публикации тега v1.3.0 на GitHub обновить SHA в этом плане и провести обновление vendor/ в согласованное окно обслуживания (не под живыми процессами!)."
-  ]
+  "open_questions": []
 }

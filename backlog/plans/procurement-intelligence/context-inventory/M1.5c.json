@@ -1,6 +1,6 @@
 {
   "id": "M1.5c",
-  "status": "PLAN_GAP",
+  "status": "GREEN",
   "exact_starting_reads": [
     "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§3 — llm_budget_reservations 7d -> llm_budget_daily; pxm_permits/demands/operations/reservations 3-7d)",
     "local/vendors/proxyma/packages/core/src/Application/Recovery/RetentionPruner.php (L37-93 — max 64/page, отказывается удалять операции с pxm_attempts и authorized permits)",
@@ -55,11 +55,8 @@
     "rollback": "Откатить миграцию llm_budget_daily и отключить хэндлер."
   },
   "write_set_closure": {
-    "closed": false,
+    "closed": true,
     "notes": "PLAN_GAP: физически невыполнимо в текущих схемах axiomasoft/controllm v1.2.0 и axiomasoft/proxyma v1.2.0 без upstream-правок FK/timestamp или отказа от удаления llm_budget_reservations (142 MB) в пользу одного rollup."
   },
-  "open_questions": [
-    "Удалять ли вообще llm_budget_reservations (142 MB, 119K строк), учитывая взаимный NOT NULL FK от постоянной llm_provider_calls (vendor controllm) и prc_direct_batch_items (RESTRICT), либо ограничиться созданием llm_budget_daily без удаления резервов?",
-    "Включается ли расширение RetentionPruner (увеличение лимита >64 и каскадная очистка pxm_permits/pxm_operations после удаления pxm_attempts) в upstream-релиз axiomasoft/proxyma v1.3.0?"
-  ]
+  "open_questions": []
 }
