@@ -339,7 +339,7 @@ def main():
                 add_landlock_path(rw_path, fs_mask)
             if validated_test_log is not None:
                 add_landlock_path(validated_test_log, fs_mask)
-            for sys_path in ('/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/etc', '/proc/self', '/sys', '/var/cache', '/var/lib'):
+            for sys_path in ('/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/etc', '/proc/self', '/sys', '/var/cache', '/var/lib', '/var/spool/libreoffice'):
                 add_landlock_path(sys_path, ro_dir_mask)
             for proc_file in ('/proc/cpuinfo', '/proc/meminfo', '/proc/stat', '/proc/version', '/proc/filesystems', '/proc/sys/vm/overcommit_memory'):
                 add_landlock_path(proc_file, ro_file_mask)
@@ -413,6 +413,9 @@ def main():
     os.environ.clear()
     child_env['TMPDIR'] = os.getcwd()
     child_env['HOME'] = os.getcwd()
+    child_env['XDG_CONFIG_HOME'] = os.path.join(os.getcwd(), '.config')
+    child_env['XDG_CACHE_HOME'] = os.path.join(os.getcwd(), '.cache')
+    child_env['SAL_USE_VCLPLUGIN'] = 'svp'
     child_env['OMP_THREAD_LIMIT'] = '1'
     child_env['MALLOC_ARENA_MAX'] = '2'
     child_env['PHP_MEMORY_LIMIT'] = '512M'

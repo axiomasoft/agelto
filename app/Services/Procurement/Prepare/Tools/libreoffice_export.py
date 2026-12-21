@@ -37,8 +37,13 @@ def uri(path):
     return Path(path).as_uri().encode()
 
 
+_kit_loaded = False
+
+
 def export_document(library, source, target, fmt='pdf'):
+    global _kit_loaded
     kit = ctypes.CDLL(library, mode=ctypes.RTLD_GLOBAL)
+    _kit_loaded = True
     initialize = kit.libreofficekit_hook_2
     initialize.argtypes = [CString, CString]
     initialize.restype = Pointer
@@ -66,8 +71,17 @@ if __name__ == '__main__':
     try:
         export_document(*sys.argv[1:])
     except (OSError, RuntimeError) as error:
+        if _kit_loaded:
+            # Skip libmergedlo global destructors on failure too so a load/save
+            # error is reported as exit code 1 instead of Signal 11 during exit().
+            sys.stderr.write(f'{error}\n')
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(1)
         sys.exit(str(error))
     # Both Kit handles have been destroyed and save_as has completed. Some
     # binary DOC imports crash in libmergedlo's global destructors at exit.
     # Skip only process teardown, never a failed export or handle cleanup.
+    sys.stdout.flush()
+    sys.stderr.flush()
     os._exit(0)

@@ -354,6 +354,9 @@ final readonly class BoundedToolProcess
         }
         $env['TMPDIR'] = $directory;
         $env['HOME'] = $directory;
+        $env['XDG_CONFIG_HOME'] = $directory.'/.config';
+        $env['XDG_CACHE_HOME'] = $directory.'/.cache';
+        $env['SAL_USE_VCLPLUGIN'] = 'svp';
         $env['OMP_THREAD_LIMIT'] = '1';
         $env['LANG'] = 'C.UTF-8';
         $env['LC_ALL'] = 'C.UTF-8';
