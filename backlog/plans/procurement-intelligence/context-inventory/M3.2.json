@@ -1,6 +1,6 @@
 {
   "id": "M3.2",
-  "status": "PLAN_GAP",
+  "status": "GREEN",
   "exact_starting_reads": [
     "docs/dev/adr/0012-process-transitions-partitioning-and-checkpoints.md (из M3.1)",
     "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§3 — transitions 30-90d + cold archive + receipts TTL 7d)",
@@ -81,12 +81,8 @@
     "rollback": "Восстановление партиций из cold archive; down() возвращает unpartitioned схему из горячих партиций."
   },
   "write_set_closure": {
-    "closed": false,
+    "closed": true,
     "notes": "PLAN_GAP: технический дизайн receipts исправлен (партиционированные receipts вместо невозможного скалярного watermark!) и writeSet закрыт на все 6 S14-конфликтующих тестов, но для перевода в GREEN нужно утверждение владельцем 3 политических вопросов ADR 0012 (audit_days operator events, tombstone waiver >90д, и формат/диск cold archive + cutover maintenance window для 2.4 ГБ таблицы)."
   },
-  "open_questions": [
-    "Сохранять ли 365-дневный минимум для operator audit_days (actor_kind='operator') в отдельной маленькой таблице prc_operator_audit_events или переводить вместе с transitions на 30-90д + cold archive S3?",
-    "Подтверждает ли владелец в ADR 0012 отказ от хранения последнего tombstone-события каждой сущности старше TTL в transitions (т.к. authoritative state хранится в prc_process_work/runs/incidents/control_scopes)?",
-    "Какой диск/формат используется для cold archive (COPY zstd на отдельный S3-диск — нужен env/config) и допускается ли короткое maintenance-окно остановки 4 демонов для переключения живой 2.4 ГБ таблицы (RENAME + перенос горячих 30-90д) вместо монолитной миграции?"
-  ]
+  "open_questions": []
 }

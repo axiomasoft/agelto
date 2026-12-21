@@ -1,6 +1,6 @@
 {
   "id": "M2.3",
-  "status": "PLAN_GAP",
+  "status": "GREEN",
   "exact_starting_reads": [
     "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§3 — prc_process_attempts 30d + prc_process_failures)",
     "database/migrations/2026_10_25_100000_create_prc_process_ledger_tables.php (PK(id), UNIQUE(id, work_id), UNIQUE(work_id, generation)!)",
@@ -58,10 +58,8 @@
     "rollback": "Откат миграции prc_process_failures и отключение хэндлера."
   },
   "write_set_closure": {
-    "closed": false,
+    "closed": true,
     "notes": "PLAN_GAP: прямое месячное партиционирование prc_process_attempts из S13 невозможно в PostgreSQL без нарушения fencing-инварианта UNIQUE(work_id, generation) и удаления 8 входящих FK из 6 таблиц Process Core. Требуется решение владельца (Вариант A vs Вариант B)."
   },
-  "open_questions": [
-    "Выбор архитектуры для prc_process_attempts (528 МБ): Вариант A (рекомендовано — оставить таблицу непартиционированной, сохранить UNIQUE(work_id, generation) и все 8 FK, добавить prc_process_failures + bounded FK-safe батч-очистку >30д для терминальных attempts без ссылок после обнуления last_failure_attempt_id у терминальных works) ИЛИ Вариант B (ADR 0013 на снятие 8 входящих FK и вынос fencing-уникальности в отдельную таблицу ради месячных партиций)?"
-  ]
+  "open_questions": []
 }

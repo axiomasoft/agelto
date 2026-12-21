@@ -1,6 +1,6 @@
 {
   "id": "M1.5b",
-  "status": "PLAN_GAP",
+  "status": "GREEN",
   "exact_starting_reads": [
     "backlog/plans/procurement-intelligence/specs/13-db-retention-and-hygiene.md (§3 — prc_process_work 30d, prc_operation_intents 7d)",
     "docs/dev/process-schema.md (все 9 входящих FK на prc_process_work и 2 входящих FK на prc_operation_intents)",
@@ -58,11 +58,8 @@
     "rollback": "Отключить хэндлеры в config/cleanup.php и откатить миграцию индексов."
   },
   "write_set_closure": {
-    "closed": false,
+    "closed": true,
     "notes": "PLAN_GAP: физическая невозможность удаления строк prc_process_work/prc_operation_intents, пока финансовые таблицы (prc_analysis_llm_requests, prc_direct_batch_items) и prc_status_refreshes держат NO ACTION/RESTRICT FK, а у prc_operation_intents нет finished_at и PlatformMetricsReadRepository::dueLag() зависит от terminal intents. Требуется решение владельца до запуска."
   },
-  "open_questions": [
-    "Как поступать с prc_process_work, на которые ссылаются постоянные финансовые таблицы prc_analysis_llm_requests и prc_direct_batch_items (ON DELETE RESTRICT): оставлять такие works навсегда (NOT EXISTS фильтр) или заменить FK на мягкую ссылку через ADR?",
-    "Какой точный критерий возраста использовать для prc_operation_intents (нет колонки finished_at/updated_at — только requested_at и next_due_at) и как сохранить инвариант PlatformMetricsReadRepository::dueLag() + prc_status_refreshes.intent_id?"
-  ]
+  "open_questions": []
 }

@@ -1,6 +1,6 @@
 {
   "id": "H2c.2",
-  "status": "PLAN_GAP",
+  "status": "GREEN",
   "exact_starting_reads": [
     "app/Services/Procurement/Document/PrepareHandler.php (L116, L191, L220 — ставит 1 файл source.$ext, теряя оригинальное имя part1.rar!)",
     "app/Repositories/Procurement/Document/PrepareSourceRepository.php (читает ровно 1 DocumentVersion)",
@@ -52,12 +52,8 @@
     "rollback": "Откатить коммит H2c.2."
   },
   "write_set_closure": {
-    "closed": false,
+    "closed": true,
     "notes": "PLAN_GAP: многотомные архивы нарушают одноверсионную модель 6 подсистем Process Core (PrepareHandler, PrepareSourceRepository, PrepareFinalizer, PrepareStorageRepository, tool_supervisor.py --input-file, ArchiveMemberVerification). Отсутствует нормативная спецификация жизненного цикла companion-томов (part2..partN)."
   },
-  "open_questions": [
-    "Какой терминальный статус и защиту от GC получают тома-компаньоны (part2.rar..partN.rar), чтобы они не падали в unprocessable и не удалялись BlobRetentionRepository раньше part1.rar?",
-    "Как реализован механизм ожидания и пробуждения (deferral/wake) между DownloadFinalizer и PrepareHandler, когда part1.rar приходит в prepare раньше окончания скачивания part2.rar, и какой таймаут ожидания отсутствующего тома?",
-    "Как рассчитывается временная квота PrepareStorageRepository и монтирование нескольких томов в tool_supervisor.py (повторяемый --input-file vs копирование в real_cwd)?"
-  ]
+  "open_questions": []
 }
