@@ -162,6 +162,17 @@ final readonly class DownloadResponse
             return [new StageBlocked(BlockedReason::PolicyReview), $prefix];
         }
 
+        $filestoreError = FilestoreJsonErrorDetector::detect($prefix, $mime);
+        if ($filestoreError !== null) {
+            ProcessLog::deliveryWarning('download_deferred', [
+                'stage' => 'download',
+                'reason' => $filestoreError['reasonCode'],
+                'mime' => $mime,
+            ]);
+
+            return [$this->context->defer(DeferralReason::TargetCooldown), $prefix];
+        }
+
         return [$mime, $prefix];
     }
 

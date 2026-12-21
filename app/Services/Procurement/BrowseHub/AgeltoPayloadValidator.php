@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\BrowseHub;
 
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
+use App\Services\Procurement\Document\Download\FilestoreJsonErrorDetector;
 use App\Services\Procurement\Platform\PlatformChallengeResolver;
 use BrowseHub\Contracts\Challenges\PayloadValidator;
 use BrowseHub\Domain\Dto\PayloadValidationResult;
@@ -79,6 +80,15 @@ final readonly class AgeltoPayloadValidator implements PayloadValidator
                 'invalid_csv_payload',
                 'Binary payload rejected for text acquisition task.',
                 'invalid_text_payload',
+            );
+        }
+
+        $filestoreError = FilestoreJsonErrorDetector::detect($prefix, $detectedMime);
+        if ($filestoreError !== null) {
+            return PayloadValidationResult::rejected(
+                BrowseHubErrorCode::UpstreamErrorPage->wireCode(),
+                'EIS filestore JSON error payload rejected.',
+                $filestoreError['reasonCode'],
             );
         }
 

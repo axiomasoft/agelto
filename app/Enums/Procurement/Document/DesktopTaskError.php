@@ -45,6 +45,7 @@ enum DesktopTaskError: string implements ClassifiedFailure
     case UpstreamErrorPage = 'upstream_error_page';
     case UpstreamEmptyBody = 'upstream_empty_body';
     case InvalidCsvPayload = 'invalid_csv_payload';
+    case FilestoreJsonError = 'filestore_json_error';
 
     public function node(): FailureNode
     {
@@ -60,7 +61,7 @@ enum DesktopTaskError: string implements ClassifiedFailure
             self::ChallengeBlocked, self::ChallengeOrHtmlPayload,
             self::Http403, self::Http429 => FailureRecovery::RetryAfterPause,
             self::SourceUnavailable, self::VarnishEmpty, self::UpstreamErrorPage, self::UpstreamEmptyBody,
-            self::InvalidCsvPayload => FailureRecovery::Retry,
+            self::InvalidCsvPayload, self::FilestoreJsonError => FailureRecovery::Retry,
         };
     }
 

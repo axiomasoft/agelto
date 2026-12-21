@@ -18,6 +18,7 @@ use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Document\DesktopTaskError;
 use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
@@ -264,6 +265,20 @@ final readonly class DesktopDownload
                 $routeProfileKey,
                 'antibot_or_html_payload',
                 'Uploaded blob failed HTML/antibot challenge content inspection.',
+            );
+        }
+
+        $filestoreError = FilestoreJsonErrorDetector::detect($prefix, $mime, $blob->sizeBytes);
+        if ($filestoreError !== null) {
+            return $this->rejectUploadedDesktopTask(
+                $input,
+                $plan,
+                $progress,
+                $execution,
+                $taskId,
+                $routeProfileKey,
+                DesktopTaskError::FilestoreJsonError->value,
+                $filestoreError['message'],
             );
         }
 
