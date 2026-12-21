@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Document;
 
+use App\Dto\Procurement\Document\Prepare\ExpandedArchiveResult;
 use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Dto\Procurement\Document\Prepare\PrepareSource;
 use App\Dto\Procurement\Document\Prepare\RestoredArchiveMember;
+use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
+use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\RestoreAuthorization;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Dto\Procurement\Document\Storage\StoredBlobUpload;
@@ -20,8 +23,11 @@ use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
@@ -44,10 +50,14 @@ use App\Repositories\Procurement\Document\PrepareStorageRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Diagnostics\AttemptFailureRepository;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrPublisher;
+use App\Services\Procurement\Prepare\Archive\ArchiveDepthExceededException;
 use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveUnsupportedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
+use App\Services\Procurement\Prepare\Archive\MultiVolumeArchiveExtractor;
+use App\Services\Procurement\Prepare\Archive\MultiVolumeArchiveGroup;
+use App\Services\Procurement\Prepare\Archive\MultiVolumeCompanionResult;
 use App\Services\Procurement\Prepare\Dispatcher\StalledOcrCheckpoint;
 use App\Services\Procurement\Prepare\Dispatcher\UnsupportedFormatStrategy;
 use App\Services\Procurement\Prepare\LibreOfficeRetryPolicy;
@@ -133,7 +143,65 @@ final readonly class PrepareHandler implements StageHandler
             return new StageBlocked(BlockedReason::DocumentQuality);
         }
 
-        $metadataEvidence = $this->dispatcher->inspectMetadata($version);
+        $parsedVolume = $restore === null ? MultiVolumeArchiveGroup::parse($version->filename) : null;
+        $multiVolumeGroup = null;
+        if ($parsedVolume !== null) {
+            $procurementId = $version->document->procurement_id;
+            $parentDocId = $version->document->parent_document_id;
+            if ($parsedVolume->explicitMultiVolume && ! $parsedVolume->isPrimary) {
+                if ($procurementId === null) {
+                    return $this->deferOrIncompleteMultiVolume($source->head, $version->id, $parsedVolume->groupKey, 'missing_primary_volume');
+                }
+                $siblings = $this->sources->findMultiVolumeSiblings($procurementId, $parentDocId, $parsedVolume->groupKey);
+                $primarySibling = null;
+                foreach ($siblings as $sibling) {
+                    if ($sibling['is_primary'] && $sibling['ready'] && $sibling['version_id'] !== null) {
+                        $primarySibling = $sibling;
+
+                        break;
+                    }
+                }
+                if ($primarySibling === null) {
+                    return $this->deferOrIncompleteMultiVolume($source->head, $version->id, $parsedVolume->groupKey, 'missing_primary_volume');
+                }
+
+                return new StageSucceeded(new MultiVolumeCompanionResult(
+                    head: $source->head,
+                    parentDocumentId: $primarySibling['document_id'],
+                    parentVersionId: $primarySibling['version_id'],
+                    groupKey: $parsedVolume->groupKey,
+                ));
+            }
+            if ($parsedVolume->isPrimary && $procurementId !== null) {
+                $siblings = $this->sources->findMultiVolumeSiblings($procurementId, $parentDocId, $parsedVolume->groupKey);
+                $hasCompanions = false;
+                foreach ($siblings as $sibling) {
+                    if (! $sibling['is_primary']) {
+                        $hasCompanions = true;
+
+                        break;
+                    }
+                }
+                if ($parsedVolume->explicitMultiVolume || $hasCompanions) {
+                    $evaluation = MultiVolumeArchiveGroup::evaluateCompleteness($parsedVolume->scheme, $siblings);
+                    if ($evaluation['status'] !== 'complete') {
+                        return $this->deferOrIncompleteMultiVolume(
+                            $source->head,
+                            $version->id,
+                            $parsedVolume->groupKey,
+                            $evaluation['missing_reason'] ?? 'missing_companion_volumes',
+                        );
+                    }
+                    $multiVolumeGroup = [
+                        'parsed' => $parsedVolume,
+                        'ordered' => $evaluation['ordered'],
+                        'total_bytes' => $evaluation['total_bytes'],
+                    ];
+                }
+            }
+        }
+
+        $metadataEvidence = $multiVolumeGroup === null ? $this->dispatcher->inspectMetadata($version) : null;
         if ($restore === null && $metadataEvidence !== null && ($metadataEvidence->reason !== null || $metadataEvidence->format === null)) {
             return UnsupportedFormatStrategy::outcomeForEvidence($source->head, $metadataEvidence);
         }
@@ -142,7 +210,7 @@ final readonly class PrepareHandler implements StageHandler
             $sheetFilter = new SpreadsheetSheetFilter;
             $rulesHash = PrepareReuseService::computeEffectiveRulesHash($sheetFilter, $this->policy);
 
-            if ($restore === null && $progress->sourceHash === null) {
+            if ($restore === null && $multiVolumeGroup === null && $progress->sourceHash === null) {
                 $reused = ($this->reuse ?? new PrepareReuseService)->findReusable(
                     source: $source,
                     preparationRecipeHash: $input->preparationRecipeHash,
@@ -175,7 +243,8 @@ final readonly class PrepareHandler implements StageHandler
         }
         $deadline = $this->clock->monotonicNs() / 1e9 + $this->policy->chainSeconds;
         $setupDeadline = $this->clock->monotonicNs() / 1e9 + $this->policy->setupSeconds;
-        $r = $this->storage->reserve($execution->lease(), $source->blob->sizeBytes);
+        $reservedSourceBytes = $multiVolumeGroup !== null ? $multiVolumeGroup['total_bytes'] : $source->blob->sizeBytes;
+        $r = $this->storage->reserve($execution->lease(), $reservedSourceBytes);
         if ($r instanceof StageBlocked) {
             return $r;
         }
@@ -201,6 +270,30 @@ final readonly class PrepareHandler implements StageHandler
                     $restore, microtime(true) + max(0, $deadline - $this->clock->monotonicNs() / 1e9));
 
                 return new StageSucceeded(new RestoredArchiveMember($input->documentVersionId));
+            }
+
+            if ($multiVolumeGroup !== null) {
+                return $this->prepareMultiVolumeArchive(
+                    source: $source,
+                    version: $version,
+                    parsed: $multiVolumeGroup['parsed'],
+                    orderedVolumes: $multiVolumeGroup['ordered'],
+                    totalVolumeBytes: $multiVolumeGroup['total_bytes'],
+                    stagedPrimaryPath: $stagedPath,
+                    workspace: $r->workspace,
+                    directory: $directory,
+                    execution: $execution,
+                    deadline: $deadline,
+                    setupDeadline: $setupDeadline,
+                );
+            }
+
+            // Detect multi-volume headers on plain *.rar / *.zip that had no sibling documents yet.
+            if ($parsedVolume !== null && $parsedVolume->isPrimary) {
+                $missingFromHeader = $this->detectMissingVolumesFromHeader($parsedVolume, $stagedPath);
+                if ($missingFromHeader !== null) {
+                    return $this->deferOrIncompleteMultiVolume($source->head, $version->id, $parsedVolume->groupKey, $missingFromHeader);
+                }
             }
 
             if ($evidence->reason !== null || $evidence->format === null) {
@@ -495,6 +588,187 @@ final readonly class PrepareHandler implements StageHandler
             );
         } catch (\Throwable $failure) {
             ProcessLog::sinkFailed('document_ir', $failure);
+        }
+    }
+
+    private function deferOrIncompleteMultiVolume(
+        \App\Dto\Procurement\Document\Download\DocumentHead $head,
+        int $versionId,
+        string $groupKey,
+        string $reason,
+    ): StageOutcome {
+        $now = $this->clock->dbNow()->value;
+        $configured = config('documents.prepare.multivolume_wait_seconds', MultiVolumeArchiveGroup::DEFAULT_WAIT_TIMEOUT_SECONDS);
+        $timeoutSeconds = is_int($configured) && $configured >= 0 ? $configured : MultiVolumeArchiveGroup::DEFAULT_WAIT_TIMEOUT_SECONDS;
+        $deadline = $this->sources->recordOrGetWaitDeadline($versionId, $groupKey, $now, $timeoutSeconds);
+
+        if ($now >= $deadline) {
+            return new StageSucceeded(new UnprocessableDocumentResult(
+                $head,
+                UnprocessableReason::ArchiveUnsupported,
+                "archive_incomplete: {$reason} ({$groupKey})",
+            ));
+        }
+
+        $pollAt = $now->modify('+'.MultiVolumeArchiveGroup::WAIT_POLL_INTERVAL_SECONDS.' seconds');
+        $retryAt = $pollAt < $deadline ? $pollAt : $deadline;
+
+        return new StageDeferred(DeferralReason::WaitingReference, new RetryAt($retryAt));
+    }
+
+    private function detectMissingVolumesFromHeader(MultiVolumeArchiveGroup $parsed, string $stagedPath): ?string
+    {
+        if ($parsed->format === 'zip') {
+            $diskCount = MultiVolumeArchiveGroup::inspectZipSplitDiskCount($stagedPath);
+
+            return $diskCount > 1 ? "expected_{$diskCount}_zip_volumes" : null;
+        }
+        if ($parsed->format === 'rar') {
+            try {
+                $header = MultiVolumeArchiveGroup::inspectRarVolumeHeader($stagedPath);
+
+                return $header['isVolume'] ? 'missing_companion_rar_volumes' : null;
+            } catch (ArchiveUnsupportedException|ArchivePasswordProtectedException) {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<array{document_id: int, version_id: int|null, filename: string, volume_index: int, is_primary: bool, size_bytes: int|null, ready: bool, blob_id?: string|null, storage_domain_id?: string|null, disk?: string|null, object_key?: string|null, content_hash?: string|null, mime?: string|null, head_generation?: int}>  $orderedVolumes
+     */
+    private function prepareMultiVolumeArchive(
+        PrepareSource $source,
+        DocumentVersion $version,
+        MultiVolumeArchiveGroup $parsed,
+        array $orderedVolumes,
+        int $totalVolumeBytes,
+        string $stagedPrimaryPath,
+        StorageReservationRequest $workspace,
+        string $directory,
+        ExecutionContext $execution,
+        float $deadline,
+        float $setupDeadline,
+    ): StageOutcome {
+        $document = $version->document;
+        if (! $document instanceof Document) {
+            throw new \LogicException('Verified preparation source missing.');
+        }
+
+        $volumesDir = $directory.'/mv_volumes';
+        if (! is_dir($volumesDir) && ! @mkdir($volumesDir, 0700, true) && ! is_dir($volumesDir)) {
+            throw new ArtifactUnavailable('Multi-volume staging directory unavailable.');
+        }
+
+        $volumePaths = [];
+        $manifestVolumes = [];
+        $primaryFilename = MultiVolumeArchiveGroup::sanitizeVolumeFilename($parsed->filename);
+
+        try {
+            foreach ($orderedVolumes as $vol) {
+                $safeName = MultiVolumeArchiveGroup::sanitizeVolumeFilename($vol['filename']);
+                $targetPath = $volumesDir.'/'.$safeName;
+                $isPrimary = $vol['is_primary'];
+                $blobId = $vol['blob_id'] ?? throw new ArtifactUnavailable('Missing volume blob id.');
+                $domainId = $vol['storage_domain_id'] ?? throw new ArtifactUnavailable('Missing volume storage domain.');
+                $contentHash = $vol['content_hash'] ?? throw new ArtifactUnavailable('Missing volume content hash.');
+                $disk = $vol['disk'] ?? throw new ArtifactUnavailable('Missing volume disk.');
+                $objectKey = $vol['object_key'] ?? throw new ArtifactUnavailable('Missing volume object key.');
+                $sizeBytes = $vol['size_bytes'] ?? throw new ArtifactUnavailable('Missing volume size.');
+                $volVersionId = $vol['version_id'] ?? throw new ArtifactUnavailable('Missing volume version id.');
+
+                if ($isPrimary) {
+                    if (! @rename($stagedPrimaryPath, $targetPath)) {
+                        throw new ArtifactUnavailable('Primary archive volume rename failed.');
+                    }
+                    $primaryFilename = $safeName;
+                } else {
+                    $companionSource = new PrepareSource(
+                        $source->head,
+                        new BlobReference(
+                            new ProcessUuid($blobId),
+                            new ProcessUuid($domainId),
+                            new ContentHash($contentHash),
+                            $disk,
+                            $objectKey,
+                            $sizeBytes,
+                        ),
+                        $vol['mime'] ?? 'application/octet-stream',
+                    );
+                    $this->stageSourceFile($companionSource, $workspace, $targetPath, $execution, $setupDeadline);
+                }
+
+                $volumePaths[$safeName] = $targetPath;
+                $manifestVolumes[] = [
+                    'document_id' => $vol['document_id'],
+                    'version_id' => $volVersionId,
+                    'volume_index' => $vol['volume_index'],
+                    'is_primary' => $isPrimary,
+                    'filename' => $safeName,
+                    'blob_id' => $blobId,
+                    'storage_domain_id' => $domainId,
+                    'disk' => $disk,
+                    'object_key' => $objectKey,
+                    'content_hash' => $contentHash,
+                    'size_bytes' => $sizeBytes,
+                ];
+            }
+
+            if ($parsed->format === 'rar') {
+                $lastIndex = count($manifestVolumes) - 1;
+                foreach ($manifestVolumes as $idx => $mv) {
+                    $header = MultiVolumeArchiveGroup::inspectRarVolumeHeader($volumePaths[$mv['filename']]);
+                    if ($idx === $lastIndex && $header['hasNextVolume']) {
+                        return $this->deferOrIncompleteMultiVolume(
+                            $source->head,
+                            $version->id,
+                            $parsed->groupKey,
+                            'missing_next_rar_volume',
+                        );
+                    }
+                }
+            } elseif ($parsed->format === 'zip') {
+                $expectedDisks = MultiVolumeArchiveGroup::inspectZipSplitDiskCount($volumePaths[$primaryFilename]);
+                if (count($manifestVolumes) < $expectedDisks) {
+                    return $this->deferOrIncompleteMultiVolume(
+                        $source->head,
+                        $version->id,
+                        $parsed->groupKey,
+                        "expected_{$expectedDisks}_volumes_got_".count($manifestVolumes),
+                    );
+                }
+            }
+
+            $manifest = $parsed->buildManifestPayload($version->document_id, $version->id, $manifestVolumes);
+            $this->sources->storeVolumeManifestOnce($version->id, $manifest);
+
+            $remainingSeconds = max(1.0, $deadline - ($this->clock->monotonicNs() / 1e9));
+            $wallDeadline = microtime(true) + $remainingSeconds;
+            $expanded = app(MultiVolumeArchiveExtractor::class)->expandGroup(
+                document: $document,
+                version: $version,
+                volumePaths: $volumePaths,
+                primaryFilename: $primaryFilename,
+                totalVolumeBytes: $totalVolumeBytes,
+                extractDirectory: $directory.'/extract',
+                deadlineAt: $wallDeadline,
+                execution: $execution,
+                workspaceDirectory: $directory,
+            );
+
+            return new StageSucceeded(new ExpandedArchiveResult(
+                head: $source->head,
+                expandedChildDocumentIds: $expanded['childDocumentIds'],
+                skippedEntries: $expanded['skippedEntries'],
+            ));
+        } catch (ArchiveDepthExceededException $exception) {
+            return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::ArchiveDepthExceeded, $exception->getMessage()));
+        } catch (ArchivePasswordProtectedException $exception) {
+            return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::PasswordProtected, $exception->getMessage()));
+        } catch (ArchiveUnsupportedException $exception) {
+            return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::ArchiveUnsupported, $exception->getMessage()));
         }
     }
 

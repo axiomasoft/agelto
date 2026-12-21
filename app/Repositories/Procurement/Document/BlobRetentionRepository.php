@@ -103,6 +103,45 @@ final readonly class BlobRetentionRepository
                 [$candidate->documentId, $candidate->sourceDocumentId, $candidate->versionId]);
             LedgerRow::all('SELECT id FROM prc_document_versions WHERE id IN (?,?) ORDER BY id FOR UPDATE',
                 [$candidate->versionId, $candidate->sourceVersionId]);
+            $mvManifestRow = $candidate->archive === null ? null : LedgerRow::one(
+                "SELECT payload::text AS payload FROM prc_document_version_runtime_states WHERE document_version_id=? AND namespace='multivolume_archive_manifest'",
+                [$candidate->sourceVersionId],
+            );
+            $companionBlobIds = [];
+            if ($mvManifestRow !== null) {
+                $decoded = json_decode($mvManifestRow->string('payload'), true);
+                if (is_array($decoded) && is_array($decoded['volumes'] ?? null)) {
+                    $companionDocIds = [];
+                    $companionVerIds = [];
+                    foreach ($decoded['volumes'] as $vol) {
+                        if (is_array($vol) && ($vol['is_primary'] ?? false) === false
+                            && is_int($vol['document_id'] ?? null)
+                            && is_int($vol['version_id'] ?? null)
+                            && is_string($vol['blob_id'] ?? null)) {
+                            $companionDocIds[] = $vol['document_id'];
+                            $companionVerIds[] = $vol['version_id'];
+                            $companionBlobIds[] = $vol['blob_id'];
+                        }
+                    }
+                    if ($companionBlobIds !== []) {
+                        sort($companionDocIds, SORT_NUMERIC);
+                        sort($companionVerIds, SORT_NUMERIC);
+                        sort($companionBlobIds, SORT_STRING);
+                        $encodedDocs = json_encode($companionDocIds, JSON_THROW_ON_ERROR);
+                        $encodedVers = json_encode($companionVerIds, JSON_THROW_ON_ERROR);
+                        $encodedBlobs = json_encode($companionBlobIds, JSON_THROW_ON_ERROR);
+                        LedgerRow::all('SELECT id FROM prc_documents WHERE id IN (SELECT value::bigint FROM jsonb_array_elements_text(?::jsonb)) ORDER BY id FOR SHARE', [$encodedDocs]);
+                        LedgerRow::all('SELECT id FROM prc_document_versions WHERE id IN (SELECT value::bigint FROM jsonb_array_elements_text(?::jsonb)) ORDER BY id FOR SHARE', [$encodedVers]);
+                        $aliveCompanions = LedgerRow::all(
+                            'SELECT id FROM prc_document_blobs WHERE id IN (SELECT value::uuid FROM jsonb_array_elements_text(?::jsonb)) AND deletion_marked_at IS NULL AND evicted_at IS NULL ORDER BY id FOR SHARE',
+                            [$encodedBlobs],
+                        );
+                        if (count($aliveCompanions) !== count($companionBlobIds)) {
+                            return null;
+                        }
+                    }
+                }
+            }
             RetentionStorageSnapshot::lock($blob->id, $candidate->representation?->id, $candidate->archive?->id);
             $row = LedgerRow::one($this->selection($policy).' AND d.id=?', [Config::string('documents.retention.platform'), $candidate->documentId]);
             if ($row === null || $this->candidate($row, $policy, $this->targets($row->int('platform_id'), lock: true)) != $candidate) {
@@ -296,6 +335,7 @@ final readonly class BlobRetentionRepository
                        src.head_generation,src.acquisition_cycle_seq,src.source_document_key,src.source_key_version,
                        prior.id,prior.expected_head_generation,prior.access_policy_hash,src.access_descriptor,
                        src.access_descriptor_version,sb.deletion_generation,v.normalized_entry_path,a.representation_id,rb.deletion_generation,
+                       (SELECT encode(sha256(convert_to(mv.payload::text,'UTF8')),'hex') FROM prc_document_version_runtime_states mv WHERE mv.document_version_id=sv.id AND mv.namespace='multivolume_archive_manifest'),
                        {$storageRevision},sb.xmin::text,sb.ctid::text,ss.xmin::text,ss.ctid::text)::text AS binding,
                    {$screenings} AS screenings
             FROM prc_documents d
@@ -382,6 +422,16 @@ final readonly class BlobRetentionRepository
                   AND NOT EXISTS (SELECT FROM prc_operation_intents i WHERE i.subject_kind='prc_document_versions'
                       AND i.subject_id=v.id::text AND i.stage='screening' AND i.expected_head_generation<>d.head_generation)
                   AND NOT EXISTS (SELECT FROM prc_documents child WHERE child.deduplicated_by_document_id=d.id)
+                  AND NOT EXISTS (
+                      SELECT FROM prc_document_version_runtime_states mv
+                      WHERE mv.document_version_id=v.id AND mv.namespace='multivolume_archive_companion'
+                        AND EXISTS (
+                            SELECT FROM prc_document_versions cv
+                            JOIN prc_document_blobs cb ON cb.id=cv.blob_id
+                            WHERE cv.parent_version_id=(mv.payload->>'parent_version_id')::bigint
+                              AND cb.evicted_at IS NULL
+                        )
+                  )
                   AND (d.status='expanded' OR NOT EXISTS (SELECT FROM prc_documents child WHERE child.parent_document_id=d.id))
                   AND NOT EXISTS (SELECT FROM prc_procurement_documents other WHERE other.document_id IN (d.id,src.id) AND other.procurement_id<>p.id)
                   AND NOT EXISTS (SELECT FROM prc_document_versions other WHERE other.document_id=d.id AND other.id<>v.id)

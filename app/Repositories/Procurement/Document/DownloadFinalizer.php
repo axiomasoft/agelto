@@ -17,6 +17,7 @@ use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Document\DownloadPolicy;
+use App\Services\Procurement\Prepare\Archive\MultiVolumeArchiveGroup;
 use App\Services\Procurement\Process\Contracts\PublicationLocks;
 use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
 use App\Services\Procurement\Process\Contracts\StagePublicationRepository;
@@ -93,9 +94,15 @@ final readonly class DownloadFinalizer implements StagePublicationPreparation, S
         DB::update("UPDATE prc_documents SET next_revalidation_due_at=clock_timestamp()+(? * interval '1 second') WHERE id=?",
             [$this->policy->revalidationSeconds, $input->documentId]);
 
-        $platform = LedgerRow::one('SELECT platform_id FROM prc_documents WHERE id=?', [$input->documentId])
+        $platform = LedgerRow::one('SELECT platform_id, procurement_id, parent_document_id FROM prc_documents WHERE id=?', [$input->documentId])
             ?? throw new \LogicException('Missing document platform.');
         $this->documentWorks->prepareLocked($revision->id, $revision->head->generation, $platform->int('platform_id'));
+
+        $this->wakeMultiVolumePrimaryIfCompleteLocked(
+            procurementId: $platform->nullableInt('procurement_id'),
+            parentDocumentId: $platform->nullableInt('parent_document_id'),
+            filename: $result->metadata->filename,
+        );
 
         if ($revisionOutcome->membershipEvents !== []) {
             ($this->membershipEvents ?? app(PackageMembershipEventRepository::class))
@@ -103,6 +110,60 @@ final readonly class DownloadFinalizer implements StagePublicationPreparation, S
         }
 
         return [];
+    }
+
+    /**
+     * Atomically wakes the primary volume's deferred prepare work at most once
+     * when all discovered sibling volumes of a multi-volume group are downloaded.
+     */
+    private function wakeMultiVolumePrimaryIfCompleteLocked(?int $procurementId, ?int $parentDocumentId, string $filename): void
+    {
+        if ($procurementId === null) {
+            return;
+        }
+        $parsed = MultiVolumeArchiveGroup::parse($filename);
+        if ($parsed === null) {
+            return;
+        }
+        $siblings = app(PrepareSourceRepository::class)->findMultiVolumeSiblings($procurementId, $parentDocumentId, $parsed->groupKey);
+        if (count($siblings) < 2) {
+            return;
+        }
+        $evaluation = MultiVolumeArchiveGroup::evaluateCompleteness($parsed->scheme, $siblings);
+        if ($evaluation['status'] !== 'complete' || $evaluation['primary'] === null) {
+            return;
+        }
+        $primaryVersionId = $evaluation['primary']['version_id'];
+        if (! is_int($primaryVersionId)) {
+            return;
+        }
+
+        // Row-locked conditional update ensures concurrent completions wake the deferred work at most once.
+        DB::update(
+            "UPDATE prc_process_work
+             SET due_at = clock_timestamp(), updated_at = clock_timestamp()
+             WHERE stage = 'prepare'
+               AND document_version_id = ?
+               AND state = 'deferred'
+               AND reason_code = 'waiting_reference'
+               AND due_at > clock_timestamp()",
+            [$primaryVersionId],
+        );
+
+        foreach ($evaluation['ordered'] as $vol) {
+            if (! $vol['is_primary'] && is_int($vol['version_id'])) {
+                DB::update(
+                    "UPDATE prc_process_work
+                     SET due_at = clock_timestamp(), updated_at = clock_timestamp()
+                     WHERE stage = 'prepare'
+                       AND document_version_id = ?
+                       AND state = 'deferred'
+                       AND reason_code = 'waiting_reference'
+                       AND due_at > clock_timestamp()",
+                    [$vol['version_id']],
+                );
+            }
+        }
     }
 
     public function afterSuccessors(WorkInput $input, WorkId $workId, ProcessUuid $eventId, ProcessUuid $projectionId): void {}

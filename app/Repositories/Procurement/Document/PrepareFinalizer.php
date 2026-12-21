@@ -34,6 +34,8 @@ use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\PreparePolicy;
+use App\Services\Procurement\Prepare\Archive\MultiVolumeArchiveGroup;
+use App\Services\Procurement\Prepare\Archive\MultiVolumeCompanionResult;
 use App\Services\Procurement\Prepare\Dispatcher\StalledOcrCheckpoint;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\PublicationLocks;
@@ -63,7 +65,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
             return new DownloadCapacityLocks([$result->text->reservation->domainId, ...array_map(fn ($b): ProcessUuid => $b->artifact->reservation->domainId, $result->manifest->batches)]);
         }
 
-        if ($result instanceof RestoredArchiveMember || $result instanceof ExpandedArchiveResult || $result instanceof UnprocessableDocumentResult) {
+        if ($result instanceof RestoredArchiveMember || $result instanceof ExpandedArchiveResult || $result instanceof UnprocessableDocumentResult || $result instanceof MultiVolumeCompanionResult) {
             return new DownloadCapacityLocks([]);
         }
 
@@ -102,6 +104,10 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
 
         if ($result instanceof ExpandedArchiveResult) {
             return $this->storeExpandedArchive($input, $result);
+        }
+
+        if ($result instanceof MultiVolumeCompanionResult) {
+            return $this->storeMultiVolumeCompanion($input, $result);
         }
 
         if ($result instanceof UnprocessableDocumentResult) {
@@ -381,6 +387,50 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
                 recipe: $this->policy->hash,
             );
         }
+    }
+
+    /** @return list<WorkInput> */
+    private function storeMultiVolumeCompanion(PrepareInput $input, MultiVolumeCompanionResult $result): array
+    {
+        if ($input->documentVersionId !== $result->head->versionId) {
+            throw new \InvalidArgumentException('Multi-volume companion version mismatch.');
+        }
+        $companion = LedgerRow::one(
+            'SELECT id, current_version_id, removed_at FROM prc_documents WHERE id=? FOR UPDATE',
+            [$result->head->documentId],
+        );
+        if ($companion === null
+            || $companion->nullableString('removed_at') !== null
+            || $companion->nullableInt('current_version_id') !== $input->documentVersionId) {
+            throw new DocumentHeadChanged('Multi-volume companion head changed.');
+        }
+
+        DB::update(
+            "UPDATE prc_documents
+             SET status='deduplicated_sibling',
+                 deduplicated_by_document_id=?,
+                 deduplication_reason=?,
+                 unprocessable_reason=NULL,
+                 last_error=NULL,
+                 updated_at=clock_timestamp()
+             WHERE id=?",
+            [$result->parentDocumentId, MultiVolumeCompanionResult::REASON, $result->head->documentId],
+        );
+
+        $marker = json_encode([
+            'group_key' => $result->groupKey,
+            'parent_document_id' => $result->parentDocumentId,
+            'parent_version_id' => $result->parentVersionId,
+            'reason' => MultiVolumeCompanionResult::REASON,
+        ], JSON_THROW_ON_ERROR);
+        DB::insert(
+            'INSERT INTO prc_document_version_runtime_states (document_version_id, namespace, payload, expires_at, created_at, updated_at)
+             VALUES (?, ?, ?::jsonb, NULL, clock_timestamp(), clock_timestamp())
+             ON CONFLICT (document_version_id, namespace) DO NOTHING',
+            [$input->documentVersionId, MultiVolumeArchiveGroup::COMPANION_NAMESPACE, $marker],
+        );
+
+        return [];
     }
 
     /** @return list<WorkInput> */

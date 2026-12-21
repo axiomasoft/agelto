@@ -43,10 +43,11 @@ final readonly class PrepareStorageRepository
         $domain = $this->domain($this->policy->durableDomain);
         $tmp = $this->domain($this->policy->temporaryDomain);
         $artifactBytes = PreparedArtifactPublisher::resolveArtifactMaxBytes($this->policy);
+        $resolvedSourceBytes = max(0, $sourceBytes ?? config()->integer('documents.download.max_bytes'));
         $workspaceBytes = config()->boolean('documents.backpressure.guard_disk')
-            ? $this->policy->workspaceBytes($sourceBytes ?? config()->integer('documents.download.max_bytes'),
+            ? $this->policy->workspaceBytes($resolvedSourceBytes,
                 ArchiveBudget::resolve()->maxTotalBytes, config()->integer('documents.prepare.raster_batch_bytes'))
-            : $this->policy->tmpBytes;
+            : max($this->policy->tmpBytes, $resolvedSourceBytes);
         $reservations = new PrepareReservations(
             new StorageReservationRequest(new ProcessUuid((string) Str::uuid()), $domain, $lease->token, $lease->generation,
                 $artifactBytes, StoragePhase::Prepare, $this->policy->disk, $lease->workId->value, $lease->attemptId),

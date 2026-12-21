@@ -12,6 +12,7 @@ use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Repositories\Procurement\Document\DocumentActionRepository;
+use App\Repositories\Procurement\Document\PrepareSourceRepository;
 use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Document\PrepareWorkspace;
@@ -19,6 +20,7 @@ use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveUnsupportedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
+use App\Services\Procurement\Prepare\Archive\MultiVolumeArchiveExtractor;
 use App\Services\Procurement\Prepare\DocumentFormatInspector;
 use App\Services\Procurement\Prepare\Strategies\ArchiveStrategy;
 use App\Settings\DocumentAcquisitionSettings;
@@ -64,6 +66,11 @@ final readonly class ArchiveMemberVerification
             return false;
         }
 
+        $manifest = app(PrepareSourceRepository::class)->getVolumeManifest($candidate->sourceVersionId);
+        if ($manifest !== null) {
+            return $this->verifyMultiVolume($candidate, $version, $archive, $member, $format, $manifest, $settings);
+        }
+
         $start = microtime(true);
         $deadline = $start + $this->policy->chainSeconds;
         $workspace = PipelineTemporaryFile::createDirectory('archive_verification_');
@@ -77,6 +84,107 @@ final readonly class ArchiveMemberVerification
             }
             $output = $this->archives->extractExistingMember($version, $source, $format, $workspace,
                 $member, $candidate->blob->sizeBytes, $deadline, execution: null, retentionSettings: $settings);
+
+            return $this->matches($output, $candidate->blob, $deadline)
+                && ! PrepareWorkspace::directoryHasActiveTools($workspace)
+                && $settings->toArray() === $this->retentionSettings()?->toArray();
+        } catch (ToolCleanupUnconfirmed $failure) {
+            $cleanupConfirmed = false;
+
+            throw $failure;
+        } catch (ToolUnavailable $error) {
+            Log::warning('cleanup.archive_verification_unavailable', [
+                'blob_id' => $candidate->blob->id->value,
+                'reason' => $error->getMessage() === 'tool_supervisor_unavailable' ? 'tool_supervisor_unavailable' : 'archive_tool_unavailable',
+            ]);
+
+            return false;
+        } catch (ArchiveValidationException|ArchiveUnsupportedException|ArchivePasswordProtectedException|OperationBudgetExceeded|BoundedStreamException|PolicyUnavailableException|MissingSettings|QueryException) {
+            return false;
+        } finally {
+            if ($cleanupConfirmed && ! PrepareWorkspace::directoryHasActiveTools($workspace)) {
+                PipelineTemporaryFile::deleteDirectory($workspace);
+            }
+        }
+    }
+
+    /**
+     * Recovery proof for a member extracted from a multi-volume archive group.
+     * Verifies integrity of every volume in the immutable manifest before extracting.
+     *
+     * @param  array{schema_version: int, group_key: string, scheme: string, format: string, parent_document_id: int, parent_version_id: int, total_bytes: int, volumes: list<array{document_id: int, version_id: int, volume_index: int, is_primary: bool, filename: string, blob_id: string, storage_domain_id: string, disk: string, object_key: string, content_hash: string, size_bytes: int}>}  $manifest
+     */
+    private function verifyMultiVolume(
+        BlobRetentionCandidate $candidate,
+        \App\Models\Procurement\Document\DocumentVersion $version,
+        BlobReference $archive,
+        string $member,
+        string $format,
+        array $manifest,
+        DocumentAcquisitionSettings $settings,
+    ): bool {
+        if ($manifest['parent_document_id'] !== $candidate->sourceDocumentId
+            || $manifest['parent_version_id'] !== $candidate->sourceVersionId
+            || $manifest['format'] !== $format
+            || $manifest['total_bytes'] >= $this->policy->tmpBytes
+            || $candidate->blob->sizeBytes > $this->policy->tmpBytes - $manifest['total_bytes']) {
+            return false;
+        }
+
+        $primaryFound = false;
+        foreach ($manifest['volumes'] as $vol) {
+            if ($vol['is_primary']) {
+                if ($vol['blob_id'] !== $archive->id->value
+                    || $vol['content_hash'] !== $archive->hash->hex
+                    || $vol['size_bytes'] !== $archive->sizeBytes) {
+                    return false;
+                }
+                $primaryFound = true;
+            }
+        }
+        if (! $primaryFound) {
+            return false;
+        }
+
+        $start = microtime(true);
+        $deadline = $start + $this->policy->chainSeconds;
+        $workspace = PipelineTemporaryFile::createDirectory('mv_archive_verification_');
+        $cleanupConfirmed = true;
+        try {
+            $volumePaths = [];
+            $primaryFilename = null;
+            foreach ($manifest['volumes'] as $vol) {
+                $ref = new BlobReference(
+                    id: new \App\Dto\Procurement\Process\Primitives\ProcessUuid($vol['blob_id']),
+                    domainId: new \App\Dto\Procurement\Process\Primitives\ProcessUuid($vol['storage_domain_id']),
+                    hash: new \App\Dto\Procurement\Process\Primitives\ContentHash($vol['content_hash']),
+                    disk: $vol['disk'],
+                    objectKey: $vol['object_key'],
+                    sizeBytes: $vol['size_bytes'],
+                );
+                $localPath = $workspace.'/'.$vol['filename'];
+                $this->stage($ref, $localPath, $start + $this->policy->setupSeconds);
+                $volumePaths[$vol['filename']] = $localPath;
+                if ($vol['is_primary']) {
+                    $primaryFilename = $vol['filename'];
+                }
+            }
+            if ($primaryFilename === null) {
+                return false;
+            }
+
+            $output = app(MultiVolumeArchiveExtractor::class)->extractExistingMember(
+                version: $version,
+                volumePaths: $volumePaths,
+                primaryFilename: $primaryFilename,
+                totalVolumeBytes: $manifest['total_bytes'],
+                workspace: $workspace,
+                member: $member,
+                size: $candidate->blob->sizeBytes,
+                deadline: $deadline,
+                execution: null,
+                retentionSettings: $settings,
+            );
 
             return $this->matches($output, $candidate->blob, $deadline)
                 && ! PrepareWorkspace::directoryHasActiveTools($workspace)

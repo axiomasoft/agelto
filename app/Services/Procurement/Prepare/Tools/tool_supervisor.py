@@ -54,7 +54,7 @@ def main():
     lock_file = None
     started_file = None
     stop_receipt = None
-    input_file = None
+    input_files = []
     ro_dirs = []
     args = sys.argv[1:]
     idx = 0
@@ -96,7 +96,7 @@ def main():
             idx += 1
             continue
         if arg.startswith('--input-file='):
-            input_file = arg.split('=', 1)[1]
+            input_files.append(arg.split('=', 1)[1])
             idx += 1
             continue
         if arg.startswith('--ro-dir='):
@@ -240,13 +240,16 @@ def main():
     def is_within(path, prefix):
         return path == prefix or path.startswith(prefix.rstrip('/') + '/')
     ro_input_files = []
-    # Explicit inputs come from the caller's local staging area. Grant access to the file
+    # Explicit inputs come from the caller's local staging area. Grant access to each file
     # itself so the sandbox need not expose the staging directory or copy large archives.
-    if input_file is not None:
-        real_input = os.path.realpath(input_file)
-        if input_file not in command[1:] or not os.path.isfile(real_input):
+    validated_input_files = []
+    for raw_input in input_files:
+        real_input = os.path.realpath(raw_input)
+        if raw_input not in command[1:] or not os.path.isfile(real_input):
             write_receipt(True, 126, 'invalid_converter_input', None)
             return 0
+        if real_input not in validated_input_files:
+            validated_input_files.append(real_input)
     allowed_ro_dir_roots = (
         os.path.join(app_root, 'app'),
         os.path.join(app_root, 'vendor'),
@@ -268,7 +271,7 @@ def main():
     # The executable path comes from tool configuration, independently of document metadata.
     if os.path.isabs(command[0]) and os.path.isfile(command[0]):
         ro_input_files.append(os.path.realpath(command[0]))
-    for arg in command if input_file is None else ():
+    for arg in command if not input_files else ():
         if not arg or arg.startswith('-'):
             continue
         try:
@@ -347,7 +350,7 @@ def main():
                 add_landlock_path(ro_dir, ro_dir_mask)
             for ro_file in ro_input_files:
                 add_landlock_path(ro_file, ro_file_mask)
-            if input_file is not None:
+            for real_input in validated_input_files:
                 add_landlock_path(real_input, 1 << 2)
             if libc.syscall(446, ctypes.c_int(ruleset_fd), ctypes.c_uint32(0)) != 0:
                 raise OSError('landlock_restrict_failed')
