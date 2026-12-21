@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "615791b848403baf302f4ce4119708144c450d9f28853b3e0a362e09c9dcc6da",
-            "ddl_sha256": "1cc0f46025edccc84b20821497f11d16cf9b60aac92a7573be3401b6e7efd976",
+            "migration_sha256": "6b9bf7912671db8e4ae1a35ecace875821ecab9da60dee8faa98c7d2c231b9f2",
+            "ddl_sha256": "e6636187b1db606ed8fb5cd3a87b5b36706fc38906a960602dfdc4a171e5ad02",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -747,7 +747,7 @@
         },
         {
             "path": "database/migrations/2026_07_04_100047_setup_pg_partman.php",
-            "sha256": "4fb4205f041ee42c2ab6fb46b14991b83ef1a548588e02a09201cd8d53461b53",
+            "sha256": "6bfa2149af9b43d977459259a50c1998db34cc0ff7fb6b49aba5275e70fd3b5a",
             "action": "rewrite",
             "owner_item": "P3.13",
             "reason": "Canonical AI recipe/chunk/publication and provider-ledger consumer cutover."
@@ -1243,6 +1243,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Снятие NOT NULL и DEFAULT false с 5 булевых флагов prc_eis_details (bid_security_required, performance_security_required, is_smp_only, anti_dumping_applied, treasury_support) для различения NULL (не наблюдалось) и false (явно не требуется)."
+        },
+        {
+            "path": "database/migrations/2026_12_21_110000_partition_prc_process_outbox.php",
+            "sha256": "cf02679cbe98b4052fdfa86fad9eff30b9cdb665a77654b6a49a6afd4d2cd985",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Дневное партиционирование prc_process_outbox по RANGE (created_at) с PK (created_at, message_id), глобальная таблица идемпотентности prc_process_outbox_dedup, DLQ prc_process_outbox_dead и частичный индекс (dedup_key) WHERE published_at IS NULL."
         }
     ],
     "baseline": {
@@ -23194,190 +23201,430 @@
             "prc_process_outbox": {
                 "owner": "Repositories/Procurement/Process",
                 "retention": "authority",
-                "definition": "CREATE TABLE public.prc_process_outbox (\n    message_id uuid NOT NULL,\n    dedup_key text NOT NULL,\n    kind text NOT NULL,\n    payload jsonb NOT NULL,\n    payload_schema_version smallint NOT NULL,\n    available_at timestamp with time zone NOT NULL,\n    claim_token uuid,\n    claim_until timestamp with time zone,\n    published_at timestamp with time zone,\n    attempts bigint DEFAULT 0 NOT NULL,\n    last_error_code text,\n    apply_failures integer DEFAULT 0 NOT NULL,\n    CONSTRAINT prc_process_outbox_apply_failures_check CHECK ((apply_failures >= 0)),\n    CONSTRAINT prc_process_outbox_attempts_check CHECK ((attempts >= 0)),\n    CONSTRAINT prc_process_outbox_payload_schema_version_check CHECK ((payload_schema_version > 0))\n)\nWITH (fillfactor='75', autovacuum_vacuum_threshold='200', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2', autovacuum_vacuum_scale_factor='0.01');",
+                "definition": "CREATE TABLE public.prc_process_outbox (\n    message_id uuid NOT NULL,\n    dedup_key text NOT NULL,\n    kind text NOT NULL,\n    payload jsonb NOT NULL,\n    payload_schema_version smallint NOT NULL,\n    available_at timestamp with time zone NOT NULL,\n    claim_token uuid,\n    claim_until timestamp with time zone,\n    published_at timestamp with time zone,\n    attempts bigint DEFAULT 0 NOT NULL,\n    last_error_code text,\n    apply_failures integer DEFAULT 0 NOT NULL,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT prc_process_outbox_apply_failures_check1 CHECK ((apply_failures >= 0)),\n    CONSTRAINT prc_process_outbox_attempts_check1 CHECK ((attempts >= 0)),\n    CONSTRAINT prc_process_outbox_payload_schema_version_check CHECK ((payload_schema_version > 0))\n)\nPARTITION BY RANGE (created_at);",
                 "columns": [
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_process_outbox",
+                        "column_default": null,
                         "column_name": "message_id",
+                        "data_type": "uuid",
+                        "is_nullable": "NO",
                         "ordinal_position": 1,
-                        "data_type": "uuid",
-                        "udt_name": "uuid",
-                        "is_nullable": "NO",
-                        "column_default": null
+                        "table_name": "prc_process_outbox",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_process_outbox",
+                        "column_default": null,
                         "column_name": "dedup_key",
+                        "data_type": "text",
+                        "is_nullable": "NO",
                         "ordinal_position": 2,
-                        "data_type": "text",
-                        "udt_name": "text",
-                        "is_nullable": "NO",
-                        "column_default": null
+                        "table_name": "prc_process_outbox",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_process_outbox",
+                        "column_default": null,
                         "column_name": "kind",
+                        "data_type": "text",
+                        "is_nullable": "NO",
                         "ordinal_position": 3,
-                        "data_type": "text",
-                        "udt_name": "text",
-                        "is_nullable": "NO",
-                        "column_default": null
+                        "table_name": "prc_process_outbox",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_process_outbox",
+                        "column_default": null,
                         "column_name": "payload",
-                        "ordinal_position": 4,
                         "data_type": "jsonb",
-                        "udt_name": "jsonb",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 4,
+                        "table_name": "prc_process_outbox",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_process_outbox",
+                        "column_default": null,
                         "column_name": "payload_schema_version",
-                        "ordinal_position": 5,
                         "data_type": "smallint",
-                        "udt_name": "int2",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 5,
+                        "table_name": "prc_process_outbox",
+                        "table_schema": "public",
+                        "udt_name": "int2"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_process_outbox",
+                        "column_default": null,
                         "column_name": "available_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
                         "ordinal_position": 6,
-                        "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
-                        "is_nullable": "NO",
-                        "column_default": null
+                        "table_name": "prc_process_outbox",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_process_outbox",
+                        "column_default": null,
                         "column_name": "claim_token",
-                        "ordinal_position": 7,
                         "data_type": "uuid",
-                        "udt_name": "uuid",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 7,
+                        "table_name": "prc_process_outbox",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_process_outbox",
+                        "column_default": null,
                         "column_name": "claim_until",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "YES",
                         "ordinal_position": 8,
-                        "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_process_outbox",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_process_outbox",
+                        "column_default": null,
                         "column_name": "published_at",
-                        "ordinal_position": 9,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 9,
+                        "table_name": "prc_process_outbox",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_process_outbox",
+                        "column_default": "0",
                         "column_name": "attempts",
-                        "ordinal_position": 10,
                         "data_type": "bigint",
-                        "udt_name": "int8",
                         "is_nullable": "NO",
-                        "column_default": "0"
+                        "ordinal_position": 10,
+                        "table_name": "prc_process_outbox",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_process_outbox",
+                        "column_default": null,
                         "column_name": "last_error_code",
-                        "ordinal_position": 11,
                         "data_type": "text",
-                        "udt_name": "text",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 11,
+                        "table_name": "prc_process_outbox",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_process_outbox",
+                        "column_default": "0",
                         "column_name": "apply_failures",
-                        "ordinal_position": 12,
                         "data_type": "integer",
-                        "udt_name": "int4",
                         "is_nullable": "NO",
-                        "column_default": "0"
+                        "ordinal_position": 12,
+                        "table_name": "prc_process_outbox",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": "clock_timestamp()",
+                        "column_name": "created_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 13,
+                        "table_name": "prc_process_outbox",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     }
                 ],
                 "constraints": [
                     {
+                        "definition": "CHECK ((apply_failures >= 0))",
+                        "name": "prc_process_outbox_apply_failures_check1",
                         "schema": "public",
                         "table_name": "prc_process_outbox",
-                        "name": "prc_process_outbox_apply_failures_check",
-                        "type": "c",
-                        "definition": "CHECK ((apply_failures >= 0))"
+                        "type": "c"
                     },
                     {
+                        "definition": "CHECK ((attempts >= 0))",
+                        "name": "prc_process_outbox_attempts_check1",
                         "schema": "public",
                         "table_name": "prc_process_outbox",
-                        "name": "prc_process_outbox_attempts_check",
-                        "type": "c",
-                        "definition": "CHECK ((attempts >= 0))"
+                        "type": "c"
                     },
                     {
-                        "schema": "public",
-                        "table_name": "prc_process_outbox",
-                        "name": "prc_process_outbox_dedup_key_unique",
-                        "type": "u",
-                        "definition": "UNIQUE (dedup_key)"
-                    },
-                    {
-                        "schema": "public",
-                        "table_name": "prc_process_outbox",
+                        "definition": "CHECK ((payload_schema_version > 0))",
                         "name": "prc_process_outbox_payload_schema_version_check",
-                        "type": "c",
-                        "definition": "CHECK ((payload_schema_version > 0))"
-                    },
-                    {
                         "schema": "public",
                         "table_name": "prc_process_outbox",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (created_at, message_id)",
                         "name": "prc_process_outbox_pkey",
-                        "type": "p",
-                        "definition": "PRIMARY KEY (message_id)"
+                        "schema": "public",
+                        "table_name": "prc_process_outbox",
+                        "type": "p"
                     }
                 ],
                 "indexes": [
                     {
+                        "indexdef": "CREATE INDEX prc_process_outbox_pending_dedup_idx ON ONLY public.prc_process_outbox USING btree (dedup_key) WHERE (published_at IS NULL)",
+                        "indexname": "prc_process_outbox_pending_dedup_idx",
                         "schemaname": "public",
-                        "tablename": "prc_process_outbox",
-                        "indexname": "prc_process_outbox_dedup_key_unique",
-                        "indexdef": "CREATE UNIQUE INDEX prc_process_outbox_dedup_key_unique ON public.prc_process_outbox USING btree (dedup_key)"
+                        "tablename": "prc_process_outbox"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_outbox",
+                        "indexdef": "CREATE INDEX prc_process_outbox_pending_idx ON ONLY public.prc_process_outbox USING btree (kind, available_at, message_id) WHERE (published_at IS NULL)",
                         "indexname": "prc_process_outbox_pending_idx",
-                        "indexdef": "CREATE INDEX prc_process_outbox_pending_idx ON public.prc_process_outbox USING btree (kind, available_at, message_id) WHERE (published_at IS NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_outbox"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_outbox",
+                        "indexdef": "CREATE UNIQUE INDEX prc_process_outbox_pkey ON ONLY public.prc_process_outbox USING btree (created_at, message_id)",
                         "indexname": "prc_process_outbox_pkey",
-                        "indexdef": "CREATE UNIQUE INDEX prc_process_outbox_pkey ON public.prc_process_outbox USING btree (message_id)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_outbox"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_outbox",
+                        "indexdef": "CREATE INDEX prc_process_outbox_published_idx ON ONLY public.prc_process_outbox USING btree (published_at, message_id) WHERE (published_at IS NOT NULL)",
                         "indexname": "prc_process_outbox_published_idx",
-                        "indexdef": "CREATE INDEX prc_process_outbox_published_idx ON public.prc_process_outbox USING btree (published_at, message_id) WHERE (published_at IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_outbox"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_process_outbox_quarantined_idx ON ONLY public.prc_process_outbox USING btree (kind, available_at, message_id) WHERE ((published_at IS NULL) AND starts_with(last_error_code, 'quarantined_'::text))",
+                        "indexname": "prc_process_outbox_quarantined_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_process_outbox"
+                    }
+                ]
+            },
+            "prc_process_outbox_dead": {
+                "owner": "Repositories/Procurement/Process",
+                "retention": "authority",
+                "definition": "CREATE TABLE public.prc_process_outbox_dead (\n    message_id uuid NOT NULL,\n    dedup_key text NOT NULL,\n    kind text NOT NULL,\n    payload jsonb NOT NULL,\n    payload_schema_version smallint NOT NULL,\n    available_at timestamp with time zone NOT NULL,\n    created_at timestamp with time zone NOT NULL,\n    attempts bigint DEFAULT 0 NOT NULL,\n    apply_failures integer DEFAULT 0 NOT NULL,\n    last_error_code text,\n    source_partition text NOT NULL,\n    dead_reason text NOT NULL,\n    moved_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT prc_process_outbox_dead_apply_failures_check CHECK ((apply_failures >= 0)),\n    CONSTRAINT prc_process_outbox_dead_attempts_check CHECK ((attempts >= 0)),\n    CONSTRAINT prc_process_outbox_dead_payload_schema_version_check CHECK ((payload_schema_version > 0))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "message_id",
+                        "data_type": "uuid",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_process_outbox_dead",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "dedup_key",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_process_outbox_dead",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "kind",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_process_outbox_dead",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "payload",
+                        "data_type": "jsonb",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_process_outbox_dead",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "payload_schema_version",
+                        "data_type": "smallint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "prc_process_outbox_dead",
+                        "table_schema": "public",
+                        "udt_name": "int2"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "available_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 6,
+                        "table_name": "prc_process_outbox_dead",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "created_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 7,
+                        "table_name": "prc_process_outbox_dead",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": "0",
+                        "column_name": "attempts",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 8,
+                        "table_name": "prc_process_outbox_dead",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": "0",
+                        "column_name": "apply_failures",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 9,
+                        "table_name": "prc_process_outbox_dead",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "last_error_code",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 10,
+                        "table_name": "prc_process_outbox_dead",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "source_partition",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 11,
+                        "table_name": "prc_process_outbox_dead",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "dead_reason",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 12,
+                        "table_name": "prc_process_outbox_dead",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": "clock_timestamp()",
+                        "column_name": "moved_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 13,
+                        "table_name": "prc_process_outbox_dead",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "CHECK ((apply_failures >= 0))",
+                        "name": "prc_process_outbox_dead_apply_failures_check",
+                        "schema": "public",
+                        "table_name": "prc_process_outbox_dead",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((attempts >= 0))",
+                        "name": "prc_process_outbox_dead_attempts_check",
+                        "schema": "public",
+                        "table_name": "prc_process_outbox_dead",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((payload_schema_version > 0))",
+                        "name": "prc_process_outbox_dead_payload_schema_version_check",
+                        "schema": "public",
+                        "table_name": "prc_process_outbox_dead",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (message_id)",
+                        "name": "prc_process_outbox_dead_pkey",
+                        "schema": "public",
+                        "table_name": "prc_process_outbox_dead",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE INDEX prc_process_outbox_dead_moved_at_idx ON public.prc_process_outbox_dead USING btree (moved_at DESC)",
+                        "indexname": "prc_process_outbox_dead_moved_at_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_process_outbox_dead"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_process_outbox_dead_pkey ON public.prc_process_outbox_dead USING btree (message_id)",
+                        "indexname": "prc_process_outbox_dead_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_process_outbox_dead"
+                    }
+                ]
+            },
+            "prc_process_outbox_dedup": {
+                "owner": "Repositories/Procurement/Process",
+                "retention": "authority",
+                "definition": "CREATE TABLE public.prc_process_outbox_dedup (\n    dedup_key text NOT NULL,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL\n)\nWITH (fillfactor='75', autovacuum_vacuum_scale_factor='0.01', autovacuum_vacuum_threshold='200', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2');",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "dedup_key",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_process_outbox_dedup",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": "clock_timestamp()",
+                        "column_name": "created_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_process_outbox_dedup",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "PRIMARY KEY (dedup_key)",
+                        "name": "prc_process_outbox_dedup_pkey",
+                        "schema": "public",
+                        "table_name": "prc_process_outbox_dedup",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE INDEX prc_process_outbox_dedup_created_at_idx ON public.prc_process_outbox_dedup USING btree (created_at)",
+                        "indexname": "prc_process_outbox_dedup_created_at_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_process_outbox_dedup"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_process_outbox_dedup_pkey ON public.prc_process_outbox_dedup USING btree (dedup_key)",
+                        "indexname": "prc_process_outbox_dedup_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_process_outbox_dedup"
                     }
                 ]
             },
@@ -42409,15 +42656,22 @@
                     "type": "integer",
                     "nullable": false,
                     "definition": "apply_failures integer NOT NULL DEFAULT 0 CHECK (apply_failures >= 0)"
+                },
+                "created_at": {
+                    "type": "timestamptz",
+                    "nullable": false,
+                    "definition": "created_at timestamptz NOT NULL DEFAULT clock_timestamp()"
                 }
             },
             "constraints": [
-                "CONSTRAINT prc_process_outbox_dedup_key_unique UNIQUE (dedup_key)",
-                "CHECK (payload_schema_version > 0)"
+                "CONSTRAINT prc_process_outbox_pkey PRIMARY KEY (created_at, message_id)",
+                "CONSTRAINT prc_process_outbox_payload_schema_version_check CHECK (payload_schema_version > 0)"
             ],
             "indexes": [
                 "CREATE INDEX prc_process_outbox_pending_idx ON prc_process_outbox (kind, available_at, message_id) WHERE published_at IS NULL;",
-                "CREATE INDEX prc_process_outbox_published_idx ON public.prc_process_outbox USING btree (published_at, message_id) WHERE (published_at IS NOT NULL)"
+                "CREATE INDEX prc_process_outbox_published_idx ON public.prc_process_outbox USING btree (published_at, message_id) WHERE (published_at IS NOT NULL)",
+                "CREATE INDEX prc_process_outbox_quarantined_idx ON public.prc_process_outbox USING btree (kind, available_at, message_id) WHERE ((published_at IS NULL) AND starts_with(last_error_code, 'quarantined_'::text))",
+                "CREATE INDEX prc_process_outbox_pending_dedup_idx ON public.prc_process_outbox USING btree (dedup_key) WHERE (published_at IS NULL)"
             ],
             "contract": "implementation-blueprint#bp-ddl-core"
         },

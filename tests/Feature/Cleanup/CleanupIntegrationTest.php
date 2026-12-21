@@ -90,12 +90,33 @@ test('outbox измеряет просрочку отдельно от pending, 
     $this->artisan('cleanup:status')->expectsOutputToContain('pending_age_seconds')->assertSuccessful();
 });
 
-test('autovacuum outbox возвращает исходный коэффициент при откате и сохраняет остальные параметры', function (): void {
-    $migration = require database_path('migrations/2026_12_18_180000_tune_process_outbox_autovacuum.php');
-    $options = fn () => DB::scalar("SELECT reloptions::text FROM pg_class WHERE oid='prc_process_outbox'::regclass");
-    expect($options())->toContain('autovacuum_vacuum_scale_factor=0.01');
-    $migration->down();
-    expect($options())->toContain('autovacuum_vacuum_scale_factor=0.005');
-    $migration->up();
-    expect($options())->toContain('autovacuum_vacuum_cost_limit=2000', 'fillfactor=75');
+test('autovacuum и fillfactor outbox применены к дочерним партициям и шаблону pg_partman, а родитель партиционирован', function (): void {
+    $parentKind = DB::scalar("SELECT relkind::text FROM pg_class WHERE oid = 'public.prc_process_outbox'::regclass");
+    expect($parentKind)->toBe('p');
+
+    $childOptions = DB::select(<<<'SQL'
+        SELECT c.relname, c.reloptions::text AS reloptions
+        FROM pg_inherits i
+        JOIN pg_class c ON c.oid = i.inhrelid
+        WHERE i.inhparent = 'public.prc_process_outbox'::regclass
+          AND c.relkind = 'r'
+        ORDER BY c.relname
+        SQL);
+
+    expect($childOptions)->not->toBeEmpty();
+    foreach ($childOptions as $child) {
+        expect((string) $child->reloptions)
+            ->toContain('autovacuum_vacuum_scale_factor=0.01')
+            ->toContain('autovacuum_vacuum_threshold=200')
+            ->toContain('autovacuum_vacuum_cost_limit=2000')
+            ->toContain('fillfactor=75');
+    }
+
+    $templateOptions = DB::scalar("SELECT reloptions::text FROM pg_class WHERE oid = to_regclass('partman.template_public_prc_process_outbox')");
+    if ($templateOptions !== null) {
+        expect((string) $templateOptions)
+            ->toContain('autovacuum_vacuum_scale_factor=0.01')
+            ->toContain('autovacuum_vacuum_cost_limit=2000')
+            ->toContain('fillfactor=75');
+    }
 });

@@ -7,15 +7,17 @@ namespace App\Repositories\Cleanup;
 use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Repositories\Procurement\Process\Infrastructure\ProcessTransactionTimeoutRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Storage\PartitionRepository;
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\CleanupResult;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 final readonly class OutboxCleanup
 {
     private const string PICK = <<<'SQL'
-        SELECT message_id FROM prc_process_outbox
+        SELECT created_at, message_id FROM prc_process_outbox
         WHERE published_at IS NOT NULL AND published_at < ?::timestamptz
         ORDER BY published_at, message_id LIMIT ?
         SQL;
@@ -46,8 +48,8 @@ final readonly class OutboxCleanup
                 ? DB::select($picked, [$cutoff, $context->limit])
                 : DB::select("WITH picked AS ({$picked} FOR UPDATE SKIP LOCKED)
                     DELETE FROM prc_process_outbox o USING picked
-                    WHERE o.message_id = picked.message_id AND o.published_at IS NOT NULL
-                      AND o.published_at < ?::timestamptz
+                    WHERE o.created_at = picked.created_at AND o.message_id = picked.message_id
+                      AND o.published_at IS NOT NULL AND o.published_at < ?::timestamptz
                     RETURNING o.message_id", [$cutoff, $context->limit, $cutoff], useReadPdo: false);
             if ($saved !== null) {
                 $this->timeouts->restoreLocalTimeouts($saved);
@@ -157,5 +159,97 @@ final readonly class OutboxCleanup
                 GROUP BY 1
             ) hourly
             SQL, [$start, $start])?->int('total') ?? 0;
+    }
+
+    /**
+     * Подготовка дневной партиции prc_process_outbox к безопасному DETACH CONCURRENTLY + DROP:
+     * 1) переносит все недоставленные сообщения (published_at IS NULL) старше dlqCutoff в prc_process_outbox_dead;
+     * 2) перепроверяет остаток published_at IS NULL в партиции (0 потерь);
+     * 3) при нулевом остатке синхронно удаляет соответствующие строки из prc_process_outbox_dedup.
+     *
+     * @return array{exists: bool, moved_to_dead: int, remaining_unpublished: int, pruned_dedup: int}
+     */
+    public function preparePartitionForDrop(
+        string $partitionName,
+        DateTimeImmutable $from,
+        DateTimeImmutable $to,
+        DateTimeImmutable $dlqCutoff,
+        string $deadReason = 'partition_retention_expired',
+    ): array {
+        if (preg_match(PartitionRepository::TABLE_IDENTIFIER_PATTERN, $partitionName) !== 1) {
+            throw new RuntimeException('Invalid outbox partition identifier.');
+        }
+
+        if (DB::scalar('SELECT to_regclass(?) IS NOT NULL', [$partitionName]) !== true) {
+            return [
+                'exists' => false,
+                'moved_to_dead' => 0,
+                'remaining_unpublished' => 0,
+                'pruned_dedup' => 0,
+            ];
+        }
+
+        $quotedPartition = $this->quoteIdentifier($partitionName);
+        $fromIso = $from->format('Y-m-d H:i:s.uP');
+        $toIso = $to->format('Y-m-d H:i:s.uP');
+        $cutoffIso = $dlqCutoff->format('Y-m-d H:i:s.uP');
+
+        return DB::transaction(static function () use ($quotedPartition, $partitionName, $fromIso, $toIso, $cutoffIso, $deadReason): array {
+            DB::statement("SET LOCAL lock_timeout = '3s'");
+
+            $movedRows = DB::select(<<<SQL
+                WITH moved AS (
+                    DELETE FROM {$quotedPartition}
+                    WHERE published_at IS NULL
+                      AND created_at <= ?::timestamptz
+                    RETURNING message_id, dedup_key, kind, payload, payload_schema_version,
+                              available_at, created_at, attempts, apply_failures, last_error_code
+                )
+                INSERT INTO prc_process_outbox_dead (
+                    message_id, dedup_key, kind, payload, payload_schema_version,
+                    available_at, created_at, attempts, apply_failures, last_error_code,
+                    source_partition, dead_reason, moved_at
+                )
+                SELECT message_id, dedup_key, kind, payload, payload_schema_version,
+                       available_at, created_at, attempts, apply_failures, last_error_code,
+                       ?, ?, clock_timestamp()
+                FROM moved
+                ON CONFLICT (message_id) DO NOTHING
+                RETURNING message_id
+                SQL, [$cutoffIso, $partitionName, $deadReason], useReadPdo: false);
+
+            $remaining = (LedgerRow::one(
+                "SELECT count(*)::bigint AS total FROM {$quotedPartition} WHERE published_at IS NULL",
+            ) ?? throw new \LogicException('Aggregate query always returns a row.'))->int('total');
+
+            $prunedDedup = 0;
+            if ($remaining === 0) {
+                $prunedDedup = DB::delete(<<<SQL
+                    DELETE FROM prc_process_outbox_dedup
+                    WHERE (created_at >= ?::timestamptz AND created_at < ?::timestamptz)
+                       OR dedup_key IN (SELECT dedup_key FROM {$quotedPartition})
+                    SQL, [$fromIso, $toIso]);
+            }
+
+            return [
+                'exists' => true,
+                'moved_to_dead' => count($movedRows),
+                'remaining_unpublished' => $remaining,
+                'pruned_dedup' => $prunedDedup,
+            ];
+        });
+    }
+
+    private function quoteIdentifier(string $identifier): string
+    {
+        $dot = strpos($identifier, '.');
+        if ($dot === false) {
+            return '"'.str_replace('"', '""', $identifier).'"';
+        }
+
+        $schema = substr($identifier, 0, $dot);
+        $table = substr($identifier, $dot + 1);
+
+        return '"'.str_replace('"', '""', $schema).'"."'.str_replace('"', '""', $table).'"';
     }
 }

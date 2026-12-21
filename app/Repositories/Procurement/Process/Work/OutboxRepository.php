@@ -40,27 +40,44 @@ final readonly class OutboxRepository
             throw new \InvalidArgumentException('Wake delay cannot be negative.');
         }
         $payload = $this->codec->encodeWorkWake($workId, $dispatchGeneration, $messageId, $stage);
+        $dedupKey = 'wake:'.$workId->value->value.':'.$dispatchGeneration->value;
+        $createdAt = LedgerRow::one(
+            'INSERT INTO prc_process_outbox_dedup (dedup_key, created_at)
+             VALUES (?, clock_timestamp())
+             RETURNING created_at',
+            [$dedupKey],
+        )?->string('created_at') ?? throw new \LogicException('Failed to reserve work_wake dedup key.');
         DB::insert(
-            "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at)
-             VALUES (?, ?, 'work_wake', ?::jsonb, ?, clock_timestamp() + make_interval(secs => ?))",
-            [$messageId->value, 'wake:'.$workId->value->value.':'.$dispatchGeneration->value, $payload->json, $payload->schemaVersion, $delaySeconds],
+            "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at, created_at)
+             VALUES (?, ?, 'work_wake', ?::jsonb, ?, clock_timestamp() + make_interval(secs => ?), ?::timestamptz)",
+            [$messageId->value, $dedupKey, $payload->json, $payload->schemaVersion, $delaySeconds, $createdAt],
         );
     }
 
     /**
      * Coalesced feeder wake lane: dedup `feed:<lane_key>:<epoch_second/5>` по DB
-     * clock, ON CONFLICT DO NOTHING — 0 вставленных строк означает успешное coalescing, даже если
+     * clock в глобальной таблице prc_process_outbox_dedup (работает через границу суток),
+     * ON CONFLICT DO NOTHING — 0 вставленных строк означает успешное coalescing, даже если
      * существующий wake уже опубликован; periodic feed tick остаётся safety net.
      */
     public function enqueueFeederWake(ProcessUuid $messageId, string $laneKey): void
     {
         CallerTransaction::require('Feeder wake outbox insert');
         $payload = $this->codec->encodeFeederWake($laneKey);
+        $dedup = LedgerRow::one(
+            "INSERT INTO prc_process_outbox_dedup (dedup_key, created_at)
+             VALUES ('feed:' || ? || ':' || floor(extract(epoch FROM clock_timestamp()) / 5)::bigint, clock_timestamp())
+             ON CONFLICT (dedup_key) DO NOTHING
+             RETURNING dedup_key, created_at",
+            [$laneKey],
+        );
+        if ($dedup === null) {
+            return;
+        }
         DB::insert(
-            "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at)
-             VALUES (?, 'feed:' || ? || ':' || floor(extract(epoch FROM clock_timestamp()) / 5)::bigint, 'feeder_wake', ?::jsonb, ?, clock_timestamp())
-             ON CONFLICT (dedup_key) DO NOTHING",
-            [$messageId->value, $laneKey, $payload->json, $payload->schemaVersion],
+            "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at, created_at)
+             VALUES (?, ?, 'feeder_wake', ?::jsonb, ?, clock_timestamp(), ?::timestamptz)",
+            [$messageId->value, $dedup->string('dedup_key'), $payload->json, $payload->schemaVersion, $dedup->string('created_at')],
         );
     }
 
@@ -72,10 +89,17 @@ final readonly class OutboxRepository
     {
         CallerTransaction::require('Work-scoped feeder wake outbox insert');
         $payload = $this->codec->encodeFeederWake($laneKey, $workId);
+        $dedupKey = 'feed:work:'.$workId->value->value.':'.$messageId->value;
+        $createdAt = LedgerRow::one(
+            'INSERT INTO prc_process_outbox_dedup (dedup_key, created_at)
+             VALUES (?, clock_timestamp())
+             RETURNING created_at',
+            [$dedupKey],
+        )?->string('created_at') ?? throw new \LogicException('Failed to reserve work-scoped feeder wake dedup key.');
         DB::insert(
-            "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at)
-             VALUES (?, ?, 'feeder_wake', ?::jsonb, ?, clock_timestamp())",
-            [$messageId->value, 'feed:work:'.$workId->value->value.':'.$messageId->value, $payload->json, $payload->schemaVersion],
+            "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at, created_at)
+             VALUES (?, ?, 'feeder_wake', ?::jsonb, ?, clock_timestamp(), ?::timestamptz)",
+            [$messageId->value, $dedupKey, $payload->json, $payload->schemaVersion, $createdAt],
         );
     }
 
@@ -95,7 +119,7 @@ final readonly class OutboxRepository
         // подзапрос и под конкуренцией может обновить больше n строк (Halloween/self-modified skip).
         $rows = LedgerRow::all(
             'WITH picked AS MATERIALIZED (
-                 SELECT message_id FROM prc_process_outbox
+                 SELECT created_at, message_id FROM prc_process_outbox
                  WHERE kind = ? AND published_at IS NULL AND available_at <= clock_timestamp()
                    AND (claim_until IS NULL OR claim_until <= clock_timestamp())
                  ORDER BY available_at, message_id LIMIT ? FOR UPDATE SKIP LOCKED
@@ -103,10 +127,10 @@ final readonly class OutboxRepository
                  UPDATE prc_process_outbox o
                  SET claim_token = ?, claim_until = clock_timestamp() + make_interval(secs => ?), attempts = attempts + 1
                  FROM picked
-                 WHERE o.message_id = picked.message_id
-                 RETURNING o.message_id, o.kind, o.payload, o.payload_schema_version, o.attempts, o.available_at
+                 WHERE o.created_at = picked.created_at AND o.message_id = picked.message_id
+                 RETURNING o.created_at, o.message_id, o.kind, o.payload, o.payload_schema_version, o.attempts, o.available_at
              )
-             SELECT message_id, kind, payload_schema_version, attempts,
+             SELECT created_at, message_id, kind, payload_schema_version, attempts,
                     CASE WHEN octet_length(payload::text) <= ? THEN payload::text END AS payload
              FROM claimed ORDER BY available_at, message_id',
             [$kind->value, $limit, $token->value, $claimSeconds, self::MAX_ENVELOPE_BYTES],
@@ -122,6 +146,7 @@ final readonly class OutboxRepository
                 payload: new VersionedPayload($payload, $payload === null ? null : $row->int('payload_schema_version')),
                 claimToken: $token,
                 attempts: $row->int('attempts'),
+                createdAt: $row->string('created_at'),
             );
         }, $rows);
     }
@@ -134,8 +159,8 @@ final readonly class OutboxRepository
     {
         return DB::update(
             'UPDATE prc_process_outbox SET published_at = clock_timestamp(), claim_token = NULL, claim_until = NULL, last_error_code = NULL
-             WHERE message_id = ? AND kind = ? AND published_at IS NULL AND claim_token = ?',
-            [$message->messageId->value, $message->kind->value, $message->claimToken->value],
+             WHERE created_at = ?::timestamptz AND message_id = ? AND kind = ? AND published_at IS NULL AND claim_token = ?',
+            [$message->createdAt, $message->messageId->value, $message->kind->value, $message->claimToken->value],
         ) === 1;
     }
 
@@ -171,16 +196,10 @@ final readonly class OutboxRepository
         if ($messages === []) {
             return 0;
         }
-        $groups = [];
-        foreach ($messages as $message) {
-            $groups[$message->kind->value][$message->claimToken->value][] = $message->messageId->value;
-        }
         $filters = [];
-        foreach ($groups as $kind => $claims) {
-            foreach ($claims as $token => $ids) {
-                $filters[] = '(message_id = ANY(?::uuid[]) AND kind = ? AND claim_token = ?)';
-                array_push($bindings, '{'.implode(',', $ids).'}', $kind, $token);
-            }
+        foreach ($messages as $message) {
+            $filters[] = '(created_at = ?::timestamptz AND message_id = ? AND kind = ? AND claim_token = ?)';
+            array_push($bindings, $message->createdAt, $message->messageId->value, $message->kind->value, $message->claimToken->value);
         }
 
         return DB::update(
@@ -203,9 +222,9 @@ final readonly class OutboxRepository
     {
         return LedgerRow::one(
             'UPDATE prc_process_outbox SET apply_failures = apply_failures + 1
-             WHERE message_id = ? AND kind = ? AND published_at IS NULL AND claim_token = ?
+             WHERE created_at = ?::timestamptz AND message_id = ? AND kind = ? AND published_at IS NULL AND claim_token = ?
              RETURNING apply_failures',
-            [$message->messageId->value, OutboxKind::Projection->value, $message->claimToken->value],
+            [$message->createdAt, $message->messageId->value, OutboxKind::Projection->value, $message->claimToken->value],
         )?->int('apply_failures');
     }
 
@@ -220,9 +239,9 @@ final readonly class OutboxRepository
              SET claim_token = NULL, claim_until = NULL,
                  last_error_code = CASE WHEN starts_with(last_error_code, ?) AND NOT ?::boolean THEN last_error_code ELSE ? END,
                  available_at = clock_timestamp() + make_interval(secs => ?)
-             WHERE message_id = ? AND kind = ? AND published_at IS NULL AND claim_token = ?',
+             WHERE created_at = ?::timestamptz AND message_id = ? AND kind = ? AND published_at IS NULL AND claim_token = ?',
             [self::QUARANTINE_PREFIX, str_starts_with($code, self::QUARANTINE_PREFIX), $code, $delaySeconds,
-                $message->messageId->value, $message->kind->value, $message->claimToken->value],
+                $message->createdAt, $message->messageId->value, $message->kind->value, $message->claimToken->value],
         ) === 1;
     }
 
@@ -276,11 +295,9 @@ final readonly class OutboxRepository
                 LEFT JOIN prc_process_reservations rr ON rr.lane_id = l.id AND rr.state = 'running'
                 WHERE l.id = ? OR l.parent_lane_id = ?
                 GROUP BY l.id, l.max_running
-            )
-            UPDATE prc_process_outbox o
-            SET available_at = clock_timestamp()
-            WHERE o.message_id = (
-                SELECT o2.message_id
+            ),
+            target AS (
+                SELECT o2.created_at, o2.message_id
                 FROM prc_process_reservations r
                 JOIN prc_process_work w ON w.id = r.work_id
                 JOIN prc_process_outbox o2
@@ -304,6 +321,11 @@ final readonly class OutboxRepository
                 ORDER BY o2.available_at, o2.message_id
                 LIMIT 1
             )
+            UPDATE prc_process_outbox o
+            SET available_at = clock_timestamp()
+            FROM target
+            WHERE o.created_at = target.created_at
+              AND o.message_id = target.message_id
               AND o.published_at IS NULL
               AND o.available_at > clock_timestamp()
               AND starts_with(o.last_error_code, ?) IS NOT TRUE
@@ -312,14 +334,21 @@ final readonly class OutboxRepository
         );
     }
 
-    /** Projection intent события: dedup `project:<event_id>`, конфликт — ошибка, не coalescing. */
+    /** Projection intent события: dedup `project:<event_id>`, конфликт — ошибка (SQLSTATE 23505), не coalescing. */
     public function enqueueProjection(ProcessUuid $messageId, ProcessUuid $eventId): void
     {
         CallerTransaction::require('Projection outbox insert');
+        $dedupKey = 'project:'.$eventId->value;
+        $createdAt = LedgerRow::one(
+            'INSERT INTO prc_process_outbox_dedup (dedup_key, created_at)
+             VALUES (?, clock_timestamp())
+             RETURNING created_at',
+            [$dedupKey],
+        )?->string('created_at') ?? throw new \LogicException('Failed to reserve projection dedup key.');
         DB::insert(
-            "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at)
-             VALUES (?, ?, 'projection', ?::jsonb, 1, clock_timestamp())",
-            [$messageId->value, 'project:'.$eventId->value, json_encode(['event_id' => $eventId->value], JSON_THROW_ON_ERROR)],
+            "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at, created_at)
+             VALUES (?, ?, 'projection', ?::jsonb, 1, clock_timestamp(), ?::timestamptz)",
+            [$messageId->value, $dedupKey, json_encode(['event_id' => $eventId->value], JSON_THROW_ON_ERROR), $createdAt],
         );
     }
 }

@@ -52,8 +52,27 @@ final readonly class ProcessHealthReadRepository
     /** @return list<LedgerRow> */
     public function deadTuples(): array
     {
-        return LedgerRow::all("SELECT relname, COALESCE(n_dead_tup, 0) AS n_dead_tup, last_autovacuum, last_vacuum
-            FROM pg_stat_user_tables WHERE relname IN ('prc_process_work', 'prc_process_outbox') ORDER BY relname");
+        return LedgerRow::all(<<<'SQL'
+            WITH targets(relname) AS (
+                VALUES ('prc_process_outbox'), ('prc_process_work')
+            ),
+            members AS (
+                SELECT t.relname AS parent_relname,
+                       COALESCE(i.inhrelid, c.oid) AS leaf_oid
+                FROM targets t
+                JOIN pg_class c ON c.relname = t.relname
+                JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+                LEFT JOIN pg_inherits i ON i.inhparent = c.oid
+            )
+            SELECT m.parent_relname AS relname,
+                   COALESCE(SUM(s.n_dead_tup), 0)::bigint AS n_dead_tup,
+                   MAX(s.last_autovacuum) AS last_autovacuum,
+                   MAX(s.last_vacuum) AS last_vacuum
+            FROM members m
+            LEFT JOIN pg_stat_user_tables s ON s.relid = m.leaf_oid
+            GROUP BY m.parent_relname
+            ORDER BY m.parent_relname
+            SQL);
     }
 
     public function estimates(): ?LedgerRow

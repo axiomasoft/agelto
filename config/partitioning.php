@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Services\Storage\OutboxPartitionPreDropHook;
+
 return [
     /*
     |--------------------------------------------------------------------------
@@ -29,6 +31,14 @@ return [
     'tables' => [
         'prc_events' => 'occurred_at',
         'prc_revisions' => 'detected_at',
+        'prc_process_outbox' => [
+            'column' => 'created_at',
+            'interval' => 'daily',
+            'premake' => 4,
+            'retention_hours' => 72,
+            'keep_table' => false,
+            'pre_drop_hook' => OutboxPartitionPreDropHook::class,
+        ],
     ],
 
     'interval' => '1 month',

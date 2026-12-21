@@ -25,6 +25,7 @@ test('baseline создаёт весь ledger в порядке FK и не со�
     )
         ->and($tables)->toContain('prc_outbound_operations')
         ->and($tables)->toContain('prc_process_projection_states', 'prc_process_metric_totals', 'prc_process_projection_receipts')
+        ->and($tables)->toContain('prc_process_outbox_dedup', 'prc_process_outbox_dead')
         // Нет отдельной prc_process_controls; carriers следующих owners не создаются заранее (schema-staging).
         ->and($tables->intersect(['prc_process_controls'])->all())->toBe([]);
 
@@ -65,6 +66,9 @@ test('partial indexes due lease claim fairness provider recovery и fault budget
         ->and($indexes['prc_operation_intents_one_active_unique'])->toStartWith('CREATE UNIQUE INDEX')->toEndWith("(stage, subject_kind, subject_id) WHERE (state = 'active'::text)")
         ->and($indexes['prc_process_incidents_active_fingerprint_unique'])->toEndWith("(fingerprint) WHERE (state <> 'resolved'::text)")
         ->and($indexes['prc_process_outbox_pending_idx'])->toEndWith('(kind, available_at, message_id) WHERE (published_at IS NULL)')
+        ->and($indexes['prc_process_outbox_published_idx'])->toEndWith('(published_at, message_id) WHERE (published_at IS NOT NULL)')
+        ->and($indexes['prc_process_outbox_quarantined_idx'])->toEndWith("(kind, available_at, message_id) WHERE ((published_at IS NULL) AND starts_with(last_error_code, 'quarantined_'::text))")
+        ->and($indexes['prc_process_outbox_pending_dedup_idx'])->toEndWith('(dedup_key) WHERE (published_at IS NULL)')
         ->and($indexes['prc_process_transitions_incident_seq_unique'])->toEndWith('(incident_id, entity_seq) WHERE (incident_id IS NOT NULL)');
 });
 

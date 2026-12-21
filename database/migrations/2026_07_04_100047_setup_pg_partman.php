@@ -22,11 +22,77 @@ return new class extends Migration
         $rollingStart = $currentMonth->copy()->subMonthsNoOverflow(12);
         $premake = config('partitioning.premake');
 
-        foreach (config('partitioning.tables') as $table => $column) {
+        foreach (config('partitioning.tables') as $table => $spec) {
+            if (! is_string($table)) {
+                continue;
+            }
+
+            $isPartitioned = (bool) DB::scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = ? AND c.relkind = 'p')",
+                [$table],
+            );
+            if (! $isPartitioned) {
+                continue;
+            }
+
             $parentTable = 'public.'.$table;
+            $column = PartitionCoverage::tableColumn($table, $spec);
+            $interval = PartitionCoverage::tableInterval($table, $spec);
+            $tablePremake = PartitionCoverage::tablePremake($table, $spec);
 
             // migrate:fresh recreates public tables while retaining the partman schema.
             DB::table('partman.part_config')->where('parent_table', $parentTable)->delete();
+
+            if ($interval === PartitionCoverage::INTERVAL_DAILY) {
+                $today = Carbon::now('UTC')->startOfDay();
+                $templateTable = 'partman.template_public_'.$table;
+                $hasTemplate = (bool) DB::scalar('SELECT to_regclass(?) IS NOT NULL', [$templateTable]);
+
+                // PostgreSQL запрещает DETACH PARTITION ... CONCURRENTLY при наличии DEFAULT-партиции (SQLSTATE 55000).
+                $startPartition = $today->copy()->addDays($tablePremake + 1)->toDateTimeString();
+                if ($hasTemplate) {
+                    DB::selectOne(
+                        'SELECT partman.create_parent('
+                        .'p_parent_table := ?, p_control := ?, p_type := ?, p_interval := ?, '
+                        .'p_premake := ?, p_start_partition := ?, p_default_table := ?, p_template_table := ?)',
+                        [
+                            $parentTable,
+                            $column,
+                            'range',
+                            '1 day',
+                            $tablePremake,
+                            $startPartition,
+                            false,
+                            $templateTable,
+                        ],
+                    );
+                } else {
+                    DB::selectOne(
+                        'SELECT partman.create_parent('
+                        .'p_parent_table := ?, p_control := ?, p_type := ?, p_interval := ?, '
+                        .'p_premake := ?, p_start_partition := ?, p_default_table := ?)',
+                        [
+                            $parentTable,
+                            $column,
+                            'range',
+                            '1 day',
+                            $tablePremake,
+                            $startPartition,
+                            false,
+                        ],
+                    );
+                }
+
+                app(PartitionCoverage::class)->ensure(
+                    table: $table,
+                    from: $today->copy()->subDay(),
+                    to: $today->copy()->addDays($tablePremake + 1),
+                    interval: PartitionCoverage::INTERVAL_DAILY,
+                );
+
+                continue;
+            }
+
             DB::selectOne(
                 'SELECT partman.create_parent('
                 .'p_parent_table := ?, p_control := ?, p_type := ?, p_interval := ?, '
@@ -36,7 +102,7 @@ return new class extends Migration
                     $column,
                     'range',
                     config('partitioning.interval'),
-                    $premake,
+                    $tablePremake,
                     $currentMonth->copy()->addMonthsNoOverflow(3)->toDateTimeString(),
                 ],
             );
@@ -45,7 +111,7 @@ return new class extends Migration
             app(PartitionCoverage::class)->ensure(
                 table: $table,
                 from: $historicalStart->min($rollingStart),
-                to: $currentMonth->copy()->addMonthsNoOverflow($premake + 1),
+                to: $currentMonth->copy()->addMonthsNoOverflow($tablePremake + 1),
             );
         }
         foreach (config('partitioning.retention') as $table => $rule) {

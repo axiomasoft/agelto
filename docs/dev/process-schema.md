@@ -240,8 +240,9 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_20_120000_prc_detail_snapshots_compression_and_dedup.php` | keep | Добавление nullable payload_hash (SHA-256 32 байта) для дедупликации снимков и сжатие LZ4 на result_ref в prc_detail_snapshots. |
 | `2026_12_20_130000_analysis_recipes_drop_json.php` | keep | Удаление дублирующей колонки prc_analysis_runs.recipe_json и переходного sync-триггера после fail-closed проверки 100% соответствия prc_analysis_recipes. |
 | `2026_12_21_100000_prc_eis_details_nullable_booleans.php` | keep | Снятие NOT NULL и DEFAULT false с 5 булевых флагов prc_eis_details (bid_security_required, performance_security_required, is_smp_only, anti_dumping_applied, treasury_support) для различения NULL (не наблюдалось) и false (явно не требуется). |
+| `2026_12_21_110000_partition_prc_process_outbox.php` | keep | Дневное партиционирование prc_process_outbox по RANGE (created_at) с PK (created_at, message_id), глобальная таблица идемпотентности prc_process_outbox_dedup, DLQ prc_process_outbox_dead и частичный индекс (dedup_key) WHERE published_at IS NULL. |
 
-Параметры Process Outbox — `WITH (fillfactor='75', autovacuum_vacuum_threshold='200', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2', autovacuum_vacuum_scale_factor='0.01');`
+Параметры Process Outbox — `PARTITION BY RANGE (created_at);`
 
 Начальные настройки Ops — `{"confirm_samples":2,"disk_clear_pct":82,"disk_critical_pct":90,"disk_warn_pct":85,"extraction_min_ready":10,"infrastructure_interval_minutes":1,"interval_minutes":5,"mode":"off","output_window_minutes":30,"recover_samples":2}`
 
@@ -725,14 +726,17 @@ Owner: `Repositories/Procurement/Process`; retention: authority.
 | attempts | bigint | no | attempts bigint NOT NULL DEFAULT 0 CHECK (attempts >= 0) |
 | last_error_code | text | yes | last_error_code text NULL |
 | apply_failures | integer | no | apply_failures integer NOT NULL DEFAULT 0 CHECK (apply_failures >= 0) |
+| created_at | timestamptz | no | created_at timestamptz NOT NULL DEFAULT clock_timestamp() |
 
 Constraints:
-- `CONSTRAINT prc_process_outbox_dedup_key_unique UNIQUE (dedup_key)`
-- `CHECK (payload_schema_version > 0)`
+- `CONSTRAINT prc_process_outbox_pkey PRIMARY KEY (created_at, message_id)`
+- `CONSTRAINT prc_process_outbox_payload_schema_version_check CHECK (payload_schema_version > 0)`
 
 Indexes:
 - `CREATE INDEX prc_process_outbox_pending_idx ON prc_process_outbox (kind, available_at, message_id) WHERE published_at IS NULL;`
 - `CREATE INDEX prc_process_outbox_published_idx ON public.prc_process_outbox USING btree (published_at, message_id) WHERE (published_at IS NOT NULL)`
+- `CREATE INDEX prc_process_outbox_quarantined_idx ON public.prc_process_outbox USING btree (kind, available_at, message_id) WHERE ((published_at IS NULL) AND starts_with(last_error_code, 'quarantined_'::text))`
+- `CREATE INDEX prc_process_outbox_pending_dedup_idx ON public.prc_process_outbox USING btree (dedup_key) WHERE (published_at IS NULL)`
 
 #### prc_process_daemon_heartbeats
 
@@ -5397,19 +5401,66 @@ Retention: authority.
 | attempts | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
 | last_error_code | text / text | YES | text |
 | apply_failures | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
 
 Constraints:
-- `prc_process_outbox_apply_failures_check`: `CHECK ((apply_failures >= 0))`
-- `prc_process_outbox_attempts_check`: `CHECK ((attempts >= 0))`
-- `prc_process_outbox_dedup_key_unique`: `UNIQUE (dedup_key)`
+- `prc_process_outbox_apply_failures_check1`: `CHECK ((apply_failures >= 0))`
+- `prc_process_outbox_attempts_check1`: `CHECK ((attempts >= 0))`
 - `prc_process_outbox_payload_schema_version_check`: `CHECK ((payload_schema_version > 0))`
-- `prc_process_outbox_pkey`: `PRIMARY KEY (message_id)`
+- `prc_process_outbox_pkey`: `PRIMARY KEY (created_at, message_id)`
 
 Indexes:
-- `prc_process_outbox_dedup_key_unique`: `CREATE UNIQUE INDEX prc_process_outbox_dedup_key_unique ON public.prc_process_outbox USING btree (dedup_key)`
-- `prc_process_outbox_pending_idx`: `CREATE INDEX prc_process_outbox_pending_idx ON public.prc_process_outbox USING btree (kind, available_at, message_id) WHERE (published_at IS NULL)`
-- `prc_process_outbox_pkey`: `CREATE UNIQUE INDEX prc_process_outbox_pkey ON public.prc_process_outbox USING btree (message_id)`
-- `prc_process_outbox_published_idx`: `CREATE INDEX prc_process_outbox_published_idx ON public.prc_process_outbox USING btree (published_at, message_id) WHERE (published_at IS NOT NULL)`
+- `prc_process_outbox_pending_dedup_idx`: `CREATE INDEX prc_process_outbox_pending_dedup_idx ON ONLY public.prc_process_outbox USING btree (dedup_key) WHERE (published_at IS NULL)`
+- `prc_process_outbox_pending_idx`: `CREATE INDEX prc_process_outbox_pending_idx ON ONLY public.prc_process_outbox USING btree (kind, available_at, message_id) WHERE (published_at IS NULL)`
+- `prc_process_outbox_pkey`: `CREATE UNIQUE INDEX prc_process_outbox_pkey ON ONLY public.prc_process_outbox USING btree (created_at, message_id)`
+- `prc_process_outbox_published_idx`: `CREATE INDEX prc_process_outbox_published_idx ON ONLY public.prc_process_outbox USING btree (published_at, message_id) WHERE (published_at IS NOT NULL)`
+- `prc_process_outbox_quarantined_idx`: `CREATE INDEX prc_process_outbox_quarantined_idx ON ONLY public.prc_process_outbox USING btree (kind, available_at, message_id) WHERE ((published_at IS NULL) AND starts_with(last_error_code, 'quarantined_'::text))`
+
+#### prc_process_outbox_dead
+
+Retention: authority.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| message_id | uuid / uuid | NO | uuid NOT NULL |
+| dedup_key | text / text | NO | text NOT NULL |
+| kind | text / text | NO | text NOT NULL |
+| payload | jsonb / jsonb | NO | jsonb NOT NULL |
+| payload_schema_version | smallint / int2 | NO | smallint NOT NULL |
+| available_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| attempts | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
+| apply_failures | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| last_error_code | text / text | YES | text |
+| source_partition | text / text | NO | text NOT NULL |
+| dead_reason | text / text | NO | text NOT NULL |
+| moved_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_process_outbox_dead_apply_failures_check`: `CHECK ((apply_failures >= 0))`
+- `prc_process_outbox_dead_attempts_check`: `CHECK ((attempts >= 0))`
+- `prc_process_outbox_dead_payload_schema_version_check`: `CHECK ((payload_schema_version > 0))`
+- `prc_process_outbox_dead_pkey`: `PRIMARY KEY (message_id)`
+
+Indexes:
+- `prc_process_outbox_dead_moved_at_idx`: `CREATE INDEX prc_process_outbox_dead_moved_at_idx ON public.prc_process_outbox_dead USING btree (moved_at DESC)`
+- `prc_process_outbox_dead_pkey`: `CREATE UNIQUE INDEX prc_process_outbox_dead_pkey ON public.prc_process_outbox_dead USING btree (message_id)`
+
+#### prc_process_outbox_dedup
+
+Retention: authority.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| dedup_key | text / text | NO | text NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_process_outbox_dedup_pkey`: `PRIMARY KEY (dedup_key)`
+
+Indexes:
+- `prc_process_outbox_dedup_created_at_idx`: `CREATE INDEX prc_process_outbox_dedup_created_at_idx ON public.prc_process_outbox_dedup USING btree (created_at)`
+- `prc_process_outbox_dedup_pkey`: `CREATE UNIQUE INDEX prc_process_outbox_dedup_pkey ON public.prc_process_outbox_dedup USING btree (dedup_key)`
 
 #### prc_process_projection_receipts
 

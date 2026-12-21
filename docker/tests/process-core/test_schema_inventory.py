@@ -138,9 +138,9 @@ class SchemaInventoryTest(unittest.TestCase):
         self.assertEqual(self.inventory["current_item"], "P3.17")
         self.assertEqual([m["path"] for m in self.inventory["migrations"]],
                          sorted(str(p.relative_to(ROOT)) for p in (ROOT / "database/migrations").glob("*.php")))
-        self.assertEqual(len(self.inventory["baseline"]["tables"]), 191)
+        self.assertEqual(len(self.inventory["baseline"]["tables"]), 193)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
-        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2414)
+        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2430)
         self.assertNotIn(
             "recipe_json",
             [c["column_name"] for c in self.inventory["baseline"]["tables"]["prc_analysis_runs"]["columns"]],
@@ -152,6 +152,11 @@ class SchemaInventoryTest(unittest.TestCase):
             ("prc_storage_reservations", "repair_restore_work_id", "uuid", "YES"),
             ("prc_storage_reservations", "repair_restore_generation", "int8", "YES"),
             ("prc_process_outbox", "apply_failures", "int4", "NO"),
+            ("prc_process_outbox", "created_at", "timestamptz", "NO"),
+            ("prc_process_outbox_dedup", "dedup_key", "text", "NO"),
+            ("prc_process_outbox_dedup", "created_at", "timestamptz", "NO"),
+            ("prc_process_outbox_dead", "message_id", "uuid", "NO"),
+            ("prc_process_outbox_dead", "moved_at", "timestamptz", "NO"),
             ("prc_ops_events", "incident_id", "uuid", "NO"),
             ("discovery.calls", "job_id", "uuid", "NO"),
             ("cleanup_runs", "finished_at", "timestamptz", "YES"),
@@ -198,6 +203,10 @@ class SchemaInventoryTest(unittest.TestCase):
             ("prc_storage_reservations", "prc_storage_reservations_retention_terminal_idx"),
             ("bh_tasks", "bh_tasks_retention_terminal_idx"),
             ("prc_detail_snapshots", "prc_detail_snapshots_retention_created_idx"),
+            ("prc_process_outbox", "prc_process_outbox_pending_dedup_idx"),
+            ("prc_process_outbox", "prc_process_outbox_quarantined_idx"),
+            ("prc_process_outbox_dedup", "prc_process_outbox_dedup_created_at_idx"),
+            ("prc_process_outbox_dead", "prc_process_outbox_dead_moved_at_idx"),
         ):
             with self.subTest(table=table, index=index_name):
                 indexes = [i["indexname"] for i in self.inventory["baseline"]["tables"][table]["indexes"]]

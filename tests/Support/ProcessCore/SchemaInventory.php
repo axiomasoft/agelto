@@ -22,7 +22,7 @@ final class SchemaInventory
         'prc_process_reservations' => 'admission_group_id lane_id work_id stage state',
         'prc_process_run_work' => 'run_id work_id relation accounting_role',
         'prc_process_transitions' => 'event_id entity_kind work_id run_id control_id incident_id entity_seq previous_state new_state reason_code actor_kind actor_id generation details details_schema_version occurred_at schema_version',
-        'prc_process_outbox' => 'message_id dedup_key kind payload payload_schema_version available_at claim_token claim_until published_at attempts last_error_code',
+        'prc_process_outbox' => 'message_id dedup_key kind payload payload_schema_version available_at claim_token claim_until published_at attempts last_error_code created_at',
         'prc_process_daemon_heartbeats' => 'instance_id daemon host pid started_at last_tick_at last_error_code',
         'prc_outbound_operations' => 'id operation_key kind platform_id provider_key adapter_health_id adapter_health_epoch caller_code state owner_token generation lease_until deadline_at created_at finished_at probe_token policy_hash',
         'prc_outbound_operation_controls' => 'operation_id control_scope_id control_version',
@@ -523,7 +523,13 @@ final class SchemaInventory
             $lines[] = '| `'.basename($m['path']).'` | '.$m['action'].' | '.self::cell($m['reason']).' |';
         }
         $lines[] = '';
-        $lines[] = 'Параметры Process Outbox — `'.self::cell(strstr($inventory['baseline']['tables']['prc_process_outbox']['definition'], 'WITH (')).'`';
+        $outboxDefinition = $inventory['baseline']['tables']['prc_process_outbox']['definition'];
+        $outboxParams = strstr($outboxDefinition, 'WITH (');
+        if (! is_string($outboxParams)) {
+            $partitionClause = strstr($outboxDefinition, 'PARTITION BY');
+            $outboxParams = is_string($partitionClause) ? $partitionClause : 'PARTITION BY RANGE (created_at)';
+        }
+        $lines[] = 'Параметры Process Outbox — `'.self::cell($outboxParams).'`';
         $lines[] = '';
         $lines[] = 'Начальные настройки Ops — `'.json_encode($inventory['baseline']['installation']['ops_settings'], JSON_THROW_ON_ERROR).'`';
         $lines[] = '';

@@ -21,6 +21,7 @@ final readonly class ClaimedOutboxMessage
         public VersionedPayload $payload,
         public ProcessUuid $claimToken,
         public int $attempts,
+        public string $createdAt,
     ) {
         ProcessValue::positive($attempts);
     }

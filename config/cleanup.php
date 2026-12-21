@@ -22,7 +22,7 @@ return [
     'outbox_catch_up_until' => (int) env('CLEANUP_OUTBOX_CATCH_UP_UNTIL', 0),
     'outbox_pressure_file' => storage_path('app/private/outbox-pressure.json'),
     'handlers' => [
-        CleanupHandlerKey::ProcessOutbox->value => $handler(Handlers\PublishedOutbox::class, 'Опубликованные сообщения', 168, 1, 500),
+        CleanupHandlerKey::ProcessOutbox->value => $handler(Handlers\PublishedOutbox::class, 'Опубликованные сообщения', 168, 1, 500, 'Ограниченная построчная очистка горячих партиций и режима immediate; дневные партиции старше 72 ч снимаются через partitions:maintain.'),
         CleanupHandlerKey::AnalysisStates->value => $handler(Handlers\RuntimeStates::class, 'Состояния анализа и работ', 72, hint: 'Только завершённые владельцы. Действует нижняя граница expires_at.'),
         CleanupHandlerKey::AnalysisDrift->value => ['enabled' => false] + $handler(Handlers\DriftSignals::class, 'Сигналы дрейфа парсинга', 720, hint: 'Только после expires_at.'),
         CleanupHandlerKey::DocumentsBlobs->value => $handler(Handlers\DocumentBlobs::class, 'Оригиналы и бесхозные блобы', 24, 1, 100, 'Срок после обработки. Для бесхозных объектов минимум 1 час, для необработанных действует задержка из documents.php. Требуется BLOB_RETENTION_ENABLED.'),
