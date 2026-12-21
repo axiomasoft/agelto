@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Intelligence\Synthesis;
 
 use App\Dto\Procurement\Ai\Extraction\DocumentExtractionEnvelope;
+use App\Dto\Procurement\Ai\Extraction\IntelPointerProjection;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\AnalysisStep;
@@ -24,6 +25,7 @@ use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use LogicException;
 use RuntimeException;
+use Throwable;
 
 /**
  * Репозиторий синтезов дополнительных (несметных и мульти-ролевых) документов
@@ -114,6 +116,40 @@ use RuntimeException;
  *     payload_bytes: int,
  *     source_observed_at: ?string,
  *     published_at: ?string,
+ *     sections: list<array{
+ *         id: string,
+ *         role: SectionRoleCode,
+ *         span_hash: string,
+ *         fragment_span: array<string, mixed>,
+ *         section_schema: string,
+ *         status: SectionStatusCode,
+ *         null_reason: ?NullReason,
+ *         estimate_id: ?int,
+ *         source_channel: ?SourceChannelCode,
+ *         prompt_version: string,
+ *         claims_count: int,
+ *         issues_count: int
+ *     }>,
+ *     payload: ?array<string, mixed>
+ * }
+ * @phpstan-type TechSpecReviewPayload array{
+ *     status: 'loaded'|'missing'|'unavailable'|'payload_unavailable',
+ *     error: ?string,
+ *     synthesis_id: ProcessUuid,
+ *     epoch_month: string,
+ *     document_version_id: ?int,
+ *     schema_version: string,
+ *     pii_state: PiiStateCode,
+ *     redactor_version: ?int,
+ *     payload_storage: PayloadStorageCode,
+ *     payload_ref: ?string,
+ *     payload_sha256: ContentHash,
+ *     is_active: ?bool,
+ *     state: ?SynthesisStateCode,
+ *     source_observed_at: ?string,
+ *     published_at: ?string,
+ *     sections_summary: list<SectionSummaryEntry>,
+ *     coverage: array<string, mixed>,
  *     sections: list<array{
  *         id: string,
  *         role: SectionRoleCode,
@@ -792,6 +828,245 @@ final readonly class IntelSynthesisRepository
             'published_at' => self::nullableString($attrs, 'published_at'),
             'sections' => $sections,
             'payload' => $payload,
+        ];
+    }
+
+    /**
+     * Безопасно загружает синтез по квитанции `intel-pointer/1` для отображения в Filament
+     * (`AnalysisResultSection`).
+     *
+     * Соблюдает `tenant_id IS NULL`, `redacted_at IS NULL`, `pii_state IN (1, 2)` и проверяет
+     * совпадение `document_version_id` при передаче `$expectedDocumentVersionId`.
+     * При недоступности БД `intel`, отсутствии записи или удалённом/повреждённом S3 payload
+     * возвращает degraded-структуру без исключения 500.
+     *
+     * @return TechSpecReviewPayload
+     */
+    public function loadForAnalysisView(
+        IntelPointerProjection $pointer,
+        ?int $expectedDocumentVersionId = null,
+    ): array {
+        try {
+            $connection = DB::connection($this->connection);
+            $row = $connection->selectOne(<<<'SQL'
+                SELECT id, epoch_month::text AS epoch_month, document_version_id,
+                       schema_version, state, is_active,
+                       sections_summary::text AS sections_summary,
+                       coverage::text AS coverage,
+                       pii_state, redactor_version,
+                       payload_storage, payload_inline::text AS payload_inline,
+                       payload_disk, payload_ref, payload_byte_offset, payload_byte_length,
+                       payload_sha256, payload_bytes,
+                       source_observed_at::text AS source_observed_at,
+                       published_at::text AS published_at
+                FROM intel_document_syntheses
+                WHERE epoch_month = ?
+                  AND id = ?
+                  AND tenant_id IS NULL
+                  AND redacted_at IS NULL
+                LIMIT 1
+                SQL, [$pointer->epochMonth, $pointer->synthesisId->value]);
+
+            if ($row === null) {
+                return self::degradedAnalysisView(
+                    pointer: $pointer,
+                    status: 'missing',
+                    error: 'Запись синтеза отсутствует в базе обзоров (agelto_intel) или отозвана по 152-ФЗ.',
+                );
+            }
+
+            $attrs = self::rowArray($row);
+            $documentVersionId = self::reqInt($attrs, 'document_version_id');
+            if ($expectedDocumentVersionId !== null && $documentVersionId !== $expectedDocumentVersionId) {
+                return self::degradedAnalysisView(
+                    pointer: $pointer,
+                    status: 'missing',
+                    error: 'Ссылка указывает на другую версию документа и скрыта проверкой принадлежности.',
+                );
+            }
+
+            $piiState = PiiStateCode::from(self::reqInt($attrs, 'pii_state'));
+            if (! $piiState->isPublishable()) {
+                return self::degradedAnalysisView(
+                    pointer: $pointer,
+                    status: 'missing',
+                    error: 'Синтез не прошёл проверку обезличивания (152-ФЗ) и не может быть показан.',
+                );
+            }
+
+            $resolvedEpoch = self::reqString($attrs, 'epoch_month');
+            $synthesisId = self::reqString($attrs, 'id');
+            $sectionObjects = $connection->select(<<<'SQL'
+                SELECT id, section_role_id, span_hash, fragment_span::text AS fragment_span,
+                       section_schema, status_id, null_reason_id, estimate_id, source_channel_id,
+                       prompt_version, claims_count, issues_count
+                FROM intel_document_sections
+                WHERE epoch_month = ?
+                  AND synthesis_id = ?
+                ORDER BY section_role_id ASC, id ASC
+                SQL, [$resolvedEpoch, $synthesisId]);
+
+            $sections = [];
+            foreach ($sectionObjects as $sectionObj) {
+                $sec = self::rowArray($sectionObj);
+                $decodedSpan = json_decode(self::reqString($sec, 'fragment_span'), true, 512, JSON_THROW_ON_ERROR);
+                /** @var array<string, mixed> $fragmentSpan */
+                $fragmentSpan = is_array($decodedSpan) ? $decodedSpan : [];
+                $sourceChannelId = self::nullableInt($sec, 'source_channel_id');
+
+                $sections[] = [
+                    'id' => self::reqString($sec, 'id'),
+                    'role' => SectionRoleCode::from(self::reqInt($sec, 'section_role_id')),
+                    'span_hash' => strtolower(trim(self::reqString($sec, 'span_hash'))),
+                    'fragment_span' => $fragmentSpan,
+                    'section_schema' => self::reqString($sec, 'section_schema'),
+                    'status' => SectionStatusCode::from(self::reqInt($sec, 'status_id')),
+                    'null_reason' => self::nullReasonFromStorageCode(self::nullableInt($sec, 'null_reason_id')),
+                    'estimate_id' => self::nullableInt($sec, 'estimate_id'),
+                    'source_channel' => $sourceChannelId === null ? null : SourceChannelCode::from($sourceChannelId),
+                    'prompt_version' => self::reqString($sec, 'prompt_version'),
+                    'claims_count' => self::reqInt($sec, 'claims_count'),
+                    'issues_count' => self::reqInt($sec, 'issues_count'),
+                ];
+            }
+
+            $sectionsSummary = self::decodeSectionsSummary(self::reqString($attrs, 'sections_summary'));
+            $decodedCoverage = json_decode(self::reqString($attrs, 'coverage'), true, 512, JSON_THROW_ON_ERROR);
+            /** @var array<string, mixed> $coverage */
+            $coverage = is_array($decodedCoverage) ? $decodedCoverage : [];
+            $payloadStorage = PayloadStorageCode::from(self::reqInt($attrs, 'payload_storage'));
+            $payloadSha256 = new ContentHash(strtolower(trim(self::reqString($attrs, 'payload_sha256'))));
+            $payloadBytes = self::reqInt($attrs, 'payload_bytes');
+            $redactorVersion = self::reqInt($attrs, 'redactor_version');
+            $isActive = self::reqBool($attrs, 'is_active');
+            $state = SynthesisStateCode::from(self::reqInt($attrs, 'state'));
+            $sourceObservedAt = self::nullableString($attrs, 'source_observed_at');
+            $publishedAt = self::nullableString($attrs, 'published_at');
+            $schemaVersion = self::reqString($attrs, 'schema_version');
+            $payloadRef = self::nullableString($attrs, 'payload_ref');
+
+            try {
+                $inlineJson = self::nullableString($attrs, 'payload_inline');
+                $inlineDecoded = null;
+                if ($inlineJson !== null) {
+                    $decoded = json_decode($inlineJson, true, 512, JSON_THROW_ON_ERROR);
+                    if (is_array($decoded)) {
+                        /** @var array<string, mixed> $inlineDecoded */
+                        $inlineDecoded = $decoded;
+                    }
+                }
+
+                $payload = $this->payloadStore->get(new StoredPayloadRef(
+                    storage: $payloadStorage,
+                    inlinePayload: $inlineDecoded,
+                    disk: self::nullableString($attrs, 'payload_disk'),
+                    ref: $payloadRef,
+                    byteOffset: self::nullableInt($attrs, 'payload_byte_offset'),
+                    byteLength: self::nullableInt($attrs, 'payload_byte_length'),
+                    sha256: $payloadSha256->hex,
+                    bytes: $payloadBytes,
+                ));
+            } catch (Throwable) {
+                return self::degradedAnalysisView(
+                    pointer: $pointer,
+                    status: 'payload_unavailable',
+                    error: 'Полный текст обзора недоступен в хранилище; показаны сводные метаданные секций.',
+                    documentVersionId: $documentVersionId,
+                    redactorVersion: $redactorVersion,
+                    isActive: $isActive,
+                    state: $state,
+                    sourceObservedAt: $sourceObservedAt,
+                    publishedAt: $publishedAt,
+                    sectionsSummary: $sectionsSummary,
+                    coverage: $coverage,
+                    sections: $sections,
+                );
+            }
+
+            return [
+                'status' => 'loaded',
+                'error' => null,
+                'synthesis_id' => new ProcessUuid($synthesisId),
+                'epoch_month' => $resolvedEpoch,
+                'document_version_id' => $documentVersionId,
+                'schema_version' => $schemaVersion,
+                'pii_state' => $piiState,
+                'redactor_version' => $redactorVersion,
+                'payload_storage' => $payloadStorage,
+                'payload_ref' => $payloadRef,
+                'payload_sha256' => $payloadSha256,
+                'is_active' => $isActive,
+                'state' => $state,
+                'source_observed_at' => $sourceObservedAt,
+                'published_at' => $publishedAt,
+                'sections_summary' => $sectionsSummary,
+                'coverage' => $coverage,
+                'sections' => $sections,
+                'payload' => $payload,
+            ];
+        } catch (Throwable) {
+            return self::degradedAnalysisView(
+                pointer: $pointer,
+                status: 'unavailable',
+                error: 'Хранилище обзоров (agelto_intel) временно недоступно; показаны сводные метаданные квитанции.',
+            );
+        }
+    }
+
+    /**
+     * @param  'missing'|'unavailable'|'payload_unavailable'  $status
+     * @param  list<SectionSummaryEntry>  $sectionsSummary
+     * @param  array<string, mixed>  $coverage
+     * @param  list<array{
+     *     id: string,
+     *     role: SectionRoleCode,
+     *     span_hash: string,
+     *     fragment_span: array<string, mixed>,
+     *     section_schema: string,
+     *     status: SectionStatusCode,
+     *     null_reason: ?NullReason,
+     *     estimate_id: ?int,
+     *     source_channel: ?SourceChannelCode,
+     *     prompt_version: string,
+     *     claims_count: int,
+     *     issues_count: int
+     * }>  $sections
+     * @return TechSpecReviewPayload
+     */
+    private static function degradedAnalysisView(
+        IntelPointerProjection $pointer,
+        string $status,
+        string $error,
+        ?int $documentVersionId = null,
+        ?int $redactorVersion = null,
+        ?bool $isActive = null,
+        ?SynthesisStateCode $state = null,
+        ?string $sourceObservedAt = null,
+        ?string $publishedAt = null,
+        array $sectionsSummary = [],
+        array $coverage = [],
+        array $sections = [],
+    ): array {
+        return [
+            'status' => $status,
+            'error' => $error,
+            'synthesis_id' => $pointer->synthesisId,
+            'epoch_month' => $pointer->epochMonth,
+            'document_version_id' => $documentVersionId,
+            'schema_version' => $pointer->schemaVersion,
+            'pii_state' => $pointer->piiState,
+            'redactor_version' => $redactorVersion,
+            'payload_storage' => $pointer->payloadStorage,
+            'payload_ref' => $pointer->payloadRef,
+            'payload_sha256' => $pointer->payloadSha256,
+            'is_active' => $isActive,
+            'state' => $state,
+            'source_observed_at' => $sourceObservedAt,
+            'published_at' => $publishedAt,
+            'sections_summary' => $sectionsSummary !== [] ? $sectionsSummary : $pointer->sectionsSummary,
+            'coverage' => $coverage,
+            'sections' => $sections,
+            'payload' => null,
         ];
     }
 

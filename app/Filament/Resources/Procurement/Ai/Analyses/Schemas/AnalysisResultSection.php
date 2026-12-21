@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\Analyses\Schemas;
 
+use App\Dto\Procurement\Ai\Extraction\IntelPointerProjection;
 use App\Dto\Procurement\Ai\Extraction\StoredExtractionResult;
 use App\Dto\Procurement\Ai\Screening\StoredScreeningResult;
 use App\Enums\Procurement\Ai\AnalysisStep;
@@ -13,6 +14,7 @@ use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Ai\Analysis;
+use App\Services\Procurement\Analyzers\TechSpec\Review\TechSpecReview;
 use Filament\Actions\Action;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
@@ -42,8 +44,28 @@ final class AnalysisResultSection
                     return $screening === null ? self::unreadableResult() : self::screening($screening, $canListAnalyses);
                 }
 
+                $rawResult = $record->result->all();
+
+                if (($rawResult['schema'] ?? null) === IntelPointerProjection::SCHEMA) {
+                    try {
+                        $pointer = IntelPointerProjection::fromArray($rawResult);
+                    } catch (InvalidArgumentException) {
+                        return self::unreadableResult();
+                    }
+
+                    return TechSpecResultPresenter::renderIntelPointer($record, $pointer);
+                }
+
+                if (($rawResult['schema'] ?? null) === TechSpecReview::SCHEMA_VERSION) {
+                    return TechSpecResultPresenter::renderInlineTechSpecReview($record, $rawResult);
+                }
+
+                if (TechSpecResultPresenter::isLegacyTechSpecSummary($rawResult)) {
+                    return TechSpecResultPresenter::renderLegacyTechSpecSummary($rawResult);
+                }
+
                 try {
-                    $extraction = StoredExtractionResult::fromArray($record->result->all());
+                    $extraction = StoredExtractionResult::fromArray($rawResult);
                 } catch (InvalidArgumentException) {
                     return self::unreadableResult();
                 }

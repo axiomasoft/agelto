@@ -5,16 +5,21 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Ai\Analyses\Pages;
 
 use App\Actions\Procurement\Ai\ReviewAnalysisAction;
+use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\CorrectionReason;
 use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Filament\Pages\FinalPromptPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Support\AdminPresentation;
+use App\Guards\Admin\Permissions\Procurement\DocumentPermission;
 use App\Models\Procurement\Ai\Analysis;
+use App\Models\User;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use ControLlm\Errors\OperationDenied;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -29,6 +34,7 @@ use InvalidArgumentException;
 
 /**
  * Операторские действия на карточке анализа: «Проверено», «Отклонить с коррекцией»,
+ * разделённые замечания по ТЗ («Ошибка источника», «Ошибка единицы измерения», «Не тот товар»),
  * «Перезапустить разбор».
  */
 class ViewAnalysis extends ViewRecord
@@ -49,6 +55,7 @@ class ViewAnalysis extends ViewRecord
             $this->finalPromptAction(),
             $this->approveAction(),
             $this->rejectWithCorrectionAction(),
+            $this->techSpecIssueActionsGroup(),
             $this->rerunAction(),
         ];
     }
@@ -76,15 +83,24 @@ class ViewAnalysis extends ViewRecord
                 /** @var Analysis $record */
                 $record = $this->getRecord();
                 $document = $record->documentVersion?->document;
+                $user = Auth::user();
 
-                return $document !== null && DocumentResource::bestDownloadUrl($document) !== null;
+                return $document !== null
+                    && $user instanceof User
+                    && $user->hasPermission(DocumentPermission::View)
+                    && DocumentResource::bestDownloadUrl($document) !== null;
             })
             ->url(function (): ?string {
                 /** @var Analysis $record */
                 $record = $this->getRecord();
                 $document = $record->documentVersion?->document;
+                $user = Auth::user();
 
-                return $document === null ? null : DocumentResource::bestDownloadUrl($document);
+                if ($document === null || ! $user instanceof User || ! $user->hasPermission(DocumentPermission::View)) {
+                    return null;
+                }
+
+                return DocumentResource::bestDownloadUrl($document);
             })
             ->openUrlInNewTab(function (): bool {
                 /** @var Analysis $record */
@@ -111,8 +127,8 @@ class ViewAnalysis extends ViewRecord
     }
 
     /**
-     * Видимость — подсказка UI; fresh eligibility, идемпотентность и атомарный review/gold
-     * принадлежат ReviewAnalysisAction под version/result locks.
+     * Видимость — подсказка UI; fresh eligibility, защита от устаревшей версии (`superseded_at`),
+     * идемпотентность и атомарный review/gold принадлежат ReviewAnalysisAction под version/result locks.
      */
     private function approveAction(): Action
     {
@@ -123,12 +139,26 @@ class ViewAnalysis extends ViewRecord
             ->requiresConfirmation()
             ->modalSubmitActionLabel('Подтвердить')
             ->modalCancelActionLabel('Отмена')
-            ->visible(fn (Analysis $record): bool => $record->review_status !== ReviewStatus::Approved)
+            ->visible(fn (Analysis $record): bool => $record->review_status !== ReviewStatus::Approved
+                && $record->superseded_at === null)
             ->action(function (Analysis $record): void {
                 abort_unless(AnalysisResource::canEdit($record), 403);
-                $changed = app(ReviewAnalysisAction::class)->approve(analysisId: $record->id, reviewerId: (int) Auth::id());
+                $changed = app(ReviewAnalysisAction::class)->approve(
+                    analysisId: $record->id,
+                    reviewerId: (int) Auth::id(),
+                    rejectSuperseded: true,
+                );
                 $record->refresh();
                 if (! $changed) {
+                    if ($record->superseded_at !== null) {
+                        Notification::make()
+                            ->title('Анализ устарел и заменён новой версией — решение не применено')
+                            ->warning()
+                            ->send();
+
+                        return;
+                    }
+
                     Notification::make()->title('Анализ уже отмечен проверенным')->warning()->send();
 
                     return;
@@ -140,13 +170,9 @@ class ViewAnalysis extends ViewRecord
 
     /**
      * Форма фиксирует структурированную коррекцию (`prc_ai_corrections`) — `field_path`
-     * необязателен (весь документ, если не указан конкретный JSONPath); `hint` заполняется
-     * позже (переформулировка для промта — вне этого action'а, `hint ?? content` на композиции).
-     *
-     * `prc_ai_corrections.document_type` — `NOT NULL`, а
-     * `prc_ai_analyses.document_type` остаётся nullable (скрининг ещё не отработал) —
-     * коррекция над анализом без вердикта скрининга недоступна: молчаливая подстановка
-     * `unknown` соврала бы про вердикт.
+     * необязателен (весь документ, если не указан конкретный JSONPath); для причин
+     * `source_error` / `unit_error` / `wrong_product` фиксируется версия результата и
+     * не создаётся общий синоним одним кликом (`is_reusable = false`).
      */
     private function rejectWithCorrectionAction(): Action
     {
@@ -154,7 +180,8 @@ class ViewAnalysis extends ViewRecord
             ->label('Отклонить с коррекцией')
             ->color('danger')
             ->authorize('update')
-            ->visible(fn (Analysis $record): bool => $record->document_type !== null)
+            ->visible(fn (Analysis $record): bool => $record->document_type !== null
+                && $record->superseded_at === null)
             ->modalSubmitActionLabel('Сохранить коррекцию')
             ->modalCancelActionLabel('Отмена')
             ->form([
@@ -188,6 +215,15 @@ class ViewAnalysis extends ViewRecord
                 );
                 $record->refresh();
                 if (! $changed) {
+                    if ($record->superseded_at !== null) {
+                        Notification::make()
+                            ->title('Анализ устарел и заменён новой версией — коррекция не сохранена')
+                            ->danger()
+                            ->send();
+
+                        return;
+                    }
+
                     Notification::make()->title('Для коррекции нужен успешно завершённый анализ с определённым типом документа')->danger()->send();
 
                     return;
@@ -195,6 +231,108 @@ class ViewAnalysis extends ViewRecord
 
                 Notification::make()->title('Коррекция сохранена')->success()->send();
             });
+    }
+
+    /**
+     * Разделённые операторские действия по замечаниям к обзору ТЗ:
+     * «Ошибка источника», «Ошибка единицы измерения», «Не тот товар».
+     * Пишутся в `prc_ai_corrections` с версией результата и `is_reusable = false`,
+     * не изменяя принятый `result` и не создавая сметный gold или глобальный синоним.
+     */
+    private function techSpecIssueActionsGroup(): ActionGroup
+    {
+        return ActionGroup::make([
+            $this->dedicatedReasonAction(
+                name: 'reportSourceError',
+                reason: CorrectionReason::SourceError,
+                label: 'Сообщить об ошибке источника',
+                placeholder: 'Укажите проблемный фрагмент, страницу или противоречие в исходнике',
+            ),
+            $this->dedicatedReasonAction(
+                name: 'reportUnitError',
+                reason: CorrectionReason::UnitError,
+                label: 'Ошибка единицы измерения',
+                placeholder: 'Укажите неверную единицу или расхождение с текстом ТЗ',
+            ),
+            $this->dedicatedReasonAction(
+                name: 'reportWrongProduct',
+                reason: CorrectionReason::WrongProduct,
+                label: 'Не тот товар',
+                placeholder: 'Укажите, какой товар/оборудование определено ошибочно',
+            ),
+        ])
+            ->label('Замечание по ТЗ')
+            ->color('warning')
+            ->button()
+            ->visible(fn (): bool => $this->canReportTechSpecIssue());
+    }
+
+    private function dedicatedReasonAction(
+        string $name,
+        CorrectionReason $reason,
+        string $label,
+        string $placeholder,
+    ): Action {
+        return Action::make($name)
+            ->label($label)
+            ->color('warning')
+            ->authorize('update')
+            ->visible(fn (): bool => $this->canReportTechSpecIssue())
+            ->modalHeading($label)
+            ->modalDescription('Замечание будет записано с привязкой к текущей версии результата анализа без создания общего синонима.')
+            ->modalSubmitActionLabel('Записать замечание')
+            ->modalCancelActionLabel('Отмена')
+            ->form([
+                TextInput::make('field_path')
+                    ->label('Утверждение / фрагмент (опционально)')
+                    ->placeholder('Например: $.sections[tech_spec].claims[c1] или p4-7')
+                    ->maxLength(255),
+                Textarea::make('content')
+                    ->label('Описание замечания')
+                    ->placeholder($placeholder)
+                    ->required()
+                    ->rows(4),
+            ])
+            ->action(function (Analysis $record, array $data) use ($reason): void {
+                abort_unless(AnalysisResource::canEdit($record), 403);
+                $changed = app(ReviewAnalysisAction::class)->rejectWithCorrection(
+                    analysisId: $record->id,
+                    reviewerId: (int) Auth::id(),
+                    correction: [
+                        'field_path' => $data['field_path'] ?? null,
+                        'reason' => $reason->value,
+                        'content' => $data['content'],
+                        'is_reusable' => false,
+                    ],
+                );
+                $record->refresh();
+                if (! $changed) {
+                    Notification::make()
+                        ->title($record->superseded_at !== null
+                            ? 'Анализ устарел и заменён новой версией — замечание не сохранено'
+                            : 'Не удалось сохранить замечание для этого анализа')
+                        ->danger()
+                        ->send();
+
+                    return;
+                }
+
+                Notification::make()
+                    ->title('Замечание «'.$reason->label().'» сохранено')
+                    ->success()
+                    ->send();
+            });
+    }
+
+    private function canReportTechSpecIssue(): bool
+    {
+        /** @var Analysis $record */
+        $record = $this->getRecord();
+
+        return $record->step === AnalysisStep::Extraction
+            && $record->document_type === AiDocumentType::TechSpec->value
+            && $record->superseded_at === null
+            && AnalysisResource::canEdit($record);
     }
 
     /**

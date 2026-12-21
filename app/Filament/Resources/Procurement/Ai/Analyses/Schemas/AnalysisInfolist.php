@@ -17,13 +17,16 @@ use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\LlmPresentation;
+use App\Guards\Admin\Permissions\Procurement\DocumentPermission;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Estimate\Estimate;
+use App\Models\User;
 use App\Repositories\Procurement\Document\DocumentActionRepository;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Illuminate\Support\Facades\Auth;
 
 class AnalysisInfolist
 {
@@ -181,8 +184,11 @@ class AnalysisInfolist
     private static function documentUrl(Analysis $record): ?string
     {
         $document = $record->documentVersion?->document;
+        $user = Auth::user();
 
         return $document !== null
+            && $user instanceof User
+            && $user->hasPermission(DocumentPermission::View)
             && DocumentResource::canViewAny()
             && DocumentResource::getAuthorizationResponse('view')->allowed()
             && app(DocumentActionRepository::class)->inCatalog($document->id)
