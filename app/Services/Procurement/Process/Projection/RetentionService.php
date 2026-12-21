@@ -14,8 +14,9 @@ use DateTimeZone;
  * Политика выбора устаревших transition events; удаляет только
  * ProjectionRetention, который сам проверяет receipts и fanout. Событие кандидат, если оно старше
  * срока и сущность не нуждается в истории: активные/нерешённые incidents, нетерминальные work,
- * runs с незакрытым discovery или нетерминальным required work, а также ПОСЛЕДНЕЕ transition
- * каждой сущности (tombstone текущего состояния) не трогаются. Operator audit живёт по audit_days.
+ * runs с незакрытым discovery или нетерминальным required work не трогаются. По утверждённому
+ * ADR 0012 последний tombstone-переход сущности старше TTL в transitions не удерживается
+ * (актуальное состояние хранится в доменных таблицах). Operator audit живёт по audit_days.
  * Выбор bounded и детерминирован (occurred_at, event_id): повтор после crash безопасен.
  */
 final readonly class RetentionService

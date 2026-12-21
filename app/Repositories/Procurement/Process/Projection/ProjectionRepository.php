@@ -25,7 +25,7 @@ use Illuminate\Support\Facades\DB;
 final readonly class ProjectionRepository
 {
     private const string EVENT_COLUMNS = "t.event_id::text AS event_id, t.entity_kind, t.entity_seq, t.previous_state, t.new_state,
-        t.reason_code, t.schema_version, w.stage,
+        t.reason_code, t.schema_version, t.occurred_at::text AS occurred_at, w.stage,
         CASE WHEN p.code IS NOT NULL AND w.cohort_key = ('platform:' || w.platform_id::text) THEN 'platform:' || p.code ELSE w.cohort_key END AS cohort_key";
 
     private const string EVENT_FROM = 'FROM prc_process_transitions t LEFT JOIN prc_process_work w ON w.id = t.work_id LEFT JOIN prc_platforms p ON p.id = w.platform_id';
@@ -95,35 +95,51 @@ final readonly class ProjectionRepository
         return $kinds;
     }
 
-    /** Глобальный dedup `(projector_key, event_id)`: false — receipt уже есть, событие не применять. */
-    public function insertReceipt(string $projectorKey, ProcessUuid $eventId): bool
+    /** Глобальный dedup `(projector_key, event_occurred_at, event_id)`: false — receipt уже есть, событие не применять. */
+    public function insertReceipt(string $projectorKey, ProcessUuid $eventId, string $eventOccurredAt, int $appliedGeneration = 1): bool
     {
         CallerTransaction::require('Projection receipt insert');
 
         return DB::affectingStatement(
-            'INSERT INTO prc_process_projection_receipts (projector_key, event_id, applied_at)
-             VALUES (?, ?, clock_timestamp()) ON CONFLICT (projector_key, event_id) DO NOTHING',
-            [$projectorKey, $eventId->value],
+            'INSERT INTO prc_process_projection_receipts (projector_key, event_occurred_at, event_id, applied_generation, applied_at)
+             VALUES (?, ?::timestamptz, ?, ?, clock_timestamp())
+             ON CONFLICT (projector_key, event_occurred_at, event_id) DO NOTHING',
+            [$projectorKey, $eventOccurredAt, $eventId->value, $appliedGeneration],
         ) === 1;
     }
 
     /**
      * Rebuild выдаёт receipts страницы одним statement; возвращает число НОВЫХ (ранее unapplied) событий.
      *
-     * @param  list<ProcessUuid>  $eventIds
+     * @param  list<ProjectedEvent>  $events
      */
-    public function insertReceipts(string $projectorKey, array $eventIds): int
+    public function insertReceipts(string $projectorKey, array $events, int $appliedGeneration = 1): int
     {
         CallerTransaction::require('Projection receipts insert');
-        if ($eventIds === []) {
+        if ($events === []) {
             return 0;
+        }
+        $timestamps = [];
+        $ids = [];
+        foreach ($events as $event) {
+            if ($event->occurredAt === null || $event->occurredAt === '') {
+                throw new \InvalidArgumentException('ProjectedEvent.occurredAt is required for partitioned receipts: '.$event->eventId->value);
+            }
+            $timestamps[] = $event->occurredAt;
+            $ids[] = $event->eventId->value;
         }
 
         return DB::affectingStatement(
-            'INSERT INTO prc_process_projection_receipts (projector_key, event_id, applied_at)
-             SELECT ?::text, e, clock_timestamp() FROM unnest(?::uuid[]) AS e WHERE true
-             ON CONFLICT (projector_key, event_id) DO NOTHING',
-            [$projectorKey, self::uuidArray($eventIds)],
+            'INSERT INTO prc_process_projection_receipts (projector_key, event_occurred_at, event_id, applied_generation, applied_at)
+             SELECT ?::text, e.ts, e.eid, ?::bigint, clock_timestamp()
+             FROM unnest(?::timestamptz[], ?::uuid[]) AS e(ts, eid)
+             ON CONFLICT (projector_key, event_occurred_at, event_id) DO NOTHING',
+            [
+                $projectorKey,
+                $appliedGeneration,
+                PostgresBulkInserter::pgTextArray($timestamps),
+                PostgresBulkInserter::pgTextArray($ids),
+            ],
         );
     }
 
@@ -282,7 +298,8 @@ final readonly class ProjectionRepository
     public function receiptCount(string $projectorKey, array $kinds): int
     {
         return (LedgerRow::one(
-            'SELECT count(*) AS n FROM prc_process_projection_receipts r JOIN prc_process_transitions t ON t.event_id = r.event_id
+            'SELECT count(*) AS n FROM prc_process_projection_receipts r
+             JOIN prc_process_transitions t ON t.occurred_at = r.event_occurred_at AND t.event_id = r.event_id
              WHERE r.projector_key = ? AND t.entity_kind IN ('.LedgerRow::placeholders(count($kinds)).')',
             [$projectorKey, ...$kinds],
         ) ?? throw new \LogicException('Aggregate query always returns a row.'))->int('n');
@@ -296,9 +313,11 @@ final readonly class ProjectionRepository
     public function receiptCountSince(string $projectorKey, array $kinds, string $occurredFrom): int
     {
         return (LedgerRow::one(
-            'SELECT count(*) AS n FROM prc_process_projection_receipts r JOIN prc_process_transitions t ON t.event_id = r.event_id
-             WHERE r.projector_key = ? AND t.entity_kind IN ('.LedgerRow::placeholders(count($kinds)).') AND t.occurred_at >= ?::timestamptz',
-            [$projectorKey, ...$kinds, $occurredFrom],
+            'SELECT count(*) AS n FROM prc_process_projection_receipts r
+             JOIN prc_process_transitions t ON t.occurred_at = r.event_occurred_at AND t.event_id = r.event_id
+             WHERE r.projector_key = ? AND t.entity_kind IN ('.LedgerRow::placeholders(count($kinds)).')
+               AND r.event_occurred_at >= ?::timestamptz AND t.occurred_at >= ?::timestamptz',
+            [$projectorKey, ...$kinds, $occurredFrom, $occurredFrom],
         ) ?? throw new \LogicException('Aggregate query always returns a row.'))->int('n');
     }
 
@@ -388,7 +407,7 @@ final readonly class ProjectionRepository
             SELECT t.event_id::text AS event_id, r.projector_key, o.message_id IS NOT NULL AS fanout_pending,
                    NOT (t.entity_kind = 'work' AND t.previous_state = 'admitted' AND t.new_state = 'admitted' AND t.reason_code = 'capacity_wait') AS projection_required
             FROM prc_process_transitions t
-            LEFT JOIN prc_process_projection_receipts r ON r.event_id = t.event_id
+            LEFT JOIN prc_process_projection_receipts r ON r.event_occurred_at = t.occurred_at AND r.event_id = t.event_id
             LEFT JOIN prc_process_outbox o ON o.dedup_key = 'project:' || t.event_id::text
                  AND o.kind = 'projection' AND o.published_at IS NULL
             WHERE t.event_id = ANY(?::uuid[])
@@ -425,12 +444,14 @@ final readonly class ProjectionRepository
         $ids = self::uuidArray($eventIds);
 
         return (LedgerRow::one(sql: <<<SQL
-            WITH removed_receipts AS (
-                DELETE FROM prc_process_projection_receipts WHERE event_id = ANY(?::uuid[])
-            ),
-            removed_events AS (
+            WITH removed_events AS (
                 DELETE FROM prc_process_transitions WHERE event_id = ANY(?::uuid[])
-                RETURNING event_id
+                RETURNING occurred_at, event_id
+            ),
+            removed_receipts AS (
+                DELETE FROM prc_process_projection_receipts r
+                USING removed_events e
+                WHERE r.event_occurred_at = e.occurred_at AND r.event_id = e.event_id
             ),
             marked AS (
                 UPDATE prc_process_projection_states
@@ -438,7 +459,7 @@ final readonly class ProjectionRepository
                 WHERE projector_key IN ({$keys}) AND EXISTS (SELECT 1 FROM removed_events)
             )
             SELECT count(*) AS pruned FROM removed_events
-            SQL, bindings: [$ids, $ids, ...$projectorKeys]) ?? throw new \LogicException('Aggregate query always returns a row.'))->int('pruned');
+            SQL, bindings: [$ids, ...$projectorKeys]) ?? throw new \LogicException('Aggregate query always returns a row.'))->int('pruned');
     }
 
     private function fetchState(string $projectorKey, string $lock): ?ProjectionState
@@ -482,6 +503,7 @@ final readonly class ProjectionRepository
             schemaVersion: $row->int('schema_version'),
             stage: $row->nullableString('stage'),
             cohortKey: $row->nullableString('cohort_key'),
+            occurredAt: $row->string('occurred_at'),
         );
     }
 

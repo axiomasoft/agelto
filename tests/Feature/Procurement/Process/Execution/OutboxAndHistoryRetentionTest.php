@@ -6,6 +6,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Projection\PruneResult;
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\Handlers\PublishedOutbox;
+use App\Services\PartitionCoverage;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Diagnostics\ProcessLedgerInspector;
 use App\Services\Procurement\Process\Projection\MetricProjector;
@@ -97,17 +98,21 @@ test('команда истории соблюдает предел пакето
     DB::table('prc_process_work')->where('id', $work->value->value)->update(['state' => 'cancelled', 'reason_code' => 'cancelled']);
     $projector = app(MetricProjector::class);
     $pending = ProjectionFixtures::transition($work, 'ready');
-    $projector->apply($pending);
+    $day500 = now('UTC')->subDays(500);
+    $day400 = now('UTC')->subDays(400);
+    app(PartitionCoverage::class)->ensureMonths('prc_process_transitions', [$day500, $day400]);
+    app(PartitionCoverage::class)->ensureDays('prc_process_projection_receipts', [$day500, $day400]);
     DB::table('prc_process_transitions')->where('event_id', $pending->value)
         ->update(['occurred_at' => DB::raw("clock_timestamp() - interval '500 days'")]);
+    $projector->apply($pending);
 
     $eligible = [];
     for ($i = 0; $i < 4; $i++) {
         $event = ProjectionFixtures::transition($work, 'ready');
-        $projector->apply($event);
-        retentionOutbox($event)->update(['published_at' => DB::raw('clock_timestamp()')]);
         DB::table('prc_process_transitions')->where('event_id', $event->value)
             ->update(['occurred_at' => DB::raw("clock_timestamp() - interval '400 days'")]);
+        $projector->apply($event);
+        retentionOutbox($event)->update(['published_at' => DB::raw('clock_timestamp()')]);
         $eligible[] = $event->value;
     }
     $tail = ProjectionFixtures::transition(work: $work, new: 'cancelled', reason: 'cancelled', previous: 'ready');
@@ -157,11 +162,15 @@ test('очистка проходит полную страницу неподт
     $pending = [ProjectionFixtures::transition($work, 'ready'), ProjectionFixtures::transition($work, 'ready')];
     $eligible = ProjectionFixtures::transition($work, 'ready');
     $tail = ProjectionFixtures::transition($work, 'cancelled', 'cancelled', 'ready');
+    $day500 = now('UTC')->subDays(500);
+    $day400 = now('UTC')->subDays(400);
+    app(PartitionCoverage::class)->ensureMonths('prc_process_transitions', [$day500, $day400]);
+    app(PartitionCoverage::class)->ensureDays('prc_process_projection_receipts', [$day500, $day400]);
     foreach ([...$pending, $eligible] as $event) {
-        app(MetricProjector::class)->apply($event);
         DB::table('prc_process_transitions')->where('event_id', $event->value)->update([
             'occurred_at' => DB::raw($event === $eligible ? "clock_timestamp() - interval '400 days'" : "clock_timestamp() - interval '500 days'"),
         ]);
+        app(MetricProjector::class)->apply($event);
     }
     retentionOutbox($eligible)->update(['published_at' => DB::raw('clock_timestamp()')]);
 

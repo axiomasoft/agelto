@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Process;
 
+use App\Repositories\Procurement\Process\Projection\ProjectionCheckpointRepository;
 use App\Repositories\Procurement\Process\Projection\ProjectionRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Projection\ProjectionRegistry;
@@ -26,8 +27,13 @@ final class PruneHistoryCommand extends Command
 {
     private const int TIME_BUDGET_NS = 30_000_000_000;
 
-    public function handle(RetentionService $retention, ProjectionRegistry $registry, ProjectionRepository $projections, ProcessClock $clock): int
-    {
+    public function handle(
+        RetentionService $retention,
+        ProjectionRegistry $registry,
+        ProjectionRepository $projections,
+        ProcessClock $clock,
+        ProjectionCheckpointRepository $checkpoints,
+    ): int {
         $maxBatches = filter_var($this->option('max-batches'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if ($maxBatches === false) {
             $this->error('--max-batches должен быть положительным целым числом.');
@@ -38,7 +44,7 @@ final class PruneHistoryCommand extends Command
         $now = $clock->dbNow()->value;
         if ($this->option('dry-run')) {
             $this->info('Кандидатов в этом batch: '.count($retention->candidates($now)).'.');
-            $this->reportCompleteness($registry, $projections);
+            $this->reportCompleteness($registry, $projections, $checkpoints);
 
             return self::SUCCESS;
         }
@@ -53,7 +59,7 @@ final class PruneHistoryCommand extends Command
             if ($result->deferredForMaintenance) {
                 $this->warn('Rebuild в maintenance: batch отложен, ничего не удалено.');
                 if ($batch === 0) {
-                    $this->reportCompleteness($registry, $projections);
+                    $this->reportCompleteness($registry, $projections, $checkpoints);
 
                     return self::SUCCESS;
                 }
@@ -67,25 +73,39 @@ final class PruneHistoryCommand extends Command
             }
         }
         $this->info("Удалено {$pruned}, оставлено до подтверждения projections {$ineligible}.");
-        $this->reportCompleteness($registry, $projections);
+        $this->reportCompleteness($registry, $projections, $checkpoints);
 
         return self::SUCCESS;
     }
 
-    private function reportCompleteness(ProjectionRegistry $registry, ProjectionRepository $projections): void
-    {
-        $incomplete = [];
+    private function reportCompleteness(
+        ProjectionRegistry $registry,
+        ProjectionRepository $projections,
+        ProjectionCheckpointRepository $checkpoints,
+    ): void {
+        $incompleteNoCheckpoint = [];
+        $checkpointOnly = [];
         foreach (array_keys($registry->all()) as $key) {
             $state = $projections->state($key);
-            if ($state !== null && ! $state->historyComplete) {
-                $incomplete[] = $key;
+            if ($state === null || $state->historyComplete) {
+                continue;
+            }
+            if ($checkpoints->latestCheckpoint($key) !== null) {
+                $checkpointOnly[] = $key;
+            } else {
+                $incompleteNoCheckpoint[] = $key;
             }
         }
-        if ($incomplete === []) {
+        if ($incompleteNoCheckpoint === [] && $checkpointOnly === []) {
             $this->info('История всех projectors полна: rebuild доступен.');
 
             return;
         }
-        $this->warn('История неполна, rebuild недоступен (history_unavailable): '.implode(', ', $incomplete).'.');
+        if ($checkpointOnly !== []) {
+            $this->warn('Полная история с нуля архивирована, доступен rebuild от checkpoint: '.implode(', ', $checkpointOnly).'.');
+        }
+        if ($incompleteNoCheckpoint !== []) {
+            $this->warn('История неполна, rebuild недоступен (history_unavailable): '.implode(', ', $incompleteNoCheckpoint).'.');
+        }
     }
 }

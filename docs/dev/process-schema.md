@@ -244,6 +244,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_21_120000_create_llm_cost_daily.php` | keep | Идемпотентная витрина дневных агрегатов стоимости и токенов LLM (llm_cost_daily) с PK (day, provider, model, billing_mode) и cost_micros = NULL для subscription_quota без партиционирования vendor-таблицы llm_provider_calls (M2.4). |
 | `2026_12_21_130000_create_projection_checkpoints_and_tune_transition_indexes.php` | keep | Неизменяемые checkpoint-снимки проекций (prc_process_projection_checkpoints) и перевод prc_process_transitions_run_time_idx / work_time_idx в частичные индексы WHERE run_id/work_id IS NOT NULL по ADR 0012 (M3.1). |
 | `2026_12_21_140000_update_prc_bids_lot_unique_indexes.php` | keep | Включение lot_id с NULLS NOT DISTINCT в оба частичных UNIQUE-индекса prc_bids (prc_bids_identified_participant_unique и prc_bids_anonymous_participant_unique) для поддержки подачи одного участника на разные лоты без PG 23505 (H1b.2). |
+| `2026_12_21_150000_partition_transitions_and_receipts.php` | keep | Месячное партиционирование prc_process_transitions по occurred_at (PK (occurred_at, event_id), удаление occurred_idx, occurred_at в 4 *_seq_unique) и дневное партиционирование prc_process_projection_receipts по event_occurred_at (PK (projector_key, event_occurred_at, event_id), applied_generation, снятие FK ON DELETE RESTRICT) по ADR 0012 (M3.2). |
 
 Параметры Process Outbox — `PARTITION BY RANGE (created_at);`
 
@@ -676,7 +677,7 @@ Owner: `Repositories/Procurement/Process`; retention: journal.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
-| event_id | uuid | no | event_id uuid PRIMARY KEY |
+| event_id | uuid | no | event_id uuid NOT NULL |
 | entity_kind | text | no | entity_kind text NOT NULL |
 | work_id | uuid | yes | work_id uuid NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION |
 | run_id | uuid | yes | run_id uuid NULL REFERENCES prc_process_runs(id) → prc_process_runs(id) ON DELETE NO ACTION |
@@ -695,20 +696,20 @@ Owner: `Repositories/Procurement/Process`; retention: journal.
 | schema_version | smallint | no | schema_version smallint NOT NULL |
 
 Constraints:
+- `CONSTRAINT prc_process_transitions_pkey PRIMARY KEY (occurred_at, event_id)`
+- `CONSTRAINT prc_process_transitions_entity_seq_check CHECK (entity_seq >= 1)`
 - `CONSTRAINT prc_process_transitions_details_schema_check CHECK ((details IS NULL) = (details_schema_version IS NULL))`
 - `CONSTRAINT prc_process_transitions_entity_check CHECK ( num_nonnulls(work_id, run_id, control_id, incident_id) = 1 AND ((entity_kind='work' AND work_id IS NOT NULL) OR (entity_kind='run' AND run_id IS NOT NULL) OR (entity_kind='control' AND control_id IS NOT NULL) OR (entity_kind='incident' AND incident_id IS NOT NULL)) )`
-- `CHECK (details_schema_version > 0)`
-- `CHECK (schema_version > 0)`
-- `CHECK ((details IS NULL) = (details_schema_version IS NULL))`
+- `CONSTRAINT prc_process_transitions_details_schema_version_check CHECK (details_schema_version > 0)`
+- `CONSTRAINT prc_process_transitions_schema_version_check CHECK (schema_version > 0)`
 
 Indexes:
-- `CREATE UNIQUE INDEX prc_process_transitions_control_seq_unique ON prc_process_transitions (control_id, entity_seq) WHERE control_id IS NOT NULL;`
+- `CREATE UNIQUE INDEX prc_process_transitions_control_seq_unique ON prc_process_transitions (control_id, entity_seq, occurred_at) WHERE control_id IS NOT NULL;`
 - `CREATE INDEX prc_process_transitions_work_time_idx ON prc_process_transitions (work_id, occurred_at, event_id) WHERE work_id IS NOT NULL;`
-- `CREATE UNIQUE INDEX prc_process_transitions_incident_seq_unique ON prc_process_transitions (incident_id, entity_seq) WHERE incident_id IS NOT NULL;`
-- `CREATE UNIQUE INDEX prc_process_transitions_work_seq_unique ON prc_process_transitions (work_id, entity_seq) WHERE work_id IS NOT NULL;`
-- `CREATE UNIQUE INDEX prc_process_transitions_run_seq_unique ON prc_process_transitions (run_id, entity_seq) WHERE run_id IS NOT NULL;`
+- `CREATE UNIQUE INDEX prc_process_transitions_incident_seq_unique ON prc_process_transitions (incident_id, entity_seq, occurred_at) WHERE incident_id IS NOT NULL;`
+- `CREATE UNIQUE INDEX prc_process_transitions_work_seq_unique ON prc_process_transitions (work_id, entity_seq, occurred_at) WHERE work_id IS NOT NULL;`
+- `CREATE UNIQUE INDEX prc_process_transitions_run_seq_unique ON prc_process_transitions (run_id, entity_seq, occurred_at) WHERE run_id IS NOT NULL;`
 - `CREATE INDEX prc_process_transitions_run_time_idx ON prc_process_transitions (run_id, occurred_at, event_id) WHERE run_id IS NOT NULL;`
-- `CREATE INDEX prc_process_transitions_occurred_idx ON public.prc_process_transitions USING btree (occurred_at, event_id)`
 - `CREATE INDEX prc_process_transitions_work_state_time_idx ON public.prc_process_transitions USING btree (entity_kind, new_state, occurred_at) WHERE (entity_kind = 'work'::text)`
 
 #### prc_process_outbox
@@ -913,14 +914,17 @@ Owner: `Repositories/Procurement/Process`; retention: projection.
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | projector_key | text | no | projector_key text NOT NULL REFERENCES prc_process_projection_states(projector_key) → prc_process_projection_states(projector_key) ON DELETE NO ACTION |
-| event_id | uuid | no | event_id uuid NOT NULL REFERENCES prc_process_transitions(event_id) ON DELETE RESTRICT ON DELETE RESTRICT → prc_process_transitions(event_id) ON DELETE RESTRICT |
+| event_occurred_at | timestamptz | no | event_occurred_at timestamptz NOT NULL |
+| event_id | uuid | no | event_id uuid NOT NULL |
+| applied_generation | bigint | no | applied_generation bigint NOT NULL DEFAULT 1 |
 | applied_at | timestamptz | no | applied_at timestamptz NOT NULL |
 
 Constraints:
-- `PRIMARY KEY(projector_key,event_id)`
+- `PRIMARY KEY (projector_key, event_occurred_at, event_id)`
+- `CONSTRAINT prc_process_projection_receipts_applied_generation_check CHECK (applied_generation > 0)`
 
 Indexes:
-- `CREATE INDEX prc_process_projection_receipts_event_idx ON prc_process_projection_receipts(event_id)`
+- `CREATE INDEX prc_process_projection_receipts_event_idx ON prc_process_projection_receipts (event_occurred_at, event_id)`
 
 #### prc_source_targets
 
@@ -5494,17 +5498,19 @@ Retention: projection.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | projector_key | text / text | NO | text NOT NULL |
+| event_occurred_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | event_id | uuid / uuid | NO | uuid NOT NULL |
+| applied_generation | bigint / int8 | NO | bigint DEFAULT 1 NOT NULL |
 | applied_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 
 Constraints:
-- `prc_process_projection_receipts_event_id_fkey`: `FOREIGN KEY (event_id) REFERENCES prc_process_transitions(event_id) ON DELETE RESTRICT`
-- `prc_process_projection_receipts_pkey`: `PRIMARY KEY (projector_key, event_id)`
+- `prc_process_projection_receipts_applied_generation_check`: `CHECK ((applied_generation > 0))`
+- `prc_process_projection_receipts_pkey`: `PRIMARY KEY (projector_key, event_occurred_at, event_id)`
 - `prc_process_projection_receipts_projector_key_fkey`: `FOREIGN KEY (projector_key) REFERENCES prc_process_projection_states(projector_key)`
 
 Indexes:
-- `prc_process_projection_receipts_event_idx`: `CREATE INDEX prc_process_projection_receipts_event_idx ON public.prc_process_projection_receipts USING btree (event_id)`
-- `prc_process_projection_receipts_pkey`: `CREATE UNIQUE INDEX prc_process_projection_receipts_pkey ON public.prc_process_projection_receipts USING btree (projector_key, event_id)`
+- `prc_process_projection_receipts_event_idx`: `CREATE INDEX prc_process_projection_receipts_event_idx ON ONLY public.prc_process_projection_receipts USING btree (event_occurred_at, event_id)`
+- `prc_process_projection_receipts_pkey`: `CREATE UNIQUE INDEX prc_process_projection_receipts_pkey ON ONLY public.prc_process_projection_receipts USING btree (projector_key, event_occurred_at, event_id)`
 
 #### prc_process_projection_states
 
@@ -5649,21 +5655,20 @@ Constraints:
 - `prc_process_transitions_entity_check`: `CHECK (((num_nonnulls(work_id, run_id, control_id, incident_id) = 1) AND (((entity_kind = 'work'::text) AND (work_id IS NOT NULL)) OR ((entity_kind = 'run'::text) AND (run_id IS NOT NULL)) OR ((entity_kind = 'control'::text) AND (control_id IS NOT NULL)) OR ((entity_kind = 'incident'::text) AND (incident_id IS NOT NULL)))))`
 - `prc_process_transitions_entity_seq_check`: `CHECK ((entity_seq >= 1))`
 - `prc_process_transitions_incident_id_fkey`: `FOREIGN KEY (incident_id) REFERENCES prc_process_incidents(id)`
-- `prc_process_transitions_pkey`: `PRIMARY KEY (event_id)`
+- `prc_process_transitions_pkey`: `PRIMARY KEY (occurred_at, event_id)`
 - `prc_process_transitions_run_id_fkey`: `FOREIGN KEY (run_id) REFERENCES prc_process_runs(id)`
 - `prc_process_transitions_schema_version_check`: `CHECK ((schema_version > 0))`
 - `prc_process_transitions_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id)`
 
 Indexes:
-- `prc_process_transitions_control_seq_unique`: `CREATE UNIQUE INDEX prc_process_transitions_control_seq_unique ON public.prc_process_transitions USING btree (control_id, entity_seq) WHERE (control_id IS NOT NULL)`
-- `prc_process_transitions_incident_seq_unique`: `CREATE UNIQUE INDEX prc_process_transitions_incident_seq_unique ON public.prc_process_transitions USING btree (incident_id, entity_seq) WHERE (incident_id IS NOT NULL)`
-- `prc_process_transitions_occurred_idx`: `CREATE INDEX prc_process_transitions_occurred_idx ON public.prc_process_transitions USING btree (occurred_at, event_id)`
-- `prc_process_transitions_pkey`: `CREATE UNIQUE INDEX prc_process_transitions_pkey ON public.prc_process_transitions USING btree (event_id)`
-- `prc_process_transitions_run_seq_unique`: `CREATE UNIQUE INDEX prc_process_transitions_run_seq_unique ON public.prc_process_transitions USING btree (run_id, entity_seq) WHERE (run_id IS NOT NULL)`
-- `prc_process_transitions_run_time_idx`: `CREATE INDEX prc_process_transitions_run_time_idx ON public.prc_process_transitions USING btree (run_id, occurred_at, event_id) WHERE (run_id IS NOT NULL)`
-- `prc_process_transitions_work_seq_unique`: `CREATE UNIQUE INDEX prc_process_transitions_work_seq_unique ON public.prc_process_transitions USING btree (work_id, entity_seq) WHERE (work_id IS NOT NULL)`
-- `prc_process_transitions_work_state_time_idx`: `CREATE INDEX prc_process_transitions_work_state_time_idx ON public.prc_process_transitions USING btree (entity_kind, new_state, occurred_at) WHERE (entity_kind = 'work'::text)`
-- `prc_process_transitions_work_time_idx`: `CREATE INDEX prc_process_transitions_work_time_idx ON public.prc_process_transitions USING btree (work_id, occurred_at, event_id) WHERE (work_id IS NOT NULL)`
+- `prc_process_transitions_control_seq_unique`: `CREATE UNIQUE INDEX prc_process_transitions_control_seq_unique ON ONLY public.prc_process_transitions USING btree (control_id, entity_seq, occurred_at) WHERE (control_id IS NOT NULL)`
+- `prc_process_transitions_incident_seq_unique`: `CREATE UNIQUE INDEX prc_process_transitions_incident_seq_unique ON ONLY public.prc_process_transitions USING btree (incident_id, entity_seq, occurred_at) WHERE (incident_id IS NOT NULL)`
+- `prc_process_transitions_pkey`: `CREATE UNIQUE INDEX prc_process_transitions_pkey ON ONLY public.prc_process_transitions USING btree (occurred_at, event_id)`
+- `prc_process_transitions_run_seq_unique`: `CREATE UNIQUE INDEX prc_process_transitions_run_seq_unique ON ONLY public.prc_process_transitions USING btree (run_id, entity_seq, occurred_at) WHERE (run_id IS NOT NULL)`
+- `prc_process_transitions_run_time_idx`: `CREATE INDEX prc_process_transitions_run_time_idx ON ONLY public.prc_process_transitions USING btree (run_id, occurred_at, event_id) WHERE (run_id IS NOT NULL)`
+- `prc_process_transitions_work_seq_unique`: `CREATE UNIQUE INDEX prc_process_transitions_work_seq_unique ON ONLY public.prc_process_transitions USING btree (work_id, entity_seq, occurred_at) WHERE (work_id IS NOT NULL)`
+- `prc_process_transitions_work_state_time_idx`: `CREATE INDEX prc_process_transitions_work_state_time_idx ON ONLY public.prc_process_transitions USING btree (entity_kind, new_state, occurred_at) WHERE (entity_kind = 'work'::text)`
+- `prc_process_transitions_work_time_idx`: `CREATE INDEX prc_process_transitions_work_time_idx ON ONLY public.prc_process_transitions USING btree (work_id, occurred_at, event_id) WHERE (work_id IS NOT NULL)`
 
 #### prc_process_work
 

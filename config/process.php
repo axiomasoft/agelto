@@ -132,12 +132,11 @@ return [
         'prune_batch' => 500,
     ],
 
-    // Retention history: начальные проектные defaults, не нормативные сроки.
-    // Transitions и operator audit хранятся минимум 365 дней (boot отвергает меньше); активные
-    // incidents, нетерминальные work/runs и последнее состояние каждой сущности не удаляются.
+    // Retention history: горячее окно в PostgreSQL — минимум 90 дней (ADR 0012);
+    // аудит операторов (минимум 365 дней суммарно) хранится в холодном архиве S3.
     'retention' => [
-        'transition_days' => 365,
-        'audit_days' => 365,
+        'transition_days' => 90,
+        'audit_days' => 90,
     ],
 
     // Кооперативный heartbeat: CAS не чаще heartbeat_seconds по monotonic clock;

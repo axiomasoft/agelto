@@ -160,7 +160,9 @@ final readonly class PlatformMetricsReadRepository
             WHERE (w.cohort_key=? OR w.platform_id=(SELECT id FROM prc_platforms WHERE code=?))
               AND NOT (t.entity_kind = 'work' AND t.previous_state = 'admitted' AND t.new_state = 'admitted' AND t.reason_code = 'capacity_wait')
               AND NOT EXISTS (SELECT 1 FROM prc_process_projection_receipts r
-              WHERE r.projector_key='work_transitions' AND r.event_id=t.event_id)", ['platform:'.$platform->value, $platform->value]);
+              WHERE r.projector_key='work_transitions' AND r.event_occurred_at=t.occurred_at AND r.event_id=t.event_id)
+              AND NOT EXISTS (SELECT 1 FROM prc_process_projection_checkpoints cp
+              WHERE cp.projector_key='work_transitions' AND t.occurred_at < cp.covered_until)", ['platform:'.$platform->value, $platform->value]);
 
         return max(0, $row?->int('lag') ?? 0);
     }

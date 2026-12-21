@@ -7,13 +7,13 @@ namespace App\Services\Procurement\Process\Projection;
 use Illuminate\Contracts\Config\Repository;
 
 /**
- * Boot-validated policy `process.retention`: сроки хранения ledger history.
- * Transitions и operator audit — минимум 365 дней; меньшие значения отвергаются с путём ключа,
- * а не заменяются default.
+ * Boot-validated policy `process.retention`: сроки горячего хранения ledger history в PostgreSQL.
+ * По утверждённому ADR 0012 горячее окно transitions и operator audit в БД — минимум 90 дней;
+ * операторский аудит минимум 365 дней обеспечивается холодным архивом S3.
  */
 final readonly class RetentionPolicy
 {
-    public const int MINIMUM_DAYS = 365;
+    public const int MINIMUM_DAYS = 90;
 
     public int $transitionDays;
 

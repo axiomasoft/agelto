@@ -29,7 +29,7 @@ return [
         CleanupHandlerKey::DocumentsRepresentations->value => $handler(Handlers\Representations::class, 'Заменённые представления', 168, 60, 100, 'Триггер БД требует минимум сутки. Срок округляется вверх до целых суток. Требуется DOCUMENT_REPRESENTATION_GC_ENABLED.'),
         CleanupHandlerKey::DocumentsNonEstimates->value => $handler(Handlers\NonEstimateRepresentations::class, 'Несметные представления', 0, 1, 100, 'После удаления оригинала. Требуются оба флага документного GC.'),
         CleanupHandlerKey::DocumentsTemporary->value => $handler(Handlers\TemporaryFiles::class, 'Временные файлы и рабочие каталоги', 24, hint: 'Аварийный обход. Защитный интервал не менее часа.'),
-        CleanupHandlerKey::ProcessTransitions->value => $handler(Handlers\Transitions::class, 'История переходов и проекций', 8760, hint: 'Действуют минимумы Process Core от 365 дней.'),
+        CleanupHandlerKey::ProcessTransitions->value => $handler(Handlers\Transitions::class, 'История переходов и проекций', 2160, hint: 'Действуют минимумы Process Core от 90 дней в PostgreSQL; операторский аудит от 365 дней обеспечивается холодным архивом S3.'),
         CleanupHandlerKey::ProcessRaw->value => $handler(Handlers\RawArtifacts::class, 'Устаревшие raw-объекты', 720, 60, 100, 'Без исходных доказательств. Минимум 30 дней.'),
         CleanupHandlerKey::ProcessStaged->value => $handler(Handlers\StagedOutbound::class, 'Временные файлы исходящих запросов', 2, hint: 'Минимум 2 часа.'),
         CleanupHandlerKey::AnalysisDiagnostics->value => $handler(Handlers\Diagnostics::class, 'Диагностические каталоги', 720, hint: 'Минимум сутки.'),

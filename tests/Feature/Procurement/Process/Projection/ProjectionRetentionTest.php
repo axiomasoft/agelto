@@ -82,16 +82,18 @@ test('maintenance откладывает prune целиком: source остаё
         ->and((bool) DB::table('prc_process_projection_states')->where('projector_key', 'work_transitions')->value('history_complete'))->toBeTrue();
 });
 
-test('FK RESTRICT защищает историю от неупорядоченного удаления; batch ограничен политикой', function (): void {
+test('FK ON DELETE RESTRICT снят на партиционированных receipts (ADR 0012); batch ограничен политикой', function (): void {
     ['work' => $work] = Fixture::workInRun();
     $event = Fixture::transition($work, 'succeeded', null, 'running');
     app(MetricProjector::class)->apply($event);
 
     $constraint = DB::selectOne("SELECT confdeltype FROM pg_constraint WHERE conrelid = 'prc_process_projection_receipts'::regclass
         AND confrelid = 'prc_process_transitions'::regclass AND contype = 'f'");
-    expect($constraint->confdeltype)->toBe('r')
-        ->and(LedgerFixtures::sqlState(fn () => DB::table('prc_process_transitions')->where('event_id', $event->value)->delete()))->toBe('23001')
-        ->and(DB::table('prc_process_transitions')->where('event_id', $event->value)->exists())->toBeTrue();
+    expect($constraint)->toBeNull();
+
+    // Прямой партиционированный PK receipts включает event_occurred_at.
+    $pk = DB::selectOne("SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = 'prc_process_projection_receipts'::regclass AND contype = 'p'");
+    expect($pk?->def)->toBe('PRIMARY KEY (projector_key, event_occurred_at, event_id)');
 
     config()->set('process.projection.prune_batch', 1);
     expect(fn () => app(ProjectionRetention::class)->prune([$event, LedgerFixtures::uuid()]))->toThrow(InvalidArgumentException::class);

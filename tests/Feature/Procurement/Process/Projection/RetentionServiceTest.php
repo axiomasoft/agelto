@@ -12,10 +12,12 @@ use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Projection\ProjectionRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\PartitionCoverage;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Process\Projection\MetricProjector;
 use App\Services\Procurement\Process\Projection\RetentionPolicy;
 use App\Services\Procurement\Process\Projection\RetentionService;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -27,7 +29,24 @@ pest()->group('projection-retention');
 
 function ageEvent(ProcessUuid $event, int $days): void
 {
-    DB::table('prc_process_transitions')->where('event_id', $event->value)->update(['occurred_at' => DB::raw("clock_timestamp() - interval '{$days} days'")]);
+    $target = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->modify("-{$days} days");
+    $carbonTarget = Carbon::instance($target);
+    $coverage = app(PartitionCoverage::class);
+    $coverage->ensureMonths('prc_process_transitions', [$carbonTarget]);
+    $coverage->ensureDays('prc_process_projection_receipts', [$carbonTarget]);
+    DB::transaction(static function () use ($event, $days): void {
+        $oldOccurredAt = DB::table('prc_process_transitions')->where('event_id', $event->value)->value('occurred_at');
+        $newOccurredAt = DB::selectOne(
+            "UPDATE prc_process_transitions SET occurred_at = clock_timestamp() - interval '{$days} days' WHERE event_id = ? RETURNING occurred_at::text AS ts",
+            [$event->value],
+        )?->ts;
+        if ($oldOccurredAt !== null && $newOccurredAt !== null) {
+            DB::update(
+                'UPDATE prc_process_projection_receipts SET event_occurred_at = ?::timestamptz WHERE event_occurred_at = ?::timestamptz AND event_id = ?',
+                [$newOccurredAt, $oldOccurredAt, $event->value],
+            );
+        }
+    });
 }
 
 function terminate(WorkId $work): void
@@ -52,26 +71,30 @@ function candidateIds(): array
     return array_map(static fn (ProcessUuid $id): string => $id->value, app(RetentionService::class)->candidates(new DateTimeImmutable));
 }
 
-test('retention: старое non-last transition терминальной work — кандидат; свежее, последнее и нетерминальной work — нет', function (): void {
+test('retention: старое transition терминальной work (включая последний tombstone по ADR 0012) — кандидат; свежее и нетерминальной work — нет', function (): void {
     $terminal = cancelledWork();
     $old = Fixture::transition($terminal, 'ready');
     $last = Fixture::transition($terminal, 'cancelled', 'cancelled', 'ready');
     $fresh = Fixture::transition($terminal, 'cancelled', 'cancelled', 'ready');
-    ageEvent($old, 400);
-    ageEvent($last, 400);
+    ageEvent($old, 120);
+    ageEvent($last, 120);
     ageEvent($fresh, 10);
 
     ['work' => $live] = Fixture::workInRun();
     $liveOld = Fixture::transition($live, 'ready');
     Fixture::transition($live, 'admitted', null, 'ready');
-    ageEvent($liveOld, 900);
+    ageEvent($liveOld, 120);
 
-    // $last не последний (есть $fresh), поэтому кандидаты — $old и $last; $fresh свежий; live work активна.
+    // Отказ от tombstone >90д (ADR 0012): все события терминальной work старше 90д — кандидаты; свежее и live work — нет.
     expect(candidateIds())->toEqualCanonicalizing([$old->value, $last->value]);
+
+    // Единственное старое событие терминальной work тоже является кандидатом (состояние хранится в prc_process_work).
+    ageEvent($fresh, 120);
+    expect(candidateIds())->toEqualCanonicalizing([$old->value, $last->value, $fresh->value]);
 });
 
-test('retention: последнее transition сущности и operator audit внутри audit_days сохраняются', function (): void {
-    config()->set('process.retention', ['transition_days' => 365, 'audit_days' => 800]);
+test('retention: operator audit внутри повышенного audit_days сохраняется, старше audit_days — кандидат вместе с tombstone', function (): void {
+    config()->set('process.retention', ['transition_days' => 90, 'audit_days' => 365]);
     $work = cancelledWork();
     $system = Fixture::transition($work, 'ready');
     $operator = LedgerFixtures::uuid();
@@ -88,20 +111,20 @@ test('retention: последнее transition сущности и operator audi
         actorId: 9,
     ));
     $tail = Fixture::transition($work, 'cancelled', 'cancelled', 'ready');
-    ageEvent($system, 500);
-    ageEvent($operator, 500);
-    ageEvent($tail, 500);
+    ageEvent($system, 120);
+    ageEvent($operator, 120);
+    ageEvent($tail, 120);
     app()->forgetInstance(RetentionPolicy::class);
     app()->forgetInstance(RetentionService::class);
 
-    // Operator audit моложе 800 дней и хвост истории остаются; только system transition устарел.
-    expect(candidateIds())->toBe([$system->value]);
+    // Operator audit моложе 365 дней сохраняется; system-события старше 90 дней (включая tail) — кандидаты.
+    expect(candidateIds())->toEqualCanonicalizing([$system->value, $tail->value]);
 
-    ageEvent($operator, 900);
-    expect(candidateIds())->toEqualCanonicalizing([$system->value, $operator->value]);
+    ageEvent($operator, 400);
+    expect(candidateIds())->toEqualCanonicalizing([$system->value, $operator->value, $tail->value]);
 });
 
-test('retention: нерешённый incident хранит историю, resolved — отдаёт non-last события', function (): void {
+test('retention: нерешённый incident хранит историю, resolved — отдаёт все события старше TTL (без tombstone)', function (): void {
     $incident = LedgerFixtures::uuid();
     $events = [LedgerFixtures::uuid(), LedgerFixtures::uuid()];
     app(ProcessTransaction::class)->run(function () use ($incident, $events): void {
@@ -118,27 +141,29 @@ test('retention: нерешённый incident хранит историю, reso
         ));
     });
     foreach ($events as $event) {
-        ageEvent($event, 500);
+        ageEvent($event, 120);
     }
     expect(candidateIds())->toBe([]);
 
     DB::update("UPDATE prc_process_incidents SET state = 'resolved', resolved_at = clock_timestamp() WHERE id = ?", [$incident->value]);
-    expect(candidateIds())->toBe([$events[0]->value]);
+    expect(candidateIds())->toEqualCanonicalizing([$events[0]->value, $events[1]->value]);
 });
 
-test('retention: prune удаляет только подтверждённые projections; повтор идемпотентен; policy отвергает срок меньше 365 дней', function (): void {
+test('retention: prune удаляет только подтверждённые projections; повтор идемпотентен; policy отвергает срок меньше 90 дней', function (): void {
     $work = cancelledWork();
     $old = Fixture::transition($work, 'ready');
     Fixture::transition($work, 'cancelled', 'cancelled', 'ready');
-    ageEvent($old, 400);
     app(MetricProjector::class)->ensureStates();
     $service = app(RetentionService::class);
+    ageEvent($old, 120);
 
     // Receipt отсутствует: кандидат выбран, но ProjectionRetention его не удаляет.
     $first = $service->prune(new DateTimeImmutable);
     expect([$first->pruned, $first->ineligible])->toBe([0, 1])
         ->and(DB::table('prc_process_transitions')->where('event_id', $old->value)->exists())->toBeTrue();
 
+    $eventRow = DB::table('prc_process_transitions')->where('event_id', $old->value)->value('occurred_at');
+    app(PartitionCoverage::class)->ensureDays('prc_process_projection_receipts', [Carbon::parse((string) $eventRow, 'UTC')]);
     app(MetricProjector::class)->apply($old);
     DB::table('prc_process_outbox')->where('dedup_key', 'project:'.$old->value)->update(['published_at' => DB::raw('clock_timestamp()')]);
     $second = $service->prune(new DateTimeImmutable);
@@ -146,14 +171,17 @@ test('retention: prune удаляет только подтверждённые 
         ->and(DB::table('prc_process_transitions')->where('event_id', $old->value)->exists())->toBeFalse()
         ->and($service->prune(new DateTimeImmutable)->pruned)->toBe(0);
 
-    foreach ([['transition_days' => 364, 'audit_days' => 365], ['transition_days' => 365, 'audit_days' => 30], ['transition_days' => 365]] as $bad) {
+    foreach ([['transition_days' => 89, 'audit_days' => 90], ['transition_days' => 90, 'audit_days' => 30], ['transition_days' => 90]] as $bad) {
         config()->set('process.retention', $bad);
         expect(fn () => new RetentionPolicy(config()))->toThrow(InvalidArgumentException::class);
     }
+    config()->set('process.retention', ['transition_days' => 90, 'audit_days' => 90]);
+    expect((new RetentionPolicy(config()))->transitionDays)->toBe(90);
 });
 
 function setEventTime(ProcessUuid $event, string $utc): void
 {
+    app(PartitionCoverage::class)->ensureMonths('prc_process_transitions', [Carbon::parse($utc, 'UTC')]);
     DB::table('prc_process_transitions')->where('event_id', $event->value)->update(['occurred_at' => $utc.'+00']);
 }
 
@@ -163,29 +191,28 @@ function candidateIdsAt(DateTimeImmutable $now): array
     return array_map(static fn (ProcessUuid $id): string => $id->value, app(RetentionService::class)->candidates($now));
 }
 
-test('month boundary: срок — ровно 365 суток; граница строгая, високосный год и конец месяца не сдвигают её', function (): void {
+test('month boundary: срок — ровно 90 суток; граница строгая, високосный год и конец месяца не сдвигают её', function (): void {
     $work = cancelledWork();
     $before = Fixture::transition($work, 'ready');
     $atCutoff = Fixture::transition($work, 'ready');
-    // Хвост сущности — максимальный entity_seq, поэтому делаем его последним.
-    $last = Fixture::transition($work, 'cancelled', 'cancelled', 'ready');
-    setEventTime($last, '2000-01-01 00:00:00');
+    $fresh = Fixture::transition($work, 'cancelled', 'cancelled', 'ready');
+    setEventTime($fresh, '2029-01-01 00:00:00');
 
-    // Не високосный интервал: 2027-03-01 − 365 суток = 2026-03-01.
-    setEventTime($before, '2026-02-28 23:59:59');
-    setEventTime($atCutoff, '2026-03-01 00:00:00');
+    // Не високосный интервал: 2027-03-01 − 90 суток = 2026-12-01.
+    setEventTime($before, '2026-11-30 23:59:59');
+    setEventTime($atCutoff, '2026-12-01 00:00:00');
     expect(candidateIdsAt(new DateTimeImmutable('2027-03-01 00:00:00', new DateTimeZone('UTC'))))
         ->toContain($before->value)->not->toContain($atCutoff->value);
 
-    // Через 29 февраля 2028: 2028-03-01 − 365 суток = 2027-03-02 (календарный «минус год» дал бы 2027-03-01).
-    setEventTime($before, '2027-03-01 23:59:59');
-    setEventTime($atCutoff, '2027-03-02 00:00:00');
+    // Через 29 февраля 2028: 2028-03-01 − 90 суток = 2027-12-02.
+    setEventTime($before, '2027-12-01 23:59:59');
+    setEventTime($atCutoff, '2027-12-02 00:00:00');
     expect(candidateIdsAt(new DateTimeImmutable('2028-03-01 00:00:00', new DateTimeZone('UTC'))))
         ->toContain($before->value)->not->toContain($atCutoff->value);
 
-    // Конец месяца и граница года: 2027-12-31 − 365 суток = 2026-12-31.
-    setEventTime($before, '2026-12-30 23:59:59');
-    setEventTime($atCutoff, '2026-12-31 00:00:00');
+    // Конец месяца и граница года: 2027-12-31 − 90 суток = 2027-10-02.
+    setEventTime($before, '2027-10-01 23:59:59');
+    setEventTime($atCutoff, '2027-10-02 00:00:00');
     expect(candidateIdsAt(new DateTimeImmutable('2027-12-31 00:00:00', new DateTimeZone('UTC'))))
         ->toContain($before->value)->not->toContain($atCutoff->value);
 });
@@ -193,18 +220,18 @@ test('month boundary: срок — ровно 365 суток; граница с�
 test('month boundary: тот же момент в другой зоне, в том числе с DST, даёт тот же cutoff', function (): void {
     $work = cancelledWork();
     $old = Fixture::transition($work, 'ready');
-    Fixture::transition($work, 'cancelled', 'cancelled', 'ready');
-    // now = 2027-03-14 06:30 UTC — 01:30 EST в Нью-Йорке за 30 минут до перехода на DST; ровно 365 суток
-    // назад — 2026-03-14 06:30 UTC. Wall-clock арифметика в зоне с DST сдвинула бы cutoff на час.
+    $fresh = Fixture::transition($work, 'cancelled', 'cancelled', 'ready');
+    setEventTime($fresh, '2029-01-01 00:00:00');
+    // now = 2027-03-14 06:30 UTC — ровно 90 суток назад: 2026-12-14 06:30 UTC.
     $instant = '2027-03-14 06:30:00';
-    setEventTime($old, '2026-03-14 06:29:59');
+    setEventTime($old, '2026-12-14 06:29:59');
 
     foreach (['UTC', 'Europe/Moscow', 'America/New_York', 'Pacific/Auckland'] as $zone) {
         $now = (new DateTimeImmutable($instant, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($zone));
         expect(candidateIdsAt($now))->toBe([$old->value], $zone);
     }
 
-    setEventTime($old, '2026-03-14 06:30:00');
+    setEventTime($old, '2026-12-14 06:30:00');
     foreach (['UTC', 'America/New_York', 'Pacific/Auckland'] as $zone) {
         $now = (new DateTimeImmutable($instant, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($zone));
         expect(candidateIdsAt($now))->toBe([], $zone);
@@ -215,9 +242,9 @@ test('process:prune-history: --dry-run ничего не удаляет; реа�
     $work = cancelledWork();
     $old = Fixture::transition($work, 'ready');
     Fixture::transition($work, 'cancelled', 'cancelled', 'ready');
-    ageEvent($old, 400);
     app(MetricProjector::class)->ensureStates();
     app(MetricProjector::class)->apply($old);
+    ageEvent($old, 120);
     DB::table('prc_process_outbox')->where('dedup_key', 'project:'.$old->value)->update(['published_at' => DB::raw('clock_timestamp()')]);
 
     $this->artisan('process:prune-history', ['--dry-run' => true])
@@ -267,7 +294,7 @@ function candidatesAmong(array $events): array
     return array_values(array_intersect(candidateIds(), $wanted));
 }
 
-test('retention: события run — кандидаты только после закрытия discovery и терминального required work; observes и хвост не мешают и не удаляются', function (): void {
+test('retention: события run — кандидаты после закрытия discovery и терминального required work (включая tail по ADR 0012); observes не мешает', function (): void {
     ['run' => $run, 'work' => $required] = Fixture::workInRun();
     ['work' => $observed] = Fixture::workInRun();
     $links = app(WorkStoreRepository::class);
@@ -278,9 +305,9 @@ test('retention: события run — кандидаты только посл
     $second = nextRunEvent($run);
     $tail = nextRunEvent($run);
     foreach ([$first, $second, $tail] as $event) {
-        ageEvent($event, 400);
+        ageEvent($event, 120);
     }
-    $nonTail = [$first->value, $second->value];
+    $allRunEvents = [$first->value, $second->value, $tail->value];
 
     // discovery ещё собирает work: события run нужны и при нетерминальной required work, и когда она уже терминальна.
     expect(candidatesAmong([$first, $second, $tail]))->toBe([]);
@@ -295,19 +322,19 @@ test('retention: события run — кандидаты только посл
     expect(candidatesAmong([$first, $second, $tail]))->toBe([]);
 
     terminate($late);
-    expect(candidatesAmong([$first, $second, $tail]))->toEqualCanonicalizing($nonTail)
+    expect(candidatesAmong([$first, $second, $tail]))->toEqualCanonicalizing($allRunEvents)
         ->and(DB::table('prc_process_work')->where('id', $observed->value->value)->value('state'))->toBe('ready');
 
-    // incomplete — тоже закрытый discovery; хвост остаётся.
+    // incomplete — тоже закрытый discovery; после tombstone waiver все старые события доступны.
     DB::update("UPDATE prc_process_runs SET discovery_outcome = 'incomplete', discovery_reason_code = 'budget' WHERE id = ?", [$run->value]);
-    expect(candidatesAmong([$first, $second, $tail]))->toEqualCanonicalizing($nonTail);
+    expect(candidatesAmong([$first, $second, $tail]))->toEqualCanonicalizing($allRunEvents);
 
     // Свежее событие run не кандидат даже при закрытом discovery и терминальной work.
     ageEvent($second, 10);
-    expect(candidatesAmong([$first, $second, $tail]))->toBe([$first->value]);
+    expect(candidatesAmong([$first, $second, $tail]))->toEqualCanonicalizing([$first->value, $tail->value]);
 });
 
-test('retention: события control — кандидат только non-last; единственное и последнее transition scope остаётся', function (): void {
+test('retention: события control старше TTL (включая tail и единственное событие) — кандидаты по ADR 0012', function (): void {
     $scope = LedgerFixtures::uuid();
     $single = LedgerFixtures::uuid();
     $root = LedgerFixtures::uuid();
@@ -328,7 +355,7 @@ test('retention: события control — кандидат только non-la
             actor: $actor,
             actorId: $actor === ActorKind::Operator ? 7 : null,
         ));
-        ageEvent($event, 400);
+        ageEvent($event, 120);
 
         return $event;
     };
@@ -337,10 +364,10 @@ test('retention: события control — кандидат только non-la
     $tail = $record($scope, 3, ActorKind::System);
     $only = $record($single, 1, ActorKind::System);
 
-    // Operator audit старше audit_days отдаётся наравне с system; хвост scope и единственное transition другого scope — нет.
-    expect(candidatesAmong([$first, $second, $tail, $only]))->toEqualCanonicalizing([$first->value, $second->value]);
+    // По ADR 0012 (общий TTL 90д + tombstone waiver) все 4 события — кандидаты.
+    expect(candidatesAmong([$first, $second, $tail, $only]))->toEqualCanonicalizing([$first->value, $second->value, $tail->value, $only->value]);
 
-    // Свежая версия делает прежний хвост обычным non-last событием.
+    // Свежая версия не становится кандидатом.
     $next = $record($single, 2, ActorKind::System);
     ageEvent($next, 10);
     expect(candidatesAmong([$only, $next]))->toBe([$only->value]);
@@ -366,9 +393,9 @@ function confirmedPrunableEvent(ActorKind $actor = ActorKind::System, array $det
         details: $details,
     ));
     Fixture::transition($work, 'cancelled', 'cancelled', 'ready');
-    ageEvent($old, 400);
     app(MetricProjector::class)->ensureStates();
     app(MetricProjector::class)->apply($old);
+    ageEvent($old, 120);
     DB::table('prc_process_outbox')->where('dedup_key', 'project:'.$old->value)->update(['published_at' => DB::raw('clock_timestamp()')]);
 
     return [$work, $old];

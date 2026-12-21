@@ -140,7 +140,7 @@ class SchemaInventoryTest(unittest.TestCase):
                          sorted(str(p.relative_to(ROOT)) for p in (ROOT / "database/migrations").glob("*.php")))
         self.assertEqual(len(self.inventory["baseline"]["tables"]), 195)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
-        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2446)
+        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2448)
         self.assertNotIn(
             "recipe_json",
             [c["column_name"] for c in self.inventory["baseline"]["tables"]["prc_analysis_runs"]["columns"]],
@@ -186,6 +186,8 @@ class SchemaInventoryTest(unittest.TestCase):
             ("prc_process_projection_checkpoints", "event_count", "int8", "NO"),
             ("prc_process_projection_checkpoints", "digest", "text", "NO"),
             ("prc_process_projection_checkpoints", "created_at", "timestamptz", "NO"),
+            ("prc_process_projection_receipts", "event_occurred_at", "timestamptz", "NO"),
+            ("prc_process_projection_receipts", "applied_generation", "int8", "NO"),
         ):
             with self.subTest(table=table, field=field):
                 columns = self.inventory["baseline"]["tables"][table]["columns"]
@@ -246,6 +248,19 @@ class SchemaInventoryTest(unittest.TestCase):
         }
         self.assertIn("WHERE (run_id IS NOT NULL)", transition_indexes["prc_process_transitions_run_time_idx"])
         self.assertIn("WHERE (work_id IS NOT NULL)", transition_indexes["prc_process_transitions_work_time_idx"])
+        self.assertNotIn("prc_process_transitions_occurred_idx", transition_indexes)
+        self.assertIn("(occurred_at, event_id)", transition_indexes["prc_process_transitions_pkey"])
+        self.assertIn("(work_id, entity_seq, occurred_at)", transition_indexes["prc_process_transitions_work_seq_unique"])
+        self.assertIn("(run_id, entity_seq, occurred_at)", transition_indexes["prc_process_transitions_run_seq_unique"])
+        self.assertIn("(control_id, entity_seq, occurred_at)", transition_indexes["prc_process_transitions_control_seq_unique"])
+        self.assertIn("(incident_id, entity_seq, occurred_at)", transition_indexes["prc_process_transitions_incident_seq_unique"])
+        receipt_constraints = {
+            c["name"]: c["definition"]
+            for c in self.inventory["baseline"]["tables"]["prc_process_projection_receipts"]["constraints"]
+        }
+        self.assertNotIn("prc_process_projection_receipts_event_id_fkey", receipt_constraints)
+        self.assertEqual(receipt_constraints["prc_process_projection_receipts_pkey"], "PRIMARY KEY (projector_key, event_occurred_at, event_id)")
+        self.assertIn("prc_process_projection_receipts_applied_generation_check", receipt_constraints)
         bid_indexes = {
             i["indexname"]: i["indexdef"]
             for i in self.inventory["baseline"]["tables"]["prc_bids"]["indexes"]

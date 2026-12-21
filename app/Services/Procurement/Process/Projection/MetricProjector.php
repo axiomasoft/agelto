@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Projection\ProjectionApplyStatus;
 use App\Enums\Procurement\Process\Projection\ProjectionMode;
 use App\Exceptions\Procurement\Process\ProjectionSchemaError;
+use App\Repositories\Procurement\Process\Projection\ProjectionCheckpointRepository;
 use App\Repositories\Procurement\Process\Projection\ProjectionRepository;
 use App\Services\Procurement\Process\Contracts\ProjectionReducer;
 use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
@@ -30,6 +31,7 @@ final readonly class MetricProjector
         private ProjectionRegistry $registry,
         private ProjectionRepository $projections,
         private ProcessTransaction $transaction,
+        private ProjectionCheckpointRepository $checkpoints = new ProjectionCheckpointRepository,
     ) {}
 
     /** State каждого зарегистрированного consumer существует (generation 1, active) до его первого запуска. */
@@ -123,7 +125,15 @@ final readonly class MetricProjector
         } catch (ProjectionSchemaError) {
             return ProjectionApplyStatus::SchemaInvalid;
         }
-        if (! $this->projections->insertReceipt($key, $eventId)) {
+        if ($event->occurredAt === null || $event->occurredAt === '') {
+            throw new \LogicException('ProjectedEvent.occurredAt is required for partitioned receipts: '.$event->eventId->value);
+        }
+        // Повторная доставка события старше закрытого checkpoint.covered_until после дропа
+        // старых партиций receipts идемпотентно игнорируется без обращения к receipts и без удвоения счётчика.
+        if ($this->checkpoints->isCoveredByCheckpoint($key, $event->occurredAt)) {
+            return ProjectionApplyStatus::Duplicate;
+        }
+        if (! $this->projections->insertReceipt($key, $event->eventId, $event->occurredAt, $state->activeGeneration)) {
             return ProjectionApplyStatus::Duplicate;
         }
         foreach ($deltas as $delta) {

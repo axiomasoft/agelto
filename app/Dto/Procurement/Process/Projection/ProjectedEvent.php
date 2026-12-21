@@ -24,6 +24,7 @@ final readonly class ProjectedEvent
         public int $schemaVersion,
         public ?string $stage,
         public ?string $cohortKey,
+        public ?string $occurredAt = null,
     ) {
         ProcessValue::positive($entitySeq);
         ProcessValue::positive($schemaVersion);

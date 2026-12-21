@@ -65,7 +65,8 @@ final readonly class ProjectionCheckpointer
             if ($state->mode !== ProjectionMode::Active) {
                 return self::refused('maintenance');
             }
-            if (! $state->historyComplete) {
+            $latest = $this->checkpoints->latestCheckpoint($projectorKey);
+            if (! $state->historyComplete && $latest === null) {
                 return self::refused('history_unavailable');
             }
             if ($state->catalogHash->hex !== $catalogHash->hex) {
@@ -77,7 +78,6 @@ final readonly class ProjectionCheckpointer
                 return self::refused('safety_margin_not_met');
             }
 
-            $latest = $this->checkpoints->latestCheckpoint($projectorKey);
             if ($latest !== null && $this->checkpoints->compareTimestamps($targetCoveredUntil, $latest['covered_until']) <= 0) {
                 return [
                     'status' => 'noop',

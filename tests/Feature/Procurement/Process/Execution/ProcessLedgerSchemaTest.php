@@ -69,7 +69,8 @@ test('partial indexes due lease claim fairness provider recovery и fault budget
         ->and($indexes['prc_process_outbox_published_idx'])->toEndWith('(published_at, message_id) WHERE (published_at IS NOT NULL)')
         ->and($indexes['prc_process_outbox_quarantined_idx'])->toEndWith("(kind, available_at, message_id) WHERE ((published_at IS NULL) AND starts_with(last_error_code, 'quarantined_'::text))")
         ->and($indexes['prc_process_outbox_pending_dedup_idx'])->toEndWith('(dedup_key) WHERE (published_at IS NULL)')
-        ->and($indexes['prc_process_transitions_incident_seq_unique'])->toEndWith('(incident_id, entity_seq) WHERE (incident_id IS NOT NULL)');
+        ->and($indexes['prc_process_transitions_incident_seq_unique'])->toEndWith('(incident_id, entity_seq, occurred_at) WHERE (incident_id IS NOT NULL)')
+        ->and($indexes->has('prc_process_transitions_occurred_idx'))->toBeFalse();
 });
 
 test('значения ENUM стадий и состояний совпадают с контрактом Process Core', function (): void {
@@ -164,9 +165,10 @@ test('остальные null pairs и entity CHECK journal, crawl block и hand
         'id' => LedgerFixtures::uuid()->value, 'crawl_run_id' => $subject['crawl_run']->value, 'block_key' => (string) Str::uuid(),
         'partition_payload' => '{}', 'partition_schema_version' => 1, 'filter_hash' => DB::raw("decode('".$subject['filter_hash']->hex."', 'hex')"), ...$overrides,
     ]);
+    $fixedOccurredAt = now('UTC')->startOfHour()->toIso8601String();
     $transition = fn (array $overrides): Closure => fn () => DB::table('prc_process_transitions')->insert([
         'event_id' => LedgerFixtures::uuid()->value, 'entity_kind' => 'run', 'run_id' => $subject['run']->value, 'entity_seq' => 99,
-        'new_state' => 'collecting', 'actor_kind' => 'system', 'schema_version' => 1, ...$overrides,
+        'new_state' => 'collecting', 'actor_kind' => 'system', 'schema_version' => 1, 'occurred_at' => $fixedOccurredAt, ...$overrides,
     ]);
     $hold = fn (array $overrides): Closure => fn () => DB::table('prc_process_handler_holds')->insert([
         'id' => LedgerFixtures::uuid()->value, 'stage' => 'listing', 'handler_version' => (string) Str::uuid(), ...$overrides,

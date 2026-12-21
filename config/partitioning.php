@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Services\Storage\OutboxPartitionPreDropHook;
+use App\Services\Storage\ProjectionReceiptsPreDropHook;
+use App\Services\Storage\TransitionsPartitionPreDropHook;
 
 return [
     /*
@@ -38,6 +40,22 @@ return [
             'retention_hours' => 72,
             'keep_table' => false,
             'pre_drop_hook' => OutboxPartitionPreDropHook::class,
+        ],
+        'prc_process_transitions' => [
+            'column' => 'occurred_at',
+            'interval' => 'monthly',
+            'premake' => 3,
+            'retention_days' => 90,
+            'keep_table' => false,
+            'pre_drop_hook' => TransitionsPartitionPreDropHook::class,
+        ],
+        'prc_process_projection_receipts' => [
+            'column' => 'event_occurred_at',
+            'interval' => 'daily',
+            'premake' => 4,
+            'retention_days' => 7,
+            'keep_table' => false,
+            'pre_drop_hook' => ProjectionReceiptsPreDropHook::class,
         ],
     ],
 
@@ -95,6 +113,19 @@ return [
         'llm_call_blobs' => [
             'prefix' => 'ai/llm-calls/',
             'expire_days' => (int) env('AI_STORAGE_LLM_BLOBS_EXPIRE_DAYS', 90),
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Холодный архив партиций (S3, COPY CSV + zstd + manifest SHA-256)
+    |--------------------------------------------------------------------------
+    */
+    'cold_archive' => [
+        'transitions' => [
+            'disk' => (string) env('TRANSITIONS_ARCHIVE_DISK', 's3'),
+            'prefix' => (string) env('TRANSITIONS_ARCHIVE_PREFIX', 'archive/prc_process_transitions'),
+            'min_audit_retention_days' => 365,
         ],
     ],
 ];

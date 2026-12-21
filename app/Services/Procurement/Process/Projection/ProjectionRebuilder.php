@@ -52,12 +52,12 @@ final readonly class ProjectionRebuilder
         $mayOwnGate = false;
 
         try {
-            $refused = $this->transaction->run(function () use ($projectorKey, $catalogHash, $token, &$mayOwnGate): ?RebuildStatus {
+            $refused = $this->transaction->run(function () use ($projectorKey, $catalogHash, $token, $useCheckpoint, &$mayOwnGate): ?RebuildStatus {
                 $state = $this->projections->stateForUpdate($projectorKey) ?? throw new \LogicException('Projection state vanished after seeding: '.$projectorKey);
                 if ($state->mode !== ProjectionMode::Active) {
                     return RebuildStatus::Busy;
                 }
-                if (! $state->historyComplete) {
+                if (! $state->historyComplete && (! $useCheckpoint || $this->checkpoints->latestCheckpoint($projectorKey) === null)) {
                     return RebuildStatus::HistoryUnavailable;
                 }
                 if ($state->catalogHash->hex !== $catalogHash->hex) {
@@ -114,14 +114,14 @@ final readonly class ProjectionRebuilder
                     throw new RebuildAborted(RebuildStatus::Busy);
                 }
                 $baseGeneration = $state->activeGeneration;
-                if (! $state->historyComplete) {
+                $checkpoint = $useCheckpoint ? $this->checkpoints->latestCheckpoint($projectorKey) : null;
+                if (! $state->historyComplete && $checkpoint === null) {
                     throw new RebuildAborted(RebuildStatus::HistoryUnavailable);
                 }
                 if ($state->catalogHash->hex !== $catalogHash->hex) {
                     throw new RebuildAborted(RebuildStatus::CatalogMismatch);
                 }
                 $kinds = $reducer->entityKinds();
-                $checkpoint = $useCheckpoint ? $this->checkpoints->latestCheckpoint($projectorKey) : null;
                 $eventCountInScope = $checkpoint !== null
                     ? $this->projections->countEventsSince($kinds, $checkpoint['covered_until'], $this->policy->rebuildMaxEvents + 1)
                     : $this->projections->countEvents($kinds, $this->policy->rebuildMaxEvents + 1);
@@ -173,7 +173,7 @@ final readonly class ProjectionRebuilder
                         $ids[] = $event->eventId;
                     }
                     $this->boundByDeadline($deadline);
-                    $unapplied += $this->projections->insertReceipts($projectorKey, $ids);
+                    $unapplied += $this->projections->insertReceipts($projectorKey, $page, $generation);
                     $tailProcessed += count($page);
                     $processed += count($page);
                     $after = $ids === [] ? $after : $ids[array_key_last($ids)];

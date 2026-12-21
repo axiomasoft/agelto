@@ -72,6 +72,66 @@ final readonly class ProjectionCheckpointRepository
     }
 
     /**
+     * Минимальная граница `covered_until` среди последних checkpoint всех указанных проекторов.
+     * Возвращает null, если хотя бы у одного проектора checkpoint отсутствует.
+     *
+     * @param  list<string>  $projectorKeys
+     */
+    public function minCoveredUntil(array $projectorKeys): ?string
+    {
+        $uniqueKeys = array_values(array_unique($projectorKeys));
+        if ($uniqueKeys === []) {
+            return null;
+        }
+        $placeholders = LedgerRow::placeholders(count($uniqueKeys));
+        $row = LedgerRow::one(
+            <<<SQL
+            SELECT
+                count(DISTINCT projector_key) AS covered_count,
+                min(covered_until)::text AS min_covered_until
+            FROM (
+                SELECT DISTINCT ON (projector_key)
+                    projector_key,
+                    covered_until
+                FROM prc_process_projection_checkpoints
+                WHERE projector_key IN ({$placeholders})
+                ORDER BY projector_key, checkpoint_generation DESC
+            ) latest
+            SQL,
+            $uniqueKeys,
+        );
+        if ($row === null || $row->int('covered_count') !== count($uniqueKeys)) {
+            return null;
+        }
+
+        return $row->nullableString('min_covered_until');
+    }
+
+    /**
+     * Проверяет, что событие с `occurred_at` уже закрыто последним checkpoint проектора:
+     * `occurred_at < latest_checkpoint.covered_until`.
+     */
+    public function isCoveredByCheckpoint(string $projectorKey, string $occurredAt): bool
+    {
+        return (LedgerRow::one(
+            <<<'SQL'
+            SELECT EXISTS (
+                SELECT 1
+                FROM (
+                    SELECT covered_until
+                    FROM prc_process_projection_checkpoints
+                    WHERE projector_key = ?
+                    ORDER BY checkpoint_generation DESC
+                    LIMIT 1
+                ) cp
+                WHERE ?::timestamptz < cp.covered_until
+            ) AS covered
+            SQL,
+            [$projectorKey, $occurredAt],
+        ) ?? throw new \LogicException('Checkpoint coverage query always returns a row.'))->bool('covered');
+    }
+
+    /**
      * Проверяет, что окно `(-inf, coveredUntil)` закрыто для проектора: нет pending projection
      * outbox в окне и нет неприменённых projection-required переходов в окне.
      *
@@ -132,6 +192,7 @@ final readonly class ProjectionCheckpointRepository
                     FROM prc_process_transitions t
                     LEFT JOIN prc_process_projection_receipts r
                       ON r.projector_key = ?
+                     AND r.event_occurred_at = t.occurred_at
                      AND r.event_id = t.event_id
                     WHERE t.entity_kind IN ({$kindPlaceholders})
                       AND NOT (
