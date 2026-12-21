@@ -124,9 +124,22 @@ final readonly class EisXmlNoticeParser
             '//*[local-name()="contactEMail"]',
         ]);
 
-        ['parties' => $parties, 'stats' => $partiesStats] = $this->extractParties($xpath);
+        $noticeCustomerCode = $ikz !== null ? $ikz['ikz_customer_code'] : null;
+        ['parties' => $parties, 'stats' => $partiesStats] = $this->extractParties($xpath, $noticeCustomerCode);
         ['documents' => $documents, 'stats' => $documentsStats] = $this->extractDocuments($xpath, $identity, $allowedDocumentHosts);
         $details = $this->extractExtensionDetails($xpath);
+        $regionCode = null;
+        foreach ($parties as $party) {
+            if ($party->role === ProcurementPartyRole::Customer && $party->organization->regionCode !== null) {
+                $regionCode = $party->organization->regionCode;
+                break;
+            }
+        }
+        $regionCode ??= PartiesParser::extractTaxIdsFromCustomerCode($noticeCustomerCode)['region_code'];
+        $regionCode ??= PartiesParser::regionCodeFromLabel($this->firstText($xpath, [
+            '//*[local-name()="commonInfo"]/*[local-name()="region"]',
+            '//*[local-name()="region"]',
+        ]));
 
         $commonInfo = new CommonInfoData(
             extension: new EisDetailExtension(
@@ -167,6 +180,7 @@ final readonly class EisXmlNoticeParser
             financingRows: [],
             items: [],
             initialPrice: $initialPrice,
+            regionCode: $regionCode,
         );
 
         $complete = $title !== '' && ($initialPrice !== null || $ikz !== null);
@@ -503,7 +517,7 @@ final readonly class EisXmlNoticeParser
      *     stats: array{containerPresent: bool, raw: int, accepted: int, skipped: int, duplicates: int, conflicting: int}
      * }
      */
-    private function extractParties(\DOMXPath $xpath): array
+    private function extractParties(\DOMXPath $xpath, ?string $noticeCustomerCode = null): array
     {
         $containers = $xpath->query(
             '//*[local-name()="customerRequirementsInfo"] | //*[local-name()="customerRequirements"] | //*[local-name()="purchaseResponsibleInfo"] | //*[local-name()="purchaseResponsible"]'
@@ -545,8 +559,33 @@ final readonly class EisXmlNoticeParser
 
                     continue;
                 }
-                $inn = $this->firstText($xpath, ['./*[local-name()="INN"]'], $node);
-                $kpp = $this->firstText($xpath, ['./*[local-name()="KPP"]'], $node);
+                $rawInn = $this->firstText($xpath, ['./*[local-name()="INN"]'], $node);
+                $rawKpp = $this->firstText($xpath, ['./*[local-name()="KPP"]'], $node);
+                // Keep explicit XML <INN> format validation compatible with existing fixtures (EisAlternativeSourcesTest);
+                // strict INN-10 checksum validation is always enforced when deriving inn/kpp from IKZ customer_code.
+                $inn = $rawInn !== null && preg_match('/^(?:\d{10}|\d{12})$/D', $rawInn) === 1 ? $rawInn : null;
+                $kpp = PartiesParser::isValidKpp($rawKpp) ? $rawKpp : null;
+                $localCustomerCode = null;
+                $derivedRegionCode = null;
+                if ($candidate['role'] === ProcurementPartyRole::Customer) {
+                    $localIkzRaw = $this->firstText($xpath, [
+                        './ancestor::*[local-name()="customerRequirementInfo" or local-name()="customerRequirement"][1]//*[local-name()="IKZInfo"]/*[local-name()="purchaseCode"]',
+                        './ancestor::*[local-name()="customerRequirementInfo" or local-name()="customerRequirement"][1]//*[local-name()="purchaseCode"]',
+                    ], $node);
+                    $localIkz = EisIkzParser::parseLoose($localIkzRaw);
+                    $localCustomerCode = $localIkzRaw !== null
+                        ? ($localIkz !== null ? $localIkz['ikz_customer_code'] : null)
+                        : $noticeCustomerCode;
+                    $derived = PartiesParser::extractTaxIdsFromCustomerCode($localCustomerCode);
+                    if ($inn === null) {
+                        $inn = $derived['inn'];
+                    }
+                    if ($kpp === null) {
+                        $kpp = $derived['kpp'];
+                    }
+                    $derivedRegionCode = $derived['region_code'];
+                }
+                $partyRegionCode = PartiesParser::regionCodeFromKpp($kpp) ?? $derivedRegionCode;
                 $ogrn = $this->firstText($xpath, ['./*[local-name()="OGRN"]'], $node);
                 $regNum = $this->firstText($xpath, ['./*[local-name()="regNum"]'], $node);
                 $exactKey = $candidate['role']->value.'|'.($inn ?? '').'|'.($kpp ?? '').'|'.($ogrn ?? '').'|'.($regNum ?? '').'|'.$fullName;
@@ -587,6 +626,13 @@ final readonly class EisXmlNoticeParser
                         value: $regNum,
                     );
                 }
+                if ($localCustomerCode !== null && $derivedRegionCode !== null) {
+                    $identifiers[] = new OrganizationIdentifierData(
+                        platformCode: EisDefinition::CODE,
+                        type: 'customer_code',
+                        value: $localCustomerCode,
+                    );
+                }
 
                 $parties[] = new PartyData(
                     role: $candidate['role'],
@@ -596,6 +642,7 @@ final readonly class EisXmlNoticeParser
                         kpp: $kpp,
                         ogrn: $ogrn,
                         identifiers: $identifiers,
+                        regionCode: $partyRegionCode,
                     ),
                 );
                 $stats['accepted']++;
@@ -666,6 +713,9 @@ final readonly class EisXmlNoticeParser
                     continue;
                 }
                 $urlRaw = $this->firstText($xpath, ['./*[local-name()="url"]'], $node);
+                $docDescriptionRaw = $this->firstText($xpath, ['./*[local-name()="docDescription"]'], $node);
+                $docDescription = $docDescriptionRaw !== null ? CardDomHelper::normalizeWhitespace($docDescriptionRaw) : null;
+                $kind = $docDescription !== null && $docDescription !== '' ? $docDescription : null;
                 $title = $this->firstText($xpath, ['./*[local-name()="fileName"]', './*[local-name()="docDescription"]'], $node);
                 if ($urlRaw === null || $title === null) {
                     $stats['skipped']++;
@@ -692,7 +742,7 @@ final readonly class EisXmlNoticeParser
 
                     continue;
                 }
-                $signature = $title.'|'.$urlRaw;
+                $signature = $title.'|'.$urlRaw.'|'.($kind ?? '');
                 if (isset($seen[$externalId])) {
                     if ($seen[$externalId] === $signature) {
                         $stats['duplicates']++;
@@ -713,6 +763,7 @@ final readonly class EisXmlNoticeParser
                         json_encode(['attachment', $identity->type->value, $identity->value->value, $externalId], JSON_THROW_ON_ERROR),
                         1,
                     ),
+                    kind: $kind,
                 );
                 $stats['accepted']++;
             }

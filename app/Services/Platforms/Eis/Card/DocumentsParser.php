@@ -24,11 +24,20 @@ use Symfony\Component\DomCrawler\Crawler;
  * Только HTML → DTO, без записи в БД (это `DocumentIndexer`)
  * и без скачивания файла (это `DocumentDownloader`). Ссылка на файл — АБСОЛЮТНАЯ
  * (`https://zakupki.gov.ru/44fz/filestore/...`), резолвится как есть. Строка без файла-ссылки
- * (брак вёрстки/ещё не опубликован) — пропускается, без неё нет `external_id` для дедупа. Вкладка
- * не несёт колонки с типом документа — `kind` легитимно `null` для всех строк.
+ * (брак вёрстки/ещё не опубликован) — пропускается, без неё нет `external_id` для дедупа.
+ * При отсутствии `docDescription`/описания секции в вёрстке `kind` остаётся `null`.
  */
 final readonly class DocumentsParser
 {
+    /** @var list<string> */
+    private const array GENERIC_SECTION_TITLES = [
+        'прикрепленные файлы',
+        'прикреплённые файлы',
+        'файл',
+        'файлы',
+        'документы',
+    ];
+
     public function __construct(
         private DocumentUrlPolicy $targetValidator,
         private EisPolicy $policy,
@@ -72,6 +81,7 @@ final readonly class DocumentsParser
                 }
 
                 $titleMap = $this->indexLinkTitles($block);
+                $kindMap = $this->indexLinkKinds($block, $docRule->itemSelectors);
                 foreach ($extracted as $item) {
                     $href = $item['url'];
                     $externalId = $this->externalIdFromHref($href);
@@ -85,20 +95,21 @@ final readonly class DocumentsParser
                     $title = $attrTitle !== null && trim($attrTitle) !== ''
                         ? trim($attrTitle)
                         : ($item['title'] !== null && trim($item['title']) !== '' ? trim($item['title']) : '');
+                    $kind = $kindMap[$href] ?? $kindMap[$this->absoluteUrl($href)] ?? $this->extractSectionKind($block);
                     $sourceUrl = $this->absoluteUrl($href);
                     $this->targetValidator->assertDocumentUrl(url: $sourceUrl);
 
                     $documents[$externalId] ??= new DocumentData(
                         title: $title,
-                        kind: null,
+                        kind: $kind,
                         sourceUrl: $sourceUrl,
                         externalId: $externalId,
                     );
                 }
             } else {
                 $rows = CardDomHelper::firstMatching($block, $docRule?->itemSelectors, 'div.attachment');
-                $rows->each(function (Crawler $row) use (&$documents, &$incomplete, $docRule): void {
-                    $document = $this->parseRow($row, $docRule?->urlSelectors, $docRule?->titleSelectors);
+                $rows->each(function (Crawler $row) use (&$documents, &$incomplete, $docRule, $block): void {
+                    $document = $this->parseRow($row, $docRule?->urlSelectors, $docRule?->titleSelectors, $block);
 
                     if ($document === null) {
                         $incomplete = true;
@@ -149,7 +160,30 @@ final readonly class DocumentsParser
         return $map;
     }
 
-    private function parseRow(Crawler $row, ?SelectorChain $urlSelectors = null, ?SelectorChain $titleSelectors = null): ?DocumentData
+    /** @return array<string, ?string> */
+    private function indexLinkKinds(Crawler $block, ?SelectorChain $itemSelectors = null): array
+    {
+        $map = [];
+        $rows = CardDomHelper::firstMatching($block, $itemSelectors, 'div.attachment');
+        $rows->each(function (Crawler $row) use (&$map, $block): void {
+            $kind = $this->extractRowKind($row) ?? $this->extractSectionKind($row, $block);
+            if ($kind === null) {
+                return;
+            }
+            foreach ($row->filter('a[href]') as $node) {
+                $linkHref = (new Crawler($node))->attr('href');
+                if (! is_string($linkHref) || $linkHref === '') {
+                    continue;
+                }
+                $map[$linkHref] ??= $kind;
+                $map[$this->absoluteUrl($linkHref)] ??= $kind;
+            }
+        });
+
+        return $map;
+    }
+
+    private function parseRow(Crawler $row, ?SelectorChain $urlSelectors = null, ?SelectorChain $titleSelectors = null, ?Crawler $block = null): ?DocumentData
     {
         $link = CardDomHelper::firstMatching($row, $urlSelectors, 'span.section__value > a');
 
@@ -176,15 +210,80 @@ final readonly class DocumentsParser
             $title = trim($title);
         }
 
+        $kind = $this->extractRowKind($row) ?? ($block !== null ? $this->extractSectionKind($row, $block) : null);
+
         $sourceUrl = $this->absoluteUrl($href);
         $this->targetValidator->assertDocumentUrl(url: $sourceUrl);
 
         return new DocumentData(
             title: $title,
-            kind: null,
+            kind: $kind,
             sourceUrl: $sourceUrl,
             externalId: $externalId,
         );
+    }
+
+    private function extractRowKind(Crawler $row): ?string
+    {
+        foreach (['data-doc-description', 'data-kind'] as $attr) {
+            $value = $this->normalizeKind($row->attr($attr));
+            if ($value !== null) {
+                return $value;
+            }
+        }
+
+        foreach (['.docDescription', '.doc-description', 'span.section__title', 'div.section__title'] as $selector) {
+            $nodes = $row->filter($selector);
+            if ($nodes->count() === 0) {
+                continue;
+            }
+            $value = $this->normalizeKind($nodes->first()->text());
+            if ($value !== null) {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
+    private function extractSectionKind(Crawler $row, ?Crawler $fallbackBlock = null): ?string
+    {
+        $section = $row->closest('.notice-documents');
+        if ($section === null && $fallbackBlock !== null) {
+            $section = $fallbackBlock->closest('.notice-documents');
+        }
+        if ($section === null || $section->count() === 0) {
+            return null;
+        }
+
+        foreach ($section->filter('.col-sm-6.b-r .section__title, .col-sm-6 .section__title, .blockInfo__title') as $node) {
+            $crawler = new Crawler($node);
+            if ($crawler->closest('.blockFilesTabDocs') !== null) {
+                continue;
+            }
+            $value = $this->normalizeKind($crawler->text());
+            if ($value !== null) {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
+    private function normalizeKind(?string $raw): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+        $normalized = CardDomHelper::normalizeWhitespace($raw);
+        if ($normalized === '') {
+            return null;
+        }
+        if (in_array(mb_strtolower($normalized), self::GENERIC_SECTION_TITLES, true)) {
+            return null;
+        }
+
+        return $normalized;
     }
 
     /**

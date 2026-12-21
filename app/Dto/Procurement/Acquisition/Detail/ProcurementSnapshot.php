@@ -30,9 +30,13 @@ final readonly class ProcurementSnapshot
         public array $parties, public array $items, public array $financing, public array $documents,
         public array $parts, public ?object $extension = null, public ?string $sourceRevision = null,
         public array $events = [], public ?SupplierResultsData $results = null, public ?string $initialPrice = null,
+        public ?string $regionCode = null,
     ) {
         if ($initialPrice !== null && ! preg_match('/^\d{1,16}(?:\.\d{1,2})?$/D', $initialPrice)) {
             throw new \InvalidArgumentException('Invalid decimal price.');
+        }
+        if ($regionCode !== null && (preg_match('/^\d{2}$/D', $regionCode) !== 1 || $regionCode === '00')) {
+            throw new \InvalidArgumentException('Invalid region code.');
         }
         foreach (['parties' => PartyData::class, 'items' => PurchaseItemRowData::class, 'financing' => FinancingRowData::class,
             'documents' => DocumentReference::class, 'parts' => SnapshotPart::class, 'events' => JournalEntryData::class] as $field => $type) {

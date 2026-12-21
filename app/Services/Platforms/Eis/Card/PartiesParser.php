@@ -29,6 +29,212 @@ final readonly class PartiesParser
      */
     private const array ROLE_MAP = EisDefaultParsingRules::PARTY_ROLE_MAP;
 
+    /**
+     * Упорядоченный словарь сопоставления названий субъектов РФ (нормализованный нижний регистр,
+     * `ё` → `е`) к двузначному коду региона КПП/ФНС. Более специфичные подстроки идут раньше.
+     *
+     * @var list<array{0: string, 1: string}>
+     */
+    private const array REGION_PATTERNS = [
+        ['ямало-ненецк', '89'],
+        ['ханты-манс', '86'],
+        ['югра', '86'],
+        ['ненецк', '83'],
+        ['чукотск', '87'],
+        ['еврейск', '79'],
+        ['алтайск', '22'],
+        ['республика алтай', '04'],
+        ['алтай респ', '04'],
+        ['московск', '50'],
+        ['москв', '77'],
+        ['ленинградск', '47'],
+        ['санкт-петербург', '78'],
+        ['севастопол', '92'],
+        ['нижегород', '52'],
+        ['новгород', '53'],
+        ['башкортостан', '02'],
+        ['адыге', '01'],
+        ['буряти', '03'],
+        ['дагестан', '05'],
+        ['ингушети', '06'],
+        ['кабардино-балкар', '07'],
+        ['калмыки', '08'],
+        ['карачаево-черкес', '09'],
+        ['карели', '10'],
+        ['коми', '11'],
+        ['марий эл', '12'],
+        ['мордови', '13'],
+        ['якути', '14'],
+        ['саха', '14'],
+        ['осети', '15'],
+        ['татарстан', '16'],
+        ['тыва', '17'],
+        ['удмурт', '18'],
+        ['хакаси', '19'],
+        ['чечен', '20'],
+        ['чуваш', '21'],
+        ['краснодар', '23'],
+        ['краснояр', '24'],
+        ['приморск', '25'],
+        ['ставропол', '26'],
+        ['хабаровск', '27'],
+        ['амурск', '28'],
+        ['архангельск', '29'],
+        ['астрахан', '30'],
+        ['белгород', '31'],
+        ['брянск', '32'],
+        ['владимирск', '33'],
+        ['волгоград', '34'],
+        ['вологодск', '35'],
+        ['воронеж', '36'],
+        ['ивановск', '37'],
+        ['иркутск', '38'],
+        ['калининград', '39'],
+        ['калужск', '40'],
+        ['камчат', '41'],
+        ['кемеров', '42'],
+        ['кузбасс', '42'],
+        ['кировск', '43'],
+        ['костром', '44'],
+        ['курган', '45'],
+        ['курск', '46'],
+        ['липецк', '48'],
+        ['магадан', '49'],
+        ['мурман', '51'],
+        ['новосибир', '54'],
+        ['омск', '55'],
+        ['оренбург', '56'],
+        ['орлов', '57'],
+        ['пензен', '58'],
+        ['пермск', '59'],
+        ['псковск', '60'],
+        ['ростовск', '61'],
+        ['рязанск', '62'],
+        ['самарск', '63'],
+        ['саратов', '64'],
+        ['сахалин', '65'],
+        ['свердлов', '66'],
+        ['смоленск', '67'],
+        ['тамбовск', '68'],
+        ['тверск', '69'],
+        ['томск', '70'],
+        ['тульск', '71'],
+        ['тюменск', '72'],
+        ['ульянов', '73'],
+        ['челябинск', '74'],
+        ['забайкал', '75'],
+        ['ярослав', '76'],
+        ['запорож', '90'],
+        ['крым', '91'],
+        ['донецк', '93'],
+        ['днр', '93'],
+        ['луганск', '94'],
+        ['лнр', '94'],
+        ['херсон', '95'],
+        ['байконур', '99'],
+    ];
+
+    public static function isValidInn(?string $inn): bool
+    {
+        if ($inn === null) {
+            return false;
+        }
+        $length = strlen($inn);
+        if ($length === 10 && ctype_digit($inn)) {
+            $weights = [2, 4, 10, 3, 5, 9, 4, 6, 8];
+            $sum = 0;
+            for ($i = 0; $i < 9; $i++) {
+                $sum += ((int) $inn[$i]) * $weights[$i];
+            }
+
+            return ($sum % 11) % 10 === (int) $inn[9];
+        }
+        if ($length === 12 && ctype_digit($inn)) {
+            $w1 = [7, 2, 4, 10, 3, 5, 9, 4, 6, 8];
+            $w2 = [3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8];
+            $s1 = 0;
+            for ($i = 0; $i < 10; $i++) {
+                $s1 += ((int) $inn[$i]) * $w1[$i];
+            }
+            $s2 = 0;
+            for ($i = 0; $i < 11; $i++) {
+                $s2 += ((int) $inn[$i]) * $w2[$i];
+            }
+
+            return ($s1 % 11) % 10 === (int) $inn[10] && ($s2 % 11) % 10 === (int) $inn[11];
+        }
+
+        return false;
+    }
+
+    public static function isValidKpp(?string $kpp): bool
+    {
+        if ($kpp === null || preg_match('/^\d{4}[\dA-Z]{2}\d{3}$/D', $kpp) !== 1) {
+            return false;
+        }
+
+        return substr($kpp, 0, 2) !== '00';
+    }
+
+    public static function regionCodeFromKpp(?string $kpp): ?string
+    {
+        return self::isValidKpp($kpp) ? substr((string) $kpp, 0, 2) : null;
+    }
+
+    public static function regionCodeFromLabel(?string $label): ?string
+    {
+        if ($label === null) {
+            return null;
+        }
+        $trimmed = trim(CardDomHelper::normalizeWhitespace($label));
+        if ($trimmed === '') {
+            return null;
+        }
+        if (preg_match('/^\d{2}$/D', $trimmed) === 1 && $trimmed !== '00') {
+            return $trimmed;
+        }
+        $normalized = str_replace('ё', 'е', mb_strtolower($trimmed));
+        foreach (self::REGION_PATTERNS as [$needle, $code]) {
+            if (str_contains($normalized, $needle)) {
+                return $code;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Извлекает ИНН-10 и КПП-9 из 20-значного `customer_code` ИКЗ (Приказ Минфина РФ № 55н):
+     * 1 цифра (префикс уровня) + 10 цифр ИНН + 9 знаков КПП.
+     * При невалидной контрольной сумме ИНН возвращает все `null`, не фабрикуя реквизиты.
+     *
+     * @return array{inn: ?string, kpp: ?string, region_code: ?string}
+     */
+    public static function extractTaxIdsFromCustomerCode(?string $customerCode): array
+    {
+        $empty = ['inn' => null, 'kpp' => null, 'region_code' => null];
+        if ($customerCode === null || strlen($customerCode) !== 20 || preg_match('/^\d{20}$/D', $customerCode) !== 1) {
+            return $empty;
+        }
+        if ($customerCode === str_repeat('0', 20)) {
+            return $empty;
+        }
+        $inn = substr($customerCode, 1, 10);
+        if (! self::isValidInn($inn)) {
+            return $empty;
+        }
+        $kpp = substr($customerCode, 11, 9);
+        if (! self::isValidKpp($kpp)) {
+            return ['inn' => $inn, 'kpp' => null, 'region_code' => null];
+        }
+
+        return [
+            'inn' => $inn,
+            'kpp' => $kpp,
+            'region_code' => substr($kpp, 0, 2),
+        ];
+    }
+
     public function __construct(
         private ?DetailRuleSetDto $rules = null,
         private ?DriftCollector $drift = null,
@@ -225,15 +431,23 @@ final readonly class PartiesParser
         array $customers,
         Crawler $contact,
     ): array {
+        $contactRegion = self::regionCodeFromLabel($this->definition($contact, 'Регион'));
+        $isSelfCustomer = $role === ProcurementPartyRole::Customer && $allCodes !== [];
+        $selfTax = $isSelfCustomer
+            ? self::extractTaxIdsFromCustomerCode($allCodes[0])
+            : ['inn' => null, 'kpp' => null, 'region_code' => null];
         $organization = new OrganizationData(
             fullName: $name,
+            inn: $selfTax['inn'],
+            kpp: $selfTax['kpp'],
             addressRaw: $this->definition($contact, 'Место нахождения'),
             phone: $this->definition($contact, 'Номер контактного телефона'),
             email: $this->definition($contact, 'Адрес электронной почты'),
-            identifiers: $role === ProcurementPartyRole::Customer && $allCodes !== []
+            identifiers: $isSelfCustomer
                 ? [new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'organization_code', value: $code),
                     new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'customer_code', value: $allCodes[0])]
                 : [new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'organization_code', value: $code)],
+            regionCode: $selfTax['region_code'] ?? $contactRegion,
         );
         $person = $this->definition($contact, 'Ответственное должностное лицо');
         $parties = [new PartyData(role: ProcurementPartyRole::Placer, organization: $organization, contactPersonName: $person)];
@@ -243,11 +457,19 @@ final readonly class PartiesParser
 
         if ($role !== ProcurementPartyRole::Customer) {
             foreach ($customers as $customerCode => $customerName) {
+                $customerCodeStr = (string) $customerCode;
+                $customerTax = self::extractTaxIdsFromCustomerCode($customerCodeStr);
                 $parties[] = new PartyData(
                     role: ProcurementPartyRole::Customer,
-                    organization: new OrganizationData(fullName: $customerName, identifiers: [
-                        new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'customer_code', value: (string) $customerCode),
-                    ]),
+                    organization: new OrganizationData(
+                        fullName: $customerName,
+                        inn: $customerTax['inn'],
+                        kpp: $customerTax['kpp'],
+                        identifiers: [
+                            new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'customer_code', value: $customerCodeStr),
+                        ],
+                        regionCode: $customerTax['region_code'],
+                    ),
                 );
             }
         }
@@ -264,9 +486,16 @@ final readonly class PartiesParser
             return ['parties' => [], 'complete' => false];
         }
 
-        $organization = new OrganizationData(fullName: $name, identifiers: [
-            new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'customer_code', value: $codes[0]),
-        ]);
+        $customerTax = self::extractTaxIdsFromCustomerCode($codes[0]);
+        $organization = new OrganizationData(
+            fullName: $name,
+            inn: $customerTax['inn'],
+            kpp: $customerTax['kpp'],
+            identifiers: [
+                new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'customer_code', value: $codes[0]),
+            ],
+            regionCode: $customerTax['region_code'] ?? self::regionCodeFromLabel($this->definition($crawler, 'Регион')),
+        );
 
         return ['parties' => [
             new PartyData(role: ProcurementPartyRole::Placer, organization: $organization),

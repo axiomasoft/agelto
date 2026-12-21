@@ -161,6 +161,7 @@ final readonly class OrganizationResolver
             'ogrn' => $data->ogrn,
             'full_name' => $data->fullName,
             'address_raw' => $data->addressRaw,
+            'region_code' => $data->regionCode,
             'phone' => $data->phone,
             'email' => $data->email,
             'attributes_observed_at' => $observedAt,

@@ -111,3 +111,53 @@ test('parse поддерживает 223-ФЗ, все 44-ФЗ подсистем
         ->and($snapshot->documents[2]->externalId)->toBe('pgz:445566')
         ->and($snapshot->documents[3]->externalId)->toBe('epz:778899');
 });
+
+test('parse извлекает docDescription/kind из строки и соседнего заголовка секции, игнорируя общий заголовок «Прикрепленные файлы»', function (): void {
+    $html = <<<'HTML'
+        <div class="row no-gutters notice-documents blockInfo__section">
+          <div class="col-sm-6 b-r">
+            <div class="section__title">Извещение об осуществлении закупки</div>
+          </div>
+          <div class="col-sm-6">
+            <div class="blockFilesTabDocs">
+              <div class="section__title mb-3">Прикрепленные файлы</div>
+              <div class="attachment row" data-doc-description="Обоснование НМЦК">
+                <span class="section__value"><a href="https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=11111111111111111111111111111111" title="nmck.xlsx">nmck.xlsx</a></span>
+              </div>
+              <div class="attachment row">
+                <span class="docDescription">Проект   контракта</span>
+                <span class="section__value"><a href="https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=22222222222222222222222222222222" title="contract.docx">contract.docx</a></span>
+              </div>
+              <div class="attachment row">
+                <span class="section__value"><a href="https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=33333333333333333333333333333333" title="notice.pdf">notice.pdf</a></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        HTML;
+
+    $snapshot = app(DocumentsParser::class)->parse($html);
+
+    expect($snapshot->status)->toBe(DetailSnapshotStatus::Complete)
+        ->and($snapshot->documents)->toHaveCount(3)
+        ->and($snapshot->documents[0]->kind)->toBe('Обоснование НМЦК')
+        ->and($snapshot->documents[1]->kind)->toBe('Проект контракта')
+        ->and($snapshot->documents[2]->kind)->toBe('Извещение об осуществлении закупки');
+
+    // Общий заголовок «Прикрепленные файлы» без описания секции или строки не должен попадать в kind.
+    $genericOnly = <<<'HTML'
+        <div class="row no-gutters notice-documents blockInfo__section">
+          <div class="col-sm-6">
+            <div class="blockFilesTabDocs">
+              <div class="section__title mb-3">Прикрепленные файлы</div>
+              <div class="attachment row">
+                <span class="section__value"><a href="https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=44444444444444444444444444444444" title="tz.doc">tz.doc</a></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        HTML;
+
+    $genericSnapshot = app(DocumentsParser::class)->parse($genericOnly);
+    expect($genericSnapshot->documents[0]->kind)->toBeNull();
+});

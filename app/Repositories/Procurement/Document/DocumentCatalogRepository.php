@@ -66,12 +66,13 @@ final readonly class DocumentCatalogRepository
         }
         $access = json_encode(['url' => $reference->url->reveal(), 'expires_at' => $reference->expiresAt?->format(DATE_ATOM)], JSON_THROW_ON_ERROR);
         $extension = DocumentExtensionDetector::fromName($reference->title, $reference->url->reveal());
+        $kind = $reference->kind !== null && trim($reference->kind) !== '' ? trim($reference->kind) : null;
         // source_url remains NULL: the legacy downloader must never claim a Process reference.
-        DB::insert('INSERT INTO prc_documents(uuid,procurement_id,platform_id,external_id,title,extension,status,source_document_key,
+        DB::insert('INSERT INTO prc_documents(uuid,procurement_id,platform_id,external_id,title,kind,extension,status,source_document_key,
             source_key_version,access_descriptor,access_schema_version,access_descriptor_version,reference_observed_at,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?::jsonb,1,1,clock_timestamp(),clock_timestamp(),clock_timestamp())
+            VALUES (?,?,?,?,?,?,?,?,?,?,?::jsonb,1,1,clock_timestamp(),clock_timestamp(),clock_timestamp())
             ON CONFLICT(platform_id,source_document_key) WHERE source_document_key IS NOT NULL DO NOTHING',
-            [(string) Str::uuid(), $procurement->id, $procurement->platform_id, $reference->externalId, $reference->title, $extension,
+            [(string) Str::uuid(), $procurement->id, $procurement->platform_id, $reference->externalId, $reference->title, $kind, $extension,
                 DocumentStatus::Discovered->value, $reference->sourceKey->value, $reference->sourceKey->version, $access]);
         $row = LedgerRow::one('SELECT d.id,d.source_key_version,d.head_generation,d.current_version_id,d.failed_permanently,
             d.acquisition_cycle_seq,d.parent_document_id,'.DocumentAccessReadRepository::LIVE_REFERENCE_SQL.' AS live
@@ -81,8 +82,8 @@ final readonly class DocumentCatalogRepository
             throw new \InvalidArgumentException('Document key codec version conflict.');
         }
         $id = $row->int('id');
-        DB::update('UPDATE prc_documents SET title=?,extension=COALESCE(extension,?),access_descriptor_version=access_descriptor_version + CASE WHEN access_descriptor IS DISTINCT FROM ?::jsonb THEN 1 ELSE 0 END,
-            access_descriptor=?::jsonb,reference_observed_at=clock_timestamp(),removed_at=NULL,updated_at=clock_timestamp() WHERE id=?', [$reference->title, $extension, $access, $access, $id]);
+        DB::update('UPDATE prc_documents SET title=?,kind=COALESCE(?,kind),extension=COALESCE(extension,?),access_descriptor_version=access_descriptor_version + CASE WHEN access_descriptor IS DISTINCT FROM ?::jsonb THEN 1 ELSE 0 END,
+            access_descriptor=?::jsonb,reference_observed_at=clock_timestamp(),removed_at=NULL,updated_at=clock_timestamp() WHERE id=?', [$reference->title, $kind, $extension, $access, $access, $id]);
         $previousLink = LedgerRow::one(
             'SELECT removed_at FROM prc_procurement_documents WHERE procurement_id = ? AND document_id = ? FOR UPDATE',
             [$procurement->id, $id],

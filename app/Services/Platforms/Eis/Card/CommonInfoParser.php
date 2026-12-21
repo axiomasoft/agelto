@@ -89,6 +89,9 @@ final readonly class CommonInfoParser
                 $initialPrice = CardDomHelper::normalizeMoney($this->dom->firstText($xpath, $rules->envelope->priceSelectors) ?? '');
             }
             $details = $this->parseExtensionDetails($crawler);
+            $customerTax = PartiesParser::extractTaxIdsFromCustomerCode($ikz['ikz_customer_code'] ?? null);
+            $regionCode = $customerTax['region_code']
+                ?? PartiesParser::regionCodeFromLabel(CardDomHelper::readDefinitionValue($crawler, 'Регион'));
 
             return new CommonInfoSnapshot(
                 status: $isComplete
@@ -133,6 +136,7 @@ final readonly class CommonInfoParser
                     financingRows: $financingRows,
                     items: $items,
                     initialPrice: $initialPrice,
+                    regionCode: $regionCode,
                 ),
             );
         } catch (\Throwable $exception) {

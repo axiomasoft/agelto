@@ -11,7 +11,7 @@ function partiesFixtureHtml(): string
     return file_get_contents(base_path('tests/Fixtures/Platforms/Eis/Card/common-info.html'));
 }
 
-test('реальная январская карточка различает заказчика и размещающую организацию', function (int $id, ProcurementPartyRole $role, string $organizationCode, string $customerCode) {
+test('реальная январская карточка различает заказчика и размещающую организацию', function (int $id, ProcurementPartyRole $role, string $organizationCode, string $customerCode, string $expectedInn, string $expectedKpp, string $expectedRegionCode) {
     $html = file_get_contents(base_path("tests/Fixtures/Platforms/Eis/Card/parties-january-{$id}.html"));
     $parser = app(PartiesParser::class);
     $parties = $parser->parse($html);
@@ -23,22 +23,27 @@ test('реальная январская карточка различает з
         ->and($parties[1]->role)->toBe($role)
         ->and(collect($parties[0]->organization->identifiers)->firstWhere('type', 'organization_code')->value)->toBe($organizationCode)
         ->and(collect($customer->organization->identifiers)->firstWhere('type', 'customer_code')->value)->toBe($customerCode)
-        ->and($customer->organization->inn)->toBeNull()
+        ->and($customer->organization->inn)->toBe($expectedInn)
+        ->and($customer->organization->kpp)->toBe($expectedKpp)
+        ->and($customer->organization->regionCode)->toBe($expectedRegionCode)
         ->and($customer->organization->ogrn)->toBeNull()
+        ->and($parties[0]->organization->regionCode)->toBe($expectedRegionCode)
         ->and($parties[0]->contactPersonName)->toBe('Иванов И. И.');
 
     if ($role !== ProcurementPartyRole::Customer) {
         expect($customer->organization->fullName)->not->toBe($parties[0]->organization->fullName)
+            ->and($parties[0]->organization->inn)->toBeNull()
+            ->and($parties[0]->organization->kpp)->toBeNull()
             ->and($customer->contactPersonName)->toBeNull()
             ->and($customer->organization->email)->toBeNull();
     } else {
         expect($customer->organization)->toBe($parties[0]->organization);
     }
 })->with([
-    [1, ProcurementPartyRole::AuthorizedBody, '01013000002', '30253020551025301001'],
-    [2, ProcurementPartyRole::AuthorizedBody, '01523000102', '35509007093550901001'],
-    [3, ProcurementPartyRole::AuthorizedInstitution, '08466000011', '34806000980480601001'],
-    [8, ProcurementPartyRole::Customer, '08696000222', '37431004348745501001'],
+    [1, ProcurementPartyRole::AuthorizedBody, '01013000002', '30253020551025301001', '0253020551', '025301001', '02'],
+    [2, ProcurementPartyRole::AuthorizedBody, '01523000102', '35509007093550901001', '5509007093', '550901001', '55'],
+    [3, ProcurementPartyRole::AuthorizedInstitution, '08466000011', '34806000980480601001', '4806000980', '480601001', '48'],
+    [8, ProcurementPartyRole::Customer, '08696000222', '37431004348745501001', '7431004348', '745501001', '74'],
 ]);
 
 test('историческая усечённая fixture без организаций не разрешает удаление ролей', function () {
@@ -211,4 +216,17 @@ test('таблица внутри требований лота не подме�
     expect(array_column($parties, 'role'))->toBe([
         ProcurementPartyRole::Placer, ProcurementPartyRole::AuthorizedInstitution, ProcurementPartyRole::Customer,
     ])->and($parser->authorizesReconciliation($html, $parties, strict: true))->toBeTrue();
+});
+
+test('невалидная контрольная сумма ИНН в ИКЗ не фабрикует inn, kpp и region_code', function () {
+    $html = file_get_contents(base_path('tests/Fixtures/Platforms/Eis/Card/parties-january-1.html'));
+    // Меняем последнюю цифру ИНН внутри customer_code (0253020551 -> 0253020552), ломая КС ФНС.
+    $html = str_replace('253025302055102530100100040014321244', '253025302055202530100100040014321244', $html);
+    $parties = app(PartiesParser::class)->parse($html, strict: true);
+    $customer = collect($parties)->firstWhere('role', ProcurementPartyRole::Customer);
+
+    expect($customer)->not->toBeNull()
+        ->and($customer->organization->inn)->toBeNull()
+        ->and($customer->organization->kpp)->toBeNull()
+        ->and($customer->organization->regionCode)->toBeNull();
 });

@@ -146,6 +146,7 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
             stage: $hasAttributes && trim($s->sourceStage) !== '' ? $s->sourceStage : null,
             extension: $extension,
             initialPrice: $hasAttributes ? $s->initialPrice : null,
+            regionCode: $hasAttributes ? $s->regionCode : null,
         ),
             new LockedProcurement($identity, $p, $tx->string('id')),
             processRunId: AcquisitionProvenance::runFor($input), observedAt: $observedAt);

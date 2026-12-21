@@ -215,7 +215,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         return new DetailFetched(new ProcurementSnapshot($s->identity, $s->title, $s->sourceStage,
             $s->parties, $s->items, $s->financing, $s->documents,
             array_values(array_filter($s->parts, static fn (SnapshotPart $p): bool => in_array($p->name, $names, true))),
-            $s->extension, $s->sourceRevision, $s->events, $s->results, initialPrice: $s->initialPrice), desktopTaskId: $desktopTaskId);
+            $s->extension, $s->sourceRevision, $s->events, $s->results, initialPrice: $s->initialPrice, regionCode: $s->regionCode), desktopTaskId: $desktopTaskId);
     }
 
     private function executePlan(
@@ -463,7 +463,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         }
 
         return new DetailFetched(new ProcurementSnapshot($request->identity, $title, $stage, $parties, $common->items,
-            $common->financingRows, $documents, $parts, $common->extension, events: $events, results: $results, initialPrice: $common->initialPrice));
+            $common->financingRows, $documents, $parts, $common->extension, events: $events, results: $results, initialPrice: $common->initialPrice, regionCode: $common->regionCode));
     }
 
     /**
@@ -526,7 +526,8 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             }
             $documents[] = new DocumentReference($request->identity, $document->externalId, $document->title, new SafeUrl($document->sourceUrl),
                 new SourceDocumentKey(json_encode(
-                    ['attachment', $request->identity->type->value, $request->identity->value->value, $document->externalId], JSON_THROW_ON_ERROR), 1));
+                    ['attachment', $request->identity->type->value, $request->identity->value->value, $document->externalId], JSON_THROW_ON_ERROR), 1),
+                kind: $document->kind);
         }
 
         return [$complete, count($documents)];
@@ -697,6 +698,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                 parts: $parts,
                 extension: $parsed['commonInfo']->extension,
                 initialPrice: $parsed['commonInfo']->initialPrice,
+                regionCode: $parsed['commonInfo']->regionCode,
             ), desktopTaskId: $desktopTaskId);
         } else {
             $docCompleteness = $parsed['documentsComplete']

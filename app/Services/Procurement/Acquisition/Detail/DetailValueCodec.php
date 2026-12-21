@@ -114,8 +114,19 @@ final readonly class DetailValueCodec
             }
 
             $fields = get_object_vars($value);
-            if ($value instanceof ProcurementSnapshot && $value->initialPrice === null) {
-                unset($fields['initialPrice']);
+            if ($value instanceof ProcurementSnapshot) {
+                if ($value->initialPrice === null) {
+                    unset($fields['initialPrice']);
+                }
+                if ($value->regionCode === null) {
+                    unset($fields['regionCode']);
+                }
+            }
+            if ($value instanceof DocumentReference && $value->kind === null) {
+                unset($fields['kind']);
+            }
+            if ($value instanceof OrganizationData && $value->regionCode === null) {
+                unset($fields['regionCode']);
             }
             if ($value instanceof DetailProgress) {
                 if ($value->desktopTaskId === null) {
@@ -194,7 +205,13 @@ final readonly class DetailValueCodec
             throw new \InvalidArgumentException('Immutable detail type required.');
         }
         if ($type === ProcurementSnapshot::class) {
-            $data += ['initialPrice' => null];
+            $data += ['initialPrice' => null, 'regionCode' => null];
+        }
+        if ($type === DocumentReference::class) {
+            $data += ['kind' => null];
+        }
+        if ($type === OrganizationData::class) {
+            $data += ['regionCode' => null];
         }
         $params = $class->getConstructor()?->getParameters() ?? [];
         $isExtension = in_array($type, $this->extensionTypes, true);
