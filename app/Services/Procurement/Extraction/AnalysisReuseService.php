@@ -17,6 +17,7 @@ use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
@@ -38,6 +39,7 @@ use App\Services\Procurement\Extraction\Publication\ReusedEstimateFactory;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Settings\EstimateParsingSettings;
+use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Database\QueryException;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -80,6 +82,48 @@ final readonly class AnalysisReuseService
         }
     }
 
+    /**
+     * Канонический ключ переиспользования анализа (D04 риск #2):
+     * включает представление, рецепт, версию манифеста секций и версии промптов по ролям/задачам.
+     *
+     * @param  array<string, string>  $rolePromptVersions
+     */
+    public function reuseKey(
+        AnalysisRunSnapshot $targetRun,
+        ?string $sectionManifestVersion = null,
+        array $rolePromptVersions = [],
+    ): ContentHash {
+        $taskPrompts = [];
+        foreach ($targetRun->recipe->tasks->tasks as $task) {
+            $purpose = TaskPurpose::fromPurpose($task->purpose)->value;
+            $taskPrompts[$purpose] = [
+                'prompt_version' => $task->prompt->version,
+                'prompt_sha256' => $task->prompt->hash,
+                'contract_version' => $task->contractVersion,
+            ];
+        }
+        ksort($taskPrompts, SORT_STRING);
+
+        $normalizedRoles = [];
+        foreach ($rolePromptVersions as $role => $version) {
+            $normalizedRoles[(string) $role] = $version;
+        }
+        ksort($normalizedRoles, SORT_STRING);
+
+        return new ContentHash(CanonicalJson::hash([
+            'version' => 2,
+            'representation_hash' => $targetRun->representationHash->hex,
+            'recipe_hash' => $targetRun->recipe->hash->hex,
+            'verifier_version' => $targetRun->recipe->arithmetic?->verifierVersion,
+            'section_manifest_version' => $sectionManifestVersion,
+            'role_prompt_versions' => $normalizedRoles === [] ? (object) [] : $normalizedRoles,
+            'task_prompts' => $taskPrompts,
+        ]));
+    }
+
+    /**
+     * @param  array<string, string>  $rolePromptVersions
+     */
     public function tryReuse(
         PreparedAnalysisCandidate $candidate,
         AnalysisRunSnapshot $targetRun,
@@ -87,6 +131,9 @@ final readonly class AnalysisReuseService
         bool $manual = false,
         ?ProcessUuid $processRunId = null,
         ?int $actorId = null,
+        ?string $sectionManifestVersion = null,
+        array $rolePromptVersions = [],
+        ?AiDocumentType $expectedDocumentType = null,
     ): bool {
         if ($forceFresh || ! $this->isEnabled()) {
             return false;
@@ -99,6 +146,8 @@ final readonly class AnalysisReuseService
         $source = $this->reuse->findSource(
             $targetRun,
             EstimateArithmeticVerifier::VERSION,
+            $sectionManifestVersion,
+            $rolePromptVersions,
         );
         if ($source === null) {
             return false;
@@ -136,10 +185,20 @@ final readonly class AnalysisReuseService
             return false;
         }
 
+        if ($expectedDocumentType !== null && $screeningMeta['document_type'] !== $expectedDocumentType) {
+            return false;
+        }
+
         $sourceEstimates = [];
         $sourceEstimateIds = [];
         $publicationDigest = null;
         if ($disposition === ScreeningDisposition::Extract) {
+            // D04 риск #2: Extract-reuse в v1 запрещён для несметных типов и рецептов с несметными задачами.
+            if ($screeningMeta['document_type'] !== AiDocumentType::Estimate
+                || ($expectedDocumentType !== null && $expectedDocumentType !== AiDocumentType::Estimate)
+                || self::hasNonEstimateExtractionTask($targetRun)) {
+                return false;
+            }
             $pubHex = $source->nullableString('pub_digest_hex');
             if ($pubHex === null) {
                 return false;
@@ -368,5 +427,16 @@ final readonly class AnalysisReuseService
         }
 
         return $documents;
+    }
+
+    private static function hasNonEstimateExtractionTask(AnalysisRunSnapshot $run): bool
+    {
+        foreach ($run->recipe->tasks->tasks as $task) {
+            if (TaskPurpose::fromPurpose($task->purpose) === TaskPurpose::ExtractTechSpecProposal) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

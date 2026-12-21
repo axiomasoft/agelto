@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Extraction\DocumentExtractionEnvelope;
+use App\Dto\Procurement\Ai\Extraction\IntelPointerProjection;
 use App\Dto\Procurement\Ai\Extraction\StoredExtractionResult;
 use App\Dto\Procurement\Ai\Screening\StoredScreeningResult;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -20,6 +22,7 @@ use App\Services\Procurement\Document\Retention\DocumentBlobEviction;
 use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
 
 /** Accepted result/review projections only. WorkFinalizer owns the surrounding guarded commit. */
 final readonly class AnalysisResultProjectionRepository
@@ -51,6 +54,209 @@ final readonly class AnalysisResultProjectionRepository
 
         return $this->store($run, AnalysisStep::Extraction, CanonicalJson::encode($result->toArray()),
             'estimate', ProcessUuid::derived('activated-analysis:'.$activationCommandId->value));
+    }
+
+    public function activateIntelPointerLocked(
+        AnalysisRunSnapshot $run,
+        AiDocumentType $documentType,
+        IntelPointerProjection $pointer,
+        ProcessUuid $activationCommandId,
+    ): int {
+        if ($documentType === AiDocumentType::Estimate || $documentType === AiDocumentType::Unknown) {
+            throw new InvalidArgumentException('Intel pointer projection is only allowed for non-estimate document types.');
+        }
+        if ($pointer->documentType !== $documentType) {
+            throw new InvalidArgumentException('Intel pointer projection document_type mismatch.');
+        }
+
+        return $this->store(
+            $run,
+            AnalysisStep::Extraction,
+            $pointer->toJson(),
+            $documentType->value,
+            ProcessUuid::derived('activated-analysis:'.$activationCommandId->value),
+        );
+    }
+
+    /**
+     * Читает проекцию `prc_ai_analyses` по ID с явным ветвлением по `result['schema']` (D04 риск #1):
+     * - `intel-pointer/1` -> `IntelPointerProjection`
+     * - `document-extraction/1` -> `DocumentExtractionEnvelope`
+     * - `schema_version === 3` (без `schema`) -> `StoredExtractionResult`
+     * - legacy flat (без `schema` и не v3) -> `legacy_flat`
+     *
+     * @return array{
+     *     analysis_id: int,
+     *     uuid: string,
+     *     document_version_id: int,
+     *     analysis_run_id: ?string,
+     *     step: AnalysisStep,
+     *     document_type: AiDocumentType,
+     *     superseded: bool,
+     *     format: 'intel_pointer_v1'|'document_extraction_v1'|'stored_extraction_v3'|'legacy_flat',
+     *     schema: ?string,
+     *     pointer: ?IntelPointerProjection,
+     *     extraction: ?StoredExtractionResult,
+     *     envelope: ?DocumentExtractionEnvelope,
+     *     legacy: ?array<string, mixed>
+     * }|null
+     */
+    public function readProjection(int $analysisId): ?array
+    {
+        $row = LedgerRow::one(
+            'SELECT id, uuid, document_version_id, analysis_run_id, step, document_type, result::text AS result_json, superseded_at
+             FROM prc_ai_analyses
+             WHERE id = ?',
+            [$analysisId],
+        );
+
+        return $row === null ? null : $this->hydrateProjectionRow($row);
+    }
+
+    /**
+     * Читает текущую активную проекцию (`superseded_at IS NULL`) для пары `(document_version_id, step)`.
+     *
+     * @return array{
+     *     analysis_id: int,
+     *     uuid: string,
+     *     document_version_id: int,
+     *     analysis_run_id: ?string,
+     *     step: AnalysisStep,
+     *     document_type: AiDocumentType,
+     *     superseded: bool,
+     *     format: 'intel_pointer_v1'|'document_extraction_v1'|'stored_extraction_v3'|'legacy_flat',
+     *     schema: ?string,
+     *     pointer: ?IntelPointerProjection,
+     *     extraction: ?StoredExtractionResult,
+     *     envelope: ?DocumentExtractionEnvelope,
+     *     legacy: ?array<string, mixed>
+     * }|null
+     */
+    public function readActiveProjection(int $documentVersionId, AnalysisStep $step = AnalysisStep::Extraction): ?array
+    {
+        $row = LedgerRow::one(
+            'SELECT id, uuid, document_version_id, analysis_run_id, step, document_type, result::text AS result_json, superseded_at
+             FROM prc_ai_analyses
+             WHERE document_version_id = ? AND step = ? AND superseded_at IS NULL
+             LIMIT 1',
+            [$documentVersionId, $step->value],
+        );
+
+        return $row === null ? null : $this->hydrateProjectionRow($row);
+    }
+
+    /**
+     * Явное ветвление по `result['schema']` для всех 4 форматов проекций.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array{
+     *     format: 'intel_pointer_v1'|'document_extraction_v1'|'stored_extraction_v3'|'legacy_flat',
+     *     schema: ?string,
+     *     pointer: ?IntelPointerProjection,
+     *     extraction: ?StoredExtractionResult,
+     *     envelope: ?DocumentExtractionEnvelope,
+     *     legacy: ?array<string, mixed>
+     * }
+     */
+    public static function decodeProjectionPayload(array $payload): array
+    {
+        if (array_key_exists('schema', $payload)) {
+            $schema = $payload['schema'];
+            if (! is_string($schema)) {
+                throw new InvalidArgumentException('Extraction projection schema must be a string.');
+            }
+
+            return match ($schema) {
+                IntelPointerProjection::SCHEMA => [
+                    'format' => 'intel_pointer_v1',
+                    'schema' => IntelPointerProjection::SCHEMA,
+                    'pointer' => IntelPointerProjection::fromArray($payload),
+                    'extraction' => null,
+                    'envelope' => null,
+                    'legacy' => null,
+                ],
+                DocumentExtractionEnvelope::SCHEMA_VERSION => [
+                    'format' => 'document_extraction_v1',
+                    'schema' => DocumentExtractionEnvelope::SCHEMA_VERSION,
+                    'pointer' => null,
+                    'extraction' => null,
+                    'envelope' => DocumentExtractionEnvelope::fromArray($payload),
+                    'legacy' => null,
+                ],
+                default => throw new InvalidArgumentException("Unsupported extraction projection schema: {$schema}."),
+            };
+        }
+
+        if (($payload['schema_version'] ?? null) === StoredExtractionResult::SchemaVersion) {
+            return [
+                'format' => 'stored_extraction_v3',
+                'schema' => 'stored-extraction/3',
+                'pointer' => null,
+                'extraction' => StoredExtractionResult::fromArray($payload),
+                'envelope' => null,
+                'legacy' => null,
+            ];
+        }
+
+        return [
+            'format' => 'legacy_flat',
+            'schema' => null,
+            'pointer' => null,
+            'extraction' => null,
+            'envelope' => null,
+            'legacy' => $payload,
+        ];
+    }
+
+    /**
+     * @return array{
+     *     analysis_id: int,
+     *     uuid: string,
+     *     document_version_id: int,
+     *     analysis_run_id: ?string,
+     *     step: AnalysisStep,
+     *     document_type: AiDocumentType,
+     *     superseded: bool,
+     *     format: 'intel_pointer_v1'|'document_extraction_v1'|'stored_extraction_v3'|'legacy_flat',
+     *     schema: ?string,
+     *     pointer: ?IntelPointerProjection,
+     *     extraction: ?StoredExtractionResult,
+     *     envelope: ?DocumentExtractionEnvelope,
+     *     legacy: ?array<string, mixed>
+     * }|null
+     */
+    private function hydrateProjectionRow(LedgerRow $row): ?array
+    {
+        $rawResult = $row->nullableString('result_json');
+        if ($rawResult === null) {
+            return null;
+        }
+
+        try {
+            $decoded = json_decode($rawResult, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $error) {
+            throw new InvalidArgumentException('Corrupted JSON in prc_ai_analyses.result.', previous: $error);
+        }
+
+        if (! is_array($decoded) || array_is_list($decoded)) {
+            throw new InvalidArgumentException('Projection payload in prc_ai_analyses.result must be a JSON object.');
+        }
+
+        /** @var array<string, mixed> $payload */
+        $payload = array_filter($decoded, is_string(...), ARRAY_FILTER_USE_KEY);
+        $branch = self::decodeProjectionPayload($payload);
+        $docTypeRaw = $row->nullableString('document_type');
+
+        return [
+            'analysis_id' => $row->int('id'),
+            'uuid' => $row->string('uuid'),
+            'document_version_id' => $row->int('document_version_id'),
+            'analysis_run_id' => $row->nullableString('analysis_run_id'),
+            'step' => AnalysisStep::from($row->string('step')),
+            'document_type' => $docTypeRaw !== null ? (AiDocumentType::tryFrom($docTypeRaw) ?? AiDocumentType::Unknown) : AiDocumentType::Unknown,
+            'superseded' => $row->nullableString('superseded_at') !== null,
+            ...$branch,
+        ];
     }
 
     /**

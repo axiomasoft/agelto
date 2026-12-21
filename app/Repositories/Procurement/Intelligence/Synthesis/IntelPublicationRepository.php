@@ -1,0 +1,330 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Repositories\Procurement\Intelligence\Synthesis;
+
+use App\Dto\Procurement\Ai\Execution\PublicationCompleted;
+use App\Dto\Procurement\Ai\Execution\PublicationProgress;
+use App\Dto\Procurement\Ai\Extraction\IntelPointerProjection;
+use App\Dto\Procurement\Process\Inputs\PublicationInput;
+use App\Dto\Procurement\Process\Inputs\WorkInput;
+use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
+use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Exceptions\Procurement\Process\PublicationBlocked;
+use App\Exceptions\Procurement\Process\PublicationDeferred;
+use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Ai\AnalysisResultProjectionRepository;
+use App\Repositories\Procurement\Process\Support\CallerTransaction;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Intelligence\Storage\PayloadIntegrityException;
+use App\Services\Procurement\Process\Contracts\ProcessClock;
+use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
+use App\Services\Procurement\Process\Contracts\StageResultRepository;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+use League\Flysystem\FilesystemException;
+use LogicException;
+use PDOException;
+use RuntimeException;
+
+/**
+ * Публикация несметных синтезов в `agelto_intel` по решению D03 (S11 §4):
+ * - `preparePublication()` выполняется ВНЕ TX основной БД `agelto`, активирует синтез в `DB::connection('intel')`
+ *   и при любом сбое `intel` / S3 бросает `PublicationDeferred(DeferralReason::DependencyUnavailable, +30s)`
+ *   (НЕ `DependencyUnavailable(Database)`, чтобы `WorkFinalizer` перевёл работу в `deferred` без траты `handler_fault`);
+ * - `storeResult()` выполняется строго ВНУТРИ fenced TX `agelto` без обращений к `intel`/S3:
+ *   пишет `publication_status='published'`, `publication_digest`, `published_analysis_run_id`
+ *   и лёгкую квитанцию `intel-pointer/1` (< 1 КБ) без записей в `prc_estimates` и `prc_analysis_promotions`.
+ */
+final class IntelPublicationRepository implements StagePublicationPreparation, StageResultRepository
+{
+    private const int RETRY_DELAY_SECONDS = 30;
+
+    private const int MAX_CACHED_POINTERS = 64;
+
+    /** @var array<string, IntelPointerProjection> */
+    private static array $preparedPointers = [];
+
+    public function __construct(
+        private readonly IntelSynthesisRepository $syntheses,
+        private readonly AnalysisRepository $analyses,
+        private readonly AnalysisResultProjectionRepository $projection,
+        private readonly ProcessClock $clock,
+    ) {}
+
+    public static function clearPreparedCache(): void
+    {
+        self::$preparedPointers = [];
+    }
+
+    public function preparePublication(ValidatedStageResult $result): void
+    {
+        if (! $result instanceof PublicationCompleted) {
+            return;
+        }
+
+        $runMeta = LedgerRow::one(<<<'SQL'
+            SELECT r.id, r.document_version_id, r.generation, r.run_role,
+                   r.expected_document_head_generation, r.expected_analysis_generation,
+                   d.current_version_id, d.head_generation,
+                   v.current_analysis_run_id, v.analysis_generation,
+                   p.published_at::text AS procurement_published_at,
+                   p.created_at::text AS procurement_created_at
+            FROM prc_analysis_runs r
+            JOIN prc_document_versions v ON v.id = r.document_version_id
+            JOIN prc_documents d ON d.id = v.document_id
+            LEFT JOIN prc_procurements p ON p.id = d.procurement_id
+            WHERE r.id = ? AND r.recipe_hash = decode(?, 'hex') AND r.generation = ?
+            SQL, [$result->runId->value, $result->recipeHash->hex, $result->generation]);
+
+        if ($runMeta === null) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
+
+        // Устаревший или вытесненный прогон не должен трогать активный синтез в agelto_intel;
+        // WorkFinalizer под блокировками сам переведёт работу в superseded.
+        if (! self::isRunCurrentInCore($runMeta)) {
+            return;
+        }
+
+        $documentType = $this->analyses->screenedType($result->runId, $result->recipeHash, $result->generation);
+        if ($documentType === AiDocumentType::Estimate || $documentType === AiDocumentType::Unknown) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
+
+        $documentVersionId = $runMeta->int('document_version_id');
+        $preferredEpochMonth = self::derivePreferredEpochMonth(
+            $runMeta->nullableString('procurement_published_at'),
+            $runMeta->nullableString('procurement_created_at'),
+        );
+
+        try {
+            $candidate = $this->syntheses->findCandidateForRun(
+                documentVersionId: $documentVersionId,
+                analysisRunId: $result->runId,
+                preferredEpochMonth: $preferredEpochMonth,
+            );
+            if ($candidate === null) {
+                throw new PublicationBlocked(BlockedReason::ChunkConflict);
+            }
+
+            if ($candidate['payload_sha256']->hex !== $result->digest->hex) {
+                throw new PublicationBlocked(BlockedReason::ChunkConflict);
+            }
+
+            $this->syntheses->verifyExternalPayload($candidate);
+
+            if ($runMeta->string('run_role') === 'default') {
+                $activated = $this->syntheses->activateSynthesis(
+                    epochMonth: $candidate['epoch_month'],
+                    documentVersionId: $documentVersionId,
+                    analysisRunId: $result->runId,
+                    expectedPayloadSha256: $result->digest,
+                );
+
+                $pointer = IntelPointerProjection::fromSynthesis(
+                    synthesisId: $activated['synthesis_id'],
+                    epochMonth: $activated['epoch_month'],
+                    documentType: $documentType,
+                    schemaVersion: $activated['schema_version'],
+                    sectionsSummary: $activated['sections_summary'],
+                    payloadSha256: $activated['payload_sha256'],
+                    payloadStorage: $activated['payload_storage'],
+                    payloadRef: $activated['payload_ref'],
+                    piiState: $activated['pii_state'],
+                );
+            } else {
+                $pointer = IntelPointerProjection::fromSynthesis(
+                    synthesisId: $candidate['synthesis_id'],
+                    epochMonth: $candidate['epoch_month'],
+                    documentType: $documentType,
+                    schemaVersion: $candidate['schema_version'],
+                    sectionsSummary: $candidate['sections_summary'],
+                    payloadSha256: $candidate['payload_sha256'],
+                    payloadStorage: $candidate['payload_storage'],
+                    payloadRef: $candidate['payload_ref'],
+                    piiState: $candidate['pii_state'],
+                );
+            }
+        } catch (PublicationBlocked|PublicationDeferred $known) {
+            throw $known;
+        } catch (InvalidArgumentException|LogicException $domainConflict) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict, previous: $domainConflict);
+        } catch (QueryException|PDOException|FilesystemException|PayloadIntegrityException|RuntimeException $dependencyFailure) {
+            throw new PublicationDeferred(
+                DeferralReason::DependencyUnavailable,
+                new RetryAt($this->clock->dbNow()->value->modify('+'.self::RETRY_DELAY_SECONDS.' seconds')),
+                $dependencyFailure->getMessage(),
+            );
+        }
+
+        self::rememberPreparedPointer($result, $pointer);
+    }
+
+    public function storeProgress(WorkInput $input, StageCheckpoint $progress): void
+    {
+        CallerTransaction::require('Intel publication progress');
+        if (! $input instanceof PublicationInput || ! $progress instanceof PublicationProgress) {
+            throw new InvalidArgumentException('Intel publication progress binding mismatch.');
+        }
+    }
+
+    /**
+     * @return list<WorkInput>
+     */
+    public function storeResult(WorkInput $input, ValidatedStageResult $result): array
+    {
+        CallerTransaction::require('Validated intel publication');
+        if (! $input instanceof PublicationInput
+            || ! $result instanceof PublicationCompleted
+            || $input->analysisRunId != $result->runId
+            || $input->recipeHash != $result->recipeHash
+            || $input->resultGeneration !== $result->generation) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
+
+        $cacheKey = self::cacheKey($result);
+        $pointer = self::$preparedPointers[$cacheKey] ?? null;
+        if ($pointer === null) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
+
+        $run = LedgerRow::one(<<<'SQL'
+            SELECT r.*, v.published_analysis_run_id, d.procurement_id, d.platform_id,
+                   encode(r.publication_digest, 'hex') AS digest
+            FROM prc_analysis_runs r
+            JOIN prc_document_versions v ON v.id = r.document_version_id
+            JOIN prc_documents d ON d.id = v.document_id
+            WHERE r.id = ?
+              AND d.current_version_id = v.id
+              AND d.head_generation = r.expected_document_head_generation
+              AND (r.run_role = 'candidate'
+                   OR (v.current_analysis_run_id = r.id AND v.analysis_generation = r.expected_analysis_generation))
+            SQL, [$input->analysisRunId->value]);
+
+        if ($run === null) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
+
+        $documentType = $this->analyses->screenedType($input->analysisRunId, $input->recipeHash, $input->resultGeneration);
+        if ($documentType === AiDocumentType::Estimate
+            || $documentType === AiDocumentType::Unknown
+            || $documentType !== $pointer->documentType
+            || $pointer->payloadSha256 != $result->digest) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
+
+        if ($run->string('publication_status') === 'published') {
+            if ($run->nullableString('digest') !== $result->digest->hex) {
+                throw new PublicationBlocked(BlockedReason::ChunkConflict);
+            }
+            $this->scheduleAfterCommitCleanup($cacheKey, null, null);
+
+            return [];
+        }
+
+        $updated = DB::update(
+            "UPDATE prc_analysis_runs SET publication_status = 'published', publication_digest = decode(?, 'hex')
+             WHERE id = ? AND publication_status = 'unpublished' AND generation = ?",
+            [$result->digest->hex, $input->analysisRunId->value, $input->resultGeneration],
+        );
+        if ($updated !== 1) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
+
+        $coreAnalysisId = null;
+        if ($run->string('run_role') === 'default') {
+            $runSnapshot = $this->analyses->getRun($input->analysisRunId);
+            DB::update(
+                'UPDATE prc_document_versions SET published_analysis_run_id = ? WHERE id = ?',
+                [$input->analysisRunId->value, $runSnapshot->documentVersionId],
+            );
+            $coreAnalysisId = $this->projection->activateIntelPointerLocked(
+                run: $runSnapshot,
+                documentType: $documentType,
+                pointer: $pointer,
+                activationCommandId: ProcessUuid::derived('auto-publish:'.$input->analysisRunId->value),
+            );
+        }
+
+        $this->scheduleAfterCommitCleanup($cacheKey, $pointer, $coreAnalysisId);
+
+        return [];
+    }
+
+    private function scheduleAfterCommitCleanup(
+        string $cacheKey,
+        ?IntelPointerProjection $pointer,
+        ?int $coreAnalysisId,
+    ): void {
+        $syntheses = $this->syntheses;
+        DB::afterCommit(static function () use ($cacheKey, $pointer, $coreAnalysisId, $syntheses): void {
+            unset(self::$preparedPointers[$cacheKey]);
+            if ($pointer === null || $coreAnalysisId === null || DB::transactionLevel() !== 0) {
+                return;
+            }
+            try {
+                $syntheses->linkCoreAnalysisId($pointer->epochMonth, $pointer->synthesisId, $coreAnalysisId);
+            } catch (\Throwable) {
+                // Fail-open backlink: intel synthesis and core pointer are already durably committed.
+            }
+        });
+    }
+
+    private static function isRunCurrentInCore(LedgerRow $runMeta): bool
+    {
+        if ($runMeta->nullableInt('current_version_id') !== $runMeta->int('document_version_id')) {
+            return false;
+        }
+        if ($runMeta->int('head_generation') !== $runMeta->int('expected_document_head_generation')) {
+            return false;
+        }
+        if ($runMeta->string('run_role') === 'default') {
+            return $runMeta->nullableString('current_analysis_run_id') === $runMeta->string('id')
+                && $runMeta->int('analysis_generation') === $runMeta->int('expected_analysis_generation');
+        }
+
+        return true;
+    }
+
+    private static function derivePreferredEpochMonth(?string $publishedAt, ?string $createdAt): ?string
+    {
+        $source = $publishedAt ?? $createdAt;
+        if ($source === null || trim($source) === '') {
+            return null;
+        }
+
+        try {
+            return CarbonImmutable::parse($source, 'UTC')->utc()->startOfMonth()->format('Y-m-d');
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private static function rememberPreparedPointer(PublicationCompleted $result, IntelPointerProjection $pointer): void
+    {
+        if (count(self::$preparedPointers) >= self::MAX_CACHED_POINTERS) {
+            array_shift(self::$preparedPointers);
+        }
+        self::$preparedPointers[self::cacheKey($result)] = $pointer;
+    }
+
+    private static function cacheKey(PublicationCompleted $result): string
+    {
+        return sprintf(
+            '%s:%s:%d:%s',
+            $result->runId->value,
+            $result->recipeHash->hex,
+            $result->generation,
+            $result->digest->hex,
+        );
+    }
+}

@@ -9,6 +9,7 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -32,10 +33,45 @@ final readonly class AnalysisReuseRepository
      * Даже при windowed_structured после скрининга модель может получить оригинал.
      * Сравниваем и исходные байты, и представление. Прежние копии не служат
      * источниками, поскольку до введения этой проверки они могли перенять чужой результат.
+     *
+     * D04 риск #2:
+     * - Extract-reuse разрешён строго для `document_type = 'estimate'`;
+     * - Версия `section_manifest` и версии промптов по ролям обязаны совпадать.
+     *
+     * @param  array<string, string>  $rolePromptVersions
      */
-    public function findSource(AnalysisRunSnapshot $target, string $verifierVersion): ?LedgerRow
-    {
+    public function findSource(
+        AnalysisRunSnapshot $target,
+        string $verifierVersion,
+        ?string $sectionManifestVersion = null,
+        array $rolePromptVersions = [],
+    ): ?LedgerRow {
         $notRejected = self::NOT_REJECTED;
+        $extraClauses = '';
+        $bindings = [
+            $target->documentVersionId,
+            $target->representationId,
+            $target->recipe->hash->hex,
+            AnalysisRecipe::CODEC_VERSION,
+            $verifierVersion,
+            $target->representationHash->hex,
+            AiDocumentType::Estimate->value,
+            PositionManifest::ALGORITHM,
+        ];
+
+        if ($sectionManifestVersion !== null) {
+            $extraClauses .= "\n               AND prepared.meta->'section_manifest'->>'version' = ?";
+            $bindings[] = $sectionManifestVersion;
+        }
+
+        if ($rolePromptVersions !== []) {
+            ksort($rolePromptVersions, SORT_STRING);
+            foreach ($rolePromptVersions as $role => $promptVersion) {
+                $extraClauses .= "\n               AND prepared.meta->'section_manifest'->'role_prompt_versions'->>? = ?";
+                $bindings[] = (string) $role;
+                $bindings[] = $promptVersion;
+            }
+        }
 
         return LedgerRow::one(
             "SELECT r.*, encode(r.publication_digest, 'hex') AS pub_digest_hex
@@ -45,10 +81,12 @@ final readonly class AnalysisReuseRepository
              JOIN prc_document_representations prepared ON prepared.id=r.representation_id
              JOIN prc_document_versions target ON target.id = ?
                AND target.content_hash = donor.content_hash AND target.size_bytes = donor.size_bytes
+             LEFT JOIN prc_document_representations target_rep ON target_rep.id = ?
              WHERE r.recipe_hash = decode(?, 'hex')
                AND r.recipe_schema_version = ?
                AND d.recipe_json->'arithmetic'->>'verifier_version' = ?
                AND r.representation_hash = decode(?, 'hex')
+               AND COALESCE(prepared.meta->'section_manifest', '{}'::jsonb) = COALESCE(target_rep.meta->'section_manifest', '{}'::jsonb)
                AND donor.id <> target.id
                AND r.reused_from_run_id IS NULL
                AND r.screening_result IS NOT NULL
@@ -57,6 +95,7 @@ final readonly class AnalysisReuseRepository
                    r.screening_disposition IN ('ignore', 'retain')
                    OR (
                        r.screening_disposition = 'extract'
+                       AND r.screening_result->>'document_type' = ?
                        AND (prepared.kind <> 'text_grid' AND lower(donor.filename) NOT LIKE '%.pdf'
                             OR (prepared.meta->'position_manifest'->>'schema_version' = '1'
                                 AND prepared.meta->'position_manifest'->>'confidence' = 'exact'
@@ -74,17 +113,10 @@ final readonly class AnalysisReuseRepository
                              AND (e.validation_status <> 'valid' OR e.document_version_id <> donor.id)
                        )
                    )
-               )
+               ){$extraClauses}
              ORDER BY r.id DESC
              LIMIT 1",
-            [
-                $target->documentVersionId,
-                $target->recipe->hash->hex,
-                AnalysisRecipe::CODEC_VERSION,
-                $verifierVersion,
-                $target->representationHash->hex,
-                PositionManifest::ALGORITHM,
-            ],
+            $bindings,
         );
     }
 
@@ -128,6 +160,7 @@ final readonly class AnalysisReuseRepository
                 return false;
             }
             $condition = "r.screening_disposition = 'extract'
+               AND r.screening_result->>'document_type' = ?
                AND r.publication_status = 'published' AND r.publication_digest = decode(?, 'hex')
                AND (
                    SELECT bool_and(e.validation_status = 'valid' AND e.document_version_id = r.document_version_id)
@@ -137,7 +170,7 @@ final readonly class AnalysisReuseRepository
                        FROM prc_estimates WHERE analysis_run_id = r.id {$lock}
                    ) e
                )";
-            $bindings = [$runId->value, $versionId, $digest->hex, PostgresBulkInserter::pgIntArray($estimateIds)];
+            $bindings = [$runId->value, $versionId, AiDocumentType::Estimate->value, $digest->hex, PostgresBulkInserter::pgIntArray($estimateIds)];
         } elseif ($disposition === ScreeningDisposition::Ignore || $disposition === ScreeningDisposition::Retain) {
             if ($digest !== null || $estimateIds !== []) {
                 return false;
