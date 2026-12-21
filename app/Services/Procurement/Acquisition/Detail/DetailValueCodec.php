@@ -213,6 +213,9 @@ final readonly class DetailValueCodec
         if ($type === OrganizationData::class) {
             $data += ['regionCode' => null];
         }
+        if ($type === PurchaseItemRowData::class) {
+            $data += ['characteristics' => null];
+        }
         $params = $class->getConstructor()?->getParameters() ?? [];
         $isExtension = in_array($type, $this->extensionTypes, true);
         $keys = array_keys($data);

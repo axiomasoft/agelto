@@ -9,6 +9,7 @@ use App\Dto\Platforms\Eis\EisDetailExtension;
 use App\Dto\Procurement\Details\CommonInfoData;
 use App\Dto\Procurement\Details\OrganizationData;
 use App\Dto\Procurement\Details\PartyData;
+use App\Dto\Procurement\Details\PurchaseItemRowData;
 use App\Dto\Procurement\Document\Download\DocumentReference;
 use App\Dto\Procurement\Document\Download\SourceDocumentKey;
 use App\Dto\Procurement\Network\Http\SafeUrl;
@@ -127,6 +128,7 @@ final readonly class EisXmlNoticeParser
         $noticeCustomerCode = $ikz !== null ? $ikz['ikz_customer_code'] : null;
         ['parties' => $parties, 'stats' => $partiesStats] = $this->extractParties($xpath, $noticeCustomerCode);
         ['documents' => $documents, 'stats' => $documentsStats] = $this->extractDocuments($xpath, $identity, $allowedDocumentHosts);
+        ['items' => $items, 'complete' => $itemsComplete] = $this->extractPurchaseItems($xpath);
         $details = $this->extractExtensionDetails($xpath);
         $regionCode = null;
         foreach ($parties as $party) {
@@ -178,7 +180,7 @@ final readonly class EisXmlNoticeParser
             contactPersonName: $contactName,
             contactPersonEmail: $contactEmail,
             financingRows: [],
-            items: [],
+            items: $items,
             initialPrice: $initialPrice,
             regionCode: $regionCode,
         );
@@ -202,7 +204,7 @@ final readonly class EisXmlNoticeParser
             'parties' => $parties,
             'documents' => $documents,
             'complete' => $complete,
-            'itemsComplete' => false,
+            'itemsComplete' => $itemsComplete,
             'financingComplete' => false,
             'partiesComplete' => $partiesComplete,
             'documentsComplete' => $documentsComplete,
@@ -789,5 +791,389 @@ final readonly class EisXmlNoticeParser
         }
 
         return $this->firstText($xpath, ['./*[local-name()="publishedContentId"]'], $node);
+    }
+
+    /**
+     * @return array{items: list<PurchaseItemRowData>, complete: bool}
+     */
+    private function extractPurchaseItems(\DOMXPath $xpath): array
+    {
+        $containers = $xpath->query(
+            '//*[local-name()="purchaseObjectsInfo"] | //*[local-name()="purchaseObjects"] | //*[local-name()="notDrugPurchaseObjectsInfo"][not(ancestor::*[local-name()="purchaseObjectsInfo"])]'
+        );
+        if ($containers === false || $containers->length === 0) {
+            return ['items' => [], 'complete' => false];
+        }
+
+        $hasDefect = false;
+        foreach ($containers as $container) {
+            if ($container instanceof \DOMElement
+                && in_array($container->getAttributeNS('http://www.w3.org/2001/XMLSchema-instance', 'nil'), ['true', '1'], true)) {
+                $hasDefect = true;
+            }
+        }
+
+        $objectNodes = $xpath->query('//*[local-name()="purchaseObject"] | //*[local-name()="drugPurchaseObjectInfo"]');
+        if ($objectNodes === false || $objectNodes->length === 0) {
+            return ['items' => [], 'complete' => false];
+        }
+
+        $reservedPositions = [];
+        $rawItems = [];
+        $skipped = 0;
+
+        foreach ($objectNodes as $objectNode) {
+            if (! $objectNode instanceof \DOMElement) {
+                continue;
+            }
+
+            $nameRaw = $this->firstText($xpath, [
+                './*[local-name()="name"]',
+                './*[local-name()="KTRU"]/*[local-name()="name"]',
+                './*[local-name()="OKPD2"]/*[local-name()="name"]',
+                './/*[local-name()="MNNName"]',
+            ], $objectNode);
+            $name = $nameRaw !== null ? CardDomHelper::normalizeWhitespace($nameRaw) : '';
+            if ($name === '') {
+                $skipped++;
+
+                continue;
+            }
+
+            $posRaw = $this->firstText($xpath, [
+                './*[local-name()="positionNumber"]',
+                './*[local-name()="ordinalNumber"]',
+                './*[local-name()="number"]',
+            ], $objectNode);
+            $explicitPosition = $posRaw !== null && ctype_digit($posRaw) ? (int) $posRaw : null;
+            if ($explicitPosition !== null) {
+                if ($explicitPosition < 1 || $explicitPosition > 2_147_483_647 || isset($reservedPositions[$explicitPosition])) {
+                    $explicitPosition = null;
+                } else {
+                    $reservedPositions[$explicitPosition] = true;
+                }
+            }
+
+            $ktruRaw = $this->firstText($xpath, ['./*[local-name()="KTRU"]/*[local-name()="code"]'], $objectNode);
+            $okpd2Raw = $this->firstText($xpath, ['./*[local-name()="OKPD2"]/*[local-name()="code"]'], $objectNode);
+            $okpd2Code = null;
+            $ktruCode = null;
+            if ($ktruRaw !== null) {
+                if (str_contains($ktruRaw, '-')) {
+                    [$okpd2Prefix, $ktruCode] = CardDomHelper::splitClassifierCode($ktruRaw);
+                    $okpd2Code = $okpd2Raw ?? $okpd2Prefix;
+                } else {
+                    $ktruCode = $ktruRaw;
+                    $okpd2Code = $okpd2Raw;
+                }
+            } elseif ($okpd2Raw !== null) {
+                [$okpd2Code, $ktruCode] = CardDomHelper::splitClassifierCode($okpd2Raw);
+            }
+
+            $unit = $this->firstText($xpath, [
+                './*[local-name()="OKEI"]/*[local-name()="name"]',
+                './*[local-name()="OKEI"]/*[local-name()="nationalCode"]',
+                './*[local-name()="OKEI"]/*[local-name()="code"]',
+                './*[local-name()="unit"]',
+            ], $objectNode);
+            $quantityRaw = $this->firstText($xpath, [
+                './*[local-name()="quantity"]/*[local-name()="value"]',
+                './*[local-name()="quantity"]',
+            ], $objectNode);
+            $priceRaw = $this->firstText($xpath, ['./*[local-name()="price"]'], $objectNode);
+            $sumRaw = $this->firstText($xpath, ['./*[local-name()="sum"]'], $objectNode);
+
+            $rawItems[] = [
+                'explicitPosition' => $explicitPosition,
+                'name' => $name,
+                'characteristics' => $this->extractItemCharacteristics($xpath, $objectNode),
+                'scheme' => CardDomHelper::classifierScheme(okpd2Code: $okpd2Code, ktruCode: $ktruCode),
+                'okpd2' => $okpd2Code,
+                'ktru' => $ktruCode,
+                'unit' => $unit !== null ? CardDomHelper::normalizeWhitespace($unit) : null,
+                'quantity' => $quantityRaw !== null ? CardDomHelper::normalizeAmount($quantityRaw) : null,
+                'unitPrice' => $priceRaw !== null ? CardDomHelper::normalizeMoney($priceRaw) : null,
+                'totalCost' => $sumRaw !== null ? CardDomHelper::normalizeMoney($sumRaw) : null,
+            ];
+        }
+
+        $items = [];
+        foreach ($rawItems as $index => $row) {
+            $position = $row['explicitPosition'];
+            if ($position === null) {
+                $position = $index + 1;
+                while (isset($reservedPositions[$position])) {
+                    $position++;
+                }
+                $reservedPositions[$position] = true;
+            }
+
+            $items[] = new PurchaseItemRowData(
+                positionNumber: $position,
+                name: $row['name'],
+                characteristics: CardDomHelper::encodeKtruCharacteristics($row['characteristics']),
+                classifierScheme: $row['scheme'],
+                classifierCodeOkpd2: $row['okpd2'],
+                classifierCodeKtru: $row['ktru'],
+                unit: $row['unit'],
+                quantity: $row['quantity'],
+                unitPrice: $row['unitPrice'],
+                totalCost: $row['totalCost'],
+            );
+        }
+
+        return [
+            'items' => $items,
+            'complete' => ! $hasDefect && $items !== [] && $skipped === 0,
+        ];
+    }
+
+    /**
+     * @return list<array{
+     *     code: string|null,
+     *     name: string,
+     *     value_type: string|null,
+     *     values: list<string>,
+     *     min: string|null,
+     *     min_inclusive: bool|null,
+     *     max: string|null,
+     *     max_inclusive: bool|null,
+     *     unit: string|null,
+     *     mandatory: bool|null,
+     *     filling_instruction: string|null,
+     * }>
+     */
+    private function extractItemCharacteristics(\DOMXPath $xpath, \DOMElement $objectNode): array
+    {
+        $charNodes = $xpath->query(
+            './/*[local-name()="characteristicsUsingReferenceInfo"
+                or local-name()="characteristicsUsingTextForm"
+                or local-name()="characteristic"
+                or local-name()="characteristicInfo"
+                or local-name()="additionalCharacteristic"]',
+            $objectNode,
+        );
+        if ($charNodes === false || $charNodes->length === 0) {
+            return [];
+        }
+
+        $characteristics = [];
+        foreach ($charNodes as $charNode) {
+            if (! $charNode instanceof \DOMElement) {
+                continue;
+            }
+            $nameRaw = $this->firstText($xpath, ['./*[local-name()="name"]'], $charNode);
+            $name = $nameRaw !== null ? CardDomHelper::normalizeWhitespace($nameRaw) : '';
+            if ($name === '') {
+                continue;
+            }
+
+            $code = $this->firstText($xpath, ['./*[local-name()="code"]'], $charNode);
+            $valueType = CardDomHelper::parseCharacteristicValueType(
+                $this->firstText($xpath, ['./*[local-name()="type"]', './*[local-name()="valueType"]'], $charNode),
+            );
+
+            $mandatory = CardDomHelper::parseCharacteristicMandatory(
+                $this->firstText($xpath, [
+                    './*[local-name()="isRequired"]',
+                    './*[local-name()="mandatory"]',
+                    './*[local-name()="required"]',
+                    './*[local-name()="kind"]',
+                ], $charNode),
+            );
+
+            $fillingInstruction = $this->extractFillingInstruction($xpath, $charNode);
+
+            $unit = $this->firstText($xpath, [
+                './*[local-name()="OKEI"]/*[local-name()="name"]',
+                './*[local-name()="OKEI"]/*[local-name()="nationalCode"]',
+                './*[local-name()="OKEI"]/*[local-name()="code"]',
+                './*[local-name()="unit"]',
+                './*[local-name()="values"]/*[local-name()="value"]/*[local-name()="OKEI"]/*[local-name()="name"]',
+                './*[local-name()="values"]/*[local-name()="value"]/*[local-name()="OKEI"]/*[local-name()="nationalCode"]',
+                './*[local-name()="values"]/*[local-name()="value"]/*[local-name()="OKEI"]/*[local-name()="code"]',
+                './*[local-name()="values"]/*[local-name()="value"]/*[local-name()="unit"]',
+            ], $charNode);
+
+            $bounds = [
+                'values' => [],
+                'min' => null,
+                'min_inclusive' => null,
+                'max' => null,
+                'max_inclusive' => null,
+            ];
+
+            $valueNodes = $xpath->query('./*[local-name()="values"]/*[local-name()="value"]', $charNode);
+            $containers = [];
+            if ($valueNodes !== false && $valueNodes->length > 0) {
+                foreach ($valueNodes as $vNode) {
+                    if ($vNode instanceof \DOMElement) {
+                        $containers[] = $vNode;
+                    }
+                }
+            } else {
+                $containers[] = $charNode;
+            }
+
+            foreach ($containers as $container) {
+                $bounds = $this->collectCharacteristicValueContainer($xpath, $container, $bounds);
+            }
+
+            $characteristics[] = [
+                'code' => $code,
+                'name' => $name,
+                'value_type' => $valueType,
+                'values' => $bounds['values'],
+                'min' => $bounds['min'],
+                'min_inclusive' => $bounds['min_inclusive'],
+                'max' => $bounds['max'],
+                'max_inclusive' => $bounds['max_inclusive'],
+                'unit' => $unit,
+                'mandatory' => $mandatory,
+                'filling_instruction' => $fillingInstruction,
+            ];
+        }
+
+        return $characteristics;
+    }
+
+    private function extractFillingInstruction(\DOMXPath $xpath, \DOMElement $charNode): ?string
+    {
+        $named = $this->firstText($xpath, [
+            './*[local-name()="characteristicsFillingInstruction"]/*[local-name()="name"]',
+            './*[local-name()="fillingInstruction"]/*[local-name()="name"]',
+        ], $charNode);
+        if ($named !== null) {
+            return CardDomHelper::normalizeWhitespace($named);
+        }
+
+        $nodes = $xpath->query(
+            './*[local-name()="characteristicsFillingInstruction"] | ./*[local-name()="fillingInstruction"]',
+            $charNode,
+        );
+        if ($nodes === false) {
+            return null;
+        }
+        foreach ($nodes as $node) {
+            if (! $node instanceof \DOMElement || $node->childElementCount > 0) {
+                continue;
+            }
+            $text = CardDomHelper::normalizeWhitespace($node->textContent);
+            if ($text !== '') {
+                return $text;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array{
+     *     values: list<string>,
+     *     min: string|null,
+     *     min_inclusive: bool|null,
+     *     max: string|null,
+     *     max_inclusive: bool|null,
+     * }  $bounds
+     * @return array{
+     *     values: list<string>,
+     *     min: string|null,
+     *     min_inclusive: bool|null,
+     *     max: string|null,
+     *     max_inclusive: bool|null,
+     * }
+     */
+    private function collectCharacteristicValueContainer(\DOMXPath $xpath, \DOMElement $container, array $bounds): array
+    {
+        $matchedStructured = false;
+
+        $qualityNodes = $xpath->query('./*[local-name()="qualityDescription"]', $container);
+        if ($qualityNodes !== false && $qualityNodes->length > 0) {
+            $matchedStructured = true;
+            foreach ($qualityNodes as $node) {
+                if (! $node instanceof \DOMNode) {
+                    continue;
+                }
+                $text = CardDomHelper::normalizeWhitespace((string) $node->textContent);
+                if ($text !== '') {
+                    $bounds['values'][] = $text;
+                }
+            }
+        }
+
+        $concreteNodes = $xpath->query(
+            './*[local-name()="valueSet"]/*[local-name()="concreteValue"] | ./*[local-name()="concreteValue"]',
+            $container,
+        );
+        if ($concreteNodes !== false && $concreteNodes->length > 0) {
+            $matchedStructured = true;
+            foreach ($concreteNodes as $node) {
+                if (! $node instanceof \DOMNode) {
+                    continue;
+                }
+                $text = CardDomHelper::normalizeWhitespace((string) $node->textContent);
+                if ($text !== '') {
+                    $bounds['values'][] = $text;
+                }
+            }
+        }
+
+        $rangeNodes = $xpath->query(
+            './*[local-name()="rangeSet"]/*[local-name()="valueRange"] | ./*[local-name()="valueRange"] | ./*[local-name()="rangeMinMax"]',
+            $container,
+        );
+        if ($rangeNodes !== false && $rangeNodes->length > 0) {
+            $matchedStructured = true;
+            foreach ($rangeNodes as $rangeNode) {
+                if (! $rangeNode instanceof \DOMElement) {
+                    continue;
+                }
+                $min = CardDomHelper::normalizeCharacteristicNumber(
+                    $this->firstText($xpath, ['./*[local-name()="min"]', './*[local-name()="minValue"]'], $rangeNode),
+                );
+                $minInc = CardDomHelper::parseCharacteristicMathInclusivity(
+                    $this->firstText($xpath, ['./*[local-name()="minMathNotation"]', './*[local-name()="minInclusive"]'], $rangeNode),
+                );
+                $max = CardDomHelper::normalizeCharacteristicNumber(
+                    $this->firstText($xpath, ['./*[local-name()="max"]', './*[local-name()="maxValue"]'], $rangeNode),
+                );
+                $maxInc = CardDomHelper::parseCharacteristicMathInclusivity(
+                    $this->firstText($xpath, ['./*[local-name()="maxMathNotation"]', './*[local-name()="maxInclusive"]'], $rangeNode),
+                );
+                $bounds = CardDomHelper::mergeCharacteristicBounds($bounds, $min, $minInc, $max, $maxInc);
+            }
+        }
+
+        // Direct <min>/<max> children directly under <value> or characteristic node
+        $directMin = CardDomHelper::normalizeCharacteristicNumber(
+            $this->firstText($xpath, ['./*[local-name()="min"]', './*[local-name()="minValue"]'], $container),
+        );
+        $directMax = CardDomHelper::normalizeCharacteristicNumber(
+            $this->firstText($xpath, ['./*[local-name()="max"]', './*[local-name()="maxValue"]'], $container),
+        );
+        if ($directMin !== null || $directMax !== null) {
+            $matchedStructured = true;
+            $directMinInc = CardDomHelper::parseCharacteristicMathInclusivity(
+                $this->firstText($xpath, ['./*[local-name()="minMathNotation"]', './*[local-name()="minInclusive"]'], $container),
+            );
+            $directMaxInc = CardDomHelper::parseCharacteristicMathInclusivity(
+                $this->firstText($xpath, ['./*[local-name()="maxMathNotation"]', './*[local-name()="maxInclusive"]'], $container),
+            );
+            $bounds = CardDomHelper::mergeCharacteristicBounds($bounds, $directMin, $directMinInc, $directMax, $directMaxInc);
+        }
+
+        if (! $matchedStructured && $container->localName === 'value' && $container->childElementCount === 0) {
+            $expr = CardDomHelper::parseCharacteristicValueExpression($container->textContent);
+            $bounds = CardDomHelper::mergeCharacteristicBounds(
+                $bounds,
+                $expr['min'],
+                $expr['min_inclusive'],
+                $expr['max'],
+                $expr['max_inclusive'],
+            );
+            array_push($bounds['values'], ...$expr['values']);
+        }
+
+        return $bounds;
     }
 }

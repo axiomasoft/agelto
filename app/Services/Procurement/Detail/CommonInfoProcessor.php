@@ -115,11 +115,14 @@ final readonly class CommonInfoProcessor
     private function itemAttributes(PurchaseItemRowData $item): array
     {
         $classifierCode = $item->classifierCodeOkpd2 ?? $item->classifierCodeKtru;
+        $characteristics = $item->characteristics !== null && trim($item->characteristics) !== ''
+            ? $item->characteristics
+            : null;
 
         return [
             'position_number' => $item->positionNumber,
             'name' => $item->name,
-            'characteristics' => $item->characteristics,
+            'characteristics' => $characteristics,
             'classifier_scheme' => $item->classifierScheme,
             'classifier_code' => $classifierCode,
             'okpd2_ref_id' => $this->classifierResolver->resolveOkpd2(code: $item->classifierCodeOkpd2),

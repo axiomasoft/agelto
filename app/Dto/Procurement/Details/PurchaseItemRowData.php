@@ -6,8 +6,11 @@ namespace App\Dto\Procurement\Details;
 
 /**
  * Одна позиция объекта закупки из таблицы `purchase-items-block` вкладки `common-info`
- * (сырые коды классификаторов — резолв в `okpd2_ref_id`/`ktru_ref_id` делает процессор
- * через `ClassifierResolver`, не парсер).
+ * или XML-формы извещения ЕИС (сырые коды классификаторов — резолв в `okpd2_ref_id`/`ktru_ref_id`
+ * делает процессор через `ClassifierResolver`, не парсер).
+ *
+ * `$characteristics` содержит канонический JSON `ktru-characteristics/1` или `null`,
+ * если структурированные характеристики КТРУ/ОКПД2 отсутствуют.
  */
 final readonly class PurchaseItemRowData
 {

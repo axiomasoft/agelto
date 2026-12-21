@@ -446,6 +446,19 @@ final readonly class CommonInfoParser
      * @return list<array{
      *     explicitPosition: int|null,
      *     name: string,
+     *     characteristics: list<array{
+     *         code: string|null,
+     *         name: string,
+     *         value_type: string|null,
+     *         values: list<string>,
+     *         min: string|null,
+     *         min_inclusive: bool|null,
+     *         max: string|null,
+     *         max_inclusive: bool|null,
+     *         unit: string|null,
+     *         mandatory: bool|null,
+     *         filling_instruction: string|null,
+     *     }>,
      *     scheme: string,
      *     okpd2: string|null,
      *     ktru: string|null,
@@ -471,12 +484,32 @@ final readonly class CommonInfoParser
                 default => 7,
             };
 
-            $itemRows->each(function (Crawler $tr) use (&$rows, &$reservedPositions, $expectedColumns): void {
-                $row = $this->parseItemRow($tr, $expectedColumns, $reservedPositions);
+            $allBodyRows = [];
+            foreach ($table->children('tbody')->children('tr') as $trNode) {
+                if ($trNode instanceof \DOMElement) {
+                    $allBodyRows[] = $trNode;
+                }
+            }
+
+            $totalBodyRows = count($allBodyRows);
+            for ($i = 0; $i < $totalBodyRows; $i++) {
+                $trCrawler = new Crawler($allBodyRows[$i]);
+                if (! CardDomHelper::isItemRow($trCrawler)) {
+                    continue;
+                }
+
+                $detailRows = [];
+                $j = $i + 1;
+                while ($j < $totalBodyRows && ! CardDomHelper::isItemRow(new Crawler($allBodyRows[$j]))) {
+                    $detailRows[] = $allBodyRows[$j];
+                    $j++;
+                }
+
+                $row = $this->parseItemRow($trCrawler, $expectedColumns, $reservedPositions, $detailRows);
                 if ($row !== null) {
                     $rows[] = $row;
                 }
-            });
+            }
         }
 
         return $rows;
@@ -484,9 +517,23 @@ final readonly class CommonInfoParser
 
     /**
      * @param  array<int, true>  $reservedPositions
+     * @param  list<\DOMElement>  $detailRows
      * @return array{
      *     explicitPosition: int|null,
      *     name: string,
+     *     characteristics: list<array{
+     *         code: string|null,
+     *         name: string,
+     *         value_type: string|null,
+     *         values: list<string>,
+     *         min: string|null,
+     *         min_inclusive: bool|null,
+     *         max: string|null,
+     *         max_inclusive: bool|null,
+     *         unit: string|null,
+     *         mandatory: bool|null,
+     *         filling_instruction: string|null,
+     *     }>,
      *     scheme: string,
      *     okpd2: string|null,
      *     ktru: string|null,
@@ -496,7 +543,7 @@ final readonly class CommonInfoParser
      *     totalCost: string|null,
      * }|null
      */
-    private function parseItemRow(Crawler $tr, int $expectedColumns, array &$reservedPositions): ?array
+    private function parseItemRow(Crawler $tr, int $expectedColumns, array &$reservedPositions, array $detailRows = []): ?array
     {
         $cells = $tr->children('td');
         if ($cells->count() < $expectedColumns) {
@@ -517,6 +564,7 @@ final readonly class CommonInfoParser
         return [
             'explicitPosition' => $explicitPosition,
             'name' => trim($cells->eq(2)->text()),
+            'characteristics' => CardDomHelper::extractHtmlKtruCharacteristics($detailRows),
             'scheme' => CardDomHelper::classifierScheme(okpd2Code: $okpd2Code, ktruCode: $ktruCode),
             'okpd2' => $okpd2Code,
             'ktru' => $ktruCode,
@@ -539,6 +587,19 @@ final readonly class CommonInfoParser
      * @param  list<array{
      *     explicitPosition: int|null,
      *     name: string,
+     *     characteristics: list<array{
+     *         code: string|null,
+     *         name: string,
+     *         value_type: string|null,
+     *         values: list<string>,
+     *         min: string|null,
+     *         min_inclusive: bool|null,
+     *         max: string|null,
+     *         max_inclusive: bool|null,
+     *         unit: string|null,
+     *         mandatory: bool|null,
+     *         filling_instruction: string|null,
+     *     }>,
      *     scheme: string,
      *     okpd2: string|null,
      *     ktru: string|null,
@@ -571,6 +632,19 @@ final readonly class CommonInfoParser
      * @param  list<array{
      *     explicitPosition: int|null,
      *     name: string,
+     *     characteristics: list<array{
+     *         code: string|null,
+     *         name: string,
+     *         value_type: string|null,
+     *         values: list<string>,
+     *         min: string|null,
+     *         min_inclusive: bool|null,
+     *         max: string|null,
+     *         max_inclusive: bool|null,
+     *         unit: string|null,
+     *         mandatory: bool|null,
+     *         filling_instruction: string|null,
+     *     }>,
      *     scheme: string,
      *     okpd2: string|null,
      *     ktru: string|null,
@@ -597,7 +671,7 @@ final readonly class CommonInfoParser
             $items[] = new PurchaseItemRowData(
                 positionNumber: $position,
                 name: $row['name'],
-                characteristics: null,
+                characteristics: CardDomHelper::encodeKtruCharacteristics($row['characteristics']),
                 classifierScheme: $row['scheme'],
                 classifierCodeOkpd2: $row['okpd2'],
                 classifierCodeKtru: $row['ktru'],
