@@ -3463,7 +3463,8 @@
       "tests/Feature/Infra/PartitionCoverageTest.php",
       "tests/Feature/Infra/PartitionRetentionTest.php",
       "tests/Feature/Health/PartitionReadinessTest.php",
-      "tests/Feature/Infra/PartitionDetachConcurrentlyTest.php"
+      "tests/Feature/Infra/PartitionDetachConcurrentlyTest.php",
+      "app/Services/Storage/PreDropVerdict.php"
     ],
     "new_test_files": [
       "tests/Feature/Infra/PartitionDetachConcurrentlyTest.php"
