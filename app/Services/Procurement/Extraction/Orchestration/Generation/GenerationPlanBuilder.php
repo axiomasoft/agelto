@@ -46,17 +46,20 @@ final readonly class GenerationPlanBuilder
     ): PreparedGeneration {
         $run = $request->run;
         $context = $request->context;
+        $isTechSpecProposal = $purpose === TaskPurpose::ExtractTechSpecProposal;
         $routingInputs = $purpose === TaskPurpose::Screening
             ? null
             : $this->mapping->readDocumentRoutingInputs($run->documentVersionId);
-        $requiresRawPdfVision = $purpose !== TaskPurpose::Screening
+        // Для ТЗ (03.2) используется строго bounded text без Gemini/OpenAI raw PDF vision.
+        $requiresRawPdfVision = ! $isTechSpecProposal
+            && $purpose !== TaskPurpose::Screening
             && ($request->requiresRawPdfVisionFlag
                 || (($routingInputs['requires_raw_pdf_vision'] ?? false) === true));
 
         $isolated = $run->usesPositionPlan() && in_array($purpose, [TaskPurpose::Rows, TaskPurpose::Repair], true);
         $previousInteractionId = null;
         $predecessorUsedTokens = null;
-        if (! $isolated && $isGeminiInteractions && $purpose !== TaskPurpose::Screening) {
+        if (! $isolated && ! $isTechSpecProposal && $isGeminiInteractions && $purpose !== TaskPurpose::Screening) {
             $predecessor = $this->interactions->resolveScopedPredecessorInteraction(
                 run: $run,
                 llmContext: $llmContext,

@@ -7,6 +7,29 @@ use App\Services\Procurement\Analyzers\TechSpec\TechSpecAnalyzer;
 
 $defaultToolTimeoutSeconds = (int) env('AI_TOOLS_DEFAULT_TIMEOUT_SECONDS', 180);
 
+$parsePositiveIntList = static function (mixed $raw): array {
+    if (is_array($raw)) {
+        $items = $raw;
+    } elseif (is_string($raw) || is_int($raw) || is_float($raw)) {
+        $items = preg_split('/[\s,;]+/', (string) $raw, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    } else {
+        return [];
+    }
+
+    $ids = [];
+    foreach ($items as $item) {
+        if (! is_int($item) && ! is_string($item)) {
+            continue;
+        }
+        $value = filter_var(trim((string) $item), FILTER_VALIDATE_INT);
+        if (is_int($value) && $value > 0) {
+            $ids[$value] = $value;
+        }
+    }
+
+    return array_values($ids);
+};
+
 return [
     /*
     |--------------------------------------------------------------------------
@@ -19,6 +42,11 @@ return [
     */
     'model_eol_warn_days' => (int) env('AI_MODEL_EOL_WARN_DAYS', 30),
     'tech_spec_extraction_enabled' => (bool) env('AI_TECH_SPEC_EXTRACTION_ENABLED', false),
+    'tech_spec' => [
+        'pilot_procurement_ids' => $parsePositiveIntList(env('AI_TECH_SPEC_PILOT_PROCUREMENT_IDS', '')),
+        'pilot_document_ids' => $parsePositiveIntList(env('AI_TECH_SPEC_PILOT_DOCUMENT_IDS', '')),
+        'max_text_bytes' => max(1, (int) env('AI_TECH_SPEC_MAX_TEXT_BYTES', 262_144)),
+    ],
 
     /*
     |--------------------------------------------------------------------------

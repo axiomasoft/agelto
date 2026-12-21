@@ -99,6 +99,31 @@ final readonly class GenerationPrompt
         array $fields,
         int $ordinal,
     ): string {
+        if ($purpose === TaskPurpose::ExtractTechSpecProposal) {
+            $fragments = is_array($fields['fragments'] ?? null) ? $fields['fragments'] : [];
+            $lines = [];
+            foreach ($fragments as $fragment) {
+                if (! is_array($fragment)) {
+                    continue;
+                }
+                $id = is_string($fragment['id'] ?? null) ? $fragment['id'] : '';
+                $kind = is_string($fragment['kind'] ?? null) ? $fragment['kind'] : 'body';
+                $contextMark = ($fragment['is_context_only'] ?? false) === true ? ' context_only=true' : '';
+                $body = is_string($fragment['text'] ?? null) ? $fragment['text'] : '';
+                if ($id !== '' && $body !== '') {
+                    $lines[] = "[fragment:{$id} kind={$kind}{$contextMark}]\n{$body}";
+                }
+            }
+            $text = $lines !== []
+                ? implode("\n\n", $lines)
+                : $this->representation->text(run: $run, context: $context);
+            $metaFields = $fields;
+            unset($metaFields['fragments']);
+            $token = substr(hash('sha256', $run->recipe->hash->hex.':'.$run->representationHash->hex), 0, 12);
+            $document = (new UntrustedDocumentSanitizer)->wrap(text: $text, delimiterToken: $token);
+
+            return $document."\n\n".CanonicalJson::encode([...$metaFields, 'semantic_reask_ordinal' => $ordinal]);
+        }
         if ($purpose === TaskPurpose::Screening) {
             $text = ($this->previewBuilder ?? new ScreeningPreviewBuilder($this->representation))->buildForRun($run, $context);
         } elseif ($purpose === TaskPurpose::ColumnMapper) {

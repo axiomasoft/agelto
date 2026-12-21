@@ -41,16 +41,23 @@ final readonly class AnalysisRecipeFactory
         return new PromptSnapshot($composed->systemPart, $version);
     }
 
-    private function manifest(): TaskManifest
+    private function manifest(bool $includeTechSpec = false): TaskManifest
     {
         $prompts = $this->prompts ?? app(PromptComposer::class);
         $scopes = $this->scopes ?? app(PromptScopeRegistry::class);
         $screening = (new ScreeningContract)->task($this->prompt($prompts, CorePromptStep::ScreeningClassify));
         $tasks = [new TaskSnapshot($screening->purpose, $screening->prompt, $screening->schema)];
         $registry = app(DocumentAnalyzerRegistry::class);
-        // Пин всех активных контрактов до первого вызова. После скрининга промпты заново не читаются.
-        foreach (AiDocumentType::cases() as $type) {
-            $pipeline = $registry->pipeline($type);
+        // Вариант A (S01 §3): стандартный сметный AnalysisRecipe включает только Screening + Estimate,
+        // поэтому переключение AI_TECH_SPEC_EXTRACTION_ENABLED=true оставляет $recipe->hash смет неизменным.
+        $allowedTypes = $includeTechSpec
+            ? [AiDocumentType::Estimate, AiDocumentType::TechSpec]
+            : [AiDocumentType::Estimate];
+
+        foreach ($allowedTypes as $type) {
+            $pipeline = $type === AiDocumentType::TechSpec
+                ? $registry->registeredPipeline($type)
+                : $registry->pipeline($type);
             if ($pipeline !== null) {
                 array_push($tasks, ...$pipeline->tasks(fn (string $step): PromptSnapshot => $this->prompt($prompts, $scopes->promptStepFor($type, $step))));
             }
@@ -65,9 +72,9 @@ final readonly class AnalysisRecipeFactory
 
     public function make(ContentHash $preparation, PinnedLlmContext $context, CoverageStrategy $coverage,
         string $currency = 'RUB', string $locale = 'ru-RU', ?ScreeningPolicySnapshot $screening = null,
-        string $analyzerVersion = 'estimate-pages/1'): AnalysisRecipe
+        string $analyzerVersion = 'estimate-pages/1', bool $includeTechSpec = false): AnalysisRecipe
     {
-        return new AnalysisRecipe($preparation, $analyzerVersion, $this->manifest(), $context, $coverage, $currency, $locale,
+        return new AnalysisRecipe($preparation, $analyzerVersion, $this->manifest($includeTechSpec), $context, $coverage, $currency, $locale,
             $screening ?? new ScreeningPolicySnapshot, ExtractionSemanticValidator::configuredArithmetic());
     }
 }

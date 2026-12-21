@@ -15,6 +15,7 @@ use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAnalyzer;
+use App\Services\Procurement\Analyzers\TechSpec\TechSpecAnalyzer;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
 use App\Services\Procurement\Contracts\SupportsAnalysisPipeline;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisStageRouter;
@@ -36,7 +37,16 @@ test('stages select the screened analyzer and never fall back to estimate for an
         'screening_result_schema_version' => 2,
         'screening_disposition' => 'extract',
     ]);
-    $router = app(AnalysisStageRouter::class);
+    // На дефолтном конфиге tech_spec резолвится в TechSpecAnalyzer (usesWindowPlan=false), никогда не в EstimateAnalyzer.
+    $defaultRouter = app(AnalysisStageRouter::class);
+    expect($defaultRouter->pipeline($extraction))->toBeInstanceOf(TechSpecAnalyzer::class)
+        ->and($defaultRouter->pipeline($publication))->toBeInstanceOf(TechSpecAnalyzer::class)
+        ->and(fn () => $defaultRouter->pipeline(new ExtractionWindowInput($run->id, $window->windowKey, $run->recipe->hash)))->toThrow(PublicationBlocked::class);
+
+    // Исходный случай отсутствия исполнителя с явной конфигурацией (без TechSpecAnalyzer).
+    config(['ai.analyzers' => [AiDocumentType::Estimate->value => EstimateAnalyzer::class]]);
+    app()->forgetInstance(DocumentAnalyzerRegistry::class);
+    $router = new AnalysisStageRouter(app(AnalysisRepository::class), new DocumentAnalyzerRegistry(app()));
     expect(fn () => $router->pipeline($extraction))->toThrow(PublicationBlocked::class)
         ->and(fn () => $router->pipeline($publication))->toThrow(PublicationBlocked::class);
     $plugin = Mockery::mock(SupportsAnalysisPipeline::class);

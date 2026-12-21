@@ -288,16 +288,16 @@
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisCallCoordinator.php",
-            "sha256": "fbeab427c24f00bd5049daa8c81fc3be627ed382b0cf5b6669025060bdf6fe11"
+            "sha256": "e365c84561290d42e64635715d97284a3359c1939b2ad37fdc7cd560465c03d6"
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php",
-            "sha256": "b239bd30564ae1db5d7d2e1399128ddb07587488f10efbbfab9ee781377324c5",
+            "sha256": "7dac97830c2e1ed71d4e2cc597de6cdc9ec28ae4a37fd7e3ad1d3b71f393703c",
             "before_proxyma_runtime_removal_sha256": "c7ba0f37f37c8b8651714fd5bcad90489eda8826afeff0459509bf143b792134"
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php",
-            "sha256": "a6afab1530e629521d6383849cc388942b0a58ef456f8bf1281cb5421d4106bd",
+            "sha256": "579c476809841c826fffaa22ce18eabbc25bfe55c3a060ba02a3f899c3caaf4f",
             "original_sha256": "361f7df5c02a4b1fc1744cb79f9af69cd29f4ee75c29e479873b983a66f3a654",
             "before_proxyma_runtime_removal_sha256": "1233bacea91e216fd189cd31a3b37cb818acd962a17a109971d02b256de150af"
         },

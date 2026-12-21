@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\Rules;
 
+use App\Enums\Procurement\Ai\TaskPurpose;
 use ControLlm\Contracts\Routing\PurposeAliasResolver;
 use ControLlm\Domain\Enums\PurposeAliasContext;
 
@@ -16,7 +17,7 @@ final readonly class AgeltoPurposeAliasResolver implements PurposeAliasResolver
     {
         return match ($context) {
             PurposeAliasContext::PolicyLookup => match ($purpose) {
-                'rows', 'attached_full' => 'extraction',
+                'rows', 'attached_full', TaskPurpose::ExtractTechSpecProposal->value => 'extraction',
                 default => null,
             },
             PurposeAliasContext::TargetSelection => match ($purpose) {

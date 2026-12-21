@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Provider;
 
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
+use App\Dto\Procurement\Ai\Extraction\DocumentExtractionProgress;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
@@ -33,6 +34,7 @@ use App\Repositories\Procurement\Process\Support\LockedPrefix;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Analysis\Recovery\LogicalRetry;
 use App\Services\Procurement\Analysis\Recovery\ProviderEvidenceRetention;
+use App\Services\Procurement\Analyzers\TechSpec\Pipeline\TechSpecExtractionHandler;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Network\ProxyPool;
 use App\Services\Procurement\Process\Execution\SubjectLockResolver;
@@ -148,38 +150,61 @@ final readonly class AnalysisCallCoordinator
                 throw new OperationDenied('handler_hold');
             }
             $run = $this->analyses->getRun($runId);
+            $generationPurpose = $plan->generation !== null ? TaskPurpose::fromPurpose($plan->generation->purpose) : null;
             try {
                 if ($snapshot->input instanceof DocumentExtractionInput) {
-                    $effectiveMode = $this->mapping->effectiveInputMode($run, $lease->workId);
                     $progress = $this->works->lockedCheckpoint($prefix->work)?->stageProgress;
-                    $expectedOrdinal = $progress instanceof AttachedDocumentUpload ? $progress->reaskCount : 0;
-                    $isAttachedSecondOpinion = $progress instanceof AttachedDocumentUpload && $progress->escalationMode === 'second_opinion';
-                    $isAttachedRepair = $progress instanceof AttachedDocumentUpload && $progress->reaskCount > 0 && ! $isAttachedSecondOpinion;
-                    $expectedTaskPurposes = match (true) {
-                        $isAttachedSecondOpinion => ['extraction:second_opinion'],
-                        $isAttachedRepair => [TaskPurpose::Repair->value],
-                        default => [TaskPurpose::AttachedFull->value, null],
-                    };
-                    $repairPayload = [];
-                    if ($progress instanceof AttachedDocumentUpload && $progress->pendingRepairPayload !== null) {
-                        foreach ($progress->pendingRepairPayload as $k => $v) {
-                            $repairPayload[(string) $k] = $v;
+                    if ($generationPurpose === TaskPurpose::ExtractTechSpecProposal || $progress instanceof DocumentExtractionProgress) {
+                        $validProgress = $progress === null
+                            || $progress instanceof DocumentExtractionProgress
+                            || ($progress instanceof ExtractionProgress && $progress == new ExtractionProgress);
+                        $expectedOrdinal = $progress instanceof DocumentExtractionProgress ? $progress->reaskOrdinal : 0;
+                        $blockedReason = $progress instanceof DocumentExtractionProgress ? $progress->blockedReason : null;
+                        if (! $validProgress
+                            || $snapshot->input->analysisRunId != $runId
+                            || $snapshot->input->recipeHash != $run->recipe->hash
+                            || $plan->identity->purpose !== OperationPurpose::Generate
+                            || $generationPurpose !== TaskPurpose::ExtractTechSpecProposal
+                            || $blockedReason !== null
+                            || $expectedOrdinal < 0
+                            || $expectedOrdinal > DocumentExtractionProgress::MAX_REASK_ORDINAL
+                            || $plan->identity->inputHash !== TechSpecExtractionHandler::inputHash($run)->hex
+                            || $plan->identity->semanticReaskOrdinal !== $expectedOrdinal
+                            || $plan->identity->taskPurpose !== TaskPurpose::ExtractTechSpecProposal->value
+                            || $plan->identity->targetIdentity !== null) {
+                            throw new \InvalidArgumentException('Document extraction binding drift.');
                         }
-                    }
-                    $expectedTargetIdentity = match (true) {
-                        $isAttachedSecondOpinion => 'second_opinion',
-                        $isAttachedRepair && $repairPayload !== [] => SectionRepairTarget::payloadTargetIdentity($repairPayload),
-                        default => null,
-                    };
-                    if ($snapshot->input->analysisRunId != $runId || $effectiveMode !== AnalysisInputMode::AttachedDocumentDialogue
-                        || $plan->identity->inputHash !== $lease->inputHash->hex
-                        || $expectedOrdinal < 0 || $expectedOrdinal > 1
-                        || ($isAttachedRepair && $expectedTargetIdentity === null)
-                        || ($isAttachedSecondOpinion && $expectedOrdinal !== 1)
-                        || $plan->identity->semanticReaskOrdinal !== $expectedOrdinal
-                        || ! in_array($plan->identity->taskPurpose, $expectedTaskPurposes, true)
-                        || $plan->identity->targetIdentity !== $expectedTargetIdentity) {
-                        throw new \InvalidArgumentException('Document extraction binding drift.');
+                    } else {
+                        $effectiveMode = $this->mapping->effectiveInputMode($run, $lease->workId);
+                        $expectedOrdinal = $progress instanceof AttachedDocumentUpload ? $progress->reaskCount : 0;
+                        $isAttachedSecondOpinion = $progress instanceof AttachedDocumentUpload && $progress->escalationMode === 'second_opinion';
+                        $isAttachedRepair = $progress instanceof AttachedDocumentUpload && $progress->reaskCount > 0 && ! $isAttachedSecondOpinion;
+                        $expectedTaskPurposes = match (true) {
+                            $isAttachedSecondOpinion => ['extraction:second_opinion'],
+                            $isAttachedRepair => [TaskPurpose::Repair->value],
+                            default => [TaskPurpose::AttachedFull->value, null],
+                        };
+                        $repairPayload = [];
+                        if ($progress instanceof AttachedDocumentUpload && $progress->pendingRepairPayload !== null) {
+                            foreach ($progress->pendingRepairPayload as $k => $v) {
+                                $repairPayload[(string) $k] = $v;
+                            }
+                        }
+                        $expectedTargetIdentity = match (true) {
+                            $isAttachedSecondOpinion => 'second_opinion',
+                            $isAttachedRepair && $repairPayload !== [] => SectionRepairTarget::payloadTargetIdentity($repairPayload),
+                            default => null,
+                        };
+                        if ($snapshot->input->analysisRunId != $runId || $effectiveMode !== AnalysisInputMode::AttachedDocumentDialogue
+                            || $plan->identity->inputHash !== $lease->inputHash->hex
+                            || $expectedOrdinal < 0 || $expectedOrdinal > 1
+                            || ($isAttachedRepair && $expectedTargetIdentity === null)
+                            || ($isAttachedSecondOpinion && $expectedOrdinal !== 1)
+                            || $plan->identity->semanticReaskOrdinal !== $expectedOrdinal
+                            || ! in_array($plan->identity->taskPurpose, $expectedTaskPurposes, true)
+                            || $plan->identity->targetIdentity !== $expectedTargetIdentity) {
+                            throw new \InvalidArgumentException('Document extraction binding drift.');
+                        }
                     }
                 } elseif ($run->source === null || ! $snapshot->input instanceof ScreeningInput) {
                     $this->plans->plans($run);
@@ -189,7 +214,6 @@ final readonly class AnalysisCallCoordinator
             } catch (PublicationBlocked|\InvalidArgumentException $invalid) {
                 throw new OperationDenied('analysis_source_plan_invalid', previous: $invalid);
             }
-            $generationPurpose = $plan->generation !== null ? TaskPurpose::fromPurpose($plan->generation->purpose) : null;
             $isScreeningSecondOpinion = $snapshot->input instanceof ScreeningInput && $plan->identity->taskPurpose === 'screening:second_opinion';
             if ($snapshot->input instanceof ScreeningInput) {
                 $screeningRun = $this->analyses->forScreening($snapshot->input);

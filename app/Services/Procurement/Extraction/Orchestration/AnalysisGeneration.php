@@ -34,6 +34,9 @@ use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
+use App\Services\Procurement\Analyzers\TechSpec\Input\FragmentManifest;
+use App\Services\Procurement\Analyzers\TechSpec\Input\FragmentPart;
+use App\Services\Procurement\Analyzers\TechSpec\Pipeline\TechSpecExtractionHandler;
 use App\Services\Procurement\Extraction\Batch\DirectBatchCoordinator;
 use App\Services\Procurement\Extraction\Batch\DirectBatchPolicy;
 use App\Services\Procurement\Extraction\Orchestration\Generation\GeminiAssetPreparation;
@@ -70,6 +73,7 @@ use ControLlm\Errors\OperationDenied;
 use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use Spatie\LaravelData\Data;
 
 /** One explicit operation per subrange/reask; recovery never enters the authorization branch. */
 final readonly class AnalysisGeneration
@@ -287,6 +291,40 @@ final readonly class AnalysisGeneration
         ));
     }
 
+    /** @param StructuredTask<Data> $task */
+    public function techSpecProposalReceipt(
+        AnalysisRunSnapshot $run,
+        FragmentManifest $manifest,
+        int $ordinal,
+        StructuredTask $task,
+        ExecutionContext $context,
+    ): VerifiedReceipt {
+        return $this->operation(new GenerationRequest(
+            run: $run,
+            inputHash: TechSpecExtractionHandler::inputHash($run),
+            ordinal: $ordinal,
+            task: $task,
+            context: $context,
+            fields: [
+                'task_purpose' => TaskPurpose::ExtractTechSpecProposal->value,
+                'document_version_id' => $run->documentVersionId,
+                'representation_id' => $run->representationId,
+                'fragments' => array_map(
+                    static fn (FragmentPart $part): array => [
+                        'id' => $part->id,
+                        'kind' => $part->kind->value,
+                        'is_context_only' => $part->isContextOnly,
+                        'text' => $part->text,
+                    ],
+                    $manifest->parts,
+                ),
+                'coverage' => $manifest->coverage->toArray(),
+            ],
+            requiresRawPdfVisionFlag: false,
+            taskPurpose: TaskPurpose::ExtractTechSpecProposal->value,
+        ));
+    }
+
     /** @param StructuredTask<ColumnMapperOutput> $task */
     public function columnMapperReceipt(AnalysisRunSnapshot $run, int $ordinal, StructuredTask $task, ExecutionContext $context): VerifiedReceipt
     {
@@ -386,7 +424,7 @@ final readonly class AnalysisGeneration
             $receipt = $agentHub ? $this->agentHub->resume($run, $context, $inputHash, $effectiveScope)
                 : $this->recovery->recoveredReceipt(run: $run, inputHash: $inputHash, lease: $lease, purpose: $purpose, execution: $context, contextScope: $effectiveScope);
             if ($receipt !== null) {
-                if ($isGeminiInteractions && $purpose !== TaskPurpose::Screening) {
+                if ($isGeminiInteractions && $purpose !== TaskPurpose::Screening && $purpose !== TaskPurpose::ExtractTechSpecProposal) {
                     $this->interactions->restoreInteractionFromReceipt($run, $llmContext, $lease->workId, $purpose, $receipt);
                 }
                 if (! $agentHub && $hadSandboxAtEntry) {
@@ -526,7 +564,7 @@ final readonly class AnalysisGeneration
                 );
             }
 
-            if ($isGeminiInteractions && $purpose !== TaskPurpose::Screening) {
+            if ($isGeminiInteractions && $purpose !== TaskPurpose::Screening && $purpose !== TaskPurpose::ExtractTechSpecProposal) {
                 $this->interactions->captureInteraction($receipt, $run, $llmContext, $prepared->previousInteractionId, $interactionScope);
             }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Provider;
 
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
+use App\Dto\Procurement\Ai\Extraction\DocumentExtractionProgress;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\SafeUrl;
@@ -351,6 +352,8 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         $taskPurpose = $wire->operation->identity->taskPurpose;
         $purpose = match (true) {
             $taskPurpose === 'screening:second_opinion', $taskPurpose === 'extraction:second_opinion' => $taskPurpose,
+            $taskPurpose === TaskPurpose::ExtractTechSpecProposal->value => TaskPurpose::ExtractTechSpecProposal,
+            $savedProgress instanceof DocumentExtractionProgress => TaskPurpose::ExtractTechSpecProposal,
             $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === 'second_opinion' => 'extraction_second_opinion',
             $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === 'repair_escalated' => 'extraction_repair',
             $wire->operation->generation !== null => TaskPurpose::fromPurpose($wire->operation->generation->purpose),

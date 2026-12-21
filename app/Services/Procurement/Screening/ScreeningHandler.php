@@ -9,7 +9,9 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
+use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningCompleted;
+use App\Dto\Procurement\Ai\Screening\ScreeningDecision;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
@@ -41,7 +43,9 @@ use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
+use App\Repositories\Procurement\Document\DocumentActionRepository;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\EscalationTargetSelector;
@@ -74,7 +78,42 @@ final readonly class ScreeningHandler implements StageHandler
         private AnalysisInputRepository $inputs = new AnalysisInputRepository,
         private ?AnalysisAttemptJournal $journal = null,
         private ?EscalationTargetSelector $escalationSelector = null,
+        private DocumentActionRepository $documentActions = new DocumentActionRepository,
+        private AnalysisCatalogRepository $catalog = new AnalysisCatalogRepository,
     ) {}
+
+    /**
+     * Единая оценка допуска, идентичная вердикту `ScreeningFinalizer` (включая все 9 границ ТЗ).
+     *
+     * @return array{decision: ScreeningDecision, reason_code: ?string, note_suffix: ?string}
+     */
+    public function evaluateDecision(
+        AnalysisRunSnapshot $run,
+        ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult $result,
+        ?bool $routeAvailableOverride = null,
+    ): array {
+        $metricsRow = $this->inputs->routingMetrics($run->representationId);
+        $metrics = PrepareRoutingMetrics::fromRepresentationRow($metricsRow);
+        $version = $this->documentActions->versionWithDocument($run->documentVersionId);
+        $document = $version?->document;
+
+        $evaluated = $this->policy->evaluateForRun(
+            run: $run,
+            result: $result,
+            procurementId: $document?->procurement_id !== null ? (int) $document->procurement_id : null,
+            documentId: $document !== null ? (int) $document->id : null,
+            metrics: $metrics,
+            representationSizeBytes: $metricsRow?->nullableInt('size_bytes'),
+            catalog: $this->catalog,
+            routeAvailableOverride: $routeAvailableOverride,
+        );
+
+        return [
+            'decision' => $evaluated['decision'],
+            'reason_code' => $evaluated['reason_code'],
+            'note_suffix' => $evaluated['note_suffix'],
+        ];
+    }
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
     {
@@ -140,9 +179,10 @@ final readonly class ScreeningHandler implements StageHandler
                     hybridExcel: true,
                 ));
             }
+            $evaluatedDecision = $this->evaluateDecision($run, $progress->result)['decision'];
             if (! $progress->deterministicNative
                 && $this->policy->pipeline($progress->result->document_type)?->usesWindowPlan()
-                && $this->policy->decideForRun($progress->result, $run->recipe->screening)->disposition === ScreeningDisposition::Extract) {
+                && $evaluatedDecision->disposition === ScreeningDisposition::Extract) {
                 if (! $progress->hybridExcelEscalated) {
                     $hybridTrack = $this->hybridTrack ?? new HybridExcelTrack(
                         representation: $this->representation,

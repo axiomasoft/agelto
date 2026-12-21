@@ -97,7 +97,8 @@ final readonly class GenerationAttachments
         $geminiFiles = [];
         $geminiCapabilities = null;
         $actualAttachmentPages = null;
-        if ($llmContext->provider === BuiltinProvider::Gemini->value && $purpose !== TaskPurpose::Screening) {
+        $textOnlyPurpose = in_array($purpose, [TaskPurpose::Screening, TaskPurpose::ExtractTechSpecProposal], true);
+        if ($llmContext->provider === BuiltinProvider::Gemini->value && ! $textOnlyPurpose) {
             if (($isGeminiInteractions && ! $run->usesPositionPlan()) || $requiresRawPdfVision) {
                 $geminiCapabilities = $this->gemini->geminiCapabilities(
                     $llmContext,
@@ -166,7 +167,7 @@ final readonly class GenerationAttachments
         $openAiCapabilities = null;
         if ($llmContext->provider === BuiltinProvider::OpenAi->value) {
             $openAiCapabilities = $this->openAiCapabilities($llmContext);
-            if ($purpose !== TaskPurpose::Screening
+            if (! $textOnlyPurpose
                 && $requiresRawPdfVision
                 && $visionRange instanceof PageRange) {
                 $contextPage = ! $isolated && $purpose === TaskPurpose::Rows && $visionRange->start > 0
@@ -186,7 +187,7 @@ final readonly class GenerationAttachments
                     throw new OperationDenied('raw_pdf_vision_source_unavailable');
                 }
                 $inlineFiles[] = $inlineAttachment;
-            } elseif ($purpose !== TaskPurpose::Screening && $requiresRawPdfVision) {
+            } elseif (! $textOnlyPurpose && $requiresRawPdfVision) {
                 throw new OperationDenied('raw_pdf_vision_source_unavailable');
             }
         }

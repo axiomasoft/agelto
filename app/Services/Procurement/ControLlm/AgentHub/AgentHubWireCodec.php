@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Enums\Procurement\Ai\TaskPurpose;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Execution\ProviderWireRequest;
 use ControLlm\Application\Schema\CanonicalJson;
@@ -80,16 +81,20 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
         $schemaName = is_string($context->options['attached_schema_name'] ?? null) && $context->options['attached_schema_name'] !== ''
             ? $context->options['attached_schema_name']
             : ($attachments === [] ? 'agelto_window_v1' : 'agelto_estimates_v1');
-        // Скрининг, маппинг и Discovery имеют собственные схемы и не могут
+        // Скрининг, маппинг, Discovery и ТЗ имеют собственные схемы и не могут
         // проверяться валидатором целой сметы из профиля attached.
+        $isTechSpecProposal = $plan->generation !== null
+            && $plan->identity->taskPurpose === TaskPurpose::ExtractTechSpecProposal->value;
         $preparation = $plan->generation !== null && in_array($plan->identity->taskPurpose,
             ['screening', 'screening:second_opinion', 'column_mapper', 'discovery'], true);
-        if ($preparation || ($isSlice && $plan->generation !== null)) {
+        if ($isTechSpecProposal) {
+            $schemaName = 'agelto_tech_spec_proposal_v2';
+        } elseif ($preparation || ($isSlice && $plan->generation !== null)) {
             $schemaName = 'agelto_window_v1';
         }
         $configuredPreset = $context->options['agenthub_preset'] ?? $this->agentHubOptions->defaultPreset;
         $preset = is_string($configuredPreset) && trim($configuredPreset) !== '' ? trim($configuredPreset) : null;
-        if ($preparation && ($context->options['agenthub_validator'] ?? null) === 'agelto_estimate_v3') {
+        if (($preparation || $isTechSpecProposal) && ($context->options['agenthub_validator'] ?? null) === 'agelto_estimate_v3') {
             $preset = 'structured-document-extractor';
         }
         $passThrough = ($context->options['agenthub_pass_through'] ?? false) === true;
@@ -111,7 +116,7 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
             if ($isSlice && $plan->generation !== null) {
                 $validatorConfig['validation_mode'] = 'slice';
             } elseif (($context->options['agenthub_validator'] ?? null) === 'agelto_estimate_v3') {
-                if ($preparation) {
+                if ($preparation || $isTechSpecProposal) {
                     $validatorConfig = null;
                 } elseif ($plan->identity->taskPurpose === 'repair') {
                     $validatorConfig['validation_mode'] = 'repair';
@@ -236,11 +241,12 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
     }
 
     /**
-     * Maps task purpose to AgentHub queue priority (`extraction > screening`) when the server supports `job_priority`.
+     * Maps task purpose to AgentHub queue priority (`estimate extraction > column_mapper > tech_spec > screening`)
+     * when the server supports `job_priority`.
      *
      * @param  list<array{file_id: string, role: string}>  $attachments
      */
-    private static function resolveJobPriority(ProviderOperationPlan $plan, array $attachments): int
+    public static function resolveJobPriority(ProviderOperationPlan $plan, array $attachments = []): int
     {
         $options = $plan->context->options;
         if (($options['agenthub_supports_job_priority'] ?? false) !== true) {
@@ -253,6 +259,7 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
 
         return match ($plan->identity->taskPurpose) {
             'screening', 'screening:second_opinion' => 0,
+            TaskPurpose::ExtractTechSpecProposal->value => 25,
             'column_mapper' => 50,
             'attached_full', 'extraction:second_opinion', 'repair', 'rows', 'discovery' => 100,
             null => $attachments !== [] ? 100 : 0,

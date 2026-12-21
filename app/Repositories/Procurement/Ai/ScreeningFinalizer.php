@@ -7,8 +7,11 @@ namespace App\Repositories\Procurement\Ai;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
+use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
+use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningCompleted;
+use App\Dto\Procurement\Ai\Screening\ScreeningDecision;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Ai\Screening\StoredScreeningResult;
@@ -21,15 +24,18 @@ use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
+use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Analyzers\TechSpec\Pipeline\TechSpecEligibilityPolicy;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
@@ -42,6 +48,7 @@ use App\Services\Procurement\Screening\ScreeningPolicy;
 use App\Services\Procurement\Screening\ScreeningStageCodec;
 use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
 use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
 use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use ControLlm\Domain\Enums\ComplexityTier;
@@ -204,8 +211,9 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             || CanonicalJson::encode($accepted->result->toArray()) !== $canonical) {
             throw new \LogicException('Screening completion must reference its committed accepted progress.');
         }
-        $decision = $this->policy->decideForRun($screening, $run->recipe->screening);
-        $metrics = $this->loadRoutingMetrics($run->representationId);
+        [$metrics, $representationSizeBytes] = $this->loadRoutingMetricsWithSize($run->representationId);
+        $evaluation = $this->evaluateDecisionForRun($run, $screening, $metrics, $representationSizeBytes);
+        $decision = $evaluation['decision'];
         $guard = ($screening instanceof ScreeningOutputV2 || $screening instanceof ScreeningResult)
             ? ($this->complexityGuard ?? new ComplexityGuard)->evaluate(
                 $screening,
@@ -224,7 +232,9 @@ final readonly class ScreeningFinalizer implements StageResultRepository
 
         $effectiveTier = $guard?->complexityTier;
         $effectiveTrack = $guard?->analysisTrack;
-        if ($wasHybridEscalated) {
+        if ($screening->document_type === AiDocumentType::TechSpec) {
+            $effectiveTrack = ComplexityGuard::TRACK_NON_ESTIMATE;
+        } elseif ($wasHybridEscalated) {
             $escalation = $this->mapping->hybridEscalation($run->id) ?? $accepted->hybridEscalationPayload;
             $payloadTrack = $escalation['target_track'] ?? null;
             $effectiveTrack = in_array($payloadTrack, [ComplexityGuard::TRACK_2B_EXCEL_LLM, ComplexityGuard::TRACK_3_LLM], true)
@@ -244,6 +254,13 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             $pipeline = $this->policy->pipeline($screening->document_type)
                 ?? throw new PublicationBlocked(BlockedReason::InvalidRecipeConfiguration);
             if (! $pipeline->usesWindowPlan()) {
+                $targetRequest = $this->policy->techSpecEligibility()->buildTargetRequest($run, $screening, $metrics);
+                $this->mapping->storeDocumentRoutingInputs($run->documentVersionId, $targetRequest);
+                if ($evaluation['resolved_target'] instanceof ResolvedExecutionTarget) {
+                    $this->mapping->storeExtractionContext($run->id, AnalysisContextFactory::fromTarget($evaluation['resolved_target']));
+                } else {
+                    $this->resolveAndStoreExtractionContext($run, $targetRequest);
+                }
                 $successors[] = new DocumentExtractionInput($run->id, $run->recipe->hash);
             } elseif ($isTrack1Native) {
                 $successors[] = new PublicationInput($run->id, $run->recipe->hash, $run->generation);
@@ -281,7 +298,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                         $targetRequest = new TargetSelectionRequest(
                             docType: $screening->document_type->value,
                             purpose: TaskPurpose::Rows,
-                            tier: $effectiveTier,
+                            tier: $effectiveTier ?? $guard->complexityTier,
                             requiresRawPdfVision: $guard->requiresRawPdfVision,
                             estimatedInputTokens: $metrics->estimatedInputTokens,
                             pageCount: max(1, $metrics->pageCount),
@@ -346,12 +363,17 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             ? $screening->is_estimate_candidate
             : null;
 
+        $classificationNote = TechSpecEligibilityPolicy::appendNote(
+            $screening->classification_note,
+            $evaluation['note_suffix'],
+        );
+
         $this->projection->screening($run, new StoredScreeningResult(
             confidence: $screening->confidence,
             summary: $screening->summary,
             estimateCardinality: $screening->estimate_cardinality,
             tags: $screening->tags,
-            classificationNote: $screening->classification_note,
+            classificationNote: $classificationNote,
             pageCountEstimate: $run->source?->pageCount,
             decision: $decision,
             needsReview: $needsReview ? true : null,
@@ -368,6 +390,64 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         return $successors;
     }
 
+    /**
+     * Единая оценка допуска в `ScreeningFinalizer`, совпадающая с `ScreeningHandler::evaluateDecision()`.
+     *
+     * @return array{
+     *     decision: ScreeningDecision,
+     *     reason_code: ?string,
+     *     note_suffix: ?string,
+     *     resolved_target: ?ResolvedExecutionTarget,
+     *     deferred_exhausted: ?AllTargetsExhausted
+     * }
+     */
+    public function evaluateDecision(
+        AnalysisRunSnapshot $run,
+        ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult $screening,
+        ?bool $routeAvailableOverride = null,
+    ): array {
+        [$metrics, $representationSizeBytes] = $this->loadRoutingMetricsWithSize($run->representationId);
+
+        return $this->evaluateDecisionForRun($run, $screening, $metrics, $representationSizeBytes, $routeAvailableOverride);
+    }
+
+    /**
+     * @return array{
+     *     decision: ScreeningDecision,
+     *     reason_code: ?string,
+     *     note_suffix: ?string,
+     *     resolved_target: ?ResolvedExecutionTarget,
+     *     deferred_exhausted: ?AllTargetsExhausted
+     * }
+     */
+    private function evaluateDecisionForRun(
+        AnalysisRunSnapshot $run,
+        ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult $screening,
+        PrepareRoutingMetrics $metrics,
+        ?int $representationSizeBytes,
+        ?bool $routeAvailableOverride = null,
+    ): array {
+        $owner = LedgerRow::one(
+            'SELECT d.id AS document_id, d.procurement_id
+             FROM prc_document_versions v
+             JOIN prc_documents d ON d.id = v.document_id
+             WHERE v.id = ?',
+            [$run->documentVersionId],
+        );
+
+        return $this->policy->evaluateForRun(
+            run: $run,
+            result: $screening,
+            procurementId: $owner?->nullableInt('procurement_id'),
+            documentId: $owner?->nullableInt('document_id'),
+            metrics: $metrics,
+            representationSizeBytes: $representationSizeBytes,
+            smartResolver: $this->smartResolver,
+            catalog: new AnalysisCatalogRepository,
+            routeAvailableOverride: $routeAvailableOverride,
+        );
+    }
+
     private function isStructuredXmlRepresentation(int $representationId): bool
     {
         $row = LedgerRow::one('SELECT kind FROM prc_document_representations WHERE id = ?', [$representationId]);
@@ -375,7 +455,8 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         return $row?->string('kind') === RepresentationKind::StructuredXml->value;
     }
 
-    private function loadRoutingMetrics(int $representationId): PrepareRoutingMetrics
+    /** @return array{0: PrepareRoutingMetrics, 1: ?int} */
+    private function loadRoutingMetricsWithSize(int $representationId): array
     {
         $row = LedgerRow::one(
             'SELECT r.kind, r.page_count, r.token_estimate, r.size_bytes, r.meta::text AS meta,
@@ -386,7 +467,15 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             [$representationId],
         );
 
-        return PrepareRoutingMetrics::fromRepresentationRow($row);
+        return [
+            PrepareRoutingMetrics::fromRepresentationRow($row),
+            $row?->nullableInt('size_bytes'),
+        ];
+    }
+
+    private function loadRoutingMetrics(int $representationId): PrepareRoutingMetrics
+    {
+        return $this->loadRoutingMetricsWithSize($representationId)[0];
     }
 
     private function matchesCommittedScreeningProgress(ScreeningInput $input, ScreeningProgress $progress): bool

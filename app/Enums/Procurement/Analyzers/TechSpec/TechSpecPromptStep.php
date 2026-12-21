@@ -11,6 +11,7 @@ use ControLlm\Contracts\Prompts\PromptStep;
 enum TechSpecPromptStep: string implements PromptStep
 {
     case ExtractionSummary = 'extraction:tech_spec_summary';
+    case ExtractionProposalV2 = 'extraction:tech_spec_proposal_v2';
 
     public function compositionChain(): array
     {
@@ -26,6 +27,7 @@ enum TechSpecPromptStep: string implements PromptStep
     {
         return match ($this) {
             self::ExtractionSummary => 'Резюме технического задания',
+            self::ExtractionProposalV2 => 'Извлечение требований технического задания (v2)',
         };
     }
 }
