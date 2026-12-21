@@ -100,6 +100,17 @@ final readonly class DocumentAnalyzerRegistry implements PromptScopeRegistry
     }
 
     /**
+     * Зарегистрированный обработчик пайплайна без проверки admission-флага `hasExtraction()`.
+     * Используется при исполнении и финализации уже поставленных in-flight работ.
+     */
+    public function registeredPipeline(AiDocumentType $type): ?SupportsAnalysisPipeline
+    {
+        $analyzer = $this->for($type);
+
+        return $analyzer instanceof SupportsAnalysisPipeline ? $analyzer : null;
+    }
+
+    /**
      * Допустимые шаги композиции для типа: ядерные ∪ собственные (для `DocumentTypeScope::Any`
      * или типа без анализатора — только ядерные).
      *

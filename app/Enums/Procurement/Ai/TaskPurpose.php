@@ -14,6 +14,7 @@ enum TaskPurpose: string implements LlmPurpose
     case Repair = 'repair';
     case ColumnMapper = 'column_mapper';
     case AttachedFull = 'attached_full';
+    case ExtractTechSpecProposal = 'extract_tech_spec_proposal';
 
     public static function fromPurpose(LlmPurpose|string $purpose): self
     {
@@ -38,6 +39,7 @@ enum TaskPurpose: string implements LlmPurpose
             self::Repair => 'Исправление (повторный запрос)',
             self::ColumnMapper => 'Маппинг колонок таблицы',
             self::AttachedFull => 'Полное извлечение вложения',
+            self::ExtractTechSpecProposal => 'Извлечение требований технического задания',
         };
     }
 }

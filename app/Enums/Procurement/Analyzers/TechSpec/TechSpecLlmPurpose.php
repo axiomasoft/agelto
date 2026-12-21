@@ -9,6 +9,7 @@ use ControLlm\Contracts\Prompts\LlmPurpose;
 enum TechSpecLlmPurpose: string implements LlmPurpose
 {
     case ExtractTechSpecSummary = 'extract_tech_spec_summary';
+    case ExtractTechSpecProposal = 'extract_tech_spec_proposal';
 
     public function defaultTemperature(): float
     {
@@ -19,6 +20,7 @@ enum TechSpecLlmPurpose: string implements LlmPurpose
     {
         return match ($this) {
             self::ExtractTechSpecSummary => 'Извлечение резюме технического задания',
+            self::ExtractTechSpecProposal => 'Извлечение требований технического задания',
         };
     }
 }

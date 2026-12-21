@@ -34,9 +34,14 @@ final readonly class AnalysisStageRouter implements StagePublicationPreparation,
         }
         $type = $this->runs->screenedType($input->analysisRunId, $input->recipeHash,
             $input instanceof PublicationInput ? $input->resultGeneration : null);
-        $pipeline = $this->registry->pipeline($type);
+        $pipeline = $this->registry->registeredPipeline($type);
         if ($pipeline === null || ($input instanceof ExtractionWindowInput && ! $pipeline->usesWindowPlan())) {
             throw new PublicationBlocked(BlockedReason::InvalidRecipeConfiguration);
+        }
+        try {
+            $this->runs->getRun($input->analysisRunId);
+        } catch (\InvalidArgumentException $error) {
+            throw new PublicationBlocked(BlockedReason::InvalidRecipeConfiguration, previous: $error);
         }
 
         return $pipeline;

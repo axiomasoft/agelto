@@ -25,6 +25,8 @@ final readonly class AnalysisRecipe
 
     public const string BOUNDED_DISCOVERY_ANALYZER = 'estimate-pages/2';
 
+    public TaskManifest $tasks;
+
     public string $json;
 
     public ContentHash $hash;
@@ -32,7 +34,7 @@ final readonly class AnalysisRecipe
     public function __construct(
         public ContentHash $preparationHash,
         public string $analyzerVersion,
-        public TaskManifest $tasks,
+        TaskManifest $tasks,
         public PinnedLlmContext $llm,
         public CoverageStrategy $coverage,
         public string $currency,
@@ -43,8 +45,9 @@ final readonly class AnalysisRecipe
         if ($analyzerVersion === '' || preg_match('/^[A-Z]{3}$/D', $currency) !== 1 || $locale === '') {
             throw new \InvalidArgumentException('Incomplete semantic recipe.');
         }
+        $this->tasks = self::normalizeTasks($tasks);
         $this->json = CanonicalJson::encode(['version' => self::CODEC_VERSION, 'preparation_hash' => $preparationHash->hex,
-            'analyzer_version' => $analyzerVersion, 'tasks' => json_decode($tasks->json, flags: JSON_THROW_ON_ERROR), 'llm' => json_decode($llm->json, flags: JSON_THROW_ON_ERROR),
+            'analyzer_version' => $analyzerVersion, 'tasks' => json_decode($this->tasks->json, flags: JSON_THROW_ON_ERROR), 'llm' => json_decode($llm->json, flags: JSON_THROW_ON_ERROR),
             'coverage' => $coverage->fields(), 'currency' => $currency, 'locale' => $locale, 'screening' => $screening->fields(),
             ...($arithmetic === null ? [] : ['arithmetic' => $arithmetic->fields()])]);
         $this->hash = ContentHash::of($this->json);
@@ -96,8 +99,11 @@ final readonly class AnalysisRecipe
     /** Пакет сохраняет произвольные строковые коды. В Agelto снимок восстанавливает доменный enum. */
     public static function restoreTasks(string $json): TaskManifest
     {
-        $manifest = TaskManifest::restore($json);
+        return self::normalizeTasks(TaskManifest::restore($json));
+    }
 
+    private static function normalizeTasks(TaskManifest $manifest): TaskManifest
+    {
         return new TaskManifest(array_map(static function (TaskSnapshot $task): TaskSnapshot {
             try {
                 $purpose = TaskPurpose::fromPurpose($task->purpose);

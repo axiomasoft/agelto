@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Orchestration;
 
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
+use App\Dto\Procurement\Ai\Extraction\DocumentExtractionEnvelope;
+use App\Dto\Procurement\Ai\Extraction\DocumentExtractionProgress;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Planning\PositionRange;
@@ -20,6 +22,10 @@ use ControLlm\Application\Schema\CanonicalJson;
 
 final class ExtractionStageCodec implements StagePayloadCodec
 {
+    public const int DOCUMENT_EXTRACTION_SCHEMA_VERSION = 6;
+
+    public const int DOCUMENT_EXTRACTION_ENVELOPE_SCHEMA_VERSION = 1;
+
     public function stage(): StageCode
     {
         return StageCode::Extraction;
@@ -34,6 +40,9 @@ final class ExtractionStageCodec implements StagePayloadCodec
     {
         if ($checkpoint instanceof AttachedDocumentUpload) {
             return $this->encodeAttachment($checkpoint);
+        }
+        if ($checkpoint instanceof DocumentExtractionProgress) {
+            return $this->encodeDocumentProgress($checkpoint);
         }
         if (! $checkpoint instanceof ExtractionProgress) {
             throw new \InvalidArgumentException('Unexpected extraction checkpoint.');
@@ -111,8 +120,65 @@ final class ExtractionStageCodec implements StagePayloadCodec
         return match ($payload->schemaVersion) {
             1, 4, 5 => $this->decodeWindow($reader, $payload->schemaVersion >= 4, $payload->schemaVersion === 5),
             2, 3 => $this->decodeAttachment($reader, $payload->schemaVersion === 3),
+            self::DOCUMENT_EXTRACTION_SCHEMA_VERSION => $this->decodeDocumentProgress($reader),
             default => throw new \InvalidArgumentException('Unsupported extraction progress codec.'),
         };
+    }
+
+    public function encodeEnvelope(DocumentExtractionEnvelope $envelope): VersionedPayload
+    {
+        return new VersionedPayload($envelope->toJson(), self::DOCUMENT_EXTRACTION_ENVELOPE_SCHEMA_VERSION);
+    }
+
+    public function decodeEnvelope(VersionedPayload $payload): DocumentExtractionEnvelope
+    {
+        if ($payload->schemaVersion !== self::DOCUMENT_EXTRACTION_ENVELOPE_SCHEMA_VERSION || $payload->json === null) {
+            throw new \InvalidArgumentException('Unsupported document extraction envelope codec.');
+        }
+
+        return DocumentExtractionEnvelope::fromJson($payload->json);
+    }
+
+    private function encodeDocumentProgress(DocumentExtractionProgress $checkpoint): VersionedPayload
+    {
+        return new VersionedPayload(CanonicalJson::encode([
+            'input_hash' => $checkpoint->inputHash?->hex,
+            'receipt_id' => $checkpoint->receiptId?->value,
+            'reask_ordinal' => $checkpoint->reaskOrdinal,
+            'blocked_reason' => $checkpoint->blockedReason?->value,
+            'intel_synthesis_id' => $checkpoint->intelSynthesisId?->value,
+            'epoch_month' => $checkpoint->epochMonth,
+            'payload_sha256' => $checkpoint->payloadSha256?->hex,
+        ]), self::DOCUMENT_EXTRACTION_SCHEMA_VERSION);
+    }
+
+    private function decodeDocumentProgress(PayloadReader $r): DocumentExtractionProgress
+    {
+        $r->keys([
+            'input_hash',
+            'receipt_id',
+            'reask_ordinal',
+            'blocked_reason',
+            'intel_synthesis_id',
+            'epoch_month',
+            'payload_sha256',
+        ]);
+
+        try {
+            $blockedReason = $r->isNull('blocked_reason') ? null : BlockedReason::from($r->string('blocked_reason'));
+        } catch (\ValueError $error) {
+            throw new \InvalidArgumentException('Unknown extraction blocked reason.', previous: $error);
+        }
+
+        return new DocumentExtractionProgress(
+            inputHash: $r->isNull('input_hash') ? null : new ContentHash($r->string('input_hash')),
+            receiptId: $r->isNull('receipt_id') ? null : new ProcessUuid($r->string('receipt_id')),
+            reaskOrdinal: $r->integer('reask_ordinal'),
+            blockedReason: $blockedReason,
+            intelSynthesisId: $r->isNull('intel_synthesis_id') ? null : new ProcessUuid($r->string('intel_synthesis_id')),
+            epochMonth: $r->isNull('epoch_month') ? null : $r->string('epoch_month'),
+            payloadSha256: $r->isNull('payload_sha256') ? null : new ContentHash($r->string('payload_sha256')),
+        );
     }
 
     private function decodeAttachment(PayloadReader $r, bool $withBudget): AttachedDocumentUpload
