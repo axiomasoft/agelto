@@ -4026,7 +4026,8 @@
       "tests/Support/ProcessCore/schema-inventory.json",
       "docs/dev/process-schema.md",
       "docker/tests/process-core/test_schema_inventory.py",
-      "tests/Feature/Procurement/Process/Projection/ProjectionCheckpointRebuildTest.php"
+      "tests/Feature/Procurement/Process/Projection/ProjectionCheckpointRebuildTest.php",
+      "tests/Feature/Procurement/Process/Projection/ProjectionConcurrencyTest.php"
     ],
     "new_test_files": [
       "tests/Feature/Procurement/Process/Projection/ProjectionCheckpointRebuildTest.php"
