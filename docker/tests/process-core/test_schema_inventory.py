@@ -138,9 +138,9 @@ class SchemaInventoryTest(unittest.TestCase):
         self.assertEqual(self.inventory["current_item"], "P3.17")
         self.assertEqual([m["path"] for m in self.inventory["migrations"]],
                          sorted(str(p.relative_to(ROOT)) for p in (ROOT / "database/migrations").glob("*.php")))
-        self.assertEqual(len(self.inventory["baseline"]["tables"]), 195)
+        self.assertEqual(len(self.inventory["baseline"]["tables"]), 196)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
-        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2448)
+        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2463)
         self.assertNotIn(
             "recipe_json",
             [c["column_name"] for c in self.inventory["baseline"]["tables"]["prc_analysis_runs"]["columns"]],
@@ -188,6 +188,21 @@ class SchemaInventoryTest(unittest.TestCase):
             ("prc_process_projection_checkpoints", "created_at", "timestamptz", "NO"),
             ("prc_process_projection_receipts", "event_occurred_at", "timestamptz", "NO"),
             ("prc_process_projection_receipts", "applied_generation", "int8", "NO"),
+            ("prc_process_failures", "attempt_id", "uuid", "NO"),
+            ("prc_process_failures", "work_id", "uuid", "NO"),
+            ("prc_process_failures", "generation", "int8", "NO"),
+            ("prc_process_failures", "handler_version", "text", "NO"),
+            ("prc_process_failures", "terminal_kind", "text", "YES"),
+            ("prc_process_failures", "fault_signature", "bytea", "YES"),
+            ("prc_process_failures", "failure_class", "text", "YES"),
+            ("prc_process_failures", "error_code", "text", "YES"),
+            ("prc_process_failures", "error_summary", "varchar", "YES"),
+            ("prc_process_failures", "peak_memory_bytes", "int8", "YES"),
+            ("prc_process_failures", "failure_context", "jsonb", "YES"),
+            ("prc_process_failures", "failure_context_schema_version", "int2", "YES"),
+            ("prc_process_failures", "started_at", "timestamptz", "NO"),
+            ("prc_process_failures", "finished_at", "timestamptz", "NO"),
+            ("prc_process_failures", "archived_at", "timestamptz", "NO"),
         ):
             with self.subTest(table=table, field=field):
                 columns = self.inventory["baseline"]["tables"][table]["columns"]
@@ -225,6 +240,16 @@ class SchemaInventoryTest(unittest.TestCase):
             ("prc_process_outbox", "prc_process_outbox_quarantined_idx"),
             ("prc_process_outbox_dedup", "prc_process_outbox_dedup_created_at_idx"),
             ("prc_process_outbox_dead", "prc_process_outbox_dead_moved_at_idx"),
+            ("prc_process_attempts", "prc_process_attempts_retention_finished_idx"),
+            ("prc_process_work", "prc_process_work_last_failure_attempt_idx"),
+            ("prc_admission_groups", "prc_admission_groups_attempt_idx"),
+            ("prc_analysis_llm_requests", "prc_analysis_llm_requests_attempt_idx"),
+            ("prc_outbound_operations", "prc_outbound_operations_parent_attempt_idx"),
+            ("prc_storage_reservations", "prc_storage_reservations_attempt_idx"),
+            ("prc_storage_reservations", "prc_storage_reservations_repair_attempt_idx"),
+            ("prc_process_failures", "prc_process_failures_work_gen_idx"),
+            ("prc_process_failures", "prc_process_failures_finished_idx"),
+            ("prc_process_failures", "prc_process_failures_error_code_idx"),
         ):
             with self.subTest(table=table, index=index_name):
                 indexes = [i["indexname"] for i in self.inventory["baseline"]["tables"][table]["indexes"]]
@@ -261,6 +286,38 @@ class SchemaInventoryTest(unittest.TestCase):
         self.assertNotIn("prc_process_projection_receipts_event_id_fkey", receipt_constraints)
         self.assertEqual(receipt_constraints["prc_process_projection_receipts_pkey"], "PRIMARY KEY (projector_key, event_occurred_at, event_id)")
         self.assertIn("prc_process_projection_receipts_applied_generation_check", receipt_constraints)
+        attempts_constraints = {
+            c["name"]: c["definition"]
+            for c in self.inventory["baseline"]["tables"]["prc_process_attempts"]["constraints"]
+        }
+        self.assertEqual(attempts_constraints["prc_process_attempts_work_generation_unique"], "UNIQUE (work_id, generation)")
+        self.assertEqual(attempts_constraints["prc_attempt_work_pair"], "UNIQUE (id, work_id)")
+        attempts_ddl = self.inventory["baseline"]["tables"]["prc_process_attempts"]["definition"]
+        self.assertIn("autovacuum_vacuum_scale_factor='0.01'", attempts_ddl)
+        self.assertIn("autovacuum_vacuum_cost_limit='2000'", attempts_ddl)
+        failures_constraints = {
+            c["name"]: c["definition"]
+            for c in self.inventory["baseline"]["tables"]["prc_process_failures"]["constraints"]
+        }
+        self.assertEqual(failures_constraints["prc_process_failures_pkey"], "PRIMARY KEY (attempt_id)")
+        self.assertIn("prc_process_failures_context_version_check", failures_constraints)
+        self.assertFalse(any(c["type"] == "f" for c in self.inventory["baseline"]["tables"]["prc_process_failures"]["constraints"]))
+        incoming_attempt_fks = sorted(
+            f"{tname}.{c['name']}"
+            for tname, table in self.inventory["baseline"]["tables"].items()
+            for c in table["constraints"]
+            if c["type"] == "f" and "prc_process_attempts" in c["definition"]
+        )
+        self.assertEqual(incoming_attempt_fks, [
+            "prc_admission_groups.prc_admission_groups_attempt_id_fkey",
+            "prc_analysis_llm_requests.prc_analysis_llm_requests_attempt_id_fkey",
+            "prc_observations.prc_observations_attempt_id_fkey",
+            "prc_outbound_operations.prc_outbound_operations_parent_attempt_id_fkey",
+            "prc_process_work.prc_process_work_last_failure_attempt_id_fkey",
+            "prc_storage_reservations.prc_storage_reservations_attempt_id_fkey",
+            "prc_storage_reservations.prc_storage_reservations_attempt_work_fk",
+            "prc_storage_reservations.prc_storage_reservations_repair_attempt_id_fkey",
+        ])
         bid_indexes = {
             i["indexname"]: i["indexdef"]
             for i in self.inventory["baseline"]["tables"]["prc_bids"]["indexes"]

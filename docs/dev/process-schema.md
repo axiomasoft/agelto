@@ -245,6 +245,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_21_130000_create_projection_checkpoints_and_tune_transition_indexes.php` | keep | Неизменяемые checkpoint-снимки проекций (prc_process_projection_checkpoints) и перевод prc_process_transitions_run_time_idx / work_time_idx в частичные индексы WHERE run_id/work_id IS NOT NULL по ADR 0012 (M3.1). |
 | `2026_12_21_140000_update_prc_bids_lot_unique_indexes.php` | keep | Включение lot_id с NULLS NOT DISTINCT в оба частичных UNIQUE-индекса prc_bids (prc_bids_identified_participant_unique и prc_bids_anonymous_participant_unique) для поддержки подачи одного участника на разные лоты без PG 23505 (H1b.2). |
 | `2026_12_21_150000_partition_transitions_and_receipts.php` | keep | Месячное партиционирование prc_process_transitions по occurred_at (PK (occurred_at, event_id), удаление occurred_idx, occurred_at в 4 *_seq_unique) и дневное партиционирование prc_process_projection_receipts по event_occurred_at (PK (projector_key, event_occurred_at, event_id), applied_generation, снятие FK ON DELETE RESTRICT) по ADR 0012 (M3.2). |
+| `2026_12_21_160000_prc_process_attempts_retention.php` | keep | ADR 0013 (Вариант A): компактная сводка сбоев prc_process_failures (PK attempt_id, без FK), тюнинг autovacuum на prc_process_attempts и частичные индексы для FK-safe батч-очистки >30д (M2.3). |
 
 Параметры Process Outbox — `PARTITION BY RANGE (created_at);`
 
@@ -3177,6 +3178,7 @@ Constraints:
 
 Indexes:
 - `prc_admission_groups_active_work_unique`: `CREATE UNIQUE INDEX prc_admission_groups_active_work_unique ON public.prc_admission_groups USING btree (work_id) WHERE (state <> 'released'::text)`
+- `prc_admission_groups_attempt_idx`: `CREATE INDEX prc_admission_groups_attempt_idx ON public.prc_admission_groups USING btree (attempt_id) WHERE (attempt_id IS NOT NULL)`
 - `prc_admission_groups_pkey`: `CREATE UNIQUE INDEX prc_admission_groups_pkey ON public.prc_admission_groups USING btree (id)`
 - `prc_admission_groups_retention_released_idx`: `CREATE INDEX prc_admission_groups_retention_released_idx ON public.prc_admission_groups USING btree (released_at, id) WHERE (released_at IS NOT NULL)`
 
@@ -3573,6 +3575,7 @@ Constraints:
 
 Indexes:
 - `prc_analysis_llm_active_work`: `CREATE UNIQUE INDEX prc_analysis_llm_active_work ON public.prc_analysis_llm_requests USING btree (work_id) WHERE recovery_active`
+- `prc_analysis_llm_requests_attempt_idx`: `CREATE INDEX prc_analysis_llm_requests_attempt_idx ON public.prc_analysis_llm_requests USING btree (attempt_id)`
 - `prc_analysis_llm_requests_physical_call_id_key`: `CREATE UNIQUE INDEX prc_analysis_llm_requests_physical_call_id_key ON public.prc_analysis_llm_requests USING btree (physical_call_id)`
 - `prc_analysis_llm_requests_pkey`: `CREATE UNIQUE INDEX prc_analysis_llm_requests_pkey ON public.prc_analysis_llm_requests USING btree (id)`
 - `prc_analysis_llm_requests_run_call_idx`: `CREATE INDEX prc_analysis_llm_requests_run_call_idx ON public.prc_analysis_llm_requests USING btree (analysis_run_id, physical_call_id)`
@@ -5025,6 +5028,7 @@ Constraints:
 Indexes:
 - `prc_outbound_operations_adapter_live`: `CREATE INDEX prc_outbound_operations_adapter_live ON public.prc_outbound_operations USING btree (adapter_health_id, adapter_health_epoch, lease_until) WHERE ((state = 'open'::text) AND (adapter_health_id IS NOT NULL))`
 - `prc_outbound_operations_operation_key_key`: `CREATE UNIQUE INDEX prc_outbound_operations_operation_key_key ON public.prc_outbound_operations USING btree (operation_key)`
+- `prc_outbound_operations_parent_attempt_idx`: `CREATE INDEX prc_outbound_operations_parent_attempt_idx ON public.prc_outbound_operations USING btree (parent_attempt_id) WHERE (parent_attempt_id IS NOT NULL)`
 - `prc_outbound_operations_pkey`: `CREATE UNIQUE INDEX prc_outbound_operations_pkey ON public.prc_outbound_operations USING btree (id)`
 - `prc_outbound_operations_reap`: `CREATE INDEX prc_outbound_operations_reap ON public.prc_outbound_operations USING btree (lease_until) WHERE (state = 'open'::text)`
 
@@ -5274,6 +5278,7 @@ Indexes:
 - `prc_process_attempts_fault_idx`: `CREATE INDEX prc_process_attempts_fault_idx ON public.prc_process_attempts USING btree (handler_version, fault_signature, finished_at) WHERE (fault_signature IS NOT NULL)`
 - `prc_process_attempts_fault_policy_pending_idx`: `CREATE INDEX prc_process_attempts_fault_policy_pending_idx ON public.prc_process_attempts USING btree (finished_at, id) WHERE ((fault_signature IS NOT NULL) AND (fault_policy_checked_at IS NULL))`
 - `prc_process_attempts_pkey`: `CREATE UNIQUE INDEX prc_process_attempts_pkey ON public.prc_process_attempts USING btree (id)`
+- `prc_process_attempts_retention_finished_idx`: `CREATE INDEX prc_process_attempts_retention_finished_idx ON public.prc_process_attempts USING btree (finished_at, id) WHERE ((finished_at IS NOT NULL) AND (terminal_kind IS NOT NULL))`
 - `prc_process_attempts_work_fault_idx`: `CREATE INDEX prc_process_attempts_work_fault_idx ON public.prc_process_attempts USING btree (work_id, handler_version) WHERE ((fault_signature IS NOT NULL) AND (finished_at IS NOT NULL))`
 - `prc_process_attempts_work_generation_unique`: `CREATE UNIQUE INDEX prc_process_attempts_work_generation_unique ON public.prc_process_attempts USING btree (work_id, generation)`
 
@@ -5775,6 +5780,7 @@ Indexes:
 - `prc_process_work_document_version_idx`: `CREATE INDEX prc_process_work_document_version_idx ON public.prc_process_work USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)`
 - `prc_process_work_due_idx`: `CREATE INDEX prc_process_work_due_idx ON public.prc_process_work USING btree (due_at, priority, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))`
 - `prc_process_work_fairness_idx`: `CREATE INDEX prc_process_work_fairness_idx ON public.prc_process_work USING btree (stage, cohort_key, created_at, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))`
+- `prc_process_work_last_failure_attempt_idx`: `CREATE INDEX prc_process_work_last_failure_attempt_idx ON public.prc_process_work USING btree (last_failure_attempt_id) WHERE (last_failure_attempt_id IS NOT NULL)`
 - `prc_process_work_lease_idx`: `CREATE INDEX prc_process_work_lease_idx ON public.prc_process_work USING btree (lease_until, id) WHERE (state = 'running'::text)`
 - `prc_process_work_pkey`: `CREATE UNIQUE INDEX prc_process_work_pkey ON public.prc_process_work USING btree (id)`
 - `prc_process_work_procurement_idx`: `CREATE INDEX prc_process_work_procurement_idx ON public.prc_process_work USING btree (procurement_id) WHERE (procurement_id IS NOT NULL)`
@@ -6221,8 +6227,10 @@ Constraints:
 
 Indexes:
 - `prc_storage_reservations_active_idx`: `CREATE INDEX prc_storage_reservations_active_idx ON public.prc_storage_reservations USING btree (domain_id) WHERE (status = ANY (ARRAY['reserved'::text, 'writing'::text, 'staged'::text, 'cleaning'::text]))`
+- `prc_storage_reservations_attempt_idx`: `CREATE INDEX prc_storage_reservations_attempt_idx ON public.prc_storage_reservations USING btree (attempt_id)`
 - `prc_storage_reservations_disk_object_key_key`: `CREATE UNIQUE INDEX prc_storage_reservations_disk_object_key_key ON public.prc_storage_reservations USING btree (disk, object_key)`
 - `prc_storage_reservations_pkey`: `CREATE UNIQUE INDEX prc_storage_reservations_pkey ON public.prc_storage_reservations USING btree (id)`
+- `prc_storage_reservations_repair_attempt_idx`: `CREATE INDEX prc_storage_reservations_repair_attempt_idx ON public.prc_storage_reservations USING btree (repair_attempt_id) WHERE (repair_attempt_id IS NOT NULL)`
 - `prc_storage_reservations_retention_terminal_idx`: `CREATE INDEX prc_storage_reservations_retention_terminal_idx ON public.prc_storage_reservations USING btree (created_at, id) WHERE (status <> ALL (ARRAY['reserved'::text, 'writing'::text, 'staged'::text, 'cleaning'::text]))`
 - `prc_storage_reservations_upload_intent_id_key`: `CREATE UNIQUE INDEX prc_storage_reservations_upload_intent_id_key ON public.prc_storage_reservations USING btree (upload_intent_id)`
 
@@ -8420,5 +8428,40 @@ Constraints:
 Indexes:
 - `prc_process_projection_checkpoints_covered_unique`: `CREATE UNIQUE INDEX prc_process_projection_checkpoints_covered_unique ON public.prc_process_projection_checkpoints USING btree (projector_key, covered_until)`
 - `prc_process_projection_checkpoints_pkey`: `CREATE UNIQUE INDEX prc_process_projection_checkpoints_pkey ON public.prc_process_projection_checkpoints USING btree (projector_key, checkpoint_generation)`
+
+#### prc_process_failures
+
+Retention: incidents.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| attempt_id | uuid / uuid | NO | uuid NOT NULL |
+| work_id | uuid / uuid | NO | uuid NOT NULL |
+| generation | bigint / int8 | NO | bigint NOT NULL |
+| handler_version | text / text | NO | text NOT NULL |
+| terminal_kind | text / text | YES | text |
+| fault_signature | bytea / bytea | YES | bytea |
+| failure_class | text / text | YES | text |
+| error_code | text / text | YES | text |
+| error_summary | character varying / varchar | YES | character varying(512) |
+| peak_memory_bytes | bigint / int8 | YES | bigint |
+| failure_context | jsonb / jsonb | YES | jsonb |
+| failure_context_schema_version | smallint / int2 | YES | smallint |
+| started_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| finished_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| archived_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_process_failures_context_version_check`: `CHECK ((((failure_context IS NULL) = (failure_context_schema_version IS NULL)) AND ((failure_context_schema_version IS NULL) OR ((failure_context_schema_version = 1) AND (jsonb_typeof(failure_context) = 'object'::text)))))`
+- `prc_process_failures_fault_signature_check`: `CHECK (((fault_signature IS NULL) OR (octet_length(fault_signature) = 32)))`
+- `prc_process_failures_generation_check`: `CHECK ((generation >= 1))`
+- `prc_process_failures_peak_memory_bytes_check`: `CHECK ((peak_memory_bytes >= 0))`
+- `prc_process_failures_pkey`: `PRIMARY KEY (attempt_id)`
+
+Indexes:
+- `prc_process_failures_error_code_idx`: `CREATE INDEX prc_process_failures_error_code_idx ON public.prc_process_failures USING btree (error_code, finished_at DESC) WHERE (error_code IS NOT NULL)`
+- `prc_process_failures_finished_idx`: `CREATE INDEX prc_process_failures_finished_idx ON public.prc_process_failures USING btree (finished_at DESC, attempt_id)`
+- `prc_process_failures_pkey`: `CREATE UNIQUE INDEX prc_process_failures_pkey ON public.prc_process_failures USING btree (attempt_id)`
+- `prc_process_failures_work_gen_idx`: `CREATE INDEX prc_process_failures_work_gen_idx ON public.prc_process_failures USING btree (work_id, generation)`
 
 <!-- schema-inventory:end -->

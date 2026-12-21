@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "47d9bc241abb92675fdb2065ad1d3e4b465f8e6963d47ebbb0688291574e8be7",
-            "ddl_sha256": "150982c1aa88047b22c0f78a224272376b5c82c840bcdece58da1bce67d5a973",
+            "migration_sha256": "df73067dc289d9e98e949f7bfc0d3571e183a449510e7d48e0ea3141cfdd19ff",
+            "ddl_sha256": "106298e983108272c7d80dd11e0c2f79f6a24208226d9189fffd9d6b1a638227",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -1278,6 +1278,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Месячное партиционирование prc_process_transitions по occurred_at (PK (occurred_at, event_id), удаление occurred_idx, occurred_at в 4 *_seq_unique) и дневное партиционирование prc_process_projection_receipts по event_occurred_at (PK (projector_key, event_occurred_at, event_id), applied_generation, снятие FK ON DELETE RESTRICT) по ADR 0012 (M3.2)."
+        },
+        {
+            "path": "database/migrations/2026_12_21_160000_prc_process_attempts_retention.php",
+            "sha256": "51e5734923c8466e8c01d44d9b2bc74b4e3af51a637965cd42627887744cab25",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "ADR 0013 (Вариант A): компактная сводка сбоев prc_process_failures (PK attempt_id, без FK), тюнинг autovacuum на prc_process_attempts и частичные индексы для FK-safe батч-очистки >30д (M2.3)."
         }
     ],
     "baseline": {
@@ -9295,6 +9302,12 @@
                         "tablename": "prc_admission_groups"
                     },
                     {
+                        "indexdef": "CREATE INDEX prc_admission_groups_attempt_idx ON public.prc_admission_groups USING btree (attempt_id) WHERE (attempt_id IS NOT NULL)",
+                        "indexname": "prc_admission_groups_attempt_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_admission_groups"
+                    },
+                    {
                         "indexdef": "CREATE UNIQUE INDEX prc_admission_groups_pkey ON public.prc_admission_groups USING btree (id)",
                         "indexname": "prc_admission_groups_pkey",
                         "schemaname": "public",
@@ -11824,6 +11837,12 @@
                     {
                         "indexdef": "CREATE UNIQUE INDEX prc_analysis_llm_active_work ON public.prc_analysis_llm_requests USING btree (work_id) WHERE recovery_active",
                         "indexname": "prc_analysis_llm_active_work",
+                        "schemaname": "public",
+                        "tablename": "prc_analysis_llm_requests"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_analysis_llm_requests_attempt_idx ON public.prc_analysis_llm_requests USING btree (attempt_id)",
+                        "indexname": "prc_analysis_llm_requests_attempt_idx",
                         "schemaname": "public",
                         "tablename": "prc_analysis_llm_requests"
                     },
@@ -20926,6 +20945,12 @@
                         "tablename": "prc_outbound_operations"
                     },
                     {
+                        "indexdef": "CREATE INDEX prc_outbound_operations_parent_attempt_idx ON public.prc_outbound_operations USING btree (parent_attempt_id) WHERE (parent_attempt_id IS NOT NULL)",
+                        "indexname": "prc_outbound_operations_parent_attempt_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_outbound_operations"
+                    },
+                    {
                         "indexdef": "CREATE UNIQUE INDEX prc_outbound_operations_pkey ON public.prc_outbound_operations USING btree (id)",
                         "indexname": "prc_outbound_operations_pkey",
                         "schemaname": "public",
@@ -22125,7 +22150,7 @@
             "prc_process_attempts": {
                 "owner": "Repositories/Procurement/Process",
                 "retention": "authority",
-                "definition": "CREATE TABLE public.prc_process_attempts (\n    id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    generation bigint NOT NULL,\n    owner_token_fingerprint bytea NOT NULL,\n    handler_version text NOT NULL,\n    fault_signature bytea,\n    fault_policy_checked_at timestamp with time zone,\n    started_at timestamp with time zone NOT NULL,\n    finished_at timestamp with time zone,\n    last_heartbeat_at timestamp with time zone,\n    last_checkpoint_at timestamp with time zone,\n    terminal_kind text,\n    worker_host text NOT NULL,\n    worker_pid integer NOT NULL,\n    adapter_health_id uuid,\n    adapter_health_epoch bigint,\n    failure_class text,\n    error_code text,\n    error_summary character varying(512),\n    peak_memory_bytes bigint,\n    failure_context jsonb,\n    failure_context_schema_version smallint,\n    CONSTRAINT prc_attempt_context_version CHECK ((((failure_context IS NULL) = (failure_context_schema_version IS NULL)) AND (failure_context_schema_version = 1) AND (jsonb_typeof(failure_context) = 'object'::text))),\n    CONSTRAINT prc_process_attempts_adapter_health_epoch_check CHECK (((adapter_health_epoch IS NULL) OR (adapter_health_epoch >= 1))),\n    CONSTRAINT prc_process_attempts_adapter_pair CHECK (((adapter_health_id IS NULL) = (adapter_health_epoch IS NULL))),\n    CONSTRAINT prc_process_attempts_fault_signature_check CHECK (((fault_signature IS NULL) OR (octet_length(fault_signature) = 32))),\n    CONSTRAINT prc_process_attempts_generation_check CHECK ((generation >= 1)),\n    CONSTRAINT prc_process_attempts_owner_token_fingerprint_check CHECK ((octet_length(owner_token_fingerprint) = 32)),\n    CONSTRAINT prc_process_attempts_peak_memory_bytes_check CHECK ((peak_memory_bytes >= 0))\n);",
+                "definition": "CREATE TABLE public.prc_process_attempts (\n    id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    generation bigint NOT NULL,\n    owner_token_fingerprint bytea NOT NULL,\n    handler_version text NOT NULL,\n    fault_signature bytea,\n    fault_policy_checked_at timestamp with time zone,\n    started_at timestamp with time zone NOT NULL,\n    finished_at timestamp with time zone,\n    last_heartbeat_at timestamp with time zone,\n    last_checkpoint_at timestamp with time zone,\n    terminal_kind text,\n    worker_host text NOT NULL,\n    worker_pid integer NOT NULL,\n    adapter_health_id uuid,\n    adapter_health_epoch bigint,\n    failure_class text,\n    error_code text,\n    error_summary character varying(512),\n    peak_memory_bytes bigint,\n    failure_context jsonb,\n    failure_context_schema_version smallint,\n    CONSTRAINT prc_attempt_context_version CHECK ((((failure_context IS NULL) = (failure_context_schema_version IS NULL)) AND (failure_context_schema_version = 1) AND (jsonb_typeof(failure_context) = 'object'::text))),\n    CONSTRAINT prc_process_attempts_adapter_health_epoch_check CHECK (((adapter_health_epoch IS NULL) OR (adapter_health_epoch >= 1))),\n    CONSTRAINT prc_process_attempts_adapter_pair CHECK (((adapter_health_id IS NULL) = (adapter_health_epoch IS NULL))),\n    CONSTRAINT prc_process_attempts_fault_signature_check CHECK (((fault_signature IS NULL) OR (octet_length(fault_signature) = 32))),\n    CONSTRAINT prc_process_attempts_generation_check CHECK ((generation >= 1)),\n    CONSTRAINT prc_process_attempts_owner_token_fingerprint_check CHECK ((octet_length(owner_token_fingerprint) = 32)),\n    CONSTRAINT prc_process_attempts_peak_memory_bytes_check CHECK ((peak_memory_bytes >= 0))\n)\nWITH (autovacuum_vacuum_scale_factor='0.01', autovacuum_vacuum_cost_limit='2000');",
                 "columns": [
                     {
                         "column_default": null,
@@ -22442,10 +22467,10 @@
                         "tablename": "prc_process_attempts"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_attempts",
+                        "indexdef": "CREATE INDEX prc_attempts_error_work_idx ON public.prc_process_attempts USING btree (error_code, work_id) WHERE (error_code IS NOT NULL)",
                         "indexname": "prc_attempts_error_work_idx",
-                        "indexdef": "CREATE INDEX prc_attempts_error_work_idx ON public.prc_process_attempts USING btree (error_code, work_id) WHERE (error_code IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_attempts"
                     },
                     {
                         "indexdef": "CREATE INDEX prc_process_attempts_adapter_live ON public.prc_process_attempts USING btree (adapter_health_id, adapter_health_epoch) WHERE ((finished_at IS NULL) AND (adapter_health_id IS NOT NULL))",
@@ -22468,6 +22493,12 @@
                     {
                         "indexdef": "CREATE UNIQUE INDEX prc_process_attempts_pkey ON public.prc_process_attempts USING btree (id)",
                         "indexname": "prc_process_attempts_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_process_attempts"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_process_attempts_retention_finished_idx ON public.prc_process_attempts USING btree (finished_at, id) WHERE ((finished_at IS NOT NULL) AND (terminal_kind IS NOT NULL))",
+                        "indexname": "prc_process_attempts_retention_finished_idx",
                         "schemaname": "public",
                         "tablename": "prc_process_attempts"
                     },
@@ -25420,130 +25451,136 @@
                 ],
                 "indexes": [
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_process_work_analysis_run_idx ON public.prc_process_work USING btree (analysis_run_id) WHERE (analysis_run_id IS NOT NULL)",
                         "indexname": "prc_process_work_analysis_run_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_analysis_run_idx ON public.prc_process_work USING btree (analysis_run_id) WHERE (analysis_run_id IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_process_work_analysis_window_idx ON public.prc_process_work USING btree (analysis_window_id) WHERE (analysis_window_id IS NOT NULL)",
                         "indexname": "prc_process_work_analysis_window_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_analysis_window_idx ON public.prc_process_work USING btree (analysis_window_id) WHERE (analysis_window_id IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_process_work_claim_idx ON public.prc_process_work USING btree (dispatch_claim_until, id) WHERE (state = 'admitted'::text)",
                         "indexname": "prc_process_work_claim_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_claim_idx ON public.prc_process_work USING btree (dispatch_claim_until, id) WHERE (state = 'admitted'::text)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_process_work_crawl_block_idx ON public.prc_process_work USING btree (crawl_block_id) WHERE (crawl_block_id IS NOT NULL)",
                         "indexname": "prc_process_work_crawl_block_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_crawl_block_idx ON public.prc_process_work USING btree (crawl_block_id) WHERE (crawl_block_id IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_process_work_detail_latest_idx ON public.prc_process_work USING btree (procurement_id, created_at DESC, id DESC) WHERE ((stage = 'detail'::text) AND (procurement_id IS NOT NULL))",
                         "indexname": "prc_process_work_detail_latest_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_detail_latest_idx ON public.prc_process_work USING btree (procurement_id, created_at DESC, id DESC) WHERE ((stage = 'detail'::text) AND (procurement_id IS NOT NULL))"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_process_work_document_idx ON public.prc_process_work USING btree (document_id) WHERE (document_id IS NOT NULL)",
                         "indexname": "prc_process_work_document_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_document_idx ON public.prc_process_work USING btree (document_id) WHERE (document_id IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_process_work_document_version_idx ON public.prc_process_work USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)",
                         "indexname": "prc_process_work_document_version_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_document_version_idx ON public.prc_process_work USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_process_work_due_idx ON public.prc_process_work USING btree (due_at, priority, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))",
                         "indexname": "prc_process_work_due_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_due_idx ON public.prc_process_work USING btree (due_at, priority, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_process_work_fairness_idx ON public.prc_process_work USING btree (stage, cohort_key, created_at, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))",
                         "indexname": "prc_process_work_fairness_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_fairness_idx ON public.prc_process_work USING btree (stage, cohort_key, created_at, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
+                        "indexdef": "CREATE INDEX prc_process_work_last_failure_attempt_idx ON public.prc_process_work USING btree (last_failure_attempt_id) WHERE (last_failure_attempt_id IS NOT NULL)",
+                        "indexname": "prc_process_work_last_failure_attempt_idx",
                         "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "tablename": "prc_process_work"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_process_work_lease_idx ON public.prc_process_work USING btree (lease_until, id) WHERE (state = 'running'::text)",
                         "indexname": "prc_process_work_lease_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_lease_idx ON public.prc_process_work USING btree (lease_until, id) WHERE (state = 'running'::text)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE UNIQUE INDEX prc_process_work_pkey ON public.prc_process_work USING btree (id)",
                         "indexname": "prc_process_work_pkey",
-                        "indexdef": "CREATE UNIQUE INDEX prc_process_work_pkey ON public.prc_process_work USING btree (id)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_process_work_procurement_idx ON public.prc_process_work USING btree (procurement_id) WHERE (procurement_id IS NOT NULL)",
                         "indexname": "prc_process_work_procurement_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_procurement_idx ON public.prc_process_work USING btree (procurement_id) WHERE (procurement_id IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_process_work_provider_recovery_due_idx ON public.prc_process_work USING btree (provider_recovery_due_at, id) WHERE ((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text))",
                         "indexname": "prc_process_work_provider_recovery_due_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_provider_recovery_due_idx ON public.prc_process_work USING btree (provider_recovery_due_at, id) WHERE ((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text))"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_process_work_run_idx ON public.prc_process_work USING btree (origin_run_id, stage, state)",
                         "indexname": "prc_process_work_run_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_run_idx ON public.prc_process_work USING btree (origin_run_id, stage, state)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)",
                         "indexname": "prc_process_work_updated_idx",
-                        "indexdef": "CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE UNIQUE INDEX prc_process_work_work_key_unique ON public.prc_process_work USING btree (work_key)",
                         "indexname": "prc_process_work_work_key_unique",
-                        "indexdef": "CREATE UNIQUE INDEX prc_process_work_work_key_unique ON public.prc_process_work USING btree (work_key)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_work_analysis_problem_idx ON public.prc_process_work USING btree (state, reason_code) WHERE ((state = ANY (ARRAY['blocked'::text, 'failed_item'::text, 'cancelled'::text])) AND ((analysis_run_id IS NOT NULL) OR (analysis_window_id IS NOT NULL) OR (stage = 'screening'::text)))",
                         "indexname": "prc_work_analysis_problem_idx",
-                        "indexdef": "CREATE INDEX prc_work_analysis_problem_idx ON public.prc_process_work USING btree (state, reason_code) WHERE ((state = ANY (ARRAY['blocked'::text, 'failed_item'::text, 'cancelled'::text])) AND ((analysis_run_id IS NOT NULL) OR (analysis_window_id IS NOT NULL) OR (stage = 'screening'::text)))"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_work_intent_retention_idx ON public.prc_process_work USING btree (intent_id) WHERE (intent_id IS NOT NULL)",
                         "indexname": "prc_work_intent_retention_idx",
-                        "indexdef": "CREATE INDEX prc_work_intent_retention_idx ON public.prc_process_work USING btree (intent_id) WHERE (intent_id IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_work_priority_idx ON public.prc_process_work USING btree (stage, cohort_key, priority, created_at, id) WHERE ((state = ANY (ARRAY['ready'::text, 'deferred'::text])) AND (cohort_key <> 'manual'::text))",
                         "indexname": "prc_work_priority_idx",
-                        "indexdef": "CREATE INDEX prc_work_priority_idx ON public.prc_process_work USING btree (stage, cohort_key, priority, created_at, id) WHERE ((state = ANY (ARRAY['ready'::text, 'deferred'::text])) AND (cohort_key <> 'manual'::text))"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_work_proxy_queue_idx ON public.prc_process_work USING btree (proxy_wait_since, id) WHERE ((proxy_wait_since IS NOT NULL) OR (proxy_owner_generation IS NOT NULL))",
                         "indexname": "prc_work_proxy_queue_idx",
-                        "indexdef": "CREATE INDEX prc_work_proxy_queue_idx ON public.prc_process_work USING btree (proxy_wait_since, id) WHERE ((proxy_wait_since IS NOT NULL) OR (proxy_owner_generation IS NOT NULL))"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_process_work",
+                        "indexdef": "CREATE INDEX prc_work_quarantine_idx ON public.prc_process_work USING btree (quarantined_at, id) WHERE (quarantine_tier IS NOT NULL)",
                         "indexname": "prc_work_quarantine_idx",
-                        "indexdef": "CREATE INDEX prc_work_quarantine_idx ON public.prc_process_work USING btree (quarantined_at, id) WHERE (quarantine_tier IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
                     },
                     {
                         "indexdef": "CREATE INDEX prc_work_retry_gc_idx ON public.prc_process_work USING btree ((((work_identity -> 'manual_retry'::text) ->> 'retry_of_work_id'::text))) WHERE (((work_identity -> 'manual_retry'::text) ->> 'retry_of_work_id'::text) IS NOT NULL)",
@@ -28070,6 +28107,12 @@
                         "tablename": "prc_storage_reservations"
                     },
                     {
+                        "indexdef": "CREATE INDEX prc_storage_reservations_attempt_idx ON public.prc_storage_reservations USING btree (attempt_id)",
+                        "indexname": "prc_storage_reservations_attempt_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_storage_reservations"
+                    },
+                    {
                         "indexdef": "CREATE UNIQUE INDEX prc_storage_reservations_disk_object_key_key ON public.prc_storage_reservations USING btree (disk, object_key)",
                         "indexname": "prc_storage_reservations_disk_object_key_key",
                         "schemaname": "public",
@@ -28078,6 +28121,12 @@
                     {
                         "indexdef": "CREATE UNIQUE INDEX prc_storage_reservations_pkey ON public.prc_storage_reservations USING btree (id)",
                         "indexname": "prc_storage_reservations_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_storage_reservations"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_storage_reservations_repair_attempt_idx ON public.prc_storage_reservations USING btree (repair_attempt_id) WHERE (repair_attempt_id IS NOT NULL)",
+                        "indexname": "prc_storage_reservations_repair_attempt_idx",
                         "schemaname": "public",
                         "tablename": "prc_storage_reservations"
                     },
@@ -41166,6 +41215,226 @@
                         "indexname": "prc_process_projection_checkpoints_pkey",
                         "schemaname": "public",
                         "tablename": "prc_process_projection_checkpoints"
+                    }
+                ]
+            },
+            "prc_process_failures": {
+                "owner": "Repositories/Procurement/Process",
+                "retention": "incidents",
+                "definition": "CREATE TABLE public.prc_process_failures (\n    attempt_id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    generation bigint NOT NULL,\n    handler_version text NOT NULL,\n    terminal_kind text,\n    fault_signature bytea,\n    failure_class text,\n    error_code text,\n    error_summary character varying(512),\n    peak_memory_bytes bigint,\n    failure_context jsonb,\n    failure_context_schema_version smallint,\n    started_at timestamp with time zone NOT NULL,\n    finished_at timestamp with time zone NOT NULL,\n    archived_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT prc_process_failures_context_version_check CHECK ((((failure_context IS NULL) = (failure_context_schema_version IS NULL)) AND ((failure_context_schema_version IS NULL) OR ((failure_context_schema_version = 1) AND (jsonb_typeof(failure_context) = 'object'::text))))),\n    CONSTRAINT prc_process_failures_fault_signature_check CHECK (((fault_signature IS NULL) OR (octet_length(fault_signature) = 32))),\n    CONSTRAINT prc_process_failures_generation_check CHECK ((generation >= 1)),\n    CONSTRAINT prc_process_failures_peak_memory_bytes_check CHECK ((peak_memory_bytes >= 0))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "attempt_id",
+                        "data_type": "uuid",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "work_id",
+                        "data_type": "uuid",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "generation",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "handler_version",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "terminal_kind",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 5,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "fault_signature",
+                        "data_type": "bytea",
+                        "is_nullable": "YES",
+                        "ordinal_position": 6,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "bytea"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "failure_class",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 7,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "error_code",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 8,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "error_summary",
+                        "data_type": "character varying",
+                        "is_nullable": "YES",
+                        "ordinal_position": 9,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "peak_memory_bytes",
+                        "data_type": "bigint",
+                        "is_nullable": "YES",
+                        "ordinal_position": 10,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "failure_context",
+                        "data_type": "jsonb",
+                        "is_nullable": "YES",
+                        "ordinal_position": 11,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "failure_context_schema_version",
+                        "data_type": "smallint",
+                        "is_nullable": "YES",
+                        "ordinal_position": 12,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "int2"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "started_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 13,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "finished_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 14,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": "clock_timestamp()",
+                        "column_name": "archived_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 15,
+                        "table_name": "prc_process_failures",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "CHECK ((((failure_context IS NULL) = (failure_context_schema_version IS NULL)) AND ((failure_context_schema_version IS NULL) OR ((failure_context_schema_version = 1) AND (jsonb_typeof(failure_context) = 'object'::text)))))",
+                        "name": "prc_process_failures_context_version_check",
+                        "schema": "public",
+                        "table_name": "prc_process_failures",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK (((fault_signature IS NULL) OR (octet_length(fault_signature) = 32)))",
+                        "name": "prc_process_failures_fault_signature_check",
+                        "schema": "public",
+                        "table_name": "prc_process_failures",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((generation >= 1))",
+                        "name": "prc_process_failures_generation_check",
+                        "schema": "public",
+                        "table_name": "prc_process_failures",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((peak_memory_bytes >= 0))",
+                        "name": "prc_process_failures_peak_memory_bytes_check",
+                        "schema": "public",
+                        "table_name": "prc_process_failures",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (attempt_id)",
+                        "name": "prc_process_failures_pkey",
+                        "schema": "public",
+                        "table_name": "prc_process_failures",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE INDEX prc_process_failures_error_code_idx ON public.prc_process_failures USING btree (error_code, finished_at DESC) WHERE (error_code IS NOT NULL)",
+                        "indexname": "prc_process_failures_error_code_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_process_failures"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_process_failures_finished_idx ON public.prc_process_failures USING btree (finished_at DESC, attempt_id)",
+                        "indexname": "prc_process_failures_finished_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_process_failures"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_process_failures_pkey ON public.prc_process_failures USING btree (attempt_id)",
+                        "indexname": "prc_process_failures_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_process_failures"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_process_failures_work_gen_idx ON public.prc_process_failures USING btree (work_id, generation)",
+                        "indexname": "prc_process_failures_work_gen_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_process_failures"
                     }
                 ]
             }
