@@ -144,6 +144,196 @@ final class LotProfileRepository
     }
 
     /**
+     * Обновляет сводные профили лотов закупки в `intel.intel_lot_profiles` данными из `PackageReview` (05.3).
+     *
+     * Сохраняет существующие поля карточки лота (`title`, `initial_price`, `currency`, `status`,
+     * `okpd2_code`, `primary_category_term_id`), объединяет `coverage` и записывает сводный блок
+     * `summary_json['package_review']`. При отсутствии строки создаёт профиль с соблюдением CHECK-ограничений.
+     *
+     * @param  list<LotProfileReviewUpdate>  $updates
+     * @return int число созданных или обновлённых профилей лотов
+     */
+    public function updateFromPackageReview(int $procurementId, array $updates): int
+    {
+        if ($procurementId <= 0 || $updates === []) {
+            return 0;
+        }
+
+        $connection = DB::connection($this->connection);
+
+        return $connection->transaction(function () use ($connection, $procurementId, $updates): int {
+            $touched = 0;
+
+            foreach ($updates as $update) {
+                if ($update->procurementId !== $procurementId) {
+                    continue;
+                }
+
+                $existing = $connection->selectOne(<<<'SQL'
+                    SELECT
+                        id,
+                        lot_id,
+                        binding_id,
+                        lot_number,
+                        title,
+                        initial_price::text AS initial_price,
+                        currency,
+                        status,
+                        okpd2_code,
+                        primary_category_term_id,
+                        coverage::text AS coverage,
+                        summary_json::text AS summary_json,
+                        input_signature_hash
+                    FROM intel_lot_profiles
+                    WHERE procurement_id = ?
+                      AND lot_external_key = ?
+                      AND tenant_id IS NULL
+                    FOR UPDATE
+                    SQL, [$procurementId, $update->lotExternalKey]);
+
+                $observedLiteral = CarbonImmutable::instance($update->observedAt)->utc()->format('Y-m-d H:i:s.u+00:00');
+
+                if ($existing !== null && is_object($existing)) {
+                    $attrs = get_object_vars($existing);
+                    $existingCoverage = is_string($attrs['coverage'] ?? null)
+                        ? json_decode($attrs['coverage'], true, 512, JSON_THROW_ON_ERROR)
+                        : [];
+                    $existingSummary = is_string($attrs['summary_json'] ?? null)
+                        ? json_decode($attrs['summary_json'], true, 512, JSON_THROW_ON_ERROR)
+                        : [];
+
+                    /** @var array<string, mixed> $mergedCoverage */
+                    $mergedCoverage = is_array($existingCoverage) ? array_merge($existingCoverage, $update->coveragePatch) : $update->coveragePatch;
+                    /** @var array<string, mixed> $mergedSummary */
+                    $mergedSummary = is_array($existingSummary) ? $existingSummary : [];
+                    $mergedSummary['package_review'] = $update->packageReviewSummary;
+
+                    $recomputedInput = new LotProfileInput(
+                        procurementId: $procurementId,
+                        lotId: self::nullableIntValue($attrs['lot_id'] ?? null),
+                        lotExternalKey: $update->lotExternalKey,
+                        binding: LotProfileBindingCode::from(self::requireIntValue($attrs['binding_id'] ?? null, 'binding_id')),
+                        lotNumber: self::nullableIntValue($attrs['lot_number'] ?? null),
+                        title: is_string($attrs['title'] ?? null) ? $attrs['title'] : null,
+                        initialPrice: is_string($attrs['initial_price'] ?? null) ? $attrs['initial_price'] : null,
+                        currency: is_string($attrs['currency'] ?? null) ? $attrs['currency'] : null,
+                        status: is_string($attrs['status'] ?? null) ? $attrs['status'] : null,
+                        okpd2Code: is_string($attrs['okpd2_code'] ?? null) ? $attrs['okpd2_code'] : null,
+                        observedAt: $update->observedAt,
+                        coverage: $mergedCoverage,
+                        summaryJson: $mergedSummary,
+                        primaryCategoryTermId: self::nullableIntValue($attrs['primary_category_term_id'] ?? null),
+                        tenantId: null,
+                    );
+
+                    $coverageJson = json_encode($mergedCoverage, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                    $summaryJson = json_encode($mergedSummary, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+                    $affected = $connection->update(<<<'SQL'
+                        UPDATE intel_lot_profiles
+                        SET coverage = ?::jsonb,
+                            summary_json = ?::jsonb,
+                            input_signature_hash = ?,
+                            observed_at = ?::timestamptz,
+                            updated_at = ?::timestamptz
+                        WHERE procurement_id = ?
+                          AND lot_external_key = ?
+                          AND tenant_id IS NULL
+                          AND input_signature_hash IS DISTINCT FROM ?
+                        SQL, [
+                        $coverageJson,
+                        $summaryJson,
+                        $recomputedInput->inputSignatureHash,
+                        $observedLiteral,
+                        $observedLiteral,
+                        $procurementId,
+                        $update->lotExternalKey,
+                        $recomputedInput->inputSignatureHash,
+                    ]);
+
+                    $touched += $affected;
+
+                    continue;
+                }
+
+                $newSummary = ['package_review' => $update->packageReviewSummary];
+                $newProfile = new LotProfileInput(
+                    procurementId: $procurementId,
+                    lotId: $update->lotId,
+                    lotExternalKey: $update->lotExternalKey,
+                    binding: $update->binding,
+                    lotNumber: $update->lotNumber,
+                    title: $update->title,
+                    initialPrice: $update->initialPrice,
+                    currency: $update->currency,
+                    status: $update->status,
+                    okpd2Code: $update->okpd2Code,
+                    observedAt: $update->observedAt,
+                    coverage: $update->coveragePatch,
+                    summaryJson: $newSummary,
+                    primaryCategoryTermId: null,
+                    tenantId: null,
+                );
+
+                $coverageJson = json_encode($newProfile->coverage, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $summaryJson = json_encode($newProfile->summaryJson, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+                $inserted = $connection->affectingStatement(<<<'SQL'
+                    INSERT INTO intel_lot_profiles (
+                        id,
+                        procurement_id,
+                        lot_id,
+                        lot_external_key,
+                        binding_id,
+                        tenant_id,
+                        lot_number,
+                        title,
+                        initial_price,
+                        currency,
+                        status,
+                        okpd2_code,
+                        primary_category_term_id,
+                        coverage,
+                        summary_json,
+                        input_signature_hash,
+                        observed_at,
+                        updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?::jsonb, ?::jsonb, ?, ?::timestamptz, ?::timestamptz)
+                    ON CONFLICT (procurement_id, lot_external_key) DO UPDATE SET
+                        coverage = EXCLUDED.coverage,
+                        summary_json = EXCLUDED.summary_json,
+                        input_signature_hash = EXCLUDED.input_signature_hash,
+                        observed_at = EXCLUDED.observed_at,
+                        updated_at = EXCLUDED.updated_at
+                    WHERE intel_lot_profiles.input_signature_hash IS DISTINCT FROM EXCLUDED.input_signature_hash
+                    SQL, [
+                    (string) Str::uuid7(),
+                    $newProfile->procurementId,
+                    $newProfile->lotId,
+                    $newProfile->lotExternalKey,
+                    $newProfile->binding->value,
+                    $newProfile->lotNumber,
+                    $newProfile->title,
+                    $newProfile->initialPrice,
+                    $newProfile->currency,
+                    $newProfile->status,
+                    $newProfile->okpd2Code,
+                    $coverageJson,
+                    $summaryJson,
+                    $newProfile->inputSignatureHash,
+                    $observedLiteral,
+                    $observedLiteral,
+                ]);
+
+                $touched += $inserted;
+            }
+
+            return $touched;
+        });
+    }
+
+    /**
      * Читает профили лотов закупки с соблюдением инварианта v1 `tenant_id IS NULL`.
      *
      * @return list<array<string, mixed>>
@@ -235,6 +425,33 @@ final class LotProfileRepository
             if (is_string($state) && strlen($state) === 5) {
                 return $state;
             }
+        }
+
+        return null;
+    }
+
+    private static function requireIntValue(mixed $value, string $column): int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_string($value) && preg_match('/^-?\d+$/D', $value) === 1) {
+            return (int) $value;
+        }
+
+        throw new \RuntimeException("Expected integer column '{$column}' in intel_lot_profiles.");
+    }
+
+    private static function nullableIntValue(mixed $value): ?int
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_string($value) && preg_match('/^-?\d+$/D', $value) === 1) {
+            return (int) $value;
         }
 
         return null;
