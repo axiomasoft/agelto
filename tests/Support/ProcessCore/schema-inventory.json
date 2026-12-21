@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "6b9bf7912671db8e4ae1a35ecace875821ecab9da60dee8faa98c7d2c231b9f2",
-            "ddl_sha256": "e6636187b1db606ed8fb5cd3a87b5b36706fc38906a960602dfdc4a171e5ad02",
+            "migration_sha256": "a6a6ec63ec21b8c64336f6274dfcd1a0eb4040b568f182609f9c56b1b073009d",
+            "ddl_sha256": "09ec23300ecf8639fde81cd928a17c342ab2f654cc04c897d420ef1eb35046fd",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -1250,6 +1250,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Дневное партиционирование prc_process_outbox по RANGE (created_at) с PK (created_at, message_id), глобальная таблица идемпотентности prc_process_outbox_dedup, DLQ prc_process_outbox_dead и частичный индекс (dedup_key) WHERE published_at IS NULL."
+        },
+        {
+            "path": "database/migrations/2026_12_21_120000_create_llm_cost_daily.php",
+            "sha256": "ca7a23e40a7e5f44a64c596d2fd755a5c2088794c5bb979410fd3adb8b07c324",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Идемпотентная витрина дневных агрегатов стоимости и токенов LLM (llm_cost_daily) с PK (day, provider, model, billing_mode) и cost_micros = NULL для subscription_quota без партиционирования vendor-таблицы llm_provider_calls (M2.4)."
         }
     ],
     "baseline": {
@@ -40812,6 +40819,176 @@
                         "tablename": "prc_analysis_recipes",
                         "indexname": "prc_analysis_recipes_pkey",
                         "indexdef": "CREATE UNIQUE INDEX prc_analysis_recipes_pkey ON public.prc_analysis_recipes USING btree (recipe_hash)"
+                    }
+                ]
+            },
+            "llm_cost_daily": {
+                "owner": "Repositories/Llm",
+                "retention": "financial",
+                "definition": "CREATE TABLE public.llm_cost_daily (\n    day date NOT NULL,\n    provider text NOT NULL,\n    model text NOT NULL,\n    billing_mode text NOT NULL,\n    calls_count bigint DEFAULT 0 NOT NULL,\n    input_tokens bigint DEFAULT 0 NOT NULL,\n    output_tokens bigint DEFAULT 0 NOT NULL,\n    cost_micros bigint,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT llm_cost_daily_billing_mode_check CHECK ((billing_mode <> ''::text)),\n    CONSTRAINT llm_cost_daily_calls_count_check CHECK ((calls_count >= 0)),\n    CONSTRAINT llm_cost_daily_cost_micros_check CHECK (((cost_micros IS NULL) OR (cost_micros >= 0))),\n    CONSTRAINT llm_cost_daily_input_tokens_check CHECK ((input_tokens >= 0)),\n    CONSTRAINT llm_cost_daily_model_check CHECK ((model <> ''::text)),\n    CONSTRAINT llm_cost_daily_output_tokens_check CHECK ((output_tokens >= 0)),\n    CONSTRAINT llm_cost_daily_provider_check CHECK ((provider <> ''::text)),\n    CONSTRAINT llm_cost_daily_subscription_cost_null_check CHECK (((billing_mode <> 'subscription_quota'::text) OR (cost_micros IS NULL)))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "day",
+                        "data_type": "date",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "llm_cost_daily",
+                        "table_schema": "public",
+                        "udt_name": "date"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "provider",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "llm_cost_daily",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "model",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "llm_cost_daily",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "billing_mode",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "llm_cost_daily",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": "0",
+                        "column_name": "calls_count",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "llm_cost_daily",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": "0",
+                        "column_name": "input_tokens",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 6,
+                        "table_name": "llm_cost_daily",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": "0",
+                        "column_name": "output_tokens",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 7,
+                        "table_name": "llm_cost_daily",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "cost_micros",
+                        "data_type": "bigint",
+                        "is_nullable": "YES",
+                        "ordinal_position": 8,
+                        "table_name": "llm_cost_daily",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": "clock_timestamp()",
+                        "column_name": "updated_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 9,
+                        "table_name": "llm_cost_daily",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "CHECK ((billing_mode <> ''::text))",
+                        "name": "llm_cost_daily_billing_mode_check",
+                        "schema": "public",
+                        "table_name": "llm_cost_daily",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((calls_count >= 0))",
+                        "name": "llm_cost_daily_calls_count_check",
+                        "schema": "public",
+                        "table_name": "llm_cost_daily",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK (((cost_micros IS NULL) OR (cost_micros >= 0)))",
+                        "name": "llm_cost_daily_cost_micros_check",
+                        "schema": "public",
+                        "table_name": "llm_cost_daily",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((input_tokens >= 0))",
+                        "name": "llm_cost_daily_input_tokens_check",
+                        "schema": "public",
+                        "table_name": "llm_cost_daily",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((model <> ''::text))",
+                        "name": "llm_cost_daily_model_check",
+                        "schema": "public",
+                        "table_name": "llm_cost_daily",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((output_tokens >= 0))",
+                        "name": "llm_cost_daily_output_tokens_check",
+                        "schema": "public",
+                        "table_name": "llm_cost_daily",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (day, provider, model, billing_mode)",
+                        "name": "llm_cost_daily_pkey",
+                        "schema": "public",
+                        "table_name": "llm_cost_daily",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "CHECK ((provider <> ''::text))",
+                        "name": "llm_cost_daily_provider_check",
+                        "schema": "public",
+                        "table_name": "llm_cost_daily",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK (((billing_mode <> 'subscription_quota'::text) OR (cost_micros IS NULL)))",
+                        "name": "llm_cost_daily_subscription_cost_null_check",
+                        "schema": "public",
+                        "table_name": "llm_cost_daily",
+                        "type": "c"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX llm_cost_daily_pkey ON public.llm_cost_daily USING btree (day, provider, model, billing_mode)",
+                        "indexname": "llm_cost_daily_pkey",
+                        "schemaname": "public",
+                        "tablename": "llm_cost_daily"
                     }
                 ]
             }

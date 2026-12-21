@@ -138,9 +138,9 @@ class SchemaInventoryTest(unittest.TestCase):
         self.assertEqual(self.inventory["current_item"], "P3.17")
         self.assertEqual([m["path"] for m in self.inventory["migrations"]],
                          sorted(str(p.relative_to(ROOT)) for p in (ROOT / "database/migrations").glob("*.php")))
-        self.assertEqual(len(self.inventory["baseline"]["tables"]), 193)
+        self.assertEqual(len(self.inventory["baseline"]["tables"]), 194)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
-        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2430)
+        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2439)
         self.assertNotIn(
             "recipe_json",
             [c["column_name"] for c in self.inventory["baseline"]["tables"]["prc_analysis_runs"]["columns"]],
@@ -170,6 +170,15 @@ class SchemaInventoryTest(unittest.TestCase):
             ("prc_eis_details", "is_smp_only", "bool", "YES"),
             ("prc_eis_details", "anti_dumping_applied", "bool", "YES"),
             ("prc_eis_details", "treasury_support", "bool", "YES"),
+            ("llm_cost_daily", "day", "date", "NO"),
+            ("llm_cost_daily", "provider", "text", "NO"),
+            ("llm_cost_daily", "model", "text", "NO"),
+            ("llm_cost_daily", "billing_mode", "text", "NO"),
+            ("llm_cost_daily", "calls_count", "int8", "NO"),
+            ("llm_cost_daily", "input_tokens", "int8", "NO"),
+            ("llm_cost_daily", "output_tokens", "int8", "NO"),
+            ("llm_cost_daily", "cost_micros", "int8", "YES"),
+            ("llm_cost_daily", "updated_at", "timestamptz", "NO"),
         ):
             with self.subTest(table=table, field=field):
                 columns = self.inventory["baseline"]["tables"][table]["columns"]
@@ -216,6 +225,9 @@ class SchemaInventoryTest(unittest.TestCase):
         self.assertIn("autovacuum_vacuum_scale_factor='0.01'", admission_ddl)
         snapshot_constraints = [c["name"] for c in self.inventory["baseline"]["tables"]["prc_detail_snapshots"]["constraints"]]
         self.assertIn("prc_detail_snapshots_payload_hash_check", snapshot_constraints)
+        cost_daily_constraints = [c["name"] for c in self.inventory["baseline"]["tables"]["llm_cost_daily"]["constraints"]]
+        self.assertIn("llm_cost_daily_pkey", cost_daily_constraints)
+        self.assertIn("llm_cost_daily_subscription_cost_null_check", cost_daily_constraints)
         document = (ROOT / "docs/dev/process-schema.md").read_text()
         self.assertEqual(document.count("<!-- schema-inventory:begin -->"), 1)
         self.assertEqual(document.count("<!-- schema-inventory:end -->"), 1)

@@ -241,6 +241,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_20_130000_analysis_recipes_drop_json.php` | keep | Удаление дублирующей колонки prc_analysis_runs.recipe_json и переходного sync-триггера после fail-closed проверки 100% соответствия prc_analysis_recipes. |
 | `2026_12_21_100000_prc_eis_details_nullable_booleans.php` | keep | Снятие NOT NULL и DEFAULT false с 5 булевых флагов prc_eis_details (bid_security_required, performance_security_required, is_smp_only, anti_dumping_applied, treasury_support) для различения NULL (не наблюдалось) и false (явно не требуется). |
 | `2026_12_21_110000_partition_prc_process_outbox.php` | keep | Дневное партиционирование prc_process_outbox по RANGE (created_at) с PK (created_at, message_id), глобальная таблица идемпотентности prc_process_outbox_dedup, DLQ prc_process_outbox_dead и частичный индекс (dedup_key) WHERE published_at IS NULL. |
+| `2026_12_21_120000_create_llm_cost_daily.php` | keep | Идемпотентная витрина дневных агрегатов стоимости и токенов LLM (llm_cost_daily) с PK (day, provider, model, billing_mode) и cost_micros = NULL для subscription_quota без партиционирования vendor-таблицы llm_provider_calls (M2.4). |
 
 Параметры Process Outbox — `PARTITION BY RANGE (created_at);`
 
@@ -8333,5 +8334,35 @@ Constraints:
 
 Indexes:
 - `prc_analysis_recipes_pkey`: `CREATE UNIQUE INDEX prc_analysis_recipes_pkey ON public.prc_analysis_recipes USING btree (recipe_hash)`
+
+#### llm_cost_daily
+
+Retention: financial.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| day | date / date | NO | date NOT NULL |
+| provider | text / text | NO | text NOT NULL |
+| model | text / text | NO | text NOT NULL |
+| billing_mode | text / text | NO | text NOT NULL |
+| calls_count | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
+| input_tokens | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
+| output_tokens | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
+| cost_micros | bigint / int8 | YES | bigint |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `llm_cost_daily_billing_mode_check`: `CHECK ((billing_mode <> ''::text))`
+- `llm_cost_daily_calls_count_check`: `CHECK ((calls_count >= 0))`
+- `llm_cost_daily_cost_micros_check`: `CHECK (((cost_micros IS NULL) OR (cost_micros >= 0)))`
+- `llm_cost_daily_input_tokens_check`: `CHECK ((input_tokens >= 0))`
+- `llm_cost_daily_model_check`: `CHECK ((model <> ''::text))`
+- `llm_cost_daily_output_tokens_check`: `CHECK ((output_tokens >= 0))`
+- `llm_cost_daily_pkey`: `PRIMARY KEY (day, provider, model, billing_mode)`
+- `llm_cost_daily_provider_check`: `CHECK ((provider <> ''::text))`
+- `llm_cost_daily_subscription_cost_null_check`: `CHECK (((billing_mode <> 'subscription_quota'::text) OR (cost_micros IS NULL)))`
+
+Indexes:
+- `llm_cost_daily_pkey`: `CREATE UNIQUE INDEX llm_cost_daily_pkey ON public.llm_cost_daily USING btree (day, provider, model, billing_mode)`
 
 <!-- schema-inventory:end -->

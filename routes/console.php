@@ -140,6 +140,12 @@ Schedule::command('llm:billing:sync')
     ->withoutOverlapping(30)
     ->when(static fn (): bool => $hasTable('llm_accounts'));
 
+// 2.1. Дневная витрина стоимости и токенов LLM (llm_cost_daily):
+Schedule::command('llm:cost:rollup-daily --days=2')
+    ->daily()
+    ->withoutOverlapping(30)
+    ->when(static fn (): bool => $hasTable('llm_cost_daily'));
+
 // 3. Метрики Laravel Horizon:
 Schedule::command('horizon:snapshot')
     ->everyFiveMinutes()
