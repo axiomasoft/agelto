@@ -5,11 +5,25 @@ declare(strict_types=1);
 return [
     /*
     |--------------------------------------------------------------------------
-    | Партиционированные таблицы (RANGE by time, помесячно)
+    | Партиционированные таблицы (RANGE by time: daily или monthly)
     |--------------------------------------------------------------------------
     |
-    | Единый список для pg_partman part_config (миграция) и для fallback-команды
-    | `partitions:maintain` — список таблиц задаётся здесь.
+    | Единый список для pg_partman part_config (миграция), команды `partitions:maintain`
+    | и проверки готовности `/ready` (`ApplicationReadiness`).
+    |
+    | Поддерживаются два формата записей:
+    | 1) Legacy string (100% обратная совместимость):
+    |    'prc_events' => 'occurred_at'
+    |    Использует глобальные `interval`, `premake` и `retention`.
+    | 2) Per-table array:
+    |    'example_daily_table' => [
+    |        'column' => 'created_at',
+    |        'interval' => 'daily',          // 'daily' | '1 day' | 'monthly' | '1 month'
+    |        'premake' => 4,                 // для daily рекомендуется >= 4
+    |        'retention_days' => 3,          // или 'retention_months' / 'retention_hours' / 'retention' => [...]
+    |        'keep_table' => false,          // false = DETACH CONCURRENTLY + DROP; true = только хранение
+    |        'pre_drop_hook' => null,        // class-string<PartitionPreDropHook> | PartitionPreDropHook | null
+    |    ]
     |
     */
     'tables' => [
@@ -23,16 +37,17 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Retention — DROP старых партиций per-таблица
+    | Retention — безопасное снятие (DETACH CONCURRENTLY + DROP) старых партиций
     |--------------------------------------------------------------------------
     |
-    | DROP-retention сейчас выключен: текущие таблицы хранят доменную историю.
-    | Список `eternal` ниже запрещает применять к ним удаление старых партиций.
+    | DROP-retention для базовых доменных таблиц выключен: текущие таблицы хранят
+    | доменную историю. Список `eternal` ниже запрещает применять к ним снятие/удаление.
     |
-    | `months` — окно хранения партиции (мигрирует в `partman.part_config.retention`
-    | как `"<months> months"`, миграция `2026_07_04_100047_setup_pg_partman`).
-    | `keep_table` — `false` = DROP партиции по истечении окна (`retention_keep_table`
-    | в pg_partman); `true` зарезервировано для будущих таблиц, где нужен DETACH, а не DROP.
+    | Формат правила:
+    | - `months` / `days` / `hours` — окно хранения партиции;
+    | - `keep_table` — `false` = DETACH CONCURRENTLY + DROP по истечении окна;
+    |   `true` = не отцеплять и не удалять;
+    | - `pre_drop_hook` (опционально) — реализация `App\Services\Storage\PartitionPreDropHook`.
     |
     | Provider financial facts are permanent and their pinned receipts are not blanket expired.
     |
@@ -44,8 +59,8 @@ return [
     | «Хранится вечно» — НЕ ТРОГАТЬ retention'ом
     |--------------------------------------------------------------------------
     |
-    | Информационный список для теста/аудита (PartitionRetentionTest): доменные/
-    | обучающие/аудит-таблицы, которые НИКОГДА не должны попасть в `retention` выше.
+    | Информационный список для теста/аудита (PartitionRetentionTest) и жёсткий guard
+    | в PartitionMaintenanceService: эти таблицы НИКОГДА не отцепляются и не удаляются.
     | `prc_estimates` — принятые сметы; `prc_ai_dataset_examples` — gold-эталоны;
     | `prc_revisions` — история редакций закупок (исключена из `retention`).
     |

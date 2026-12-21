@@ -25,16 +25,6 @@ $exceptions = [
         'Estimate', 'Общая область видимости опубликованной сметы и прежних анализов.',
         ['scopePrimary:whereRaw' => 1],
     ],
-    'app/Services/PartitionCoverage.php' => [
-        'Storage', 'Проверка системного каталога PostgreSQL, блокировка родителя и DDL партиций.',
-        ['ensureMonths:scalar' => 1, 'ensure:statement' => 2, 'ensure:select' => 1, 'hasCoverageFor:select' => 1, 'createGap:statement' => 1],
-    ],
-    'app/Services/Storage/PartitionMaintenanceService.php' => [
-        'Storage', 'Сессионный advisory lock, pg_partman, системный каталог и DDL партиций.',
-        ['acquireAdvisoryLock:selectOne' => 1, 'releaseAdvisoryLock:selectOne' => 1, 'pgPartmanIsAvailable:selectOne' => 1,
-            'maintainPartmanTable:statement' => 2, 'isRegisteredInPartman:selectOne' => 1,
-            'dropExpiredFallback:statement' => 3, 'dropExpiredFallback:select' => 1, 'resolveParentTable:selectOne' => 1],
-    ],
     'app/Services/Procurement/Process/Execution/SystemProcessClock.php' => [
         'Process.Execution', 'Адаптер серверного времени PostgreSQL.',
         ['dbNow:one' => 1],

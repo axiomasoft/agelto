@@ -11,17 +11,12 @@ use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
- * Premake партиций на партиционированных таблицах (`config('partitioning.tables')`).
- * Основной путь — `pg_partman` (`partman.run_maintenance()`); если расширение
- * недоступно в окружении (managed Postgres без прав на `CREATE EXTENSION`) — сама
- * создаёт недостающие партиции сырым SQL, идемпотентно (`IF NOT EXISTS`).
- *
- * Осознанно `run_maintenance()` (SELECT-функция), а не `run_maintenance_proc()`
- * (CALL-процедура с внутренним COMMIT per-partition-set) — последняя не может
- * выполниться внутри уже открытой транзакции (в частности, внутри Feature-тестов на
- * `RefreshDatabase`).
+ * Premake и безопасное снятие (`DETACH PARTITION ... CONCURRENTLY` + `DROP` вне TX)
+ * дневных и месячных партиций (`config('partitioning.tables')`).
+ * Основной путь — `pg_partman` (`partman.run_maintenance()`) + app-level pre-DROP hooks;
+ * если расширение недоступно — fallback через `PartitionRepository` и `PartitionCoverage`.
  */
-#[Description('Premake партиций на 3 месяца вперёд для партиционированных таблиц (pg_partman либо fallback)')]
+#[Description('Premake и безопасное снятие (DETACH CONCURRENTLY) дневных и месячных партиций')]
 #[AsCommand(name: 'partitions:maintain')]
 #[Signature('partitions:maintain')]
 final class MaintainPartitions extends Command

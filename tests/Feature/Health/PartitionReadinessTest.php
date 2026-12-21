@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Enums\Health\ReadinessCheckCode;
 use App\Services\Health\ApplicationReadiness;
 use App\Services\PartitionCoverage;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 test('проверка базы данных проходит при наличии текущих и следующих месячных партиций', function (): void {
@@ -34,6 +35,37 @@ test('проверка базы данных сообщает о недоста�
 
     expect(fn (): bool => $partitions->hasCoverageFor('test_readiness_partition_probe;drop', $nextMonth))
         ->toThrow(RuntimeException::class, 'Invalid partition parent identifier.');
+});
+
+test('1-го числа месяца дневная таблица с premake=4 проходит readiness, а отсутствие завтрашней партиции даёт отказ', function (): void {
+    Carbon::setTestNow(Carbon::parse('2026-09-01 00:30:00 UTC'));
+
+    try {
+        DB::statement('CREATE TABLE test_readiness_daily_probe (created_at timestamptz NOT NULL) PARTITION BY RANGE (created_at)');
+        config()->set('partitioning.tables', [
+            'test_readiness_daily_probe' => [
+                'column' => 'created_at',
+                'interval' => 'daily',
+                'premake' => 4,
+            ],
+        ]);
+
+        $today = Carbon::now('UTC')->startOfDay();
+        $partitions = app(PartitionCoverage::class);
+        $partitions->ensure('test_readiness_daily_probe', $today, $today->copy()->addDays(5));
+
+        // Следующий месяц (октябрь 2026) отсутствует, но для daily таблицы /ready проверяет сегодня + завтра.
+        expect($partitions->hasCoverageFor('test_readiness_daily_probe', Carbon::parse('2026-10-01 00:00:00 UTC')))->toBeFalse()
+            ->and(app(ApplicationReadiness::class)->check(only: [ReadinessCheckCode::Database])[0]->passed)->toBeTrue();
+
+        // Удаляем завтрашнюю дневную партицию (2026-09-02) -> /ready обязан вернуть unavailable.
+        DB::statement('DROP TABLE test_readiness_daily_probe_2026_09_02');
+
+        expect($partitions->hasCoverageFor('test_readiness_daily_probe', Carbon::parse('2026-09-02 00:00:00 UTC')))->toBeFalse()
+            ->and(app(ApplicationReadiness::class)->check(only: [ReadinessCheckCode::Database])[0]->passed)->toBeFalse();
+    } finally {
+        Carbon::setTestNow();
+    }
 });
 
 test('создание партиций ограничивает ожидание блокировки тремя секундами до захвата таблицы', function (): void {

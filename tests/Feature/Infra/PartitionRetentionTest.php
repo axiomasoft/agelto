@@ -7,6 +7,28 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 
+trait UnwrappedPartitionRetentionDatabase
+{
+    /** @var list<string> */
+    protected array $connectionsToTransact = [];
+}
+
+uses(UnwrappedPartitionRetentionDatabase::class);
+
+function restorePartmanExtensionForRetentionTests(): void
+{
+    Config::set('partitioning', require config_path('partitioning.php'));
+
+    $installed = (bool) DB::selectOne("SELECT 1 AS installed FROM pg_extension WHERE extname = 'pg_partman'");
+    if ($installed) {
+        return;
+    }
+
+    /** @var object{up: callable} $migration */
+    $migration = require database_path('migrations/2026_07_04_100047_setup_pg_partman.php');
+    $migration->up();
+}
+
 test('final partition retention excludes retired logs and financial or domain facts', function () {
     $retentionTables = array_keys(config('partitioning.retention'));
 
@@ -59,67 +81,125 @@ test('чистая установка регистрирует только ис
 });
 
 test('fallback-путь дропает партиции старше retention-окна, когда pg_partman недоступен', function () {
-    DB::statement(<<<'SQL'
-        CREATE TABLE test_retention_probe (
-            id bigint GENERATED ALWAYS AS IDENTITY,
-            created_at timestamptz NOT NULL,
-            PRIMARY KEY (id, created_at)
-        ) PARTITION BY RANGE (created_at)
-        SQL);
-
-    $old = Carbon::now()->startOfMonth()->subMonths(8);
+    $old = Carbon::now('UTC')->startOfMonth()->subMonths(8);
     $oldPartition = 'test_retention_probe_'.$old->format('Y_m');
 
-    DB::statement(sprintf(
-        "CREATE TABLE %s PARTITION OF test_retention_probe FOR VALUES FROM ('%s') TO ('%s')",
-        $oldPartition,
-        $old->toDateTimeString(),
-        $old->copy()->addMonthNoOverflow()->toDateTimeString(),
-    ));
+    try {
+        DB::statement(<<<'SQL'
+            CREATE TABLE test_retention_probe (
+                id bigint GENERATED ALWAYS AS IDENTITY,
+                created_at timestamptz NOT NULL,
+                PRIMARY KEY (id, created_at)
+            ) PARTITION BY RANGE (created_at)
+            SQL);
 
-    Config::set('partitioning.tables', ['test_retention_probe' => 'created_at']);
-    Config::set('partitioning.premake', 1);
-    Config::set('partitioning.retention', [
-        'test_retention_probe' => ['months' => 6, 'keep_table' => false],
-    ]);
+        DB::statement(sprintf(
+            "CREATE TABLE %s PARTITION OF test_retention_probe FOR VALUES FROM ('%s') TO ('%s')",
+            $oldPartition,
+            $old->toIso8601String(),
+            $old->copy()->addMonthNoOverflow()->toIso8601String(),
+        ));
 
-    DB::statement('DROP EXTENSION IF EXISTS pg_partman CASCADE');
+        Config::set('partitioning.tables', ['test_retention_probe' => 'created_at']);
+        Config::set('partitioning.premake', 1);
+        Config::set('partitioning.retention', [
+            'test_retention_probe' => ['months' => 6, 'keep_table' => false],
+        ]);
 
-    expect(Artisan::call('partitions:maintain'))->toBe(0);
+        DB::statement('DROP EXTENSION IF EXISTS pg_partman CASCADE');
 
-    $exists = DB::selectOne('SELECT to_regclass(?) IS NOT NULL AS exists', [$oldPartition]);
+        expect(Artisan::call('partitions:maintain'))->toBe(0);
 
-    expect($exists->exists)->toBeFalse();
+        $exists = DB::selectOne('SELECT to_regclass(?) IS NOT NULL AS exists', [$oldPartition]);
+
+        expect($exists->exists)->toBeFalse();
+    } finally {
+        DB::statement('DROP TABLE IF EXISTS test_retention_probe CASCADE');
+        DB::statement("DROP TABLE IF EXISTS {$oldPartition} CASCADE");
+        restorePartmanExtensionForRetentionTests();
+    }
 });
 
 test('fallback-путь НЕ дропает партиции таблицы вне retention-конфига', function () {
-    DB::statement(<<<'SQL'
-        CREATE TABLE test_retention_keep_probe (
-            id bigint GENERATED ALWAYS AS IDENTITY,
-            created_at timestamptz NOT NULL,
-            PRIMARY KEY (id, created_at)
-        ) PARTITION BY RANGE (created_at)
-        SQL);
-
-    $old = Carbon::now()->startOfMonth()->subMonths(20);
+    $old = Carbon::now('UTC')->startOfMonth()->subMonths(20);
     $oldPartition = 'test_retention_keep_probe_'.$old->format('Y_m');
 
-    DB::statement(sprintf(
-        "CREATE TABLE %s PARTITION OF test_retention_keep_probe FOR VALUES FROM ('%s') TO ('%s')",
-        $oldPartition,
-        $old->toDateTimeString(),
-        $old->copy()->addMonthNoOverflow()->toDateTimeString(),
-    ));
+    try {
+        DB::statement(<<<'SQL'
+            CREATE TABLE test_retention_keep_probe (
+                id bigint GENERATED ALWAYS AS IDENTITY,
+                created_at timestamptz NOT NULL,
+                PRIMARY KEY (id, created_at)
+            ) PARTITION BY RANGE (created_at)
+            SQL);
 
-    Config::set('partitioning.tables', ['test_retention_keep_probe' => 'created_at']);
-    Config::set('partitioning.premake', 1);
-    Config::set('partitioning.retention', []);
+        DB::statement(sprintf(
+            "CREATE TABLE %s PARTITION OF test_retention_keep_probe FOR VALUES FROM ('%s') TO ('%s')",
+            $oldPartition,
+            $old->toIso8601String(),
+            $old->copy()->addMonthNoOverflow()->toIso8601String(),
+        ));
 
-    DB::statement('DROP EXTENSION IF EXISTS pg_partman CASCADE');
+        Config::set('partitioning.tables', ['test_retention_keep_probe' => 'created_at']);
+        Config::set('partitioning.premake', 1);
+        Config::set('partitioning.retention', []);
 
-    expect(Artisan::call('partitions:maintain'))->toBe(0);
+        DB::statement('DROP EXTENSION IF EXISTS pg_partman CASCADE');
 
-    $exists = DB::selectOne('SELECT to_regclass(?) IS NOT NULL AS exists', [$oldPartition]);
+        expect(Artisan::call('partitions:maintain'))->toBe(0);
 
-    expect($exists->exists)->toBeTrue();
+        $exists = DB::selectOne('SELECT to_regclass(?) IS NOT NULL AS exists', [$oldPartition]);
+
+        expect($exists->exists)->toBeTrue();
+    } finally {
+        DB::statement('DROP TABLE IF EXISTS test_retention_keep_probe CASCADE');
+        DB::statement("DROP TABLE IF EXISTS {$oldPartition} CASCADE");
+        restorePartmanExtensionForRetentionTests();
+    }
+});
+
+test('таблицы из partitioning.eternal НИКОГДА не отцепляются и не удаляются даже при заданном retention', function () {
+    $oldDay = Carbon::now('UTC')->startOfDay()->subDays(10);
+    $oldPartition = 'test_eternal_guard_probe_'.$oldDay->format('Y_m_d');
+
+    try {
+        DB::statement(<<<'SQL'
+            CREATE TABLE test_eternal_guard_probe (
+                id bigint GENERATED ALWAYS AS IDENTITY,
+                created_at timestamptz NOT NULL,
+                PRIMARY KEY (id, created_at)
+            ) PARTITION BY RANGE (created_at)
+            SQL);
+
+        DB::statement(sprintf(
+            "CREATE TABLE %s PARTITION OF test_eternal_guard_probe FOR VALUES FROM ('%s') TO ('%s')",
+            $oldPartition,
+            $oldDay->toIso8601String(),
+            $oldDay->copy()->addDay()->toIso8601String(),
+        ));
+
+        Config::set('partitioning.tables', [
+            'test_eternal_guard_probe' => [
+                'column' => 'created_at',
+                'interval' => 'daily',
+                'premake' => 4,
+                'retention_days' => 1,
+                'keep_table' => false,
+            ],
+        ]);
+        Config::set('partitioning.eternal', [
+            ...config('partitioning.eternal'),
+            'test_eternal_guard_probe',
+        ]);
+
+        expect(Artisan::call('partitions:maintain'))->toBe(0)
+            ->and(DB::selectOne('SELECT to_regclass(?) IS NOT NULL AS exists', [$oldPartition])->exists)->toBeTrue()
+            ->and(DB::scalar(
+                'SELECT EXISTS (SELECT 1 FROM pg_inherits WHERE inhparent = to_regclass(?) AND inhrelid = to_regclass(?))',
+                ['test_eternal_guard_probe', $oldPartition],
+            ))->toBeTrue();
+    } finally {
+        DB::statement('DROP TABLE IF EXISTS test_eternal_guard_probe CASCADE');
+        DB::statement("DROP TABLE IF EXISTS {$oldPartition} CASCADE");
+    }
 });

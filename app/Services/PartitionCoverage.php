@@ -4,14 +4,89 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Repositories\Storage\PartitionRepository;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 /** Coverage is derived from PostgreSQL bounds, independent of partman naming. */
 final readonly class PartitionCoverage
 {
-    private const string TABLE_IDENTIFIER_PATTERN = '/^(?:[a-z][a-z0-9_]*\.)?[a-z][a-z0-9_]*$/D';
+    public const string INTERVAL_DAILY = 'daily';
+
+    public const string INTERVAL_MONTHLY = 'monthly';
+
+    public const int DEFAULT_DAILY_PREMAKE = 4;
+
+    public function __construct(
+        private ?PartitionRepository $repository = null,
+    ) {}
+
+    public static function normalizeInterval(mixed $value, string $key): string
+    {
+        if (! is_string($value)) {
+            throw new RuntimeException("{$key} должен быть строкой ('daily', '1 day', 'monthly' или '1 month').");
+        }
+
+        return match (strtolower(trim($value))) {
+            'daily', '1 day', '1 days' => self::INTERVAL_DAILY,
+            'monthly', '1 month', '1 months' => self::INTERVAL_MONTHLY,
+            default => throw new RuntimeException("{$key} содержит неподдерживаемый интервал партиционирования: {$value}."),
+        };
+    }
+
+    public static function tableInterval(string $table, mixed $spec = null): string
+    {
+        if ($spec === null) {
+            $tables = config('partitioning.tables', []);
+            if (is_array($tables) && array_key_exists($table, $tables)) {
+                $spec = $tables[$table];
+            }
+        }
+
+        if (is_array($spec) && array_key_exists('interval', $spec) && $spec['interval'] !== null) {
+            return self::normalizeInterval($spec['interval'], "partitioning.tables.{$table}.interval");
+        }
+
+        $defaultInterval = config('partitioning.interval', '1 month');
+
+        return self::normalizeInterval($defaultInterval, 'partitioning.interval');
+    }
+
+    public static function tableColumn(string $table, mixed $spec): string
+    {
+        if (is_string($spec) && $spec !== '') {
+            return $spec;
+        }
+
+        if (is_array($spec) && is_string($spec['column'] ?? null) && $spec['column'] !== '') {
+            return $spec['column'];
+        }
+
+        throw new RuntimeException("partitioning.tables.{$table} должен задавать имя колонки партиционирования.");
+    }
+
+    public static function tablePremake(string $table, mixed $spec = null): int
+    {
+        $interval = self::tableInterval($table, $spec);
+
+        if (is_array($spec) && array_key_exists('premake', $spec) && $spec['premake'] !== null) {
+            $value = $spec['premake'];
+            if (! is_int($value) || $value < 0) {
+                throw new RuntimeException("partitioning.tables.{$table}.premake должен быть неотрицательным целым числом.");
+            }
+
+            return $value;
+        }
+
+        $globalPremake = config('partitioning.premake');
+        if (! is_int($globalPremake) || $globalPremake < 0) {
+            throw new RuntimeException('partitioning.premake должен быть неотрицательным целым числом.');
+        }
+
+        return $interval === self::INTERVAL_DAILY
+            ? max(self::DEFAULT_DAILY_PREMAKE, $globalPremake)
+            : $globalPremake;
+    }
 
     /** @param list<Carbon> $dates */
     public function ensureMonths(string $table, array $dates): void
@@ -23,30 +98,48 @@ final readonly class PartitionCoverage
         }
 
         foreach ($months as $key => $month) {
-            $attached = DB::scalar('SELECT EXISTS (SELECT 1 FROM pg_inherits
-                WHERE inhparent = to_regclass(?) AND inhrelid = to_regclass(?))', [$table, $table.'_'.$key]);
-            if ($attached !== true) {
-                $this->ensure(table: $table, from: $month, to: $month->copy()->addMonthNoOverflow());
+            if (! $this->repository()->isPartitionAttached($table, $table.'_'.$key)) {
+                $this->ensure(
+                    table: $table,
+                    from: $month,
+                    to: $month->copy()->addMonthNoOverflow(),
+                    interval: self::INTERVAL_MONTHLY,
+                );
             }
         }
     }
 
-    public function ensure(string $table, Carbon $from, Carbon $to): void
+    /** @param list<Carbon> $dates */
+    public function ensureDays(string $table, array $dates): void
     {
-        if (preg_match(self::TABLE_IDENTIFIER_PATTERN, $table) !== 1) {
-            throw new RuntimeException('Invalid partition parent identifier.');
+        $days = [];
+        foreach ($dates as $date) {
+            $day = $date->copy()->utc()->startOfDay();
+            $days[$day->format('Y_m_d')] = $day;
         }
 
-        $lockSqlTarget = $this->formatTableSql($table);
+        foreach ($days as $key => $day) {
+            if (! $this->repository()->isPartitionAttached($table, $table.'_'.$key)) {
+                $this->ensure(
+                    table: $table,
+                    from: $day,
+                    to: $day->copy()->addDay(),
+                    interval: self::INTERVAL_DAILY,
+                );
+            }
+        }
+    }
 
-        DB::transaction(function () use ($table, $lockSqlTarget, $from, $to): void {
-            DB::statement("SET LOCAL lock_timeout = '3s'");
-            DB::statement("LOCK TABLE {$lockSqlTarget} IN SHARE UPDATE EXCLUSIVE MODE");
-            $rows = DB::select('SELECT pg_get_expr(c.relpartbound, c.oid) AS bounds FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = to_regclass(?)', [$table]);
+    public function ensure(string $table, Carbon $from, Carbon $to, ?string $interval = null): void
+    {
+        $resolvedInterval = $interval !== null
+            ? self::normalizeInterval($interval, 'interval')
+            : self::tableInterval($table);
+
+        $this->repository()->withLockedParentBounds($table, function (array $boundExpressions) use ($table, $from, $to, $resolvedInterval): void {
             $intervals = [];
-            foreach ($rows as $row) {
-                $bounds = is_object($row) ? ($row->bounds ?? null) : null;
-                if (! is_string($bounds) || $bounds === 'DEFAULT') {
+            foreach ($boundExpressions as $bounds) {
+                if ($bounds === 'DEFAULT') {
                     continue;
                 }
                 if (preg_match("/FROM \\('([^']+)'\\) TO \\('([^']+)'\\)/", $bounds, $match) !== 1) {
@@ -56,39 +149,33 @@ final readonly class PartitionCoverage
             }
             usort($intervals, static fn (array $a, array $b): int => $a[0]->getTimestamp() <=> $b[0]->getTimestamp());
             $cursor = $from->copy()->utc();
-            $to = $to->copy()->utc();
+            $toUtc = $to->copy()->utc();
             foreach ($intervals as [$lower, $upper]) {
-                if ($upper->lte($cursor) || $lower->gte($to)) {
+                if ($upper->lte($cursor) || $lower->gte($toUtc)) {
                     continue;
                 }
                 if ($lower->gt($cursor)) {
-                    $this->createGap(table: $table, from: $cursor, to: $lower);
+                    $this->createGap(table: $table, from: $cursor, to: $lower, interval: $resolvedInterval);
                 }
                 $cursor = $upper->copy();
             }
-            if ($cursor->lt($to)) {
-                $this->createGap(table: $table, from: $cursor, to: $to);
+            if ($cursor->lt($toUtc)) {
+                $this->createGap(table: $table, from: $cursor, to: $toUtc, interval: $resolvedInterval);
             }
         });
     }
 
     public function hasCoverageFor(string $table, Carbon $date): bool
     {
-        if (preg_match(self::TABLE_IDENTIFIER_PATTERN, $table) !== 1) {
-            throw new RuntimeException('Invalid partition parent identifier.');
-        }
-
-        $date = $date->copy()->utc();
-        $rows = DB::select('SELECT pg_get_expr(c.relpartbound, c.oid) AS bounds FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = to_regclass(?)', [$table]);
-        foreach ($rows as $row) {
-            $bounds = is_object($row) ? ($row->bounds ?? null) : null;
-            if (! is_string($bounds) || $bounds === 'DEFAULT') {
+        $dateUtc = $date->copy()->utc();
+        foreach ($this->repository()->attachedPartitionBounds($table) as $bounds) {
+            if ($bounds === 'DEFAULT') {
                 continue;
             }
             if (preg_match("/FROM \\('([^']+)'\\) TO \\('([^']+)'\\)/", $bounds, $match) !== 1) {
                 throw new RuntimeException("Unsupported partition bounds for {$table}.");
             }
-            if (Carbon::parse($match[1])->utc()->lte($date) && $date->lt(Carbon::parse($match[2])->utc())) {
+            if (Carbon::parse($match[1])->utc()->lte($dateUtc) && $dateUtc->lt(Carbon::parse($match[2])->utc())) {
                 return true;
             }
         }
@@ -96,33 +183,40 @@ final readonly class PartitionCoverage
         return false;
     }
 
-    private function createGap(string $table, Carbon $from, Carbon $to): void
+    private function createGap(string $table, Carbon $from, Carbon $to, string $interval): void
     {
-        $parentSql = $this->formatTableSql($table);
-
-        // Split on month boundaries for retention. A partial month uses a deterministic suffix.
+        // Split on day or month boundaries for retention. A partial window uses a deterministic suffix.
         while ($from->lt($to)) {
-            $end = $from->copy()->startOfMonth()->addMonth();
-            if ($end->gt($to)) {
-                $end = $to->copy();
+            if ($interval === self::INTERVAL_DAILY) {
+                $end = $from->copy()->startOfDay()->addDay();
+                if ($end->gt($to)) {
+                    $end = $to->copy();
+                }
+                $suffix = $from->isStartOfDay() && $end->equalTo($from->copy()->addDay())
+                    ? $from->format('Y_m_d')
+                    : 'r_'.substr(hash('sha256', $from->toIso8601String().$end->toIso8601String()), 0, 12);
+            } else {
+                $end = $from->copy()->startOfMonth()->addMonth();
+                if ($end->gt($to)) {
+                    $end = $to->copy();
+                }
+                $suffix = $from->isStartOfDay() && $from->day === 1 && $end->equalTo($from->copy()->addMonthNoOverflow())
+                    ? $from->format('Y_m')
+                    : 'r_'.substr(hash('sha256', $from->toIso8601String().$end->toIso8601String()), 0, 12);
             }
-            $suffix = $from->isStartOfDay() && $from->day === 1 && $end->equalTo($from->copy()->addMonthNoOverflow())
-                ? $from->format('Y_m') : 'r_'.substr(hash('sha256', $from->toIso8601String().$end->toIso8601String()), 0, 12);
-            $partitionSql = $this->formatTableSql($table.'_'.$suffix);
-            // Deliberately no IF NOT EXISTS: an unrelated same-name table is a configuration error.
-            DB::statement("CREATE TABLE {$partitionSql} PARTITION OF {$parentSql} FOR VALUES FROM ('{$from->toIso8601String()}') TO ('{$end->toIso8601String()}')");
+
+            $this->repository()->createPartitionRange(
+                parentTable: $table,
+                partitionName: $table.'_'.$suffix,
+                fromIso: $from->toIso8601String(),
+                toIso: $end->toIso8601String(),
+            );
             $from = $end;
         }
     }
 
-    private function formatTableSql(string $identifier): string
+    private function repository(): PartitionRepository
     {
-        if (! str_contains($identifier, '.')) {
-            return $identifier;
-        }
-
-        [$schema, $name] = explode('.', $identifier, 2);
-
-        return '"'.str_replace('"', '""', $schema).'"."'.str_replace('"', '""', $name).'"';
+        return $this->repository ?? new PartitionRepository;
     }
 }

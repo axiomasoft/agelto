@@ -18,7 +18,7 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-Schedule::command('partitions:maintain')->daily()->withoutOverlapping(60);
+Schedule::command('partitions:maintain')->hourly()->withoutOverlapping(60);
 Schedule::call(ApplicationReadiness::recordSchedulerHeartbeat(...))->everyMinute();
 Schedule::command('browsehub:legacy-observation --sample')->everyMinute()->onOneServer();
 

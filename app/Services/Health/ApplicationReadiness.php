@@ -131,12 +131,19 @@ final readonly class ApplicationReadiness
                 }
 
                 $now = now()->utc();
-                $nextMonth = $now->copy()->startOfMonth()->addMonthNoOverflow();
                 $partitions = $this->partitions ?? new PartitionCoverage;
-                foreach (array_keys($tables) as $table) {
-                    if (! is_string($table)
-                        || ! $partitions->hasCoverageFor($table, $now)
-                        || ! $partitions->hasCoverageFor($table, $nextMonth)) {
+                foreach ($tables as $table => $spec) {
+                    if (! is_string($table)) {
+                        throw new RuntimeException('Invalid partitioning table configuration');
+                    }
+
+                    $interval = PartitionCoverage::tableInterval($table, $spec);
+                    $nextWindow = $interval === PartitionCoverage::INTERVAL_DAILY
+                        ? $now->copy()->startOfDay()->addDay()
+                        : $now->copy()->startOfMonth()->addMonthNoOverflow();
+
+                    if (! $partitions->hasCoverageFor($table, $now)
+                        || ! $partitions->hasCoverageFor($table, $nextWindow)) {
                         throw new RuntimeException("missing_partition:{$table}");
                     }
                 }
