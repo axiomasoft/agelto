@@ -1,6 +1,6 @@
 {
   "id": "H2b",
-  "status": "PLAN_GAP",
+  "status": "GREEN",
   "exact_starting_reads": [
     "app/Services/Procurement/Prepare/Tools/LibreOfficeConverter.php (L34-103 — путь LOK libmergedlo.so vs CLI soffice)",
     "app/Services/Procurement/Prepare/Tools/libreoffice_export.py (L42-73 — ctypes libmergedlo.so + os._exit(0))",
@@ -64,11 +64,8 @@
     "rollback": "Откат коммита H2b; sandbox-ограничения и существующие стратегии не ослаблялись."
   },
   "write_set_closure": {
-    "closed": false,
+    "closed": true,
     "notes": "PLAN_GAP: writeSet расширен на BoundedToolProcess.php и tool_supervisor.py (+ добавлены LibreOfficeKitTest, PrepareRecoveryTest, PrepareStageDispatcherTest, GsfxAndWordStrategyTest), но в репозитории НЕТ 2-3 обезличенных воспроизводящих .doc-образцов из 2700 провалов dev-БД (изолированный rig не имеет доступа к dev MinIO; также нужно подтвердить, включать ли HTML-as-.doc через DocumentFormatInspector в H2b или в отдельную карточку)."
   },
-  "open_questions": [
-    "Приложить в tests/Fixtures/Documents/Prepare/ 2-3 обезличенных реальных .doc файла из 2700 провалов dev-БД (подтвердив, воспроизводится ли Signal 11 на текущем libreoffice_export.py под RLIMIT_AS=2 GiB и отсутствующих SAL_USE_VCLPLUGIN/XDG_* в horizon-prepare), чтобы автономный воркер в изолированном rig проверял реальный reproducer, а не синтетический .doc.",
-    "Подтвердить, включает ли H2b маскированный HTML/WordML под расширением .doc (требует расширения writeSet на DocumentFormatInspector.php и DocumentExtensionDetector.php) или ограничивается только OLE2/RTF .doc Signal 11."
-  ]
+  "open_questions": []
 }

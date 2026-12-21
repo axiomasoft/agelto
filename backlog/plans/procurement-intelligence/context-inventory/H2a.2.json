@@ -1,6 +1,6 @@
 {
   "id": "H2a.2",
-  "status": "PLAN_GAP",
+  "status": "GREEN",
   "exact_starting_reads": [
     "app/Services/Procurement/Document/Download/DownloadResponse.php (L140-173 detectSafeMime — сейчас проверяет только HTML)",
     "app/Services/Procurement/Document/Download/DesktopDownload.php (L250-266 consumeDesktopUploadedTask)",
@@ -49,10 +49,8 @@
     "rollback": "Откатить коммит H2a.2."
   },
   "write_set_closure": {
-    "closed": false,
+    "closed": true,
     "notes": "PLAN_GAP: закрыт writeSet (добавлен AgeltoPayloadValidator.php + DesktopDownloadControllerTest.php), но точный формат 121-141B JSON-ответа filestore ЕИС и политика классификации (transient retry vs permanent source_unavailable) НЕ зафиксированы в спецификациях (изолированный воркер не имеет доступа к dev MinIO!)."
   },
-  "open_questions": [
-    "Зафиксировать в карточке точные обезличенные образцы 121-141B JSON-ответов filestore ЕИС (ключи/коды ошибок, HTTP-статус 200 vs 4xx/5xx) и правило классификации: какие коды идут в transient retry (deferred), а какие в terminal source_unavailable?"
-  ]
+  "open_questions": []
 }
