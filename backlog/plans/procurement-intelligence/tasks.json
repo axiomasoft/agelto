@@ -2378,7 +2378,8 @@
       "tests/Fixtures/ProcessCore/Llm/acceptance-v1.json",
       "tests/Fixtures/ProcessCore/runtime-inputs.json",
       "tests/Fixtures/ProcessCore/manifest.json",
-      "tests/Feature/Procurement/Extraction/TechSpecPipelineTest.php"
+      "tests/Feature/Procurement/Extraction/TechSpecPipelineTest.php",
+      "tests/Feature/Procurement/Extraction/AnalysisStageRouterTest.php"
     ],
     "new_test_files": [
       "tests/Feature/Procurement/Extraction/TechSpecPipelineTest.php"
