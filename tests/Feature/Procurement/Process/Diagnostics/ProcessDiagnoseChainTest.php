@@ -305,12 +305,19 @@ test('process:diagnose строит полную графовую цепочку
         [$crawlBlockId, $crawlId, ContentHash::of('filter')->hex],
     );
 
+    $recipe1Hash = ContentHash::of('recipe-1')->hex;
+    DB::insert(
+        "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+         VALUES (decode(?, 'hex'), '{}'::jsonb, clock_timestamp())
+         ON CONFLICT (recipe_hash) DO NOTHING",
+        [$recipe1Hash],
+    );
     DB::insert(
         "INSERT INTO prc_analysis_runs
-            (id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version, recipe_hash, generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status, run_role, input_mode)
-         SELECT ?, r.document_version_id, r.id, r.content_hash, '{}'::jsonb, 1, decode(?, 'hex'), 1, 1, 1, 'initial', 'pending', 'default', 'windowed_structured'
+            (id, document_version_id, representation_id, representation_hash, recipe_schema_version, recipe_hash, generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status, run_role, input_mode)
+         SELECT ?, r.document_version_id, r.id, r.content_hash, 1, decode(?, 'hex'), 1, 1, 1, 'initial', 'pending', 'default', 'windowed_structured'
          FROM prc_document_representations r WHERE r.id = ?",
-        [$analysisRunId, ContentHash::of('recipe-1')->hex, $rep1->id],
+        [$analysisRunId, $recipe1Hash, $rep1->id],
     );
 
     foreach ([

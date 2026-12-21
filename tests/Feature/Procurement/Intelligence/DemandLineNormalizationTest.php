@@ -56,9 +56,10 @@ function attachPublishedRunWithMeta(
     ?string $analysisTrack = null,
     ?array $screeningResult = null,
 ): string {
-    $runTpl = DB::table('prc_analysis_runs')
-        ->where('id', $seedRunId)
-        ->selectRaw("representation_id, encode(representation_hash, 'hex') AS rep_hash_hex, recipe_json")
+    $runTpl = DB::table('prc_analysis_runs as r')
+        ->join('prc_analysis_recipes as d', 'd.recipe_hash', '=', 'r.recipe_hash')
+        ->where('r.id', $seedRunId)
+        ->selectRaw("r.representation_id, encode(r.representation_hash, 'hex') AS rep_hash_hex, d.recipe_json")
         ->sole();
     $repr = DB::table('prc_document_representations')
         ->where('id', $runTpl->representation_id)
@@ -85,14 +86,19 @@ function attachPublishedRunWithMeta(
     ]);
 
     $runId = (string) Str::uuid7();
+    $recipeHashHex = hash('sha256', 'demand-run-'.$runId);
+    DB::table('prc_analysis_recipes')->insertOrIgnore([
+        'recipe_hash' => DB::raw("decode('{$recipeHashHex}', 'hex')"),
+        'recipe_json' => $runTpl->recipe_json,
+        'created_at' => now(),
+    ]);
     DB::table('prc_analysis_runs')->insert([
         'id' => $runId,
         'document_version_id' => $version->id,
         'representation_id' => $reprId,
         'representation_hash' => DB::raw("decode('{$runTpl->rep_hash_hex}', 'hex')"),
-        'recipe_json' => $runTpl->recipe_json,
         'recipe_schema_version' => 1,
-        'recipe_hash' => DB::raw("decode('".hash('sha256', 'demand-run-'.$runId)."', 'hex')"),
+        'recipe_hash' => DB::raw("decode('{$recipeHashHex}', 'hex')"),
         'generation' => 1,
         'expected_document_head_generation' => 1,
         'expected_analysis_generation' => 1,

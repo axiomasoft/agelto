@@ -99,60 +99,32 @@ final class AnalysisRun extends Model
     protected function recipeJson(): Attribute
     {
         return Attribute::make(
-            get: fn (mixed $value): array => $this->resolveRecipeJsonFrom($value),
+            get: fn (): array => $this->resolvedRecipeJson(),
         );
     }
 
     /**
-     * Reads canonical recipe JSON from eager-loaded `recipe()` dictionary relation first,
-     * falling back to dictionary PK lookup or legacy `prc_analysis_runs.recipe_json` until M1.7.
+     * Reads canonical recipe JSON from the `recipe()` dictionary relation (`prc_analysis_recipes`),
+     * using the eager-loaded relation when available or performing a single PK lookup and caching it.
      *
      * @return array<string, mixed>
      */
     public function resolvedRecipeJson(): array
     {
-        return $this->resolveRecipeJsonFrom($this->attributes['recipe_json'] ?? null);
-    }
-
-    /** @return array<string, mixed> */
-    private function resolveRecipeJsonFrom(mixed $legacyAttribute): array
-    {
         if ($this->relationLoaded('recipe')) {
             $recipe = $this->getRelation('recipe');
-            if ($recipe instanceof AnalysisRecipeRecord) {
-                return $recipe->recipe_json;
-            }
-        } elseif (array_key_exists('recipe_hash', $this->attributes) && $this->attributes['recipe_hash'] !== null) {
+
+            return $recipe instanceof AnalysisRecipeRecord ? $recipe->recipe_json : [];
+        }
+
+        if (array_key_exists('recipe_hash', $this->attributes) && $this->attributes['recipe_hash'] !== null) {
             $loaded = $this->recipe()->first();
             $this->setRelation('recipe', $loaded);
-            if ($loaded instanceof AnalysisRecipeRecord) {
-                return $loaded->recipe_json;
-            }
+
+            return $loaded instanceof AnalysisRecipeRecord ? $loaded->recipe_json : [];
         }
 
-        return self::decodeLegacyRecipeJson($legacyAttribute);
-    }
-
-    /** @return array<string, mixed> */
-    private static function decodeLegacyRecipeJson(mixed $raw): array
-    {
-        $decoded = match (true) {
-            is_array($raw) => $raw,
-            is_string($raw) && $raw !== '' => json_decode($raw, true),
-            default => null,
-        };
-        if (! is_array($decoded)) {
-            return [];
-        }
-
-        $result = [];
-        foreach ($decoded as $key => $item) {
-            if (is_string($key)) {
-                $result[$key] = $item;
-            }
-        }
-
-        return $result;
+        return [];
     }
 
     /** @return BelongsTo<DocumentVersion, $this> */

@@ -1165,15 +1165,25 @@ test('telemetry separates currencies in reuse savings, paginates accounts/workst
     $reusedUsdRun = (string) Str::uuid7();
     $reusedRubRun = (string) Str::uuid7();
     foreach ([[$reusedUsdRun, $usdRun->id, 10], [$reusedRubRun, $rubRunId, 11]] as [$id, $basisRunId, $gen]) {
+        $recipeHashHex = hash('sha256', $id);
+        DB::insert(
+            "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+             SELECT decode(?, 'hex'), d.recipe_json, clock_timestamp()
+             FROM prc_analysis_runs r
+             JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash
+             WHERE r.id = ?
+             ON CONFLICT (recipe_hash) DO NOTHING",
+            [$recipeHashHex, $basisRunId],
+        );
         DB::insert(
             "INSERT INTO prc_analysis_runs
-                (id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version,
+                (id, document_version_id, representation_id, representation_hash, recipe_schema_version,
                  recipe_hash, generation, expected_document_head_generation, expected_analysis_generation,
                  requested_reason, publication_status, reused_from_run_id)
-             SELECT ?, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version,
+             SELECT ?, document_version_id, representation_id, representation_hash, recipe_schema_version,
                     decode(?, 'hex'), ?, expected_document_head_generation, ?, 'reuse-test', 'pending', ?
              FROM prc_analysis_runs WHERE id = ?",
-            [$id, hash('sha256', $id), $gen, $gen, $basisRunId, $basisRunId],
+            [$id, $recipeHashHex, $gen, $gen, $basisRunId, $basisRunId],
         );
     }
 

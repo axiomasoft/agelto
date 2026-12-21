@@ -143,7 +143,8 @@ test('canonical run window chunk rows persistent FK immutable и duplicate confl
     $other = new ValidatedChunk(LedgerFixtures::uuid(), $window, $window->range, 0, AiFixtures::output(CanonicalJson::encode($different->data->toArray())), $different);
     expect(fn () => AiFixtures::storeChunk($other))->toThrow(PublicationBlocked::class, 'chunk_conflict');
     foreach ([
-        ['UPDATE prc_analysis_runs SET recipe_json=?::jsonb WHERE id=?', ['{}', $window->run->id->value]],
+        ['UPDATE prc_analysis_runs SET recipe_hash=decode(?,\'hex\') WHERE id=?', [ContentHash::of('changed-recipe')->hex, $window->run->id->value]],
+        ['UPDATE prc_analysis_recipes SET recipe_json=?::jsonb WHERE recipe_hash=decode(?,\'hex\')', ['{}', $window->run->recipe->hash->hex]],
         ['UPDATE prc_analysis_windows SET input_hash=decode(?,\'hex\') WHERE id=?', [ContentHash::of('changed')->hex, $window->id->value]],
         ['UPDATE prc_analysis_chunks SET canonical_rows=?::jsonb WHERE id=?', ['{}', $chunk->id->value]],
         ['UPDATE prc_analysis_chunks SET window_id=? WHERE id=?', [LedgerFixtures::uuid()->value, $chunk->id->value]],
@@ -152,7 +153,7 @@ test('canonical run window chunk rows persistent FK immutable и duplicate confl
     }
     $otherWindow = AiFixtures::window();
     expect(LedgerFixtures::sqlState(fn () => DB::insert('INSERT INTO prc_analysis_runs
-        SELECT ?::uuid,document_version_id,?::bigint,representation_hash,recipe_json,recipe_schema_version,recipe_hash,generation,
+        SELECT ?::uuid,document_version_id,?::bigint,representation_hash,recipe_schema_version,recipe_hash,generation,
             expected_document_head_generation,expected_analysis_generation,requested_reason,supersedes_run_id,publication_status
         FROM prc_analysis_runs WHERE id=?', [LedgerFixtures::uuid()->value, $otherWindow->run->representationId, $window->run->id->value])))->toBe('23503')
         ->and(LedgerFixtures::sqlState(fn () => DB::insert('INSERT INTO prc_analysis_chunks

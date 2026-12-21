@@ -27,9 +27,9 @@ pest()->group('structured-extraction-contract', 'provider-and-worker-recovery', 
 test('database отклоняет page codec без source manifest ещё до первого provider call', function (): void {
     [$work, $lease, $run] = PageRuntimeFixtures::work();
     expect(fn () => DB::transaction(fn () => DB::insert("INSERT INTO prc_analysis_runs
-        (id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,generation,
+        (id,document_version_id,representation_id,representation_hash,recipe_schema_version,recipe_hash,generation,
          expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,declared_coverage,declared_coverage_schema_version)
-        SELECT ?,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,generation,
+        SELECT ?,document_version_id,representation_id,representation_hash,recipe_schema_version,recipe_hash,generation,
             expected_document_head_generation,expected_analysis_generation,'invalid source fixture','unpublished','{\"estimates\":null}'::jsonb,2
         FROM prc_analysis_runs WHERE id=?", [(string) Str::uuid(), $run->id->value])))->toThrow(QueryException::class, 'prc_analysis_runs_coverage_source');
     expect(DB::table('prc_analysis_runs')->count())->toBe(1)

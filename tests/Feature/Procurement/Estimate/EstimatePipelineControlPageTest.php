@@ -460,15 +460,24 @@ test('RetryPipelineFailuresAction и TelemetryService ограничиваютс
     DB::table('prc_document_versions')->where('id', $corrVer->id)->update(['published_analysis_run_id' => $validRun->id]);
 
     $oldRunId = (string) Str::uuid7();
-    $validRow = DB::table('prc_analysis_runs')->where('id', $validRun->id)->sole();
+    $validRow = DB::table('prc_analysis_runs as r')
+        ->join('prc_analysis_recipes as d', 'd.recipe_hash', '=', 'r.recipe_hash')
+        ->where('r.id', $validRun->id)
+        ->selectRaw('r.representation_id, r.representation_hash, d.recipe_json')
+        ->sole();
+    $oldRecipeHash = hash('sha256', 'old-disc-'.$oldRunId);
+    DB::table('prc_analysis_recipes')->insertOrIgnore([
+        'recipe_hash' => DB::raw("decode('{$oldRecipeHash}', 'hex')"),
+        'recipe_json' => $validRow->recipe_json,
+        'created_at' => now(),
+    ]);
     DB::table('prc_analysis_runs')->insert([
         'id' => $oldRunId,
         'document_version_id' => $corrVer->id,
         'representation_id' => $validRow->representation_id,
         'representation_hash' => $validRow->representation_hash,
-        'recipe_json' => $validRow->recipe_json,
         'recipe_schema_version' => 1,
-        'recipe_hash' => DB::raw("decode('".hash('sha256', 'old-disc-'.$oldRunId)."', 'hex')"),
+        'recipe_hash' => DB::raw("decode('{$oldRecipeHash}', 'hex')"),
         'generation' => 1,
         'expected_document_head_generation' => 1,
         'expected_analysis_generation' => 99,
@@ -693,19 +702,25 @@ test('EstimatePipelineControlPage рендерит wire:poll.15s, 8-значну
         'generated_at' => now(),
         'created_at' => now(),
     ]);
-    $sourceRunRow = DB::table('prc_analysis_runs')
-        ->where('id', $sourceRun->id->value)
-        ->selectRaw("recipe_json, encode(representation_hash, 'hex') AS repr_hash_hex")
+    $sourceRunRow = DB::table('prc_analysis_runs as r')
+        ->join('prc_analysis_recipes as d', 'd.recipe_hash', '=', 'r.recipe_hash')
+        ->where('r.id', $sourceRun->id->value)
+        ->selectRaw("d.recipe_json, encode(r.representation_hash, 'hex') AS repr_hash_hex")
         ->sole();
     $reusedRunId = (string) Str::uuid7();
+    $reusedRecipeHash = hash('sha256', 'r-'.$reusedRunId);
+    DB::table('prc_analysis_recipes')->insertOrIgnore([
+        'recipe_hash' => DB::raw("decode('{$reusedRecipeHash}', 'hex')"),
+        'recipe_json' => $sourceRunRow->recipe_json,
+        'created_at' => now(),
+    ]);
     DB::table('prc_analysis_runs')->insert([
         'id' => $reusedRunId,
         'document_version_id' => $reusedVer->id,
         'representation_id' => $reusedReprId,
         'representation_hash' => DB::raw("decode('{$sourceRunRow->repr_hash_hex}', 'hex')"),
-        'recipe_json' => $sourceRunRow->recipe_json,
         'recipe_schema_version' => 1,
-        'recipe_hash' => DB::raw("decode('".hash('sha256', 'r-'.$reusedRunId)."', 'hex')"),
+        'recipe_hash' => DB::raw("decode('{$reusedRecipeHash}', 'hex')"),
         'generation' => 1,
         'expected_document_head_generation' => 1,
         'expected_analysis_generation' => 1,
@@ -762,9 +777,10 @@ test('EstimatePipelineControlPage рендерит wire:poll.15s, 8-значну
         ->where('id', $sourceRun2->representationId)
         ->selectRaw("id, blob_id, kind, encode(preparation_recipe_hash, 'hex') AS prep_hex, encode(content_hash, 'hex') AS content_hex, size_bytes, mime, disk, storage_path, tool_version, coverage_manifest, meta")
         ->sole();
-    $sourceRunRow2 = DB::table('prc_analysis_runs')
-        ->where('id', $sourceRun2->id->value)
-        ->selectRaw("recipe_json, encode(representation_hash, 'hex') AS repr_hash_hex")
+    $sourceRunRow2 = DB::table('prc_analysis_runs as r')
+        ->join('prc_analysis_recipes as d', 'd.recipe_hash', '=', 'r.recipe_hash')
+        ->where('r.id', $sourceRun2->id->value)
+        ->selectRaw("d.recipe_json, encode(r.representation_hash, 'hex') AS repr_hash_hex")
         ->sole();
 
     foreach (['r1', 'r2'] as $tag) {
@@ -788,14 +804,19 @@ test('EstimatePipelineControlPage рендерит wire:poll.15s, 8-значну
             'created_at' => now(),
         ]);
         $loopRunId = (string) Str::uuid7();
+        $loopRecipeHash = hash('sha256', $tag.'-'.$loopRunId);
+        DB::table('prc_analysis_recipes')->insertOrIgnore([
+            'recipe_hash' => DB::raw("decode('{$loopRecipeHash}', 'hex')"),
+            'recipe_json' => $sourceRunRow2->recipe_json,
+            'created_at' => now(),
+        ]);
         DB::table('prc_analysis_runs')->insert([
             'id' => $loopRunId,
             'document_version_id' => $verLoop->id,
             'representation_id' => $reprLoopId,
             'representation_hash' => DB::raw("decode('{$sourceRunRow2->repr_hash_hex}', 'hex')"),
-            'recipe_json' => $sourceRunRow2->recipe_json,
             'recipe_schema_version' => 1,
-            'recipe_hash' => DB::raw("decode('".hash('sha256', $tag.'-'.$loopRunId)."', 'hex')"),
+            'recipe_hash' => DB::raw("decode('{$loopRecipeHash}', 'hex')"),
             'generation' => 1,
             'expected_document_head_generation' => 1,
             'expected_analysis_generation' => 1,
@@ -1071,12 +1092,16 @@ test('RetryPipelineFailuresAction фиксирует выборку до вып�
     $eurRunUuid = (string) Str::uuid7();
     $eurRecipeHash = hash('sha256', 'eur-recipe-'.$eurRunUuid);
     $eurReprHash = $eurBlob->content_hex;
+    DB::table('prc_analysis_recipes')->insertOrIgnore([
+        'recipe_hash' => DB::raw("decode('{$eurRecipeHash}', 'hex')"),
+        'recipe_json' => json_encode(['llm' => ['provider' => 'fixture-provider', 'account' => $eurAccId, 'model' => 'eur-model']], JSON_THROW_ON_ERROR),
+        'created_at' => now(),
+    ]);
     DB::table('prc_analysis_runs')->insert([
         'id' => $eurRunUuid,
         'document_version_id' => $eurSourceVer->id,
         'representation_id' => $eurReprId,
         'representation_hash' => DB::raw("decode('{$eurReprHash}', 'hex')"),
-        'recipe_json' => json_encode(['llm' => ['provider' => 'fixture-provider', 'account' => $eurAccId, 'model' => 'eur-model']], JSON_THROW_ON_ERROR),
         'recipe_schema_version' => 1,
         'recipe_hash' => DB::raw("decode('{$eurRecipeHash}', 'hex')"),
         'generation' => 1,
@@ -1211,19 +1236,25 @@ test('RetryPipelineFailuresAction фиксирует выборку до вып�
             'generated_at' => now(),
             'created_at' => now(),
         ]);
-        $sourceRunRow = DB::table('prc_analysis_runs')
-            ->where('id', $sourceRun->id->value)
-            ->selectRaw("recipe_json, encode(representation_hash, 'hex') AS repr_hash_hex")
+        $sourceRunRow = DB::table('prc_analysis_runs as r')
+            ->join('prc_analysis_recipes as d', 'd.recipe_hash', '=', 'r.recipe_hash')
+            ->where('r.id', $sourceRun->id->value)
+            ->selectRaw("d.recipe_json, encode(r.representation_hash, 'hex') AS repr_hash_hex")
             ->sole();
         $runId = (string) Str::uuid7();
+        $aggRecipeHash = hash('sha256', 'agg-'.$runId);
+        DB::table('prc_analysis_recipes')->insertOrIgnore([
+            'recipe_hash' => DB::raw("decode('{$aggRecipeHash}', 'hex')"),
+            'recipe_json' => $sourceRunRow->recipe_json,
+            'created_at' => now(),
+        ]);
         DB::table('prc_analysis_runs')->insert([
             'id' => $runId,
             'document_version_id' => $ver->id,
             'representation_id' => $reprId,
             'representation_hash' => DB::raw("decode('{$sourceRunRow->repr_hash_hex}', 'hex')"),
-            'recipe_json' => $sourceRunRow->recipe_json,
             'recipe_schema_version' => 1,
-            'recipe_hash' => DB::raw("decode('".hash('sha256', 'agg-'.$runId)."', 'hex')"),
+            'recipe_hash' => DB::raw("decode('{$aggRecipeHash}', 'hex')"),
             'generation' => 1,
             'expected_document_head_generation' => 1,
             'expected_analysis_generation' => 1,

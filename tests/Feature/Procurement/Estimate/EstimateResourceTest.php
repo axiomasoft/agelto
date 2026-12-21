@@ -480,15 +480,22 @@ test('CandidateRunsRelationManager viewNotes авторизуется через
     $representation = DocumentRepresentation::factory()->for($version, 'version')->create();
     $runId = (string) Str::uuid7();
 
+    $recipeHashHex = hash('sha256', "notes-run-{$runId}");
+    DB::insert(
+        "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+         VALUES (decode(?, 'hex'), '{}'::jsonb, clock_timestamp())
+         ON CONFLICT (recipe_hash) DO NOTHING",
+        [$recipeHashHex],
+    );
     DB::insert(
         "INSERT INTO prc_analysis_runs
-            (id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version,
+            (id, document_version_id, representation_id, representation_hash, recipe_schema_version,
              recipe_hash, generation, expected_document_head_generation, expected_analysis_generation,
              requested_reason, publication_status)
-         SELECT ?, ?, r.id, r.content_hash, '{}'::jsonb, 1, decode(?, 'hex'), 1, 1, 1, 'view-notes-test', 'pending'
+         SELECT ?, ?, r.id, r.content_hash, 1, decode(?, 'hex'), 1, 1, 1, 'view-notes-test', 'pending'
          FROM prc_document_representations r
          WHERE r.id = ?",
-        [$runId, $version->id, hash('sha256', "notes-run-{$runId}"), $representation->id],
+        [$runId, $version->id, $recipeHashHex, $representation->id],
     );
     DB::table('prc_estimates')->where('id', $estimate->id)->update([
         'analysis_id' => null,

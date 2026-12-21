@@ -20,6 +20,7 @@ use Carbon\CarbonImmutable;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
@@ -73,6 +74,14 @@ function loadAnalysisRecipesMigration(): Migration
     return $migration;
 }
 
+function loadAnalysisRecipesDropJsonMigration(): Migration
+{
+    /** @var Migration $migration */
+    $migration = require database_path('migrations/2026_12_20_130000_analysis_recipes_drop_json.php');
+
+    return $migration;
+}
+
 function resetRecipeHashFixtures(): void
 {
     StoredDocumentFixtures::reset();
@@ -102,9 +111,13 @@ test('схема prc_analysis_recipes, триггер неизменяемост
          FROM information_schema.columns
          WHERE table_schema = 'public' AND table_name = 'prc_analysis_runs' AND column_name = 'recipe_json'",
     );
-    expect($runRecipeJsonColumn)->not->toBeNull()
-        ->and($runRecipeJsonColumn->data_type)->toBe('jsonb')
-        ->and($runRecipeJsonColumn->is_nullable)->toBe('NO');
+    if (Schema::hasColumn('prc_analysis_runs', 'recipe_json')) {
+        expect($runRecipeJsonColumn)->not->toBeNull()
+            ->and($runRecipeJsonColumn->data_type)->toBe('jsonb')
+            ->and($runRecipeJsonColumn->is_nullable)->toBe('NO');
+    } else {
+        expect($runRecipeJsonColumn)->toBeNull();
+    }
 
     $fk = DB::selectOne(
         "SELECT contype, convalidated, pg_get_constraintdef(oid) AS definition
@@ -173,8 +186,10 @@ test('AnalysisRepository делает dual-write через Recipes/AnalysisReci
 
     expect($storedJson)->not->toBeNull()
         ->and(AnalysisRecipe::restore($storedJson, AnalysisRecipe::CODEC_VERSION))->toEqual($recipeA)
-        ->and(DB::table('prc_analysis_recipes')->count())->toBe(1)
-        ->and(DB::table('prc_analysis_runs')->where('id', $window->run->id->value)->value('recipe_json'))->not->toBeNull();
+        ->and(DB::table('prc_analysis_recipes')->count())->toBe(1);
+    if (Schema::hasColumn('prc_analysis_runs', 'recipe_json')) {
+        expect(DB::table('prc_analysis_runs')->where('id', $window->run->id->value)->value('recipe_json'))->not->toBeNull();
+    }
 
     // Idempotent ensureLocked with same JSON and key-reordered equivalent JSON.
     $decoded = json_decode($recipeA->json, true, flags: JSON_THROW_ON_ERROR);
@@ -234,8 +249,10 @@ test('AnalysisRepository делает dual-write через Recipes/AnalysisReci
 
     expect($started)->toBeTrue()
         ->and(DB::table('prc_analysis_recipes')->count())->toBe(2)
-        ->and(AnalysisRecipe::restore((string) $recipes->findJsonByHash($recipeB->hash), AnalysisRecipe::CODEC_VERSION))->toEqual($recipeB)
-        ->and(DB::table('prc_analysis_runs')->where('id', $reusedRun->id->value)->value('recipe_json'))->not->toBeNull();
+        ->and(AnalysisRecipe::restore((string) $recipes->findJsonByHash($recipeB->hash), AnalysisRecipe::CODEC_VERSION))->toEqual($recipeB);
+    if (Schema::hasColumn('prc_analysis_runs', 'recipe_json')) {
+        expect(DB::table('prc_analysis_runs')->where('id', $reusedRun->id->value)->value('recipe_json'))->not->toBeNull();
+    }
 
     // Conflict in startReusedRunLocked must also fail closed via ensureLocked().
     $recipeC = AiFixtures::recipe(
@@ -288,6 +305,60 @@ test('переходный BEFORE INSERT триггер пропускает raw
     $rawHash = ContentHash::of('raw-sql-before-m17-hash')->hex;
     $rawJson = '{"version":2,"source":"raw-sql-insert"}';
 
+    if (! Schema::hasColumn('prc_analysis_runs', 'recipe_json')) {
+        // Post-M1.7: transitional trigger is removed and FK requires dictionary row to exist first.
+        expect(DB::selectOne("SELECT 1 FROM pg_trigger WHERE tgname = 'prc_analysis_runs_sync_recipe_before_insert'"))->toBeNull()
+            ->and(LedgerFixtures::sqlState(fn () => DB::insert(
+                "INSERT INTO prc_analysis_runs (
+                    id, document_version_id, representation_id, representation_hash,
+                    recipe_schema_version, recipe_hash,
+                    generation, expected_document_head_generation, expected_analysis_generation,
+                    requested_reason, publication_status
+                ) VALUES (?::uuid, ?, ?, decode(?, 'hex'), 2, decode(?, 'hex'), 1, ?, 2, 'raw-sql-missing-dict', 'unpublished')",
+                [
+                    LedgerFixtures::uuid()->value,
+                    $preparedA['version_id'],
+                    $preparedA['representation_id'],
+                    $preparedA['representation_hash']->hex,
+                    $rawHash,
+                    $preparedA['head_generation'],
+                ],
+            )))->toBe('23503');
+
+        DB::insert(
+            "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+             VALUES (decode(?, 'hex'), ?::jsonb, clock_timestamp())",
+            [$rawHash, $rawJson],
+        );
+        DB::insert(
+            "INSERT INTO prc_analysis_runs (
+                id, document_version_id, representation_id, representation_hash,
+                recipe_schema_version, recipe_hash,
+                generation, expected_document_head_generation, expected_analysis_generation,
+                requested_reason, publication_status
+            ) VALUES (?::uuid, ?, ?, decode(?, 'hex'), 2, decode(?, 'hex'), 1, ?, 2, 'raw-sql-dict-backed', 'unpublished')",
+            [
+                LedgerFixtures::uuid()->value,
+                $preparedA['version_id'],
+                $preparedA['representation_id'],
+                $preparedA['representation_hash']->hex,
+                $rawHash,
+                $preparedA['head_generation'],
+            ],
+        );
+
+        expect(DB::table('prc_analysis_recipes')->count())->toBe(1)
+            ->and(app(AnalysisRecipeRepository::class)->findJsonByHash(new ContentHash($rawHash)))->not->toBeNull()
+            ->and(fn () => app(ProcessTransaction::class)->run(
+                fn () => app(AnalysisRecipeRepository::class)->ensureLocked(
+                    new ContentHash($rawHash),
+                    '{"version":2,"source":"different-payload"}',
+                ),
+            ))->toThrow(DomainException::class, $rawHash);
+
+        return;
+    }
+
     DB::insert(
         "INSERT INTO prc_analysis_runs (
             id, document_version_id, representation_id, representation_hash,
@@ -333,6 +404,8 @@ test('миграция делает 1-к-1 backfill по существующе�
     resetRecipeHashFixtures();
 
     $migration = loadAnalysisRecipesMigration();
+    $dropMigration = loadAnalysisRecipesDropJsonMigration();
+    $wasDropped = ! Schema::hasColumn('prc_analysis_runs', 'recipe_json');
     $recipe1 = AiFixtures::recipe();
     $recipe2 = AiFixtures::recipe(
         context: new PinnedLlmContext(
@@ -350,6 +423,10 @@ test('миграция делает 1-к-1 backfill по существующе�
     $p3 = createPreparedVersionForRecipeTest($recipe2->preparationHash, 'bf-3');
 
     try {
+        if ($wasDropped) {
+            $dropMigration->down();
+        }
+
         // 1. Verify down() removes trigger, FK, immutability trigger, and table cleanly.
         $migration->down();
 
@@ -447,6 +524,9 @@ test('миграция делает 1-к-1 backfill по существующе�
         if (DB::selectOne("SELECT to_regclass('public.prc_analysis_recipes') AS tbl")->tbl === null) {
             $migration->up();
         }
+        if ($wasDropped && Schema::hasColumn('prc_analysis_runs', 'recipe_json')) {
+            $dropMigration->up();
+        }
     }
 });
 
@@ -480,13 +560,14 @@ test('конкурентная вставка одинакового рецеп�
         ->and($ensureResults['worker_a']['pid'])->not->toBe($ensureResults['worker_b']['pid'])
         ->and(DB::table('prc_analysis_recipes')->count())->toBe(1);
 
-    // 2. Concurrent raw-SQL INSERT INTO prc_analysis_runs sharing a brand-new recipe_hash via transitional sync trigger.
+    // 2. Concurrent raw-SQL INSERT INTO prc_analysis_runs sharing a brand-new recipe_hash.
     $rawPreparedA = createPreparedVersionForRecipeTest($recipe->preparationHash, 'concurrent-raw-a');
     $rawPreparedB = createPreparedVersionForRecipeTest($recipe->preparationHash, 'concurrent-raw-b');
     $sharedHash = ContentHash::of('concurrent-raw-sync-trigger-recipe')->hex;
     $sharedJson = '{"version":2,"concurrent":"raw-sql-sync"}';
+    $hasLegacyColumn = Schema::hasColumn('prc_analysis_runs', 'recipe_json');
 
-    $makeRawWorker = static function (array $prepared) use ($sharedHash, $sharedJson): string {
+    $makeRawWorker = static function (array $prepared) use ($sharedHash, $sharedJson, $hasLegacyColumn): string {
         $runId = var_export(LedgerFixtures::uuid()->value, true);
         $versionId = var_export($prepared['version_id'], true);
         $repId = var_export($prepared['representation_id'], true);
@@ -495,17 +576,40 @@ test('конкурентная вставка одинакового рецеп�
         $hashExp = var_export($sharedHash, true);
         $jsonExp = var_export($sharedJson, true);
 
+        if ($hasLegacyColumn) {
+            return <<<PHP
+                return \\Illuminate\\Support\\Facades\\DB::transaction(static function (): array {
+                    \$pid = (int) \\Illuminate\\Support\\Facades\\DB::selectOne('SELECT pg_backend_pid() AS pid')->pid;
+                    \\Illuminate\\Support\\Facades\\DB::insert(
+                        "INSERT INTO prc_analysis_runs (
+                            id, document_version_id, representation_id, representation_hash,
+                            recipe_json, recipe_schema_version, recipe_hash,
+                            generation, expected_document_head_generation, expected_analysis_generation,
+                            requested_reason, publication_status
+                        ) VALUES (?::uuid, ?, ?, decode(?, 'hex'), ?::jsonb, 2, decode(?, 'hex'), 1, ?, 2, 'concurrent-raw', 'unpublished')",
+                        [{$runId}, {$versionId}, {$repId}, {$repHash}, {$jsonExp}, {$hashExp}, {$headGen}],
+                    );
+
+                    return ['ok' => true, 'pid' => \$pid];
+                });
+                PHP;
+        }
+
         return <<<PHP
             return \\Illuminate\\Support\\Facades\\DB::transaction(static function (): array {
                 \$pid = (int) \\Illuminate\\Support\\Facades\\DB::selectOne('SELECT pg_backend_pid() AS pid')->pid;
+                app(\\App\\Repositories\\Procurement\\Ai\\Recipes\\AnalysisRecipeRepository::class)->ensureLocked(
+                    new \\App\\Dto\\Procurement\\Process\\Primitives\\ContentHash({$hashExp}),
+                    {$jsonExp},
+                );
                 \\Illuminate\\Support\\Facades\\DB::insert(
                     "INSERT INTO prc_analysis_runs (
                         id, document_version_id, representation_id, representation_hash,
-                        recipe_json, recipe_schema_version, recipe_hash,
+                        recipe_schema_version, recipe_hash,
                         generation, expected_document_head_generation, expected_analysis_generation,
                         requested_reason, publication_status
-                    ) VALUES (?::uuid, ?, ?, decode(?, 'hex'), ?::jsonb, 2, decode(?, 'hex'), 1, ?, 2, 'concurrent-raw', 'unpublished')",
-                    [{$runId}, {$versionId}, {$repId}, {$repHash}, {$jsonExp}, {$hashExp}, {$headGen}],
+                    ) VALUES (?::uuid, ?, ?, decode(?, 'hex'), 2, decode(?, 'hex'), 1, ?, 2, 'concurrent-raw', 'unpublished')",
+                    [{$runId}, {$versionId}, {$repId}, {$repHash}, {$hashExp}, {$headGen}],
                 );
 
                 return ['ok' => true, 'pid' => \$pid];

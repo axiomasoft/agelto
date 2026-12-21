@@ -40,14 +40,14 @@ final readonly class AnalysisReuseRepository
         return LedgerRow::one(
             "SELECT r.*, encode(r.publication_digest, 'hex') AS pub_digest_hex
              FROM prc_analysis_runs r
-             LEFT JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash
+             JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash
              JOIN prc_document_versions donor ON donor.id = r.document_version_id
              JOIN prc_document_representations prepared ON prepared.id=r.representation_id
              JOIN prc_document_versions target ON target.id = ?
                AND target.content_hash = donor.content_hash AND target.size_bytes = donor.size_bytes
              WHERE r.recipe_hash = decode(?, 'hex')
                AND r.recipe_schema_version = ?
-               AND COALESCE(d.recipe_json, r.recipe_json)->'arithmetic'->>'verifier_version' = ?
+               AND d.recipe_json->'arithmetic'->>'verifier_version' = ?
                AND r.representation_hash = decode(?, 'hex')
                AND donor.id <> target.id
                AND r.reused_from_run_id IS NULL

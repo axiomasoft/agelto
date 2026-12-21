@@ -367,15 +367,23 @@ test('при отключении дедупликации удалённый и
     $recipeNew = (new AnalysisRecipeFactory)->make(ContentHash::of('prep-new'), AiFixtures::recipe()->llm, new CoverageStrategy(8, 1));
     $runOldId = ProcessUuid::random()->value;
     $runNewId = ProcessUuid::random()->value;
+    foreach ([$recipeOld, $recipeNew] as $recipeItem) {
+        DB::insert(
+            "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+             VALUES (decode(?, 'hex'), ?::jsonb, clock_timestamp())
+             ON CONFLICT (recipe_hash) DO NOTHING",
+            [$recipeItem->hash->hex, $recipeItem->json],
+        );
+    }
     DB::insert(
-        "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,run_role,input_mode)
-         VALUES (?,?,?,decode(?,'hex'),?::jsonb,2,decode(?,'hex'),1,1,1,'initial','published',decode(?,'hex'),'default','windowed_structured')",
-        [$runOldId, $revRunA->id, $repId, $repHashHex, $recipeOld->json, $recipeOld->hash->hex, ContentHash::of('pub-old')->hex],
+        "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,run_role,input_mode)
+         VALUES (?,?,?,decode(?,'hex'),2,decode(?,'hex'),1,1,1,'initial','published',decode(?,'hex'),'default','windowed_structured')",
+        [$runOldId, $revRunA->id, $repId, $repHashHex, $recipeOld->hash->hex, ContentHash::of('pub-old')->hex],
     );
     DB::insert(
-        "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,run_role,input_mode,basis_run_id)
-         VALUES (?,?,?,decode(?,'hex'),?::jsonb,2,decode(?,'hex'),1,1,2,'candidate','published',decode(?,'hex'),'candidate','windowed_structured',?)",
-        [$runNewId, $revRunA->id, $repId, $repHashHex, $recipeNew->json, $recipeNew->hash->hex, ContentHash::of('pub-new')->hex, $runOldId],
+        "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,run_role,input_mode,basis_run_id)
+         VALUES (?,?,?,decode(?,'hex'),2,decode(?,'hex'),1,1,2,'candidate','published',decode(?,'hex'),'candidate','windowed_structured',?)",
+        [$runNewId, $revRunA->id, $repId, $repHashHex, $recipeNew->hash->hex, ContentHash::of('pub-new')->hex, $runOldId],
     );
     DB::table('prc_document_versions')->where('id', $revRunA->id)->update(['published_analysis_run_id' => $runOldId]);
 

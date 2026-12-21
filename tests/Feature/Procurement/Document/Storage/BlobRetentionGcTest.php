@@ -484,10 +484,10 @@ test('при захвате разрешения повторно проверя
         'missing_profile' => $targets->update(['endpoint_policy' => DB::raw("jsonb_set(endpoint_policy,'{profiles}','[]')")]),
         'download_limit' => config()->set('documents.download.max_bytes', 65535),
         'other_run' => DB::insert("INSERT INTO prc_analysis_runs
-            (id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,
+            (id,document_version_id,representation_id,representation_hash,recipe_schema_version,
             recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,
             publication_status,screening_result,screening_result_schema_version,screening_disposition)
-            SELECT ?,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,
+            SELECT ?,document_version_id,representation_id,representation_hash,recipe_schema_version,
             recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,
             publication_status,jsonb_build_object('document_type','unknown','is_estimate_candidate',true),2,'ignore'
             FROM prc_analysis_runs WHERE id=?", [LedgerFixtures::uuid()->value, $fixture->run->id->value]),
@@ -559,10 +559,10 @@ test('переиспользование представления и анал�
     } else {
         $id = LedgerFixtures::uuid();
         DB::insert('INSERT INTO prc_analysis_runs
-            (id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,
+            (id,document_version_id,representation_id,representation_hash,recipe_schema_version,
             recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,
             publication_status,screening_result,screening_result_schema_version,screening_disposition,reused_from_run_id)
-            SELECT ?,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,
+            SELECT ?,document_version_id,representation_id,representation_hash,recipe_schema_version,
             recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,
             publication_status,screening_result,screening_result_schema_version,screening_disposition,?
             FROM prc_analysis_runs WHERE id=?', [$id->value, $source->run->id->value, $target->run->id->value]);

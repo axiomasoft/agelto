@@ -140,7 +140,11 @@ class SchemaInventoryTest(unittest.TestCase):
                          sorted(str(p.relative_to(ROOT)) for p in (ROOT / "database/migrations").glob("*.php")))
         self.assertEqual(len(self.inventory["baseline"]["tables"]), 191)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
-        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2415)
+        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2414)
+        self.assertNotIn(
+            "recipe_json",
+            [c["column_name"] for c in self.inventory["baseline"]["tables"]["prc_analysis_runs"]["columns"]],
+        )
         for table, field, kind, nullable in (
             ("prc_document_blobs", "evicted_at", "timestamptz", "YES"),
             ("prc_documents", "retention_pinned_at", "timestamptz", "YES"),

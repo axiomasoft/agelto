@@ -238,10 +238,11 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_20_100000_analysis_recipes_add_hash.php` | keep | Словарь неизменяемых рецептов анализа, backfill по существующему recipe_hash, переходный sync-триггер и внешний ключ. |
 | `2026_12_20_110000_operational_retention_tuning.php` | keep | Partial TTL-индексы для 4 операционных таблиц (admission_groups, storage_reservations, bh_tasks, detail_snapshots) и параметры хранения prc_admission_groups (fillfactor=75, autovacuum_vacuum_scale_factor=0.01). |
 | `2026_12_20_120000_prc_detail_snapshots_compression_and_dedup.php` | keep | Добавление nullable payload_hash (SHA-256 32 байта) для дедупликации снимков и сжатие LZ4 на result_ref в prc_detail_snapshots. |
+| `2026_12_20_130000_analysis_recipes_drop_json.php` | keep | Удаление дублирующей колонки prc_analysis_runs.recipe_json и переходного sync-триггера после fail-closed проверки 100% соответствия prc_analysis_recipes. |
 
 Параметры Process Outbox — `WITH (fillfactor='75', autovacuum_vacuum_threshold='200', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2', autovacuum_vacuum_scale_factor='0.01');`
 
-Начальные настройки Ops — `{"mode":"off","interval_minutes":5,"infrastructure_interval_minutes":1,"confirm_samples":2,"recover_samples":2,"disk_warn_pct":85,"disk_critical_pct":90,"disk_clear_pct":82,"extraction_min_ready":10,"output_window_minutes":30}`
+Начальные настройки Ops — `{"confirm_samples":2,"disk_clear_pct":82,"disk_critical_pct":90,"disk_warn_pct":85,"extraction_min_ready":10,"infrastructure_interval_minutes":1,"interval_minutes":5,"mode":"off","output_window_minutes":30,"recover_samples":2}`
 
 Домен `discovery.sha256` — `CHECK ((VALUE ~ '^[0-9a-f]{64}$'::text))`
 
@@ -1124,7 +1125,6 @@ Owner: `Repositories/Procurement/Ai`; retention: business.
 | document_version_id | bigint | no | document_version_id bigint NOT NULL REFERENCES prc_document_versions(id) → prc_document_versions(id) ON DELETE NO ACTION |
 | representation_id | bigint | no | representation_id bigint NOT NULL REFERENCES prc_document_representations(id) → prc_document_representations(id) ON DELETE NO ACTION |
 | representation_hash | bytea | no | representation_hash bytea NOT NULL CHECK(octet_length(representation_hash)=32) |
-| recipe_json | jsonb | no | recipe_json jsonb NOT NULL |
 | recipe_schema_version | smallint | no | recipe_schema_version smallint NOT NULL |
 | recipe_hash | bytea | no | recipe_hash bytea NOT NULL CHECK(octet_length(recipe_hash)=32) → prc_analysis_recipes(recipe_hash) ON DELETE NO ACTION |
 | generation | bigint | no | generation bigint NOT NULL CHECK(generation>=1) |
@@ -3617,7 +3617,6 @@ Retention: business.
 | document_version_id | bigint / int8 | NO | bigint NOT NULL |
 | representation_id | bigint / int8 | NO | bigint NOT NULL |
 | representation_hash | bytea / bytea | NO | bytea NOT NULL |
-| recipe_json | jsonb / jsonb | NO | jsonb NOT NULL |
 | recipe_schema_version | smallint / int2 | NO | smallint NOT NULL |
 | recipe_hash | bytea / bytea | NO | bytea NOT NULL |
 | generation | bigint / int8 | NO | bigint NOT NULL |

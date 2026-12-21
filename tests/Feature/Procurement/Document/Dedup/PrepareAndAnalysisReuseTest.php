@@ -611,11 +611,17 @@ test('AnalysisReuseService переиспользует ignore/retain и опу�
         'classification_note' => null,
     ]);
     DB::insert(
-        "INSERT INTO prc_analysis_runs(id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version, recipe_hash,
+        "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+         VALUES (decode(?, 'hex'), ?::jsonb, clock_timestamp())
+         ON CONFLICT (recipe_hash) DO NOTHING",
+        [$recipe->hash->hex, $recipe->json],
+    );
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id, document_version_id, representation_id, representation_hash, recipe_schema_version, recipe_hash,
             generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status,
             run_role, input_mode, screening_result, screening_result_schema_version, screening_disposition)
-         VALUES (?, ?, ?, decode(?, 'hex'), ?::jsonb, 2, decode(?, 'hex'), 1, ?, 2, 'seed', 'unpublished', 'default', 'windowed_structured', ?::jsonb, 1, 'ignore')",
-        [$runA1Id->value, $revA1->id, $repA1Id, $uploadA->hash->hex, $recipe->json, $recipe->hash->hex, $revA1->head->generation, $screeningJson],
+         VALUES (?, ?, ?, decode(?, 'hex'), 2, decode(?, 'hex'), 1, ?, 2, 'seed', 'unpublished', 'default', 'windowed_structured', ?::jsonb, 1, 'ignore')",
+        [$runA1Id->value, $revA1->id, $repA1Id, $uploadA->hash->hex, $recipe->hash->hex, $revA1->head->generation, $screeningJson],
     );
     DB::update('UPDATE prc_document_versions SET analysis_generation = 2, current_analysis_run_id = ? WHERE id = ?', [$runA1Id->value, $revA1->id]);
 
@@ -684,11 +690,17 @@ test('AnalysisReuseService переиспользует ignore/retain и опу�
         'classification_note' => null,
     ]);
     DB::insert(
-        "INSERT INTO prc_analysis_runs(id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version, recipe_hash,
+        "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+         VALUES (decode(?, 'hex'), ?::jsonb, clock_timestamp())
+         ON CONFLICT (recipe_hash) DO NOTHING",
+        [$recipe->hash->hex, $recipe->json],
+    );
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id, document_version_id, representation_id, representation_hash, recipe_schema_version, recipe_hash,
             generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status, publication_digest,
             run_role, input_mode, complexity_tier, analysis_track, screening_result, screening_result_schema_version, screening_disposition)
-         VALUES (?, ?, ?, decode(?, 'hex'), ?::jsonb, 2, decode(?, 'hex'), 1, ?, 2, 'seed', 'published', decode(?, 'hex'), 'default', 'windowed_structured', 'medium', 'track_3_api', ?::jsonb, 1, 'extract')",
-        [$runE1Id->value, $revE1->id, $repE1Id, $uploadE->hash->hex, $recipe->json, $recipe->hash->hex, $revE1->head->generation, $pubDigest->hex, $estScreeningJson],
+         VALUES (?, ?, ?, decode(?, 'hex'), 2, decode(?, 'hex'), 1, ?, 2, 'seed', 'published', decode(?, 'hex'), 'default', 'windowed_structured', 'medium', 'track_3_api', ?::jsonb, 1, 'extract')",
+        [$runE1Id->value, $revE1->id, $repE1Id, $uploadE->hash->hex, $recipe->hash->hex, $revE1->head->generation, $pubDigest->hex, $estScreeningJson],
     );
     DB::update('UPDATE prc_document_versions SET analysis_generation = 2, current_analysis_run_id = ?, published_analysis_run_id = ? WHERE id = ?', [$runE1Id->value, $runE1Id->value, $revE1->id]);
 
@@ -887,11 +899,17 @@ test('AnalysisReuseService проверяет verifier_version, закрывае
         'classification_note' => null,
     ]);
     DB::insert(
-        "INSERT INTO prc_analysis_runs(id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version, recipe_hash,
+        "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+         VALUES (decode(?, 'hex'), ?::jsonb, clock_timestamp())
+         ON CONFLICT (recipe_hash) DO NOTHING",
+        [$legacyRecipe->hash->hex, $legacyRecipe->json],
+    );
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id, document_version_id, representation_id, representation_hash, recipe_schema_version, recipe_hash,
             generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status,
             run_role, input_mode, screening_result, screening_result_schema_version, screening_disposition)
-         VALUES (?, ?, ?, decode(?, 'hex'), ?::jsonb, 2, decode(?, 'hex'), 1, ?, 2, 'seed', 'unpublished', 'default', 'windowed_structured', ?::jsonb, 1, 'ignore')",
-        [$legacyRunId->value, $revLegacy->id, $repLegacyId, $reprUploadMiss->hash->hex, $legacyRecipe->json, $legacyRecipe->hash->hex, $revLegacy->head->generation, $ignoreJson],
+         VALUES (?, ?, ?, decode(?, 'hex'), 2, decode(?, 'hex'), 1, ?, 2, 'seed', 'unpublished', 'default', 'windowed_structured', ?::jsonb, 1, 'ignore')",
+        [$legacyRunId->value, $revLegacy->id, $repLegacyId, $reprUploadMiss->hash->hex, $legacyRecipe->hash->hex, $revLegacy->head->generation, $ignoreJson],
     );
     DB::update('UPDATE prc_document_versions SET analysis_generation = 2, current_analysis_run_id = ? WHERE id = ?', [$legacyRunId->value, $revLegacy->id]);
 
@@ -918,11 +936,17 @@ test('AnalysisReuseService проверяет verifier_version, закрывае
     });
     $donorRunId = LedgerFixtures::uuid();
     DB::insert(
-        "INSERT INTO prc_analysis_runs(id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version, recipe_hash,
+        "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+         VALUES (decode(?, 'hex'), ?::jsonb, clock_timestamp())
+         ON CONFLICT (recipe_hash) DO NOTHING",
+        [$recipe->hash->hex, $recipe->json],
+    );
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id, document_version_id, representation_id, representation_hash, recipe_schema_version, recipe_hash,
             generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status,
             run_role, input_mode, screening_result, screening_result_schema_version, screening_disposition)
-         VALUES (?, ?, ?, decode(?, 'hex'), ?::jsonb, 2, decode(?, 'hex'), 1, ?, 2, 'seed', 'unpublished', 'default', 'windowed_structured', ?::jsonb, 1, 'ignore')",
-        [$donorRunId->value, $revDonor->id, $repDonorId, $reprUploadHit->hash->hex, $recipe->json, $recipe->hash->hex, $revDonor->head->generation, $ignoreJson],
+         VALUES (?, ?, ?, decode(?, 'hex'), 2, decode(?, 'hex'), 1, ?, 2, 'seed', 'unpublished', 'default', 'windowed_structured', ?::jsonb, 1, 'ignore')",
+        [$donorRunId->value, $revDonor->id, $repDonorId, $reprUploadHit->hash->hex, $recipe->hash->hex, $revDonor->head->generation, $ignoreJson],
     );
     DB::update('UPDATE prc_document_versions SET analysis_generation = 2, current_analysis_run_id = ? WHERE id = ?', [$donorRunId->value, $revDonor->id]);
 
@@ -1214,9 +1238,15 @@ test('PrepareFinalizer сохраняет null rules_hash, nested GSFX пров�
     });
     $legacyReusedRunId = ProcessUuid::random();
     DB::insert(
-        "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,declared_coverage,declared_coverage_schema_version,run_role,input_mode,reused_from_run_id,screening_result,screening_result_schema_version,screening_disposition)
-         VALUES (?,?,?,decode(?,'hex'),?::jsonb,2,decode(?,'hex'),1,?,2,'legacy_reused','published',decode(?,'hex'),?::jsonb,3,'default','windowed_structured',?,?::jsonb,1,'extract')",
-        [$legacyReusedRunId->value, $legacyReusedRev->id, $legacyReusedRepId, $donorRepr->hash->hex, $recipe->json, $recipe->hash->hex, $legacyReusedRev->head->generation, $pubDigest->hex, CanonicalJson::encode(['source' => $sourceManifest->fields(), 'estimates' => null]), $donorRunId->value, $estScreeningJson],
+        "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+         VALUES (decode(?, 'hex'), ?::jsonb, clock_timestamp())
+         ON CONFLICT (recipe_hash) DO NOTHING",
+        [$recipe->hash->hex, $recipe->json],
+    );
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,declared_coverage,declared_coverage_schema_version,run_role,input_mode,reused_from_run_id,screening_result,screening_result_schema_version,screening_disposition)
+         VALUES (?,?,?,decode(?,'hex'),2,decode(?,'hex'),1,?,2,'legacy_reused','published',decode(?,'hex'),?::jsonb,3,'default','windowed_structured',?,?::jsonb,1,'extract')",
+        [$legacyReusedRunId->value, $legacyReusedRev->id, $legacyReusedRepId, $donorRepr->hash->hex, $recipe->hash->hex, $legacyReusedRev->head->generation, $pubDigest->hex, CanonicalJson::encode(['source' => $sourceManifest->fields(), 'estimates' => null]), $donorRunId->value, $estScreeningJson],
     );
     DB::update('UPDATE prc_document_versions SET analysis_generation=2,current_analysis_run_id=?,published_analysis_run_id=? WHERE id=?', [$legacyReusedRunId->value, $legacyReusedRunId->value, $legacyReusedRev->id]);
 

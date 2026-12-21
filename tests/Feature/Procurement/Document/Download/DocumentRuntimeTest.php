@@ -296,7 +296,7 @@ test('анализ скачивает исходник, восстанавлив
             ->and($analysis->reconcile())->toBe(1)
             ->and($analysis->reconcile())->toBe(0)
             ->and(DB::table('prc_process_work')->where('stage', 'screening')->soleValue('origin_run_id'))->toBe(ProcessUuid::derived('analysis-command:'.$command->value)->value)
-            ->and(json_decode(DB::table('prc_analysis_runs')->soleValue('recipe_json'), true, flags: JSON_THROW_ON_ERROR)['llm']['model'])->toBe('selected-model')
+            ->and(json_decode((string) DB::table('prc_analysis_runs as r')->join('prc_analysis_recipes as d', 'd.recipe_hash', '=', 'r.recipe_hash')->soleValue('d.recipe_json'), true, flags: JSON_THROW_ON_ERROR)['llm']['model'])->toBe('selected-model')
             ->and(PackageNetworkFacts::attempts()->count())->toBe(3)
             ->and(DB::table('llm_provider_requests')->count())->toBe(0);
     } finally {

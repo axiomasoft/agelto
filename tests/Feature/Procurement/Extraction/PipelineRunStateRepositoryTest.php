@@ -32,13 +32,18 @@ test('PipelineRunStateRepository хранит состояние прогона 
         ->selectRaw("encode(content_hash, 'hex') as h")
         ->value('h');
 
+    DB::table('prc_analysis_recipes')->insertOrIgnore([
+        'recipe_hash' => DB::raw("decode('{$recipeHash}', 'hex')"),
+        'recipe_json' => '{}',
+        'created_at' => now(),
+    ]);
+
     DB::table('prc_analysis_runs')->insert([
         'id' => $runId,
         'document_version_id' => $version->id,
         'representation_id' => $repr->id,
         'representation_hash' => DB::raw("decode('{$reprHash}', 'hex')"),
         'recipe_hash' => DB::raw("decode('{$recipeHash}', 'hex')"),
-        'recipe_json' => '{}',
         'recipe_schema_version' => 1,
         'generation' => 1,
         'expected_document_head_generation' => 1,

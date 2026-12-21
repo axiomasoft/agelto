@@ -129,9 +129,9 @@ final readonly class RecoveryQueryRepository
                         )
                           AND ars.namespace = CASE WHEN prc_process_work.stage = 'extraction' THEN 'llm_run_extraction_context' ELSE 'llm_run_column_mapper_context' END
                         UNION ALL
-                        SELECT 5 AS ord, (COALESCE(d.recipe_json, r.recipe_json)->'llm') AS ctx, to_timestamp(0) AS ts
+                        SELECT 5 AS ord, (d.recipe_json->'llm') AS ctx, to_timestamp(0) AS ts
                         FROM prc_analysis_runs r
-                        LEFT JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash
+                        JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash
                         WHERE (
                             r.id = prc_process_work.analysis_run_id
                             OR r.id = (SELECT aw.run_id FROM prc_analysis_windows aw WHERE aw.id = prc_process_work.analysis_window_id)

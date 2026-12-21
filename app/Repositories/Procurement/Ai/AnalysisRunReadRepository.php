@@ -330,7 +330,7 @@ final readonly class AnalysisRunReadRepository
                     ELSE sum((c.usage->>'uncached_input')::bigint+(c.usage->>'cached_input')::bigint+(c.usage->>'output')::bigint+coalesce((c.usage->>'thinking')::bigint,0))
                         FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown') END AS total_tokens");
 
-        $recipeJson = 'COALESCE(d.recipe_json, prc_analysis_runs.recipe_json)';
+        $recipeJson = 'd.recipe_json';
 
         return $query
             ->leftJoin('prc_analysis_recipes as d', 'd.recipe_hash', '=', 'prc_analysis_runs.recipe_hash')
@@ -368,7 +368,7 @@ final readonly class AnalysisRunReadRepository
                 string_agg(nullif(validation_notes::text,'[]'), ', ') AS notes,
                 sum((SELECT count(*) FROM prc_estimate_sections s WHERE s.estimate_id=e.id)) AS sections,
                 sum((SELECT count(*) FROM prc_estimate_items i WHERE i.estimate_id=e.id AND i.quality IS NOT NULL)) AS marked");
-        $recipeJson = 'COALESCE(d.recipe_json, prc_analysis_runs.recipe_json)';
+        $recipeJson = 'd.recipe_json';
 
         return $this->decorate($query)->leftJoinLateral($summary, 'summary')
             ->addSelect('summary.*')->selectRaw("concat_ws(' / ',{$recipeJson}#>>'{llm,provider}',{$recipeJson}#>>'{llm,model}',

@@ -81,7 +81,7 @@ final class AttemptFailureRepository
                     coalesce(v.document_id, w.document_id) AS document_id,
                     r.id::text AS analysis_run_id,
                     rs.payload->>'diagnostics_rel_path' AS diagnostics_rel_path,
-                    coalesce(COALESCE(d.recipe_json, r.recipe_json) #>> '{coverage,minSpan}', '1') AS min_span,
+                    coalesce(d.recipe_json #>> '{coverage,minSpan}', '1') AS min_span,
                     coalesce(?::numeric, CASE WHEN aw.input_range_schema_version = 1
                         AND aw.input_range->>'start' ~ '^[0-9]{1,18}$' AND aw.input_range->>'end' ~ '^[0-9]{1,18}$'
                         THEN (aw.input_range->>'end')::numeric - (aw.input_range->>'start')::numeric END) AS span

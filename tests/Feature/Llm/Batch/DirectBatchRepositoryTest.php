@@ -185,10 +185,16 @@ function seedBatchItemLinkage(string $providerCode = 'openai', string $accountId
     $runId = (string) Str::uuid7();
     $recipeHash = $recipe->hash->hex;
     DB::insert(
+        "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+         VALUES (decode(?, 'hex'), ?::jsonb, clock_timestamp())
+         ON CONFLICT (recipe_hash) DO NOTHING",
+        [$recipeHash, $recipe->json],
+    );
+    DB::insert(
         "INSERT INTO prc_analysis_runs
-         (id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version, recipe_hash, generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status, run_role, input_mode)
-         VALUES (?, ?, ?, decode(?, 'hex'), ?::jsonb, ?, decode(?, 'hex'), 1, 1, 1, 'initial', 'unpublished', 'default', 'windowed_structured')",
-        [$runId, $verId, $repId, $repHash, $recipe->json, AnalysisRecipe::CODEC_VERSION, $recipeHash],
+         (id, document_version_id, representation_id, representation_hash, recipe_schema_version, recipe_hash, generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status, run_role, input_mode)
+         VALUES (?, ?, ?, decode(?, 'hex'), ?, decode(?, 'hex'), 1, 1, 1, 'initial', 'unpublished', 'default', 'windowed_structured')",
+        [$runId, $verId, $repId, $repHash, AnalysisRecipe::CODEC_VERSION, $recipeHash],
     );
 
     $workId = (string) Str::uuid7();

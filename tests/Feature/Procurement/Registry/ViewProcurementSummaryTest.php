@@ -265,18 +265,24 @@ test('ViewProcurement считает итоги раздельно по валю
     ]);
     // Unpublished candidate run on currentVer (MUST be excluded!)
     $candidateRunId = (string) Str::uuid7();
-    $pubRow = DB::table('prc_analysis_runs')
-        ->where('id', $publishedRun->id)
-        ->selectRaw("id, representation_id, encode(representation_hash, 'hex') AS representation_hash_hex, recipe_json, encode(publication_digest, 'hex') AS publication_digest_hex")
+    $pubRow = DB::table('prc_analysis_runs as r')
+        ->join('prc_analysis_recipes as d', 'd.recipe_hash', '=', 'r.recipe_hash')
+        ->where('r.id', $publishedRun->id)
+        ->selectRaw("r.id, r.representation_id, encode(r.representation_hash, 'hex') AS representation_hash_hex, d.recipe_json, encode(r.publication_digest, 'hex') AS publication_digest_hex")
         ->sole();
+    $candidateRecipeHash = hash('sha256', 'cand-'.$candidateRunId);
+    DB::table('prc_analysis_recipes')->insertOrIgnore([
+        'recipe_hash' => DB::raw("decode('{$candidateRecipeHash}', 'hex')"),
+        'recipe_json' => $pubRow->recipe_json,
+        'created_at' => now(),
+    ]);
     DB::table('prc_analysis_runs')->insert([
         'id' => $candidateRunId,
         'document_version_id' => $currentVer->id,
         'representation_id' => $pubRow->representation_id,
         'representation_hash' => DB::raw("decode('{$pubRow->representation_hash_hex}', 'hex')"),
-        'recipe_json' => $pubRow->recipe_json,
         'recipe_schema_version' => 1,
-        'recipe_hash' => DB::raw("decode('".hash('sha256', 'cand-'.$candidateRunId)."', 'hex')"),
+        'recipe_hash' => DB::raw("decode('{$candidateRecipeHash}', 'hex')"),
         'generation' => 1,
         'expected_document_head_generation' => 1,
         'expected_analysis_generation' => 9,
@@ -375,14 +381,19 @@ test('ViewProcurement считает итоги раздельно по валю
         'created_at' => now(),
     ]);
     $reusedRunId = (string) Str::uuid7();
+    $reusedRecipeHash = hash('sha256', 'reused-'.$reusedRunId);
+    DB::table('prc_analysis_recipes')->insertOrIgnore([
+        'recipe_hash' => DB::raw("decode('{$reusedRecipeHash}', 'hex')"),
+        'recipe_json' => $pubRow->recipe_json,
+        'created_at' => now(),
+    ]);
     DB::table('prc_analysis_runs')->insert([
         'id' => $reusedRunId,
         'document_version_id' => $verUnk->id,
         'representation_id' => $unkReprId,
         'representation_hash' => DB::raw("decode('{$pubRow->representation_hash_hex}', 'hex')"),
-        'recipe_json' => $pubRow->recipe_json,
         'recipe_schema_version' => 1,
-        'recipe_hash' => DB::raw("decode('".hash('sha256', 'reused-'.$reusedRunId)."', 'hex')"),
+        'recipe_hash' => DB::raw("decode('{$reusedRecipeHash}', 'hex')"),
         'generation' => 1,
         'expected_document_head_generation' => 1,
         'expected_analysis_generation' => 1,
@@ -435,14 +446,19 @@ test('ViewProcurement считает итоги раздельно по валю
         'created_at' => now(),
     ]);
     $vorRunId = (string) Str::uuid7();
+    $vorRecipeHash = hash('sha256', 'vor-'.$vorRunId);
+    DB::table('prc_analysis_recipes')->insertOrIgnore([
+        'recipe_hash' => DB::raw("decode('{$vorRecipeHash}', 'hex')"),
+        'recipe_json' => $pubRow->recipe_json,
+        'created_at' => now(),
+    ]);
     DB::table('prc_analysis_runs')->insert([
         'id' => $vorRunId,
         'document_version_id' => $verVor->id,
         'representation_id' => $vorReprId,
         'representation_hash' => DB::raw("decode('{$pubRow->representation_hash_hex}', 'hex')"),
-        'recipe_json' => $pubRow->recipe_json,
         'recipe_schema_version' => 1,
-        'recipe_hash' => DB::raw("decode('".hash('sha256', 'vor-'.$vorRunId)."', 'hex')"),
+        'recipe_hash' => DB::raw("decode('{$vorRecipeHash}', 'hex')"),
         'generation' => 1,
         'expected_document_head_generation' => 1,
         'expected_analysis_generation' => 1,
@@ -494,14 +510,19 @@ test('ViewProcurement считает итоги раздельно по валю
         'created_at' => now(),
     ]);
     $ks3RunId = (string) Str::uuid7();
+    $ks3RecipeHash = hash('sha256', 'ks3-'.$ks3RunId);
+    DB::table('prc_analysis_recipes')->insertOrIgnore([
+        'recipe_hash' => DB::raw("decode('{$ks3RecipeHash}', 'hex')"),
+        'recipe_json' => $pubRow->recipe_json,
+        'created_at' => now(),
+    ]);
     DB::table('prc_analysis_runs')->insert([
         'id' => $ks3RunId,
         'document_version_id' => $verKs3->id,
         'representation_id' => $ks3ReprId,
         'representation_hash' => DB::raw("decode('{$pubRow->representation_hash_hex}', 'hex')"),
-        'recipe_json' => $pubRow->recipe_json,
         'recipe_schema_version' => 1,
-        'recipe_hash' => DB::raw("decode('".hash('sha256', 'ks3-'.$ks3RunId)."', 'hex')"),
+        'recipe_hash' => DB::raw("decode('{$ks3RecipeHash}', 'hex')"),
         'generation' => 1,
         'expected_document_head_generation' => 1,
         'expected_analysis_generation' => 1,

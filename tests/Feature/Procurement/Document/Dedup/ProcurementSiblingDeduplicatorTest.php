@@ -771,9 +771,15 @@ test('длинные числа в скобках и warnings ARPS/GSFX, бло�
         return app(DocumentRepresentationRepository::class)->storeLocked($donorRev->head, $dupReprBlob, $policy->hash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $pageCov);
     });
     DB::insert(
-        "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,run_role,input_mode)
-         VALUES (?,?,?,decode(?,'hex'),?::jsonb,2,decode(?,'hex'),1,?,2,'seed','unpublished','default','windowed_structured')",
-        [$donorRunId->value, $donorRev->id, $donorRepId, $dupReprBlob->hash->hex, $recipe->json, $recipe->hash->hex, $donorRev->head->generation],
+        "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+         VALUES (decode(?, 'hex'), ?::jsonb, clock_timestamp())
+         ON CONFLICT (recipe_hash) DO NOTHING",
+        [$recipe->hash->hex, $recipe->json],
+    );
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,run_role,input_mode)
+         VALUES (?,?,?,decode(?,'hex'),2,decode(?,'hex'),1,?,2,'seed','unpublished','default','windowed_structured')",
+        [$donorRunId->value, $donorRev->id, $donorRepId, $dupReprBlob->hash->hex, $recipe->hash->hex, $donorRev->head->generation],
     );
 
     $freshSnap = new AnalysisRunSnapshot(
@@ -811,9 +817,15 @@ test('длинные числа в скобках и warnings ARPS/GSFX, бло�
         $runId = ProcessUuid::random();
         $rec = (new AnalysisRecipeFactory)->make($policy->hash, AiFixtures::recipe()->llm, new CoverageStrategy(8, 1));
         DB::insert(
-            "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,run_role,input_mode)
-             VALUES (?,?,?,decode(?,'hex'),?::jsonb,2,decode(?,'hex'),1,?,2,'seed','published',decode(?,'hex'),'default','windowed_structured')",
-            [$runId->value, $rev->id, $repId, $rep->hash->hex, $rec->json, $rec->hash->hex, $rev->head->generation, ContentHash::of('pub-'.$runId->value)->hex],
+            "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+             VALUES (decode(?, 'hex'), ?::jsonb, clock_timestamp())
+             ON CONFLICT (recipe_hash) DO NOTHING",
+            [$rec->hash->hex, $rec->json],
+        );
+        DB::insert(
+            "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,run_role,input_mode)
+             VALUES (?,?,?,decode(?,'hex'),2,decode(?,'hex'),1,?,2,'seed','published',decode(?,'hex'),'default','windowed_structured')",
+            [$runId->value, $rev->id, $repId, $rep->hash->hex, $rec->hash->hex, $rev->head->generation, ContentHash::of('pub-'.$runId->value)->hex],
         );
         DB::update('UPDATE prc_document_versions SET analysis_generation=2,current_analysis_run_id=?,published_analysis_run_id=? WHERE id=?', [$runId->value, $runId->value, $rev->id]);
         $estId = DB::table('prc_estimates')->insertGetId([
@@ -847,9 +859,15 @@ test('длинные числа в скобках и warnings ARPS/GSFX, бло�
     $candRunId = ProcessUuid::random();
     $recCand = (new AnalysisRecipeFactory)->make($policy->hash, AiFixtures::recipe()->llm, new CoverageStrategy(8, 1));
     DB::insert(
-        "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,run_role,input_mode,basis_run_id)
-         VALUES (?,?,?,decode(?,'hex'),?::jsonb,2,decode(?,'hex'),1,?,2,'candidate','published',decode(?,'hex'),'candidate','windowed_structured',?)",
-        [$candRunId->value, $revCanon->id, $repCanonId, $repCanonBlob->hash->hex, $recCand->json, $recCand->hash->hex, $revCanon->head->generation, ContentHash::of('cand-pub-'.$candRunId->value)->hex, $runCanonId->value],
+        "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+         VALUES (decode(?, 'hex'), ?::jsonb, clock_timestamp())
+         ON CONFLICT (recipe_hash) DO NOTHING",
+        [$recCand->hash->hex, $recCand->json],
+    );
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,run_role,input_mode,basis_run_id)
+         VALUES (?,?,?,decode(?,'hex'),2,decode(?,'hex'),1,?,2,'candidate','published',decode(?,'hex'),'candidate','windowed_structured',?)",
+        [$candRunId->value, $revCanon->id, $repCanonId, $repCanonBlob->hash->hex, $recCand->hash->hex, $revCanon->head->generation, ContentHash::of('cand-pub-'.$candRunId->value)->hex, $runCanonId->value],
     );
     $estCandId = DB::table('prc_estimates')->insertGetId([
         'uuid' => (string) Str::uuid(), 'analysis_run_id' => $candRunId->value, 'document_version_id' => $revCanon->id,

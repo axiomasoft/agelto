@@ -421,9 +421,9 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "8358ae704de6312febb084f2b63f6d57e5adae30dc09949e86ee5bdf4828b10b",
-            "ddl_sha256": "ca2c7a25509d5977932ef4ab6b20b6f2c7dbc7155ac443e6f5ed66d7f080769f",
-            "installation_sha256": "419b227f984fceffb8584cda22cb8e566ba937d5cab51eec5515f58317dc6984",
+            "migration_sha256": "5f63c4fe51bbfa8864b4041063a13e57b0c1b7a09d7dfeff42a3105c1589a1b1",
+            "ddl_sha256": "b7ad7b66c07851e5175e0f7b6f84f83ef131201870e60b22922f72d994095e37",
+            "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
     },
@@ -1229,6 +1229,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Добавление nullable payload_hash (SHA-256 32 байта) для дедупликации снимков и сжатие LZ4 на result_ref в prc_detail_snapshots."
+        },
+        {
+            "path": "database/migrations/2026_12_20_130000_analysis_recipes_drop_json.php",
+            "sha256": "ba8aeaef4fdf816c7b3bd1f066f197be400b86ab26e468237421dffb72db426c",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Удаление дублирующей колонки prc_analysis_runs.recipe_json и переходного sync-триггера после fail-closed проверки 100% соответствия prc_analysis_recipes."
         }
     ],
     "baseline": {
@@ -12165,7 +12172,7 @@
             "prc_analysis_runs": {
                 "owner": "P3.8 canonical analysis / Repositories/Procurement/Ai",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_analysis_runs (\n    id uuid NOT NULL,\n    document_version_id bigint NOT NULL,\n    representation_id bigint NOT NULL,\n    representation_hash bytea NOT NULL,\n    recipe_json jsonb NOT NULL,\n    recipe_schema_version smallint NOT NULL,\n    recipe_hash bytea NOT NULL,\n    generation bigint NOT NULL,\n    expected_document_head_generation bigint NOT NULL,\n    expected_analysis_generation bigint NOT NULL,\n    requested_reason text NOT NULL,\n    supersedes_run_id uuid,\n    publication_status text NOT NULL,\n    run_role text DEFAULT 'default'::text NOT NULL,\n    input_mode text DEFAULT 'windowed_structured'::text NOT NULL,\n    basis_run_id uuid,\n    reused_from_run_id uuid,\n    complexity_tier text,\n    analysis_track text,\n    screening_result jsonb,\n    screening_result_schema_version smallint,\n    screening_disposition text,\n    declared_coverage jsonb,\n    declared_coverage_schema_version smallint,\n    publication_digest bytea,\n    CONSTRAINT prc_analysis_runs_coverage_pair CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL))),\n    CONSTRAINT prc_analysis_runs_coverage_schema CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version >= 1))),\n    CONSTRAINT prc_analysis_runs_coverage_source CHECK (((declared_coverage_schema_version <> ALL (ARRAY[2, 3])) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text))) AND ((declared_coverage_schema_version <> 3) OR ((NOT (jsonb_typeof((declared_coverage #> '{source,position_manifest}'::text[])) IS DISTINCT FROM 'object'::text)) AND (COALESCE((declared_coverage #>> '{source,position_manifest_sha256}'::text[]), ''::text) ~ '^[0-9a-f]{64}$'::text)))))),\n    CONSTRAINT prc_analysis_runs_expected_analysis_generation_check CHECK ((expected_analysis_generation >= 1)),\n    CONSTRAINT prc_analysis_runs_expected_document_head_generation_check CHECK ((expected_document_head_generation >= 1)),\n    CONSTRAINT prc_analysis_runs_generation_check CHECK ((generation >= 1)),\n    CONSTRAINT prc_analysis_runs_publication_digest_check CHECK (((publication_digest IS NULL) OR (octet_length(publication_digest) = 32))),\n    CONSTRAINT prc_analysis_runs_publication_pair CHECK (((publication_status = 'published'::text) = (publication_digest IS NOT NULL))),\n    CONSTRAINT prc_analysis_runs_recipe_hash_check CHECK ((octet_length(recipe_hash) = 32)),\n    CONSTRAINT prc_analysis_runs_recipe_schema_version_check CHECK ((recipe_schema_version > 0)),\n    CONSTRAINT prc_analysis_runs_representation_hash_check CHECK ((octet_length(representation_hash) = 32)),\n    CONSTRAINT prc_analysis_runs_screening_disposition_pair CHECK (((screening_result IS NULL) = (screening_disposition IS NULL))),\n    CONSTRAINT prc_analysis_runs_screening_schema_check CHECK (((screening_result_schema_version IS NULL) OR (screening_result_schema_version >= 1))),\n    CONSTRAINT prc_analysis_runs_screening_schema_pair CHECK (((screening_result IS NULL) = (screening_result_schema_version IS NULL)))\n);",
+                "definition": "CREATE TABLE public.prc_analysis_runs (\n    id uuid NOT NULL,\n    document_version_id bigint NOT NULL,\n    representation_id bigint NOT NULL,\n    representation_hash bytea NOT NULL,\n    recipe_schema_version smallint NOT NULL,\n    recipe_hash bytea NOT NULL,\n    generation bigint NOT NULL,\n    expected_document_head_generation bigint NOT NULL,\n    expected_analysis_generation bigint NOT NULL,\n    requested_reason text NOT NULL,\n    supersedes_run_id uuid,\n    publication_status text NOT NULL,\n    run_role text DEFAULT 'default'::text NOT NULL,\n    input_mode text DEFAULT 'windowed_structured'::text NOT NULL,\n    basis_run_id uuid,\n    reused_from_run_id uuid,\n    complexity_tier text,\n    analysis_track text,\n    screening_result jsonb,\n    screening_result_schema_version smallint,\n    screening_disposition text,\n    declared_coverage jsonb,\n    declared_coverage_schema_version smallint,\n    publication_digest bytea,\n    CONSTRAINT prc_analysis_runs_coverage_pair CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL))),\n    CONSTRAINT prc_analysis_runs_coverage_schema CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version >= 1))),\n    CONSTRAINT prc_analysis_runs_coverage_source CHECK (((declared_coverage_schema_version <> ALL (ARRAY[2, 3])) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text))) AND ((declared_coverage_schema_version <> 3) OR ((NOT (jsonb_typeof((declared_coverage #> '{source,position_manifest}'::text[])) IS DISTINCT FROM 'object'::text)) AND (COALESCE((declared_coverage #>> '{source,position_manifest_sha256}'::text[]), ''::text) ~ '^[0-9a-f]{64}$'::text)))))),\n    CONSTRAINT prc_analysis_runs_expected_analysis_generation_check CHECK ((expected_analysis_generation >= 1)),\n    CONSTRAINT prc_analysis_runs_expected_document_head_generation_check CHECK ((expected_document_head_generation >= 1)),\n    CONSTRAINT prc_analysis_runs_generation_check CHECK ((generation >= 1)),\n    CONSTRAINT prc_analysis_runs_publication_digest_check CHECK (((publication_digest IS NULL) OR (octet_length(publication_digest) = 32))),\n    CONSTRAINT prc_analysis_runs_publication_pair CHECK (((publication_status = 'published'::text) = (publication_digest IS NOT NULL))),\n    CONSTRAINT prc_analysis_runs_recipe_hash_check CHECK ((octet_length(recipe_hash) = 32)),\n    CONSTRAINT prc_analysis_runs_recipe_schema_version_check CHECK ((recipe_schema_version > 0)),\n    CONSTRAINT prc_analysis_runs_representation_hash_check CHECK ((octet_length(representation_hash) = 32)),\n    CONSTRAINT prc_analysis_runs_screening_disposition_pair CHECK (((screening_result IS NULL) = (screening_disposition IS NULL))),\n    CONSTRAINT prc_analysis_runs_screening_schema_check CHECK (((screening_result_schema_version IS NULL) OR (screening_result_schema_version >= 1))),\n    CONSTRAINT prc_analysis_runs_screening_schema_pair CHECK (((screening_result IS NULL) = (screening_result_schema_version IS NULL)))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -12206,16 +12213,6 @@
                         "table_name": "prc_analysis_runs",
                         "table_schema": "public",
                         "udt_name": "bytea"
-                    },
-                    {
-                        "column_default": null,
-                        "column_name": "recipe_json",
-                        "data_type": "jsonb",
-                        "is_nullable": "NO",
-                        "ordinal_position": 5,
-                        "table_name": "prc_analysis_runs",
-                        "table_schema": "public",
-                        "udt_name": "jsonb"
                     },
                     {
                         "column_default": null,
@@ -40568,16 +40565,16 @@
         "enums": {},
         "installation": {
             "ops_settings": {
-                "mode": "off",
-                "interval_minutes": 5,
-                "infrastructure_interval_minutes": 1,
                 "confirm_samples": 2,
-                "recover_samples": 2,
-                "disk_warn_pct": 85,
-                "disk_critical_pct": 90,
                 "disk_clear_pct": 82,
+                "disk_critical_pct": 90,
+                "disk_warn_pct": 85,
                 "extraction_min_ready": 10,
-                "output_window_minutes": 30
+                "infrastructure_interval_minutes": 1,
+                "interval_minutes": 5,
+                "mode": "off",
+                "output_window_minutes": 30,
+                "recover_samples": 2
             },
             "discovery_domain": "CHECK ((VALUE ~ '^[0-9a-f]{64}$'::text))",
             "discovery_view": " SELECT t.id,\n    t.kind,\n    t.code,\n    t.label,\n    t.definition,\n    n.normalized_name,\n    n.original_name\n   FROM (discovery.terms t\n     LEFT JOIN discovery.names n ON ((n.term_id = t.id)))\n  WHERE ((t.merged_into_id IS NULL) AND (t.status = 'ignored_forever'::text));",
@@ -43637,11 +43634,6 @@
                     "type": "bytea",
                     "nullable": false,
                     "definition": "representation_hash bytea NOT NULL CHECK(octet_length(representation_hash)=32)"
-                },
-                "recipe_json": {
-                    "type": "jsonb",
-                    "nullable": false,
-                    "definition": "recipe_json jsonb NOT NULL"
                 },
                 "recipe_schema_version": {
                     "type": "smallint",

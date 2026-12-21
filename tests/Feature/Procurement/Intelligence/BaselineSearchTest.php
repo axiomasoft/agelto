@@ -79,15 +79,21 @@ function baselineCreateRunForVersion(DocumentVersion $version, bool $published, 
         ->value('hex');
 
     $runId = (string) Str::uuid7();
+    $recipeHashHex = hash('sha256', 'baseline-recipe-'.$runId);
+
+    DB::table('prc_analysis_recipes')->insertOrIgnore([
+        'recipe_hash' => DB::raw("decode('{$recipeHashHex}', 'hex')"),
+        'recipe_json' => json_encode(['version' => 1, 'role' => $role], JSON_THROW_ON_ERROR),
+        'created_at' => now(),
+    ]);
 
     DB::table('prc_analysis_runs')->insert([
         'id' => $runId,
         'document_version_id' => $version->id,
         'representation_id' => $repr->id,
         'representation_hash' => DB::raw("decode('{$reprHashHex}', 'hex')"),
-        'recipe_json' => json_encode(['version' => 1, 'role' => $role], JSON_THROW_ON_ERROR),
         'recipe_schema_version' => 1,
-        'recipe_hash' => DB::raw("decode('".hash('sha256', 'baseline-recipe-'.$runId)."', 'hex')"),
+        'recipe_hash' => DB::raw("decode('{$recipeHashHex}', 'hex')"),
         'generation' => 1,
         'expected_document_head_generation' => 1,
         'expected_analysis_generation' => 1,

@@ -148,11 +148,11 @@ final class AnalysisRepository
         $this->recipes()->ensureLocked($run->recipe->hash, $run->recipe->json);
 
         $inserted = DB::affectingStatement(
-            "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,
+            "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_schema_version,recipe_hash,
                 generation,expected_document_head_generation,expected_analysis_generation,requested_reason,supersedes_run_id,publication_status,
                 declared_coverage,declared_coverage_schema_version,run_role,input_mode,basis_run_id,
                 reused_from_run_id,complexity_tier,analysis_track,screening_result,screening_result_schema_version,screening_disposition)
-             SELECT ?,v.id,r.id,decode(?,'hex'),?::jsonb,?::smallint,decode(?,'hex'),?,?,?,?,?,'unpublished',
+             SELECT ?,v.id,r.id,decode(?,'hex'),?::smallint,decode(?,'hex'),?,?,?,?,?,'unpublished',
                     ?::jsonb,?::smallint,?,?,?,?,?,?,?::jsonb,?::smallint,?
              FROM prc_document_versions v JOIN prc_documents d ON d.id=v.document_id
              JOIN prc_document_representations r ON r.document_version_id=v.id
@@ -161,7 +161,6 @@ final class AnalysisRepository
             [
                 $run->id->value,
                 $run->representationHash->hex,
-                $run->recipe->json,
                 AnalysisRecipe::CODEC_VERSION,
                 $run->recipe->hash->hex,
                 $run->generation,
@@ -463,15 +462,15 @@ final class AnalysisRepository
     {
         $this->recipes()->ensureLocked($run->recipe->hash, $run->recipe->json);
 
-        $inserted = DB::affectingStatement("INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,
+        $inserted = DB::affectingStatement("INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_schema_version,recipe_hash,
             generation,expected_document_head_generation,expected_analysis_generation,requested_reason,supersedes_run_id,publication_status,declared_coverage,declared_coverage_schema_version,run_role,input_mode,basis_run_id)
-            SELECT ?,v.id,r.id,decode(?,'hex'),?::jsonb,?::smallint,decode(?,'hex'),?,?,?,?,?,'unpublished',?::jsonb,?::smallint,?,?,?
+            SELECT ?,v.id,r.id,decode(?,'hex'),?::smallint,decode(?,'hex'),?,?,?,?,?,'unpublished',?::jsonb,?::smallint,?,?,?
             FROM prc_document_versions v JOIN prc_documents d ON d.id=v.document_id
             JOIN prc_document_blobs b ON b.id=v.blob_id AND b.deletion_marked_at IS NULL AND b.evicted_at IS NULL
             JOIN prc_document_representations r ON r.document_version_id=v.id
             WHERE v.id=? AND r.id=? AND r.content_hash=decode(?,'hex') AND r.preparation_recipe_hash=decode(?,'hex')
               AND d.current_version_id=v.id AND d.head_generation=? AND v.analysis_generation=?", [
-            $run->id->value, $run->representationHash->hex, $run->recipe->json, AnalysisRecipe::CODEC_VERSION, $run->recipe->hash->hex,
+            $run->id->value, $run->representationHash->hex, AnalysisRecipe::CODEC_VERSION, $run->recipe->hash->hex,
             $run->generation, $run->expectedDocumentHeadGeneration, $run->expectedAnalysisGeneration, $run->requestedReason, $run->supersedesRunId?->value,
             $run->source === null ? null : CanonicalJson::encode(['source' => $run->source->fields(), 'estimates' => null]), $run->source === null ? null : ($run->source->positions === null ? 2 : 3),
             $run->runRole->value, $run->inputMode->value, $run->basisRunId?->value,
@@ -496,12 +495,12 @@ final class AnalysisRepository
         // Если скрининг сохранён, его решение всегда имеет приоритет.
         $row = LedgerRow::one("SELECT r.generation, CASE
             WHEN r.screening_disposition='extract' THEN r.screening_result->>'document_type'
-            WHEN r.screening_result IS NULL AND (COALESCE(d.recipe_json, r.recipe_json)->>'analyzer_version' <> ? OR r.run_role='candidate')
-                AND (COALESCE(d.recipe_json, r.recipe_json)->>'analyzer_version' LIKE 'estimate-%'
-                OR (r.input_mode=? AND COALESCE(d.recipe_json, r.recipe_json)->>'analyzer_version'=?)) THEN 'estimate'
+            WHEN r.screening_result IS NULL AND (d.recipe_json->>'analyzer_version' <> ? OR r.run_role='candidate')
+                AND (d.recipe_json->>'analyzer_version' LIKE 'estimate-%'
+                OR (r.input_mode=? AND d.recipe_json->>'analyzer_version'=?)) THEN 'estimate'
             END AS document_type
             FROM prc_analysis_runs r
-            LEFT JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash
+            JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash
             WHERE r.id=? AND r.recipe_hash=decode(?, 'hex')", [
             AnalysisRecipe::POSITION_ANALYZER, AnalysisInputMode::AttachedDocumentDialogue->value, AttachedEstimateContract::ANALYZER_VERSION, $run->value, $recipe->hex,
         ]);
@@ -515,11 +514,11 @@ final class AnalysisRepository
     public function getRun(ProcessUuid $id): AnalysisRunSnapshot
     {
         $row = LedgerRow::one(
-            "SELECT r.*, COALESCE(d.recipe_json, r.recipe_json)::text AS resolved_recipe_json,
+            "SELECT r.*, d.recipe_json::text AS resolved_recipe_json,
                     encode(r.representation_hash,'hex') AS representation_hex,
                     encode(r.recipe_hash,'hex') AS recipe_hex
              FROM prc_analysis_runs r
-             LEFT JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash
+             JOIN prc_analysis_recipes d ON d.recipe_hash = r.recipe_hash
              WHERE r.id=?",
             [$id->value],
         ) ?? throw new \InvalidArgumentException('Unknown canonical analysis run.');

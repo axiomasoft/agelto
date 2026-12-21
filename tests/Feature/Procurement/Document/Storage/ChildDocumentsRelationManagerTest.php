@@ -134,14 +134,19 @@ test('ChildDocumentsRelationManager отображает распакованн�
     ]);
     $reusedRunId = (string) Str::uuid7();
     $sourceRow = DB::table('prc_analysis_runs')->where('id', $sourceRun->id)->sole();
+    $reusedRecipeHash = hash('sha256', 'reused-recipe-'.$reusedRunId);
+    DB::table('prc_analysis_recipes')->insertOrIgnore([
+        'recipe_hash' => DB::raw("decode('{$reusedRecipeHash}', 'hex')"),
+        'recipe_json' => json_encode(['llm' => ['provider' => 'gemini', 'model' => 'gemini-4-neon']], JSON_THROW_ON_ERROR),
+        'created_at' => now(),
+    ]);
     DB::table('prc_analysis_runs')->insert([
         'id' => $reusedRunId,
         'document_version_id' => $reusedVersion->id,
         'representation_id' => $reusedReprId,
         'representation_hash' => $sourceRow->representation_hash,
-        'recipe_json' => json_encode(['llm' => ['provider' => 'gemini', 'model' => 'gemini-4-neon']], JSON_THROW_ON_ERROR),
         'recipe_schema_version' => 1,
-        'recipe_hash' => DB::raw("decode('".hash('sha256', 'reused-recipe-'.$reusedRunId)."', 'hex')"),
+        'recipe_hash' => DB::raw("decode('{$reusedRecipeHash}', 'hex')"),
         'generation' => 1,
         'expected_document_head_generation' => 1,
         'expected_analysis_generation' => 2,
@@ -705,7 +710,6 @@ test('PublicationRepository отсекает ручное продвижение
             'document_version_id' => $ver->id,
             'representation_id' => $initialRow->representation_id,
             'representation_hash' => $initialRow->representation_hash,
-            'recipe_json' => $initialRow->recipe_json,
             'recipe_schema_version' => $initialRow->recipe_schema_version,
             'recipe_hash' => DB::raw("decode('{$initialRow->recipe_hash_hex}', 'hex')"),
             'generation' => 1,

@@ -143,9 +143,15 @@ test('LaunchCandidateAnalysisAction допускает fallback на неопу�
 
     $basisRunId = ProcessUuid::random()->value;
     DB::insert(
-        "INSERT INTO prc_analysis_runs (id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version, recipe_hash, generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status, run_role, input_mode)
-         VALUES (?, ?, ?, decode(?, 'hex'), ?::jsonb, ?, decode(?, 'hex'), 1, 1, 1, 'initial', 'unpublished', 'default', 'windowed_structured')",
-        [$basisRunId, $verId, $repId, $repHash, $recipeJson, AnalysisRecipe::CODEC_VERSION, $recipeHash],
+        "INSERT INTO prc_analysis_recipes (recipe_hash, recipe_json, created_at)
+         VALUES (decode(?, 'hex'), ?::jsonb, clock_timestamp())
+         ON CONFLICT (recipe_hash) DO NOTHING",
+        [$recipeHash, $recipeJson],
+    );
+    DB::insert(
+        "INSERT INTO prc_analysis_runs (id, document_version_id, representation_id, representation_hash, recipe_schema_version, recipe_hash, generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status, run_role, input_mode)
+         VALUES (?, ?, ?, decode(?, 'hex'), ?, decode(?, 'hex'), 1, 1, 1, 'initial', 'unpublished', 'default', 'windowed_structured')",
+        [$basisRunId, $verId, $repId, $repHash, AnalysisRecipe::CODEC_VERSION, $recipeHash],
     );
     DB::table('prc_document_versions')->where('id', $verId)->update(['current_analysis_run_id' => $basisRunId]);
 
