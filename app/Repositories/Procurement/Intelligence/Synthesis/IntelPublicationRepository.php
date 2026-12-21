@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Intelligence\Synthesis;
 
 use App\Dto\Procurement\Ai\Execution\PublicationCompleted;
 use App\Dto\Procurement\Ai\Execution\PublicationProgress;
+use App\Dto\Procurement\Ai\Extraction\DocumentExtractionEnvelope;
 use App\Dto\Procurement\Ai\Extraction\IntelPointerProjection;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
@@ -14,6 +15,7 @@ use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Intelligence\Storage\PayloadStorageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
@@ -22,7 +24,9 @@ use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisResultProjectionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Intelligence\Storage\AnalysisPayloadStore;
 use App\Services\Procurement\Intelligence\Storage\PayloadIntegrityException;
+use App\Services\Procurement\Intelligence\Storage\StoredPayloadRef;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
@@ -77,11 +81,20 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
                    d.current_version_id, d.head_generation,
                    v.current_analysis_run_id, v.analysis_generation,
                    p.published_at::text AS procurement_published_at,
-                   p.created_at::text AS procurement_created_at
+                   p.created_at::text AS procurement_created_at,
+                   rep.id AS live_representation_id,
+                   rb.deletion_marked_at AS representation_deletion_marked_at,
+                   rb.evicted_at AS representation_evicted_at
             FROM prc_analysis_runs r
             JOIN prc_document_versions v ON v.id = r.document_version_id
             JOIN prc_documents d ON d.id = v.document_id
             LEFT JOIN prc_procurements p ON p.id = d.procurement_id
+            LEFT JOIN prc_document_representations rep ON rep.id = r.representation_id
+                AND rep.document_version_id = v.id
+                AND rep.content_hash = r.representation_hash
+            LEFT JOIN prc_document_blobs rb ON rb.id = rep.blob_id
+                AND rb.content_hash = rep.content_hash
+                AND rb.size_bytes = rep.size_bytes
             WHERE r.id = ? AND r.recipe_hash = decode(?, 'hex') AND r.generation = ?
             SQL, [$result->runId->value, $result->recipeHash->hex, $result->generation]);
 
@@ -95,6 +108,14 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
             return;
         }
 
+        // Гонка с удалением/пометкой представления: запрещаем активацию в agelto_intel,
+        // если исходное представление помечено к удалению или удалено в БД.
+        if ($runMeta->nullableInt('live_representation_id') === null
+            || $runMeta->nullableString('representation_deletion_marked_at') !== null
+            || $runMeta->nullableString('representation_evicted_at') !== null) {
+            throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+        }
+
         $documentType = $this->analyses->screenedType($result->runId, $result->recipeHash, $result->generation);
         if ($documentType === AiDocumentType::Estimate || $documentType === AiDocumentType::Unknown) {
             throw new PublicationBlocked(BlockedReason::ChunkConflict);
@@ -106,13 +127,14 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
             $runMeta->nullableString('procurement_created_at'),
         );
 
+        $candidate = null;
         try {
             $candidate = $this->syntheses->findCandidateForRun(
                 documentVersionId: $documentVersionId,
                 analysisRunId: $result->runId,
                 preferredEpochMonth: $preferredEpochMonth,
             );
-            if ($candidate === null) {
+            if ($candidate === null || $candidate['sections_summary'] === []) {
                 throw new PublicationBlocked(BlockedReason::ChunkConflict);
             }
 
@@ -120,7 +142,24 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
                 throw new PublicationBlocked(BlockedReason::ChunkConflict);
             }
 
-            $this->syntheses->verifyExternalPayload($candidate);
+            if ($candidate['payload_storage'] === PayloadStorageCode::Inline) {
+                $inlinePayload = (new AnalysisPayloadStore)->get(new StoredPayloadRef(
+                    storage: $candidate['payload_storage'],
+                    inlinePayload: $candidate['payload_inline'],
+                    disk: $candidate['payload_disk'],
+                    ref: $candidate['payload_ref'],
+                    byteOffset: $candidate['payload_byte_offset'],
+                    byteLength: $candidate['payload_byte_length'],
+                    sha256: $candidate['payload_sha256']->hex,
+                    bytes: $candidate['payload_bytes'],
+                ));
+                $envelope = DocumentExtractionEnvelope::fromArray($inlinePayload);
+                if ($envelope->sections === []) {
+                    throw new PublicationBlocked(BlockedReason::ChunkConflict);
+                }
+            } else {
+                $this->syntheses->verifyExternalPayload($candidate);
+            }
 
             if ($runMeta->string('run_role') === 'default') {
                 $activated = $this->syntheses->activateSynthesis(
@@ -156,9 +195,19 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
             }
         } catch (PublicationBlocked|PublicationDeferred $known) {
             throw $known;
+        } catch (PayloadIntegrityException $integrityFailure) {
+            if ($candidate !== null && $candidate['payload_storage'] === PayloadStorageCode::Inline) {
+                throw new PublicationBlocked(BlockedReason::ChunkConflict, previous: $integrityFailure);
+            }
+
+            throw new PublicationDeferred(
+                DeferralReason::DependencyUnavailable,
+                new RetryAt($this->clock->dbNow()->value->modify('+'.self::RETRY_DELAY_SECONDS.' seconds')),
+                $integrityFailure->getMessage(),
+            );
         } catch (InvalidArgumentException|LogicException $domainConflict) {
             throw new PublicationBlocked(BlockedReason::ChunkConflict, previous: $domainConflict);
-        } catch (QueryException|PDOException|FilesystemException|PayloadIntegrityException|RuntimeException $dependencyFailure) {
+        } catch (QueryException|PDOException|FilesystemException|RuntimeException $dependencyFailure) {
             throw new PublicationDeferred(
                 DeferralReason::DependencyUnavailable,
                 new RetryAt($this->clock->dbNow()->value->modify('+'.self::RETRY_DELAY_SECONDS.' seconds')),
@@ -199,10 +248,19 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
 
         $run = LedgerRow::one(<<<'SQL'
             SELECT r.*, v.published_analysis_run_id, d.procurement_id, d.platform_id,
-                   encode(r.publication_digest, 'hex') AS digest
+                   encode(r.publication_digest, 'hex') AS digest,
+                   rep.id AS live_representation_id,
+                   rb.deletion_marked_at AS representation_deletion_marked_at,
+                   rb.evicted_at AS representation_evicted_at
             FROM prc_analysis_runs r
             JOIN prc_document_versions v ON v.id = r.document_version_id
             JOIN prc_documents d ON d.id = v.document_id
+            LEFT JOIN prc_document_representations rep ON rep.id = r.representation_id
+                AND rep.document_version_id = v.id
+                AND rep.content_hash = r.representation_hash
+            LEFT JOIN prc_document_blobs rb ON rb.id = rep.blob_id
+                AND rb.content_hash = rep.content_hash
+                AND rb.size_bytes = rep.size_bytes
             WHERE r.id = ?
               AND d.current_version_id = v.id
               AND d.head_generation = r.expected_document_head_generation
@@ -229,6 +287,12 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
             $this->scheduleAfterCommitCleanup($cacheKey, null, null);
 
             return [];
+        }
+
+        if ($run->nullableInt('live_representation_id') === null
+            || $run->nullableString('representation_deletion_marked_at') !== null
+            || $run->nullableString('representation_evicted_at') !== null) {
+            throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
         }
 
         $updated = DB::update(

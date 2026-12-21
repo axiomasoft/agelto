@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Analyzers\TechSpec\Pipeline;
 
 use App\Dto\Procurement\Ai\Execution\PublicationCompleted;
+use App\Dto\Procurement\Ai\Extraction\DocumentExtractionEnvelope;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
@@ -13,24 +14,32 @@ use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Intelligence\Storage\PayloadStorageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Document\DocumentActionRepository;
 use App\Repositories\Procurement\Intelligence\Synthesis\IntelSynthesisRepository;
+use App\Services\Procurement\Analyzers\TechSpec\Input\AnalysisInputFragmentMetadataReader;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
+use App\Services\Procurement\Intelligence\Storage\AnalysisPayloadStore;
 use App\Services\Procurement\Intelligence\Storage\PayloadIntegrityException;
+use App\Services\Procurement\Intelligence\Storage\StoredPayloadRef;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use Carbon\CarbonImmutable;
+use ControLlm\Errors\OperationDenied;
 use DateTimeInterface;
 use Illuminate\Database\QueryException;
+use InvalidArgumentException;
 use League\Flysystem\FilesystemException;
 use PDOException;
 use RuntimeException;
 
 /**
- * Исполнитель стадии `publication` для ТЗ: проверяет наличие и целостность кандидата
- * в `agelto_intel` вне транзакции основной БД и возвращает `PublicationCompleted`
+ * Исполнитель стадии `publication` для ТЗ: проверяет наличие живого представления и целостность
+ * кандидата в `agelto_intel` вне транзакции основной БД и возвращает `PublicationCompleted`
  * для активации и записи лёгкой квитанции `intel-pointer/1` через `IntelPublicationRepository`.
  */
 final readonly class TechSpecPublicationHandler implements StageHandler
@@ -42,19 +51,22 @@ final readonly class TechSpecPublicationHandler implements StageHandler
         private IntelSynthesisRepository $syntheses,
         private ProcessClock $clock,
         private DocumentActionRepository $documentActions = new DocumentActionRepository,
+        private AnalysisInputFragmentMetadataReader $metadataReader = new AnalysisInputFragmentMetadataReader,
+        private ?AnalysisRepresentation $representation = null,
+        private AnalysisPayloadStore $payloadStore = new AnalysisPayloadStore,
     ) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
     {
         if (! $input instanceof PublicationInput) {
-            throw new \InvalidArgumentException('Publication input required for tech spec pipeline.');
+            throw new InvalidArgumentException('Publication input required for tech spec pipeline.');
         }
 
         $execution->tick();
 
         try {
             $run = $this->analyses->getRun($input->analysisRunId);
-        } catch (\InvalidArgumentException) {
+        } catch (InvalidArgumentException) {
             return new StageBlocked(BlockedReason::ChunkConflict);
         }
 
@@ -62,7 +74,21 @@ final readonly class TechSpecPublicationHandler implements StageHandler
             return new StageBlocked(BlockedReason::ChunkConflict);
         }
 
+        // Проверяем, что исходное представление не было помечено/удалено в БД и доступно в хранилище.
+        if ($this->metadataReader->read($run->documentVersionId, $run->representationId) === null) {
+            return new StageBlocked(BlockedReason::ExtractionIncomplete);
+        }
+
+        try {
+            ($this->representation ?? app(AnalysisRepresentation::class))->text($run, $execution);
+        } catch (DependencyUnavailable) {
+            return $this->deferred(DeferralReason::StorageUnavailable);
+        } catch (InvalidArgumentException|OperationDenied) {
+            return new StageBlocked(BlockedReason::ExtractionIncomplete);
+        }
+
         $preferredEpochMonth = $this->resolvePreferredEpochMonth($run->documentVersionId);
+        $candidate = null;
 
         try {
             $candidate = $this->syntheses->findCandidateForRun(
@@ -70,16 +96,38 @@ final readonly class TechSpecPublicationHandler implements StageHandler
                 analysisRunId: $run->id,
                 preferredEpochMonth: $preferredEpochMonth,
             );
-            if ($candidate === null) {
+            if ($candidate === null || $candidate['sections_summary'] === []) {
                 return new StageBlocked(BlockedReason::ChunkConflict);
             }
 
-            $this->syntheses->verifyExternalPayload($candidate);
-        } catch (QueryException|PDOException|FilesystemException|PayloadIntegrityException|RuntimeException) {
-            return new StageDeferred(
-                DeferralReason::DependencyUnavailable,
-                new RetryAt($this->clock->dbNow()->value->modify('+'.self::RETRY_DELAY_SECONDS.' seconds')),
-            );
+            if ($candidate['payload_storage'] === PayloadStorageCode::Inline) {
+                $payload = $this->payloadStore->get(new StoredPayloadRef(
+                    storage: $candidate['payload_storage'],
+                    inlinePayload: $candidate['payload_inline'],
+                    disk: $candidate['payload_disk'],
+                    ref: $candidate['payload_ref'],
+                    byteOffset: $candidate['payload_byte_offset'],
+                    byteLength: $candidate['payload_byte_length'],
+                    sha256: $candidate['payload_sha256']->hex,
+                    bytes: $candidate['payload_bytes'],
+                ));
+                $envelope = DocumentExtractionEnvelope::fromArray($payload);
+                if ($envelope->sections === []) {
+                    return new StageBlocked(BlockedReason::ChunkConflict);
+                }
+            } else {
+                $this->syntheses->verifyExternalPayload($candidate);
+            }
+        } catch (PayloadIntegrityException) {
+            if ($candidate !== null && $candidate['payload_storage'] === PayloadStorageCode::Inline) {
+                return new StageBlocked(BlockedReason::ChunkConflict);
+            }
+
+            return $this->deferred(DeferralReason::DependencyUnavailable);
+        } catch (InvalidArgumentException) {
+            return new StageBlocked(BlockedReason::ChunkConflict);
+        } catch (QueryException|PDOException|FilesystemException|RuntimeException) {
+            return $this->deferred(DeferralReason::DependencyUnavailable);
         }
 
         return new StageSucceeded(new PublicationCompleted(
@@ -88,6 +136,14 @@ final readonly class TechSpecPublicationHandler implements StageHandler
             generation: $run->generation,
             digest: $candidate['payload_sha256'],
         ));
+    }
+
+    private function deferred(DeferralReason $reason): StageDeferred
+    {
+        return new StageDeferred(
+            $reason,
+            new RetryAt($this->clock->dbNow()->value->modify('+'.self::RETRY_DELAY_SECONDS.' seconds')),
+        );
     }
 
     private function resolvePreferredEpochMonth(int $documentVersionId): ?string

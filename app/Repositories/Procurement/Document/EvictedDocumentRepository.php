@@ -77,6 +77,9 @@ final readonly class EvictedDocumentRepository
               AND m.discovery_outcome='collecting' AND m.configuration_snapshot->>'document_id'=d.id::text)
           AND NOT EXISTS (SELECT FROM prc_process_work w WHERE w.state NOT IN ('succeeded','failed_item','cancelled','superseded')
               AND (w.document_id=d.id OR w.document_version_id=v.id OR w.analysis_run_id=a.id))
+          AND NOT EXISTS (SELECT FROM prc_process_work w JOIN prc_analysis_runs h ON h.id=w.analysis_run_id
+              WHERE h.document_version_id=v.id
+              AND w.state NOT IN ('succeeded','failed_item','cancelled','superseded'))
           AND NOT EXISTS (SELECT FROM prc_process_work w JOIN prc_analysis_windows win ON win.id=w.analysis_window_id
               JOIN prc_analysis_runs h ON h.id=win.run_id WHERE h.document_version_id=v.id
               AND w.state NOT IN ('succeeded','failed_item','cancelled','superseded'))

@@ -158,8 +158,10 @@ final readonly class TechSpecExtractionHandler implements StageHandler
         }
 
         $metadata = $this->metadataReader->read($run->documentVersionId, $run->representationId);
-        if ($metadata === null
-            || $metadata->kind !== RepresentationKind::Text->value
+        if ($metadata === null) {
+            return new StageBlocked(BlockedReason::ExtractionIncomplete);
+        }
+        if ($metadata->kind !== RepresentationKind::Text->value
             || $metadata->sizeBytes === null
             || $metadata->sizeBytes <= 0
             || $metadata->sizeBytes > $this->eligibility->maxTextBytes()) {
@@ -365,6 +367,11 @@ final readonly class TechSpecExtractionHandler implements StageHandler
         AnalysisRunSnapshot $run,
         DocumentExtractionProgress $progress,
     ): StageOutcome {
+        if ($this->metadataReader->read($run->documentVersionId, $run->representationId) === null) {
+            return new StageBlocked(BlockedReason::ExtractionIncomplete);
+        }
+
+        $candidate = null;
         try {
             $candidate = $this->syntheses->findCandidateForRun(
                 documentVersionId: $run->documentVersionId,
@@ -373,29 +380,35 @@ final readonly class TechSpecExtractionHandler implements StageHandler
             );
             if ($candidate === null
                 || $progress->payloadSha256 === null
-                || $candidate['payload_sha256']->hex !== $progress->payloadSha256->hex) {
+                || $candidate['payload_sha256']->hex !== $progress->payloadSha256->hex
+                || $candidate['sections_summary'] === []) {
                 return new StageBlocked(BlockedReason::ChunkConflict);
             }
 
-            $payload = $candidate['payload_inline'];
-            if ($payload === null && $candidate['payload_storage'] === PayloadStorageCode::S3) {
-                $payload = $this->payloadStore->get(new StoredPayloadRef(
-                    storage: $candidate['payload_storage'],
-                    inlinePayload: null,
-                    disk: $candidate['payload_disk'],
-                    ref: $candidate['payload_ref'],
-                    byteOffset: $candidate['payload_byte_offset'],
-                    byteLength: $candidate['payload_byte_length'],
-                    sha256: $candidate['payload_sha256']->hex,
-                    bytes: $candidate['payload_bytes'],
-                ));
-            }
-            if (! is_array($payload)) {
+            $payload = $this->payloadStore->get(new StoredPayloadRef(
+                storage: $candidate['payload_storage'],
+                inlinePayload: $candidate['payload_inline'],
+                disk: $candidate['payload_disk'],
+                ref: $candidate['payload_ref'],
+                byteOffset: $candidate['payload_byte_offset'],
+                byteLength: $candidate['payload_byte_length'],
+                sha256: $candidate['payload_sha256']->hex,
+                bytes: $candidate['payload_bytes'],
+            ));
+
+            $envelope = DocumentExtractionEnvelope::fromArray($payload);
+            if ($envelope->sections === []) {
                 return new StageBlocked(BlockedReason::ChunkConflict);
             }
 
-            return new StageSucceeded(DocumentExtractionEnvelope::fromArray($payload));
-        } catch (QueryException|PDOException|FilesystemException|PayloadIntegrityException|RuntimeException) {
+            return new StageSucceeded($envelope);
+        } catch (PayloadIntegrityException) {
+            if ($candidate !== null && $candidate['payload_storage'] === PayloadStorageCode::Inline) {
+                return new StageBlocked(BlockedReason::ChunkConflict);
+            }
+
+            return $this->deferred(DeferralReason::DependencyUnavailable);
+        } catch (QueryException|PDOException|FilesystemException|RuntimeException) {
             return $this->deferred(DeferralReason::DependencyUnavailable);
         } catch (\InvalidArgumentException) {
             return new StageBlocked(BlockedReason::ChunkConflict);
