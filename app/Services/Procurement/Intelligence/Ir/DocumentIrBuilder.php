@@ -1,0 +1,809 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Procurement\Intelligence\Ir;
+
+use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
+use App\Enums\Procurement\Document\PageTextStatus;
+use App\Enums\Procurement\Document\RepresentationKind;
+use App\Services\Procurement\Intelligence\Contract\PiiRedactor;
+use DOMDocument;
+use DOMElement;
+
+/**
+ * Детерминированный построитель конверта `document-ir/1` из готовых результатов `Prepare` (IR0.1, S12 §2).
+ *
+ * Особенности:
+ * - поддерживает все 4 вида частей: `flow`, `grid`, `xml_tree`, `layout`;
+ * - очищает структурный шум (повторяющиеся колонтитулы/водяные знаки, пустые хвостовые строки/столбцы, пустые листы);
+ * - маркирует шумовые части в `outline` через `noise_hint` (`null|blank|stamp_only|eds_signature|drawing_raster|duplicate_page`);
+ * - вычисляет детерминированный `structural_fingerprint`;
+ * - обязательно прогоняет `PiiRedactor::redactPayload()` ДО сохранения (`pii_state IN (1, 2)`).
+ */
+final readonly class DocumentIrBuilder
+{
+    public function __construct(
+        private PiiRedactor $redactor = new PiiRedactor,
+    ) {}
+
+    /**
+     * @param  array<string, mixed>  $meta
+     * @param  list<LayoutBlockInput>  $layoutBlocks
+     */
+    public function build(
+        RepresentationKind $kind,
+        string $content,
+        ?string $sourceExt = null,
+        string $mime = 'text/plain',
+        array $meta = [],
+        ?PrepareOcrCheckpoint $manifest = null,
+        array $layoutBlocks = [],
+    ): DocumentIrEnvelope {
+        $ext = $this->normalizeExtension($sourceExt);
+        $parts = [];
+        $outline = [];
+        $sheetCount = 0;
+        $pageCount = 0;
+
+        $isBinaryPdf = $this->isBinaryPdfPayload($kind, $content);
+
+        if ($kind === RepresentationKind::TextGrid) {
+            [$gridParts, $gridOutline] = $this->buildGridParts($this->sanitizeUtf8($content), $meta);
+            $parts = $gridParts;
+            $outline = $gridOutline;
+            $sheetCount = count($gridParts);
+        } elseif ($kind === RepresentationKind::StructuredXml) {
+            [$xmlPart, $xmlOutline] = $this->buildXmlPart($this->sanitizeUtf8($content), 0);
+            $parts[] = $xmlPart;
+            $outline[] = $xmlOutline;
+        } elseif (! $isBinaryPdf && trim($content) !== '') {
+            [$flowParts, $flowOutline] = $this->buildFlowParts($this->sanitizeUtf8($content));
+            $parts = $flowParts;
+            $outline = $flowOutline;
+            $pageCount = count($flowParts);
+        }
+
+        // Добавляем OCR/визуальные/встроенные layout-блоки (включая скриншоты Ozon/WB, переданные через LayoutBlockInput).
+        foreach ($layoutBlocks as $layoutInput) {
+            $partIndex = count($parts);
+            [$layoutPart, $layoutOutline] = $this->buildLayoutPart($layoutInput, $partIndex);
+            $parts[] = $layoutPart;
+            $outline[] = $layoutOutline;
+            $pageCount = max($pageCount, $layoutInput->page);
+        }
+
+        // Если для бинарного PDF не передано layout-блоков, фиксируем минимальную часть с честным noise_hint.
+        if ($parts === []) {
+            $noiseHint = $isBinaryPdf ? 'drawing_raster' : 'blank';
+            $parts[] = [
+                'kind' => $isBinaryPdf ? 'layout' : 'flow',
+                'page' => 1,
+                'blocks' => [],
+            ];
+            $outline[] = [
+                'part_index' => 0,
+                'title' => $isBinaryPdf ? 'PDF (без текстового слоя)' : 'Пустой документ',
+                'kind' => $isBinaryPdf ? 'layout' : 'flow',
+                'kind_hint' => null,
+                'noise_hint' => $noiseHint,
+                'blocks' => 0,
+            ];
+            $pageCount = 1;
+        }
+
+        if ($manifest !== null && $manifest->originalPages > $pageCount) {
+            $pageCount = $manifest->originalPages;
+        } elseif (is_int($meta['page_count'] ?? null) && $meta['page_count'] > $pageCount) {
+            $pageCount = $meta['page_count'];
+        }
+
+        $ocrQuality = $this->resolveOcrQuality($kind, $meta, $manifest, $layoutBlocks);
+        $orientationFixed = (bool) ($meta['orientation_fixed'] ?? false);
+
+        // Обязательная очистка ПДн (152-ФЗ) ДО расчёта отпечатка/сохранения слепка.
+        $redaction = $this->redactor->redactPayload([
+            'outline' => $outline,
+            'parts' => $parts,
+        ]);
+
+        /** @var list<array<string, mixed>> $cleanOutline */
+        $cleanOutline = array_values(is_array($redaction->payload['outline'] ?? null) ? $redaction->payload['outline'] : []);
+        /** @var list<array<string, mixed>> $cleanParts */
+        $cleanParts = array_values(is_array($redaction->payload['parts'] ?? null) ? $redaction->payload['parts'] : []);
+
+        $structuralFingerprint = $this->computeStructuralFingerprint($cleanOutline, $cleanParts);
+        $kindFlags = DocumentIrEnvelope::computeKindFlags($cleanParts);
+
+        $envelopeMeta = [
+            'source_ext' => $ext,
+            'mime' => $mime !== '' ? $mime : 'application/octet-stream',
+            'builder_version' => DocumentIrEnvelope::BUILDER_VERSION,
+            'page_count' => $pageCount,
+            'sheet_count' => $sheetCount,
+            'ocr_quality' => DocumentIrEnvelope::ocrQualityLabel($ocrQuality),
+            'orientation_fixed' => $orientationFixed,
+            'pii_state' => $redaction->piiState->value,
+        ];
+
+        return new DocumentIrEnvelope(
+            schema: DocumentIrEnvelope::SCHEMA,
+            meta: $envelopeMeta,
+            outline: $cleanOutline,
+            parts: $cleanParts,
+            kindFlags: $kindFlags,
+            ocrQuality: $ocrQuality,
+            piiState: $redaction->piiState,
+            redactorVersion: $redaction->redactorVersion,
+            structuralFingerprint: $structuralFingerprint,
+            builderVersion: DocumentIrEnvelope::BUILDER_VERSION,
+            sourceExt: $ext,
+        );
+    }
+
+    /**
+     * @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>}
+     */
+    private function buildFlowParts(string $content): array
+    {
+        $rawPages = $this->splitFlowPages($content);
+        $lineFrequency = [];
+
+        foreach ($rawPages as $pageLines) {
+            $first = $this->firstNonEmptyLine($pageLines);
+            $last = $this->lastNonEmptyLine($pageLines);
+            foreach (array_unique(array_filter([$first, $last], static fn (?string $line): bool => $line !== null && mb_strlen($line) <= 160)) as $edgeLine) {
+                $norm = $this->normalizeNoiseLine($edgeLine);
+                $lineFrequency[$norm] = ($lineFrequency[$norm] ?? 0) + 1;
+            }
+        }
+
+        // Повторяющиеся колонтитулы/водяные знаки (на >=3 страницах при наличии >=3 страниц) схлопываем.
+        $boilerplate = [];
+        if (count($rawPages) >= 3) {
+            foreach ($lineFrequency as $norm => $freq) {
+                if ($freq >= 3 && $norm !== '') {
+                    $boilerplate[$norm] = true;
+                }
+            }
+        }
+
+        $parts = [];
+        $outline = [];
+        $seenNormalizedPages = [];
+
+        foreach ($rawPages as $pageNumber => $lines) {
+            $blocks = [];
+            $textLines = [];
+            $title = null;
+
+            foreach ($lines as $rawLine) {
+                $line = $this->normalizeWhitespace($rawLine);
+                if ($line === '') {
+                    continue;
+                }
+                if (isset($boilerplate[$this->normalizeNoiseLine($line)])) {
+                    continue;
+                }
+
+                $type = $this->classifyFlowLine($line);
+                if ($title === null && $type === 'heading') {
+                    $title = mb_substr($line, 0, 120);
+                }
+
+                $blocks[] = [
+                    'type' => $type,
+                    'text' => $line,
+                ];
+                $textLines[] = $line;
+            }
+
+            $pageText = implode("\n", $textLines);
+            $pageHash = hash('sha256', mb_strtolower($pageText));
+            $noiseHint = $this->detectFlowNoiseHint($pageText, isset($seenNormalizedPages[$pageHash]));
+
+            if ($pageText !== '') {
+                $seenNormalizedPages[$pageHash] = true;
+            }
+
+            $partIndex = count($parts);
+            $parts[] = [
+                'kind' => 'flow',
+                'page' => $pageNumber,
+                'blocks' => $noiseHint === 'blank' ? [] : $blocks,
+            ];
+
+            $outline[] = [
+                'part_index' => $partIndex,
+                'title' => $title ?? "Страница {$pageNumber}",
+                'kind' => 'flow',
+                'kind_hint' => $this->detectKindHint($pageText),
+                'noise_hint' => $noiseHint,
+                'blocks' => $noiseHint === 'blank' ? 0 : count($blocks),
+            ];
+        }
+
+        return [$parts, $outline];
+    }
+
+    /**
+     * @param  array<string, mixed>  $meta
+     * @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>}
+     */
+    private function buildGridParts(string $content, array $meta): array
+    {
+        $rawSheets = $this->splitGridSheets($content);
+        $metaMergedBySheet = $this->extractMetaMergedRanges($meta);
+
+        $parts = [];
+        $outline = [];
+
+        foreach ($rawSheets as $sheetIdx => $sheet) {
+            $name = $sheet['name'];
+            $lines = $sheet['lines'];
+            $separator = $this->detectGridSeparator($lines);
+
+            $parsedRows = [];
+            $maxCol = -1;
+
+            foreach ($lines as $rawLine) {
+                if (trim($rawLine) === '') {
+                    $parsedRows[] = [];
+
+                    continue;
+                }
+
+                $cells = $separator === "\t"
+                    ? explode("\t", $rawLine)
+                    : array_map('trim', explode($separator, $rawLine));
+
+                // Обрезаем пустые хвостовые столбцы строки.
+                while ($cells !== [] && trim((string) end($cells)) === '') {
+                    array_pop($cells);
+                }
+
+                if ($cells === []) {
+                    $parsedRows[] = [];
+
+                    continue;
+                }
+
+                $sparse = [];
+                foreach ($cells as $colIdx => $rawVal) {
+                    $val = trim($rawVal);
+                    if ($val === '') {
+                        continue;
+                    }
+                    $maxCol = max($maxCol, $colIdx);
+                    $sparse[] = [$colIdx, $val, null, null];
+                }
+
+                $parsedRows[] = $sparse;
+            }
+
+            // Обрезаем пустые хвостовые строки.
+            while ($parsedRows !== [] && end($parsedRows) === []) {
+                array_pop($parsedRows);
+            }
+
+            // Убираем ведущие пустые строки, если лист полностью пустой.
+            $nonEmptyRows = array_values(array_filter($parsedRows, static fn (array $r): bool => $r !== []));
+            $isBlank = $nonEmptyRows === [];
+
+            $mergedRanges = $metaMergedBySheet[$name] ?? $metaMergedBySheet[$sheetIdx] ?? [];
+            $sampleText = $this->gridSampleText($name, $nonEmptyRows);
+            $noiseHint = $isBlank ? 'blank' : $this->detectFlowNoiseHint($sampleText, false);
+
+            $partIndex = count($parts);
+            $parts[] = [
+                'kind' => 'grid',
+                'sheet' => $name,
+                'cols' => $isBlank ? 0 : ($maxCol + 1),
+                'merged_ranges' => $mergedRanges,
+                'rows' => $isBlank ? [] : $nonEmptyRows,
+            ];
+
+            $outline[] = [
+                'part_index' => $partIndex,
+                'title' => $name,
+                'kind' => 'grid',
+                'kind_hint' => $isBlank ? null : $this->detectKindHint($sampleText),
+                'noise_hint' => $noiseHint,
+                'rows' => $isBlank ? 0 : count($nonEmptyRows),
+            ];
+        }
+
+        return [$parts, $outline];
+    }
+
+    /**
+     * @return array{0: array<string, mixed>, 1: array<string, mixed>}
+     */
+    private function buildXmlPart(string $content, int $partIndex): array
+    {
+        $trimmed = trim($content);
+        $rootName = 'raw';
+        $namespace = null;
+        $tree = ['raw' => $trimmed];
+        $noiseHint = $trimmed === '' ? 'blank' : null;
+
+        if ($trimmed !== '' && str_starts_with($trimmed, '<')) {
+            $dom = new DOMDocument;
+            $previousUseErrors = libxml_use_internal_errors(true);
+            try {
+                $loaded = $dom->loadXML($trimmed, LIBXML_NONET | LIBXML_COMPACT | LIBXML_NOBLANKS);
+                if ($loaded && $dom->documentElement instanceof DOMElement) {
+                    $rootName = $dom->documentElement->nodeName;
+                    $namespace = $dom->documentElement->namespaceURI !== '' ? $dom->documentElement->namespaceURI : null;
+                    $tree = $this->xmlElementToArray($dom->documentElement);
+                    $noiseHint = null;
+                }
+            } finally {
+                libxml_clear_errors();
+                libxml_use_internal_errors($previousUseErrors);
+            }
+        }
+
+        $part = [
+            'kind' => 'xml_tree',
+            'root' => $rootName,
+            'namespace' => $namespace,
+            'tree' => $tree,
+        ];
+
+        $outline = [
+            'part_index' => $partIndex,
+            'title' => $rootName,
+            'kind' => 'xml_tree',
+            'kind_hint' => $this->detectKindHint($rootName.' '.mb_substr($trimmed, 0, 500)),
+            'noise_hint' => $noiseHint,
+        ];
+
+        return [$part, $outline];
+    }
+
+    /**
+     * @return array{0: array<string, mixed>, 1: array<string, mixed>}
+     */
+    private function buildLayoutPart(LayoutBlockInput $input, int $partIndex): array
+    {
+        $hasTextOrTable = false;
+        $sampleParts = [];
+
+        foreach ($input->blocks as $block) {
+            $type = $block['type'] ?? '';
+            if ($type === 'text' || $type === 'table') {
+                $hasTextOrTable = true;
+            }
+            if (is_string($block['text'] ?? null) && trim($block['text']) !== '') {
+                $sampleParts[] = trim($block['text']);
+            }
+        }
+
+        $sampleText = implode(' ', $sampleParts);
+        $noiseHint = match (true) {
+            $input->blocks === [] => 'blank',
+            ! $hasTextOrTable => 'drawing_raster',
+            default => $this->detectFlowNoiseHint($sampleText, false),
+        };
+
+        $part = [
+            'kind' => 'layout',
+            'page' => $input->page,
+            'width' => $input->width,
+            'height' => $input->height,
+            'rotation_deg' => $input->rotationDeg,
+            'blocks' => $input->blocks,
+        ];
+
+        $kindHint = $this->detectKindHint($sampleText);
+        if ($kindHint === null && preg_match('/ozon|wildberries|wb\b|маркетплейс/iu', ($input->title ?? '').' '.$sampleText) === 1) {
+            $kindHint = 'marketplace_offer';
+        }
+
+        $outline = [
+            'part_index' => $partIndex,
+            'title' => $input->title ?? "Страница {$input->page} (layout)",
+            'kind' => 'layout',
+            'kind_hint' => $kindHint,
+            'noise_hint' => $noiseHint,
+            'blocks' => count($input->blocks),
+        ];
+
+        return [$part, $outline];
+    }
+
+    /**
+     * @return array<int, list<string>>
+     */
+    private function splitFlowPages(string $content): array
+    {
+        $normalized = str_replace(["\r\n", "\r"], "\n", $content);
+        if (preg_match('/^\[page:(\d+)\]\s*$/m', $normalized) === 1) {
+            $matches = preg_split('/^\[page:(\d+)\]\s*$/m', $normalized, -1, PREG_SPLIT_DELIM_CAPTURE);
+            if (is_array($matches) && count($matches) >= 3) {
+                $pages = [];
+                $leading = trim($matches[0]);
+                if ($leading !== '') {
+                    $pages[1] = explode("\n", $leading);
+                }
+                for ($i = 1; $i + 1 < count($matches); $i += 2) {
+                    $pageNum = max(1, (int) $matches[$i]);
+                    $pages[$pageNum] = explode("\n", $matches[$i + 1]);
+                }
+                ksort($pages);
+
+                return $pages;
+            }
+        }
+
+        if (str_contains($normalized, "\f")) {
+            $chunks = explode("\f", $normalized);
+            $pages = [];
+            foreach ($chunks as $idx => $chunk) {
+                $pages[$idx + 1] = explode("\n", $chunk);
+            }
+
+            return $pages;
+        }
+
+        return [1 => explode("\n", $normalized)];
+    }
+
+    /**
+     * @return list<array{name: string, lines: list<string>}>
+     */
+    private function splitGridSheets(string $content): array
+    {
+        $normalized = str_replace(["\r\n", "\r"], "\n", $content);
+        $lines = explode("\n", $normalized);
+        $sheets = [];
+        $currentName = null;
+        $currentLines = [];
+
+        foreach ($lines as $line) {
+            if (preg_match('/^(?:===\s*(?:Лист|Sheet)\s*:\s*(.+?)\s*===|\[sheet:\s*(.+?)\s*\])$/iu', trim($line), $match) === 1) {
+                if ($currentName !== null || $currentLines !== []) {
+                    $sheets[] = [
+                        'name' => $currentName ?? 'Лист 1',
+                        'lines' => $currentLines,
+                    ];
+                }
+                $currentName = trim($match[1] !== '' ? $match[1] : $match[2]);
+                $currentLines = [];
+
+                continue;
+            }
+            $currentLines[] = $line;
+        }
+
+        $sheets[] = [
+            'name' => $currentName ?? 'Лист 1',
+            'lines' => $currentLines,
+        ];
+
+        return $sheets;
+    }
+
+    /**
+     * @param  list<string>  $lines
+     * @return non-empty-string
+     */
+    private function detectGridSeparator(array $lines): string
+    {
+        foreach ($lines as $line) {
+            if (str_contains($line, "\t")) {
+                return "\t";
+            }
+        }
+
+        foreach ($lines as $line) {
+            if (str_contains($line, ' | ')) {
+                return ' | ';
+            }
+        }
+
+        return "\t";
+    }
+
+    /**
+     * @param  array<string, mixed>  $meta
+     * @return array<int|string, list<string>>
+     */
+    private function extractMetaMergedRanges(array $meta): array
+    {
+        $result = [];
+        $raw = $meta['merged_ranges'] ?? null;
+        if (is_array($raw)) {
+            if (array_is_list($raw)) {
+                $result[0] = array_values(array_map('strval', array_filter($raw, 'is_scalar')));
+            } else {
+                foreach ($raw as $sheetKey => $ranges) {
+                    if (is_array($ranges)) {
+                        $result[(string) $sheetKey] = array_values(array_map('strval', array_filter($ranges, 'is_scalar')));
+                    }
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function xmlElementToArray(DOMElement $element): array
+    {
+        $attrs = [];
+        foreach ($element->attributes as $attr) {
+            $attrs[$attr->nodeName] = $attr->nodeValue;
+        }
+
+        $children = [];
+        $textParts = [];
+
+        foreach ($element->childNodes as $child) {
+            if ($child instanceof DOMElement) {
+                $children[] = $this->xmlElementToArray($child);
+            } elseif (in_array($child->nodeType, [XML_TEXT_NODE, XML_CDATA_SECTION_NODE], true)) {
+                $text = trim((string) $child->nodeValue);
+                if ($text !== '') {
+                    $textParts[] = $text;
+                }
+            }
+        }
+
+        $node = ['tag' => $element->nodeName];
+        if ($attrs !== []) {
+            $node['attrs'] = $attrs;
+        }
+        if ($textParts !== []) {
+            $node['text'] = implode(' ', $textParts);
+        }
+        if ($children !== []) {
+            $node['children'] = $children;
+        }
+
+        return $node;
+    }
+
+    /**
+     * @param  array<string, mixed>  $meta
+     * @param  list<LayoutBlockInput>  $layoutBlocks
+     */
+    private function resolveOcrQuality(
+        RepresentationKind $kind,
+        array $meta,
+        ?PrepareOcrCheckpoint $manifest,
+        array $layoutBlocks,
+    ): int {
+        if (array_key_exists('ocr_quality', $meta) && (is_string($meta['ocr_quality']) || is_int($meta['ocr_quality']))) {
+            return DocumentIrEnvelope::ocrQualityCode($meta['ocr_quality']);
+        }
+
+        if ($manifest !== null) {
+            $hasOcr = false;
+            $hasLow = false;
+            foreach ($manifest->pages() as $page) {
+                if (in_array($page->status, [PageTextStatus::Failed, PageTextStatus::Unrecognized, PageTextStatus::NotAttempted], true)) {
+                    $hasLow = true;
+                } elseif ($page->status === PageTextStatus::OcrText) {
+                    $hasOcr = true;
+                }
+            }
+
+            if ($hasLow) {
+                return DocumentIrEnvelope::OCR_LOW;
+            }
+            if ($hasOcr) {
+                $conf = $meta['ocr_conf'] ?? null;
+
+                return (is_numeric($conf) && (float) $conf < 0.7)
+                    ? DocumentIrEnvelope::OCR_LOW
+                    : DocumentIrEnvelope::OCR_HIGH;
+            }
+
+            return DocumentIrEnvelope::OCR_NATIVE;
+        }
+
+        $confs = [];
+        foreach ($layoutBlocks as $layout) {
+            foreach ($layout->blocks as $block) {
+                if (is_numeric($block['ocr_conf'] ?? null)) {
+                    $confs[] = (float) $block['ocr_conf'];
+                }
+            }
+        }
+        if ($confs !== []) {
+            $avg = array_sum($confs) / count($confs);
+
+            return $avg < 0.7 ? DocumentIrEnvelope::OCR_LOW : DocumentIrEnvelope::OCR_HIGH;
+        }
+
+        return $kind === RepresentationKind::PdfOcr
+            ? DocumentIrEnvelope::OCR_HIGH
+            : DocumentIrEnvelope::OCR_NATIVE;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $outline
+     * @param  list<array<string, mixed>>  $parts
+     */
+    private function computeStructuralFingerprint(array $outline, array $parts): string
+    {
+        $signature = [];
+        foreach ($outline as $idx => $entry) {
+            $part = $parts[$idx] ?? [];
+            $kind = is_string($entry['kind'] ?? null) ? $entry['kind'] : '';
+            $title = is_string($entry['title'] ?? null) ? $this->normalizeNoiseLine($entry['title']) : '';
+            $headers = [];
+
+            if ($kind === 'grid' && is_array($part['rows'] ?? null) && isset($part['rows'][0]) && is_array($part['rows'][0])) {
+                foreach ($part['rows'][0] as $cell) {
+                    if (is_array($cell) && isset($cell[1]) && is_string($cell[1])) {
+                        $headers[] = $this->normalizeNoiseLine($cell[1]);
+                    }
+                }
+            } elseif ($kind === 'xml_tree' && is_string($part['root'] ?? null)) {
+                $headers[] = mb_strtolower($part['root']);
+            }
+
+            $signature[] = [
+                'kind' => $kind,
+                'title' => $title,
+                'headers' => $headers,
+            ];
+        }
+
+        $encoded = json_encode($signature, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return hash('sha256', $encoded);
+    }
+
+    private function detectFlowNoiseHint(string $text, bool $isDuplicate): ?string
+    {
+        $trimmed = trim($text);
+        if ($trimmed === '') {
+            return 'blank';
+        }
+        if ($isDuplicate) {
+            return 'duplicate_page';
+        }
+        if (mb_strlen($trimmed) <= 600 && preg_match('/подписано\s+эп|усиленной\s+квалифицированной\s+электронной\s+подписью|сертификат:\s*[0-9a-f]/iu', $trimmed) === 1) {
+            return 'eds_signature';
+        }
+        if (mb_strlen($trimmed) <= 200 && preg_match('/^(?:м\.?\s*п\.?|печать|штамп|копия\s+верна)[\s.,!;:]*$/iu', $trimmed) === 1) {
+            return 'stamp_only';
+        }
+
+        return null;
+    }
+
+    private function detectKindHint(string $text): ?string
+    {
+        if (trim($text) === '') {
+            return null;
+        }
+        if (preg_match('/л\s*с\s*р|локальн\w*\s+смет|гэсн|фер|тер\b|сметн\w*\s+стоимост|объектная\s+смета|сводный\s+сметный/iu', $text) === 1) {
+            return 'estimate';
+        }
+        if (preg_match('/ведомост\w*\s+объем|вор\b/iu', $text) === 1) {
+            return 'vor';
+        }
+        if (preg_match('/спецификаци\w*/iu', $text) === 1) {
+            return 'specification';
+        }
+        if (preg_match('/техническ\w*\s+задани|\bтз\b/iu', $text) === 1) {
+            return 'tech_spec';
+        }
+        if (preg_match('/ozon|wildberries|маркетплейс/iu', $text) === 1) {
+            return 'marketplace_offer';
+        }
+
+        return null;
+    }
+
+    private function classifyFlowLine(string $line): string
+    {
+        if (preg_match('/^(?:[-*•–]\s+|\d+[.)]\s+)/u', $line) === 1) {
+            return 'list_item';
+        }
+        if (mb_strlen($line) <= 100 && preg_match('/^(?:раздел|глава|приложение|\d+\.\s+[А-ЯЁA-Z])/u', $line) === 1) {
+            return 'heading';
+        }
+
+        return 'paragraph';
+    }
+
+    /**
+     * @param  list<string>  $lines
+     */
+    private function firstNonEmptyLine(array $lines): ?string
+    {
+        foreach ($lines as $line) {
+            $trimmed = $this->normalizeWhitespace($line);
+            if ($trimmed !== '') {
+                return $trimmed;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<string>  $lines
+     */
+    private function lastNonEmptyLine(array $lines): ?string
+    {
+        for ($i = count($lines) - 1; $i >= 0; $i--) {
+            $trimmed = $this->normalizeWhitespace($lines[$i]);
+            if ($trimmed !== '') {
+                return $trimmed;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<list<array{0: int, 1: string, 2: null, 3: null}>>  $rows
+     */
+    private function gridSampleText(string $sheetName, array $rows): string
+    {
+        $chunks = [$sheetName];
+        $limit = min(5, count($rows));
+        for ($i = 0; $i < $limit; $i++) {
+            foreach ($rows[$i] as $cell) {
+                $chunks[] = $cell[1];
+            }
+        }
+
+        return implode(' ', $chunks);
+    }
+
+    private function normalizeWhitespace(string $value): string
+    {
+        $replaced = preg_replace('/[\h\x{00A0}]+/u', ' ', $value);
+
+        return trim($replaced ?? $value);
+    }
+
+    private function normalizeNoiseLine(string $value): string
+    {
+        $lower = mb_strtolower($this->normalizeWhitespace($value));
+        $digitsNormalized = preg_replace('/\d+/u', '#', $lower);
+
+        return $digitsNormalized ?? $lower;
+    }
+
+    private function sanitizeUtf8(string $value): string
+    {
+        if (mb_check_encoding($value, 'UTF-8')) {
+            return $value;
+        }
+
+        $cleaned = @iconv('UTF-8', 'UTF-8//IGNORE', $value);
+
+        return is_string($cleaned) ? $cleaned : '';
+    }
+
+    private function isBinaryPdfPayload(RepresentationKind $kind, string $content): bool
+    {
+        if (in_array($kind, [RepresentationKind::Pdf, RepresentationKind::PdfAlt], true)) {
+            return true;
+        }
+
+        return str_starts_with($content, '%PDF-');
+    }
+
+    private function normalizeExtension(?string $sourceExt): ?string
+    {
+        if ($sourceExt === null) {
+            return null;
+        }
+
+        $ext = strtolower(ltrim(trim($sourceExt), '.'));
+
+        return $ext === '' ? null : $ext;
+    }
+}

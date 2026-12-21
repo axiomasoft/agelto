@@ -43,6 +43,7 @@ use App\Repositories\Procurement\Document\PrepareSourceRepository;
 use App\Repositories\Procurement\Document\PrepareStorageRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Diagnostics\AttemptFailureRepository;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrPublisher;
 use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveUnsupportedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
@@ -77,6 +78,7 @@ final readonly class PrepareHandler implements StageHandler
         private PrepareWorkspace $workspace,
         private PrepareStageDispatcher $dispatcher,
         private ?PrepareReuseService $reuse = null,
+        private ?DocumentIrPublisher $irPublisher = null,
     ) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
@@ -148,6 +150,8 @@ final readonly class PrepareHandler implements StageHandler
                     policy: $this->policy,
                 );
                 if ($reused !== null && ! $this->shouldSkipGsfxContainerReuse($version, $reused->meta)) {
+                    $this->touchDocumentIrBestEffort($source->blob->hash->hex);
+
                     return new StageSucceeded($reused);
                 }
             }
@@ -227,7 +231,7 @@ final readonly class PrepareHandler implements StageHandler
             if ($outcome instanceof StageSucceeded && $outcome->result instanceof PreparedDocument) {
                 $keepOutput = true;
                 $prepared = $outcome->result;
-                $outcome = new StageSucceeded(new PreparedDocument(
+                $preparedWithRules = new PreparedDocument(
                     head: $prepared->head,
                     manifest: $prepared->manifest,
                     text: $prepared->text,
@@ -240,7 +244,9 @@ final readonly class PrepareHandler implements StageHandler
                     pageCount: $prepared->pageCount,
                     tokenEstimate: $prepared->tokenEstimate,
                     toolVersion: $prepared->toolVersion,
-                ));
+                );
+                $this->publishDocumentIrBestEffort($source->blob->hash->hex, $version, $preparedWithRules);
+                $outcome = new StageSucceeded($preparedWithRules);
             } elseif ($outcome instanceof StagePartial && $outcome->checkpoint instanceof PrepareOcrCheckpoint) {
                 foreach ($outcome->checkpoint->batches as $batch) {
                     if ($batch->artifact->reservation->id == $r->output->id) {
@@ -472,6 +478,36 @@ final readonly class PrepareHandler implements StageHandler
             return max((int) $document->archive_depth, $lineageDepth) >= $budget->maxDepth;
         } catch (\Throwable) {
             return true;
+        }
+    }
+
+    private function publishDocumentIrBestEffort(string $contentSha256, DocumentVersion $version, PreparedDocument $prepared): void
+    {
+        if (! (bool) config('intel.ir.enabled', false)) {
+            return;
+        }
+
+        try {
+            ($this->irPublisher ?? app(DocumentIrPublisher::class))->publishFromArtifactBestEffort(
+                contentSha256: $contentSha256,
+                version: $version,
+                prepared: $prepared,
+            );
+        } catch (\Throwable $failure) {
+            ProcessLog::sinkFailed('document_ir', $failure);
+        }
+    }
+
+    private function touchDocumentIrBestEffort(string $contentSha256): void
+    {
+        if (! (bool) config('intel.ir.enabled', false)) {
+            return;
+        }
+
+        try {
+            ($this->irPublisher ?? app(DocumentIrPublisher::class))->touchLastSeenBestEffort($contentSha256);
+        } catch (\Throwable $failure) {
+            ProcessLog::sinkFailed('document_ir_touch', $failure);
         }
     }
 }

@@ -13,4 +13,11 @@ return [
         'premake_months' => 3,
         'gin_freeze_after_months' => 2,
     ],
+
+    'ir' => [
+        'enabled' => (bool) env('INTEL_IR_ENABLED', false),
+        'storage' => env('INTEL_IR_STORAGE', 'inline_zstd'),
+        'disk' => env('INTEL_IR_DISK', 'intel_s3'),
+        'zstd_level' => (int) env('INTEL_IR_ZSTD_LEVEL', 9),
+    ],
 ];

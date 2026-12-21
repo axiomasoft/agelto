@@ -14,6 +14,7 @@ use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\BlobStore;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrPublisher;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Illuminate\Contracts\Filesystem\Filesystem;
 
@@ -28,6 +29,7 @@ final readonly class RepresentationWriter
         private StorageCapacityRepository $capacity,
         private BlobStore $blobs,
         private ArtifactGarbageCollector $gc,
+        private ?DocumentIrPublisher $irPublisher = null,
     ) {}
 
     /** @param array<string, mixed> $attributes */
@@ -94,12 +96,16 @@ final readonly class RepresentationWriter
             $attributes['size_bytes'] = $sizeBytes;
             $attributes['content_hash'] = $contentHash;
 
-            return $this->finalize->execute(
+            $representation = $this->finalize->execute(
                 version: $version,
                 kind: $kind,
                 attributes: $attributes,
                 upload: $upload,
             );
+
+            $this->publishDocumentIrBestEffort($version, $kind, $stream, $attributes);
+
+            return $representation;
         } finally {
             // Only un-transferred staging reservations are cleaned; canonical blobs stay intact.
             try {
@@ -128,5 +134,54 @@ final readonly class RepresentationWriter
         $size = hash_update_stream($context, $stream);
 
         return [hash_final($context), $size];
+    }
+
+    /**
+     * @param  resource  $stream
+     * @param  array<string, mixed>  $attributes
+     */
+    private function publishDocumentIrBestEffort(
+        DocumentVersion $version,
+        RepresentationKind $kind,
+        mixed $stream,
+        array $attributes,
+    ): void {
+        if (! (bool) config('intel.ir.enabled', false)) {
+            return;
+        }
+
+        try {
+            $sourceHash = strtolower(trim($version->content_hash));
+            if (preg_match('/^[0-9a-f]{64}$/D', $sourceHash) !== 1) {
+                return;
+            }
+
+            $this->rewind($stream);
+            $content = stream_get_contents($stream);
+            if (! is_string($content)) {
+                return;
+            }
+
+            $sourceExt = $version->extension !== ''
+                ? $version->extension
+                : (string) pathinfo($version->filename, PATHINFO_EXTENSION);
+            $mime = is_string($attributes['mime'] ?? null) && $attributes['mime'] !== ''
+                ? $attributes['mime']
+                : 'application/octet-stream';
+            $rawMeta = $attributes['meta'] ?? null;
+            /** @var array<string, mixed> $meta */
+            $meta = is_array($rawMeta) ? $rawMeta : [];
+
+            ($this->irPublisher ?? app(DocumentIrPublisher::class))->publishBestEffort(
+                contentSha256: $sourceHash,
+                kind: $kind,
+                content: $content,
+                sourceExt: $sourceExt !== '' ? $sourceExt : null,
+                mime: $mime,
+                meta: $meta,
+            );
+        } catch (\Throwable $failure) {
+            ProcessLog::sinkFailed('document_ir', $failure);
+        }
     }
 }

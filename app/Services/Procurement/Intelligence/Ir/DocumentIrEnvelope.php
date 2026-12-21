@@ -1,0 +1,197 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Procurement\Intelligence\Ir;
+
+use App\Enums\Procurement\Intelligence\Contract\PiiState;
+use InvalidArgumentException;
+
+/**
+ * Версионированный канонический конверт `document-ir/1` (IR0.1, S12 §2/§3).
+ *
+ * Жёсткий инвариант 152-ФЗ: `piiState` никогда не может быть `PiiState::Unchecked` (0).
+ */
+final readonly class DocumentIrEnvelope
+{
+    public const string SCHEMA = 'document-ir/1';
+
+    public const string BUILDER_VERSION = 'ir-builder/1.0';
+
+    public const int KIND_FLOW = 1;
+
+    public const int KIND_GRID = 2;
+
+    public const int KIND_XML_TREE = 4;
+
+    public const int KIND_LAYOUT = 8;
+
+    public const int OCR_NATIVE = 1;
+
+    public const int OCR_HIGH = 2;
+
+    public const int OCR_LOW = 3;
+
+    public const int STORAGE_INLINE_ZSTD = 1;
+
+    public const int STORAGE_S3_BUNDLE = 2;
+
+    public const int CODEC_ZSTD = 1;
+
+    public const int CODEC_GZIP = 2;
+
+    /**
+     * @param  array<string, mixed>  $meta
+     * @param  list<array<string, mixed>>  $outline
+     * @param  list<array<string, mixed>>  $parts
+     */
+    public function __construct(
+        public string $schema,
+        public array $meta,
+        public array $outline,
+        public array $parts,
+        public int $kindFlags,
+        public int $ocrQuality,
+        public PiiState $piiState,
+        public int $redactorVersion,
+        public string $structuralFingerprint,
+        public string $builderVersion = self::BUILDER_VERSION,
+        public ?string $sourceExt = null,
+    ) {
+        if ($schema !== self::SCHEMA) {
+            throw new InvalidArgumentException("Неподдерживаемая схема IR: '{$schema}'. Ожидается '".self::SCHEMA."'.");
+        }
+
+        if ($piiState === PiiState::Unchecked) {
+            throw new InvalidArgumentException('DocumentIrEnvelope запрещает pii_state=unchecked (0). Требуется clean (1) или redacted (2).');
+        }
+
+        if ($redactorVersion <= 0) {
+            throw new InvalidArgumentException('redactorVersion должен быть положительным целым числом.');
+        }
+
+        if (! in_array($ocrQuality, [self::OCR_NATIVE, self::OCR_HIGH, self::OCR_LOW], true)) {
+            throw new InvalidArgumentException("Недопустимый ocr_quality: {$ocrQuality}. Ожидается 1|2|3.");
+        }
+
+        if ($kindFlags < 0 || $kindFlags > 15) {
+            throw new InvalidArgumentException("Недопустимый kind_flags: {$kindFlags}. Ожидается 0..15.");
+        }
+
+        if (preg_match('/^[0-9a-f]{64}$/D', strtolower($structuralFingerprint)) !== 1) {
+            throw new InvalidArgumentException('structuralFingerprint должен быть 64-символьным SHA-256 hex.');
+        }
+    }
+
+    /**
+     * @return array{schema: string, meta: array<string, mixed>, outline: list<array<string, mixed>>, parts: list<array<string, mixed>>}
+     */
+    public function toArray(): array
+    {
+        return [
+            'schema' => $this->schema,
+            'meta' => $this->meta,
+            'outline' => $this->outline,
+            'parts' => $this->parts,
+        ];
+    }
+
+    public function toCanonicalJson(): string
+    {
+        return json_encode(
+            $this->toArray(),
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
+        );
+    }
+
+    public function toOutlineJson(): string
+    {
+        return json_encode(
+            $this->outline,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
+        );
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $parts
+     */
+    public static function computeKindFlags(array $parts): int
+    {
+        $flags = 0;
+        foreach ($parts as $part) {
+            $kind = $part['kind'] ?? null;
+            $flags |= match ($kind) {
+                'flow' => self::KIND_FLOW,
+                'grid' => self::KIND_GRID,
+                'xml_tree' => self::KIND_XML_TREE,
+                'layout' => self::KIND_LAYOUT,
+                default => 0,
+            };
+        }
+
+        return $flags;
+    }
+
+    public static function ocrQualityCode(string|int|null $quality): int
+    {
+        if (is_int($quality)) {
+            return in_array($quality, [self::OCR_NATIVE, self::OCR_HIGH, self::OCR_LOW], true)
+                ? $quality
+                : self::OCR_NATIVE;
+        }
+
+        return match (strtolower(trim((string) $quality))) {
+            'ocr_high', 'high', '2' => self::OCR_HIGH,
+            'ocr_low', 'low', '3' => self::OCR_LOW,
+            default => self::OCR_NATIVE,
+        };
+    }
+
+    public static function ocrQualityLabel(int $code): string
+    {
+        return match ($code) {
+            self::OCR_HIGH => 'ocr_high',
+            self::OCR_LOW => 'ocr_low',
+            default => 'native',
+        };
+    }
+
+    /**
+     * @param  array<mixed>  $decoded
+     */
+    public static function fromDecoded(
+        array $decoded,
+        string $structuralFingerprint,
+        PiiState $piiState,
+        int $redactorVersion,
+        int $kindFlags,
+        int $ocrQuality,
+        string $builderVersion,
+        ?string $sourceExt,
+    ): self {
+        $schema = is_string($decoded['schema'] ?? null) ? $decoded['schema'] : '';
+        /** @var array<string, mixed> $meta */
+        $meta = is_array($decoded['meta'] ?? null) ? $decoded['meta'] : [];
+        $rawOutline = is_array($decoded['outline'] ?? null) && array_is_list($decoded['outline']) ? $decoded['outline'] : [];
+        $rawParts = is_array($decoded['parts'] ?? null) && array_is_list($decoded['parts']) ? $decoded['parts'] : [];
+
+        /** @var list<array<string, mixed>> $outline */
+        $outline = array_values(array_filter($rawOutline, static fn (mixed $item): bool => is_array($item)));
+        /** @var list<array<string, mixed>> $parts */
+        $parts = array_values(array_filter($rawParts, static fn (mixed $item): bool => is_array($item)));
+
+        return new self(
+            schema: $schema,
+            meta: $meta,
+            outline: $outline,
+            parts: $parts,
+            kindFlags: $kindFlags,
+            ocrQuality: $ocrQuality,
+            piiState: $piiState,
+            redactorVersion: $redactorVersion,
+            structuralFingerprint: strtolower($structuralFingerprint),
+            builderVersion: $builderVersion,
+            sourceExt: $sourceExt,
+        );
+    }
+}
