@@ -129,6 +129,8 @@ test('обновлённые и новые PHP Enums 2026 содержат вс�
         'repair',
         'column_mapper',
         'attached_full',
+        'extract_tech_spec_proposal',
+        'extract_contract_draft',
     ]);
     foreach (TaskPurpose::cases() as $case) {
         expect($case->label())->not->toBe('');

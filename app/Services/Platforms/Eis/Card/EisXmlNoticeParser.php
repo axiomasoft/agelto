@@ -565,7 +565,7 @@ final readonly class EisXmlNoticeParser
                 $rawKpp = $this->firstText($xpath, ['./*[local-name()="KPP"]'], $node);
                 // Keep explicit XML <INN> format validation compatible with existing fixtures (EisAlternativeSourcesTest);
                 // strict INN-10 checksum validation is always enforced when deriving inn/kpp from IKZ customer_code.
-                $inn = $rawInn !== null && preg_match('/^(?:\d{10}|\d{12})$/D', $rawInn) === 1 ? $rawInn : null;
+                $inn = $rawInn !== null && preg_match('/^(?:\d{10}|\d{12})$/D', $rawInn) === 1 && substr($rawInn, 0, 2) !== '00' ? $rawInn : null;
                 $kpp = PartiesParser::isValidKpp($rawKpp) ? $rawKpp : null;
                 $localCustomerCode = null;
                 $derivedRegionCode = null;

@@ -405,9 +405,8 @@ def main():
         'TESSDATA_PREFIX', 'FONTCONFIG_PATH', 'SOURCE_DATE_EPOCH', 'TZ',
     )
     child_env = {k: os.environ[k] for k in allowed_env if k in os.environ}
-    if not child_env.get('LC_ALL') and not child_env.get('LC_CTYPE') and not child_env.get('LANG'):
-        child_env['LANG'] = 'C.UTF-8'
-        child_env['LC_CTYPE'] = 'C.UTF-8'
+    child_env['LANG'] = 'C.UTF-8'
+    child_env['LC_ALL'] = 'C.UTF-8'
     raw_trace_id = os.environ.get('AGELTO_TRACE_ID', '')
     if re.fullmatch(r'[0-9a-f]{32}', raw_trace_id):
         child_env['AGELTO_TRACE_ID'] = raw_trace_id

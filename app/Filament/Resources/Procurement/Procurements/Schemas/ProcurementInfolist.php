@@ -116,7 +116,7 @@ class ProcurementInfolist
                     Section::make('Сводка по сметам (425-ФЗ и дедупликация)')
                         ->columns(3)
                         ->columnSpanFull()
-                        ->visible(fn (): bool => EstimateResource::canViewAny())
+                        ->visible(fn (): bool => self::canViewEstimates())
                         ->schema([
                             TextEntry::make('estimates_canonical_total')
                                 ->label('Итого по сметам')
@@ -450,7 +450,7 @@ class ProcurementInfolist
             return $cache[$record];
         }
 
-        if (! DocumentResource::canViewAny()) {
+        if (! self::canViewDocuments()) {
             return $cache[$record] = [];
         }
 
@@ -513,17 +513,17 @@ class ProcurementInfolist
             ->columnSpanFull()
             ->visible(fn (Procurement $record, mixed $livewire): bool => $record->exists
                 && $record->id !== null
-                && DocumentResource::canViewAny()
+                && self::canViewDocuments()
                 && self::packageSnapshot($record, $livewire) !== null)
             ->headerActions([
                 Action::make('packagePrevPage')
                     ->label('Предыдущие 20')
                     ->icon(Heroicon::OutlinedChevronLeft)
                     ->color('gray')
-                    ->authorize(fn (Procurement $record): bool => ProcurementResource::canView($record) && DocumentResource::canViewAny())
+                    ->authorize(fn (Procurement $record): bool => ProcurementResource::canView($record) && self::canViewDocuments())
                     ->visible(fn (Procurement $record, mixed $livewire): bool => $livewire instanceof ViewProcurement && $livewire->packageOffset > 0)
                     ->action(function (Procurement $record, mixed $livewire): void {
-                        abort_unless(ProcurementResource::canView($record) && DocumentResource::canViewAny(), 403);
+                        abort_unless(ProcurementResource::canView($record) && self::canViewDocuments(), 403);
                         if ($livewire instanceof ViewProcurement) {
                             $livewire->previousPackagePage();
                         }
@@ -532,7 +532,7 @@ class ProcurementInfolist
                     ->label('Следующие 20')
                     ->icon(Heroicon::OutlinedChevronRight)
                     ->color('gray')
-                    ->authorize(fn (Procurement $record): bool => ProcurementResource::canView($record) && DocumentResource::canViewAny())
+                    ->authorize(fn (Procurement $record): bool => ProcurementResource::canView($record) && self::canViewDocuments())
                     ->visible(function (Procurement $record, mixed $livewire): bool {
                         if (! $livewire instanceof ViewProcurement) {
                             return false;
@@ -545,7 +545,7 @@ class ProcurementInfolist
                         return ($livewire->packageOffset + ViewProcurement::PACKAGE_PAGE_SIZE) < count($snapshot->documents);
                     })
                     ->action(function (Procurement $record, mixed $livewire): void {
-                        abort_unless(ProcurementResource::canView($record) && DocumentResource::canViewAny(), 403);
+                        abort_unless(ProcurementResource::canView($record) && self::canViewDocuments(), 403);
                         if ($livewire instanceof ViewProcurement) {
                             $livewire->nextPackagePage();
                         }
@@ -699,15 +699,15 @@ class ProcurementInfolist
             return $cache[$record];
         }
 
-        if (! ProcurementResource::canView($record) || ! DocumentResource::canViewAny()) {
+        if (! ProcurementResource::canView($record) || ! self::canViewDocuments()) {
             return $cache[$record] = null;
         }
 
         $scope = new PackageReadScope(
             procurements: ProcurementResource::ownerVisibilityQuery(),
             documents: DocumentResource::ownerVisibilityQuery(),
-            analyses: AnalysisResource::canViewAny() ? AnalysisResource::ownerVisibilityQuery() : null,
-            estimates: EstimateResource::canViewAny() ? EstimateResource::ownerVisibilityQuery() : null,
+            analyses: self::canViewAnalyses() ? AnalysisResource::ownerVisibilityQuery() : null,
+            estimates: self::canViewEstimates() ? EstimateResource::ownerVisibilityQuery() : null,
         );
 
         try {
@@ -741,8 +741,8 @@ class ProcurementInfolist
         $offset = $livewire instanceof ViewProcurement ? max(0, min($livewire->packageOffset, $total - 1)) : 0;
         $slice = array_slice($snapshot->documents, $offset, ViewProcurement::PACKAGE_PAGE_SIZE);
 
-        $canViewDocuments = DocumentResource::canViewAny();
-        $canViewAnalyses = $snapshot->capabilities->canReadAnalyses && AnalysisResource::canViewAny();
+        $canViewDocuments = self::canViewDocuments();
+        $canViewAnalyses = $snapshot->capabilities->canReadAnalyses && self::canViewAnalyses();
 
         $rows = [];
         foreach ($slice as $doc) {
@@ -801,5 +801,20 @@ class ProcurementInfolist
         }
 
         return $parts === [] ? null : implode(' · ', $parts);
+    }
+
+    private static function canViewDocuments(): bool
+    {
+        return DocumentResource::canViewAny() && DocumentResource::getAuthorizationResponse('view')->allowed();
+    }
+
+    private static function canViewAnalyses(): bool
+    {
+        return AnalysisResource::canViewAny() && AnalysisResource::getAuthorizationResponse('view')->allowed();
+    }
+
+    private static function canViewEstimates(): bool
+    {
+        return EstimateResource::canViewAny() && EstimateResource::getAuthorizationResponse('view')->allowed();
     }
 }

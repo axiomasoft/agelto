@@ -164,13 +164,23 @@ fi
 CANDIDATE_SHA="$(git -C "$TOPLEVEL_ABS" rev-parse HEAD)"
 : >"$LOG_FILE"
 
-# 1. Verify writeSet and forbiddenSet against pi/integration.
+# 1. Require clean worktree and verify writeSet/forbiddenSet against pi/integration.
 if ! SUPERVISOR_STATE_DIR="$STATE_DIR" SUPERVISOR_PLAN_DIR="$PLAN_DIR" \
-  python3 "$PROGRESS_PY" check-writeset "$SLICE" --worktree "$TOPLEVEL_ABS" --base pi/integration >>"$LOG_FILE" 2>&1; then
+  python3 "$PROGRESS_PY" check-writeset "$SLICE" --worktree "$TOPLEVEL_ABS" --base pi/integration --include-worktree >>"$LOG_FILE" 2>&1; then
   write_gate_receipt "BLOCKED" "$CANDIDATE_SHA" "[]" "[]" "[]" "[]" "writeSet or forbiddenSet violation"
   SUPERVISOR_STATE_DIR="$STATE_DIR" SUPERVISOR_PLAN_DIR="$PLAN_DIR" \
     python3 "$PROGRESS_PY" gate "$SLICE" --receipt "$RECEIPT_FILE" --status BLOCKED >>"$LOG_FILE" 2>&1 || true
   emit_result "BLOCKED" "$SLICE" "$CANDIDATE_SHA" "$RECEIPT_FILE" "STOP: writeSet/forbiddenSet violation, inspect ${LOG_FILE}"
+  exit 1
+fi
+
+DIRTY_STATUS="$(git -C "$TOPLEVEL_ABS" status --porcelain -uall)"
+if [[ -n "$DIRTY_STATUS" ]]; then
+  printf 'Dirty worktree before rig-gate:\n%s\n' "$DIRTY_STATUS" >>"$LOG_FILE"
+  write_gate_receipt "BLOCKED" "$CANDIDATE_SHA" "[]" "[]" "[]" "[]" "dirty worktree before rig-gate"
+  SUPERVISOR_STATE_DIR="$STATE_DIR" SUPERVISOR_PLAN_DIR="$PLAN_DIR" \
+    python3 "$PROGRESS_PY" gate "$SLICE" --receipt "$RECEIPT_FILE" --status BLOCKED >>"$LOG_FILE" 2>&1 || true
+  emit_result "BLOCKED" "$SLICE" "$CANDIDATE_SHA" "$RECEIPT_FILE" "STOP: uncommitted changes in worktree, inspect ${LOG_FILE}"
   exit 1
 fi
 

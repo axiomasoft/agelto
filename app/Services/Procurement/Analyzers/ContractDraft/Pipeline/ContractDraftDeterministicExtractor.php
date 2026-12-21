@@ -143,6 +143,9 @@ final readonly class ContractDraftDeterministicExtractor
             }
         }
 
+        $terms = array_slice($terms, 0, 64);
+        $schedule = array_slice($schedule, 0, 64);
+
         // Обнаружение конфликтующих сроков одного этапа без замещения.
         [$schedule, $conflictIssues] = $this->markScheduleConflicts($schedule);
         foreach ($conflictIssues as $ci) {
@@ -157,11 +160,35 @@ final readonly class ContractDraftDeterministicExtractor
             ];
         }
 
+        $keptIds = [];
+        foreach ($terms as $entry) {
+            if (is_string($entry['id'] ?? null) && $entry['id'] !== '') {
+                $keptIds[$entry['id']] = true;
+            }
+        }
+        foreach ($schedule as $entry) {
+            if (is_string($entry['id'] ?? null) && $entry['id'] !== '') {
+                $keptIds[$entry['id']] = true;
+            }
+        }
+        $review = array_values(array_filter(
+            $review,
+            static function (array $item) use ($keptIds): bool {
+                foreach ($item['ref_ids'] as $refId) {
+                    if (! isset($keptIds[$refId])) {
+                        return false;
+                    }
+                }
+
+                return true;
+            },
+        ));
+
         return [
             'schema' => ValidatedContractDraftProposal::SCHEMA_VERSION,
             'document_status' => $documentStatus,
-            'terms' => array_slice($terms, 0, 64),
-            'schedule' => array_slice($schedule, 0, 64),
+            'terms' => $terms,
+            'schedule' => $schedule,
             'review' => array_slice($review, 0, 32),
             'issues' => array_slice($this->deduplicateIssues($issues), 0, 32),
         ];
@@ -591,10 +618,10 @@ final readonly class ContractDraftDeterministicExtractor
                 $selfId = is_string($schedule[$i]['id'] ?? null) ? $schedule[$i]['id'] : '';
                 $row = $schedule[$i] ?? [];
                 $row['null_reason'] = 'conflict';
-                $row['conflict_with_ids'] = array_values(array_filter(
+                $row['conflict_with_ids'] = array_slice(array_values(array_filter(
                     $allIds,
                     static fn (string $id): bool => $id !== $selfId,
-                ));
+                )), 0, 8);
                 $schedule[$i] = $row;
                 $evidence = is_array($row['evidence'] ?? null) ? $row['evidence'] : [];
                 $firstFrag = is_array($evidence[0] ?? null) && is_string($evidence[0]['fragment_id'] ?? null)

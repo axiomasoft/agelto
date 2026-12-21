@@ -1602,7 +1602,17 @@ def cmd_check_new_tests(args: argparse.Namespace, ctx: dict[str, Any]) -> int:
         print(f"ERROR: unknown slice id {args.id}", file=sys.stderr)
         return 1
     worktree = Path(args.worktree).expanduser().resolve()
-    missing = [rel for rel in (tasks[args.id].get("new_test_files") or []) if not (worktree / rel).is_file()]
+    missing: list[str] = []
+    for rel in tasks[args.id].get("new_test_files") or []:
+        rel_norm = normalize_pattern(rel)
+        rc = subprocess.run(
+            ["git", "-C", str(worktree), "cat-file", "-e", f"HEAD:{rel_norm}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        ).returncode
+        if rc != 0:
+            missing.append(rel)
     if missing:
         print("MISSING_NEW_TEST_FILES:", file=sys.stderr)
         for rel in missing:

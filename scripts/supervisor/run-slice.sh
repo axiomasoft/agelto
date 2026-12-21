@@ -245,6 +245,16 @@ bounded_r1_r2_loop() {
     meta_receipt="${RECEIPTS_DIR}/${SLICE}-r${round_no}-meta.json"
     : >"$log_file"
 
+    if ! SUPERVISOR_STATE_DIR="$STATE_DIR" SUPERVISOR_PLAN_DIR="$PLAN_DIR" \
+      python3 "$PROGRESS_PY" claim "$SLICE" --slot "$SLOT" --branch "$branch" --worktree "$worktree" --round "$round_no" --pid "$$" --allow-retry >>"$log_file" 2>&1; then
+      head_sha="$(current_sha "$INTEGRATION_DIR")"
+      reason="failed to claim slice ${SLICE} (slot=${SLOT}, round=${round_no})"
+      rca_file="$(write_rca "IMPLEMENTATION" "BLOCKED" "BLOCKED" "1" "$head_sha" "$round_no" "$reason" "$log_file")"
+      write_meta_receipt "$meta_receipt" "BLOCKED" "BLOCKED" "1" "$head_sha" "$round_no" "$reason" "$log_file" "$mapped_model" "$touches_mig"
+      emit_result "BLOCKED" "$SLICE" "$head_sha" "$meta_receipt" "STOP: claim failed, inspect ${log_file}"
+      return 1
+    fi
+
     if ! create_worktree "$worktree" "$branch" "$round_no" "$log_file"; then
       head_sha="$(current_sha "$INTEGRATION_DIR")"
       rca_file="$(write_rca "ENVIRONMENT" "BLOCKED" "BLOCKED" "1" "$head_sha" "$round_no" "failed to prepare worktree" "$log_file")"
@@ -254,9 +264,6 @@ bounded_r1_r2_loop() {
       emit_result "BLOCKED" "$SLICE" "$head_sha" "$meta_receipt" "STOP: worktree setup failed, inspect ${log_file}"
       return 1
     fi
-
-    SUPERVISOR_STATE_DIR="$STATE_DIR" SUPERVISOR_PLAN_DIR="$PLAN_DIR" \
-      python3 "$PROGRESS_PY" claim "$SLICE" --slot "$SLOT" --branch "$branch" --worktree "$worktree" --round "$round_no" --pid "$$" --allow-retry >>"$log_file" 2>&1 || true
 
     local prompt
     if [[ "$round_no" == "1" ]]; then
@@ -361,7 +368,7 @@ writeSet (строго): ${writeset_json}
         return 1
       fi
       if ! SUPERVISOR_STATE_DIR="$STATE_DIR" SUPERVISOR_PLAN_DIR="$PLAN_DIR" \
-        python3 "$PROGRESS_PY" check-writeset "$SLICE" --worktree "$worktree" --base pi/integration >>"$log_file" 2>&1; then
+        python3 "$PROGRESS_PY" check-writeset "$SLICE" --worktree "$worktree" --base pi/integration --include-worktree >>"$log_file" 2>&1; then
         reason="writeSet or forbiddenSet violation after worker round ${round_no}"
         rca_file="$(write_rca "IMPLEMENTATION" "BLOCKED" "$worker_status" "$worker_rc" "$head_sha" "$round_no" "$reason" "$log_file")"
         write_meta_receipt "$meta_receipt" "BLOCKED" "$worker_status" "$worker_rc" "$head_sha" "$round_no" "$reason" "$log_file" "$mapped_model" "$touches_mig"

@@ -232,7 +232,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
 
         $effectiveTier = $guard?->complexityTier;
         $effectiveTrack = $guard?->analysisTrack;
-        if ($screening->document_type === AiDocumentType::TechSpec) {
+        if (in_array($screening->document_type, [AiDocumentType::TechSpec, AiDocumentType::ContractDraft], true)) {
             $effectiveTrack = ComplexityGuard::TRACK_NON_ESTIMATE;
         } elseif ($wasHybridEscalated) {
             $escalation = $this->mapping->hybridEscalation($run->id) ?? $accepted->hybridEscalationPayload;
@@ -254,12 +254,14 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             $pipeline = $this->policy->pipeline($screening->document_type)
                 ?? throw new PublicationBlocked(BlockedReason::InvalidRecipeConfiguration);
             if (! $pipeline->usesWindowPlan()) {
-                $targetRequest = $this->policy->techSpecEligibility()->buildTargetRequest($run, $screening, $metrics);
-                $this->mapping->storeDocumentRoutingInputs($run->documentVersionId, $targetRequest);
-                if ($evaluation['resolved_target'] instanceof ResolvedExecutionTarget) {
-                    $this->mapping->storeExtractionContext($run->id, AnalysisContextFactory::fromTarget($evaluation['resolved_target']));
-                } else {
-                    $this->resolveAndStoreExtractionContext($run, $targetRequest);
+                if ($screening->document_type === AiDocumentType::TechSpec) {
+                    $targetRequest = $this->policy->techSpecEligibility()->buildTargetRequest($run, $screening, $metrics);
+                    $this->mapping->storeDocumentRoutingInputs($run->documentVersionId, $targetRequest);
+                    if ($evaluation['resolved_target'] instanceof ResolvedExecutionTarget) {
+                        $this->mapping->storeExtractionContext($run->id, AnalysisContextFactory::fromTarget($evaluation['resolved_target']));
+                    } else {
+                        $this->resolveAndStoreExtractionContext($run, $targetRequest);
+                    }
                 }
                 $successors[] = new DocumentExtractionInput($run->id, $run->recipe->hash);
             } elseif ($isTrack1Native) {

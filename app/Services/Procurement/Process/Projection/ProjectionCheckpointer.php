@@ -87,7 +87,12 @@ final readonly class ProjectionCheckpointer
             }
 
             $kinds = $reducer->entityKinds();
-            $closure = $this->checkpoints->windowClosureStatus($projectorKey, $kinds, $targetCoveredUntil);
+            $closure = $this->checkpoints->windowClosureStatus(
+                $projectorKey,
+                $kinds,
+                $targetCoveredUntil,
+                $latest !== null ? $latest['covered_until'] : null,
+            );
             if (! $closure['closed']) {
                 return self::refused($closure['pending_outbox'] ? 'pending_outbox' : 'unapplied_transitions');
             }

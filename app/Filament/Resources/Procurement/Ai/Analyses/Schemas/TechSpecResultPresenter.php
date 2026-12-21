@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Ai\Analyses\Schemas;
 
 use App\Dto\Procurement\Ai\Extraction\IntelPointerProjection;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Intelligence\Contract\NullReason;
 use App\Enums\Procurement\Intelligence\Storage\SectionRoleCode;
@@ -16,6 +17,7 @@ use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisReviewRepository;
 use App\Repositories\Procurement\Document\DocumentActionRepository;
 use App\Repositories\Procurement\Intelligence\Synthesis\IntelSynthesisRepository;
+use ControLlm\Application\Schema\CanonicalJson;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Illuminate\Support\Facades\Auth;
@@ -63,11 +65,23 @@ final class TechSpecResultPresenter
 
         $payloadSections = self::extractPayloadSections($loaded['payload']);
         $dbSections = $loaded['sections'];
-        $count = max(count($payloadSections), count($dbSections));
+        /** @var array<string, list<array<string, mixed>>> $payloadQueues */
+        $payloadQueues = [];
+        foreach ($payloadSections as $payloadSection) {
+            $key = self::payloadSectionMatchKey($payloadSection);
+            $payloadQueues[$key][] = $payloadSection;
+        }
 
-        for ($index = 0; $index < $count; $index++) {
-            $dbSection = $dbSections[$index] ?? null;
-            $payloadSection = $payloadSections[$index] ?? null;
+        $index = 0;
+        foreach ($dbSections as $dbSection) {
+            $key = $dbSection['role']->key()."\0".$dbSection['section_schema']."\0".strtolower($dbSection['span_hash']);
+            $payloadSection = null;
+            if (isset($payloadQueues[$key]) && $payloadQueues[$key] !== []) {
+                $payloadSection = array_shift($payloadQueues[$key]);
+                if ($payloadQueues[$key] === []) {
+                    unset($payloadQueues[$key]);
+                }
+            }
             $sections[] = self::renderExtractionSection(
                 index: $index,
                 record: $record,
@@ -76,6 +90,21 @@ final class TechSpecResultPresenter
                 documentUrl: $documentUrl,
                 sourceState: $sourceState,
             );
+            $index++;
+        }
+
+        foreach ($payloadQueues as $remaining) {
+            foreach ($remaining as $payloadSection) {
+                $sections[] = self::renderExtractionSection(
+                    index: $index,
+                    record: $record,
+                    dbSection: null,
+                    payloadSection: $payloadSection,
+                    documentUrl: $documentUrl,
+                    sourceState: $sourceState,
+                );
+                $index++;
+            }
         }
 
         return $sections;
@@ -900,6 +929,25 @@ final class TechSpecResultPresenter
         }
 
         return $result;
+    }
+
+    /**
+     * @param  array<string, mixed>  $section
+     */
+    private static function payloadSectionMatchKey(array $section): string
+    {
+        $role = is_string($section['role'] ?? null) ? $section['role'] : '';
+        $schema = is_string($section['schema'] ?? null) ? $section['schema'] : '';
+        $rawSpanHash = $section['span_hash'] ?? null;
+        if (is_string($rawSpanHash) && preg_match('/^[0-9a-fA-F]{64}$/D', $rawSpanHash) === 1) {
+            $spanHash = strtolower($rawSpanHash);
+        } else {
+            $fragmentSpan = is_array($section['fragment_span'] ?? null) ? $section['fragment_span'] : [];
+            $fragmentSpanJson = CanonicalJson::encode($fragmentSpan === [] ? (object) [] : $fragmentSpan);
+            $spanHash = ContentHash::of($fragmentSpanJson)->hex;
+        }
+
+        return $role."\0".$schema."\0".$spanHash;
     }
 
     /**

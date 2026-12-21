@@ -432,7 +432,7 @@ final readonly class AnalysisReuseService
     private static function hasNonEstimateExtractionTask(AnalysisRunSnapshot $run): bool
     {
         foreach ($run->recipe->tasks->tasks as $task) {
-            if (TaskPurpose::fromPurpose($task->purpose) === TaskPurpose::ExtractTechSpecProposal) {
+            if (in_array(TaskPurpose::fromPurpose($task->purpose), [TaskPurpose::ExtractTechSpecProposal, TaskPurpose::ExtractContractDraft], true)) {
                 return true;
             }
         }

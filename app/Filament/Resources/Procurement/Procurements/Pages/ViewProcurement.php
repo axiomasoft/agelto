@@ -55,15 +55,15 @@ class ViewProcurement extends ViewRecord
         $this->packageSnapshotLoaded = true;
         $record = $this->getRecord();
 
-        if (! $record->exists || $record->id === null || ! ProcurementResource::canView($record) || ! DocumentResource::canViewAny()) {
+        if (! $record->exists || $record->id === null || ! ProcurementResource::canView($record) || ! self::canViewDocuments()) {
             return $this->memoizedPackageSnapshot = null;
         }
 
         $scope = new PackageReadScope(
             procurements: ProcurementResource::ownerVisibilityQuery(),
             documents: DocumentResource::ownerVisibilityQuery(),
-            analyses: AnalysisResource::canViewAny() ? AnalysisResource::ownerVisibilityQuery() : null,
-            estimates: EstimateResource::canViewAny() ? EstimateResource::ownerVisibilityQuery() : null,
+            analyses: self::canViewAnalyses() ? AnalysisResource::ownerVisibilityQuery() : null,
+            estimates: self::canViewEstimates() ? EstimateResource::ownerVisibilityQuery() : null,
         );
 
         try {
@@ -77,7 +77,7 @@ class ViewProcurement extends ViewRecord
     public function nextPackagePage(): void
     {
         $record = $this->getRecord();
-        abort_unless(ProcurementResource::canView($record) && DocumentResource::canViewAny(), 403);
+        abort_unless(ProcurementResource::canView($record) && self::canViewDocuments(), 403);
 
         $snapshot = $this->reloadPackageSnapshotForNavigation();
         if ($snapshot === null) {
@@ -97,7 +97,7 @@ class ViewProcurement extends ViewRecord
     public function previousPackagePage(): void
     {
         $record = $this->getRecord();
-        abort_unless(ProcurementResource::canView($record) && DocumentResource::canViewAny(), 403);
+        abort_unless(ProcurementResource::canView($record) && self::canViewDocuments(), 403);
 
         $snapshot = $this->reloadPackageSnapshotForNavigation();
         if ($snapshot === null) {
@@ -177,10 +177,10 @@ class ViewProcurement extends ViewRecord
                 ->label('Экспорт сводки (Excel)')
                 ->icon(Heroicon::OutlinedTableCells)
                 ->color('gray')
-                ->authorize(fn (): bool => ProcurementResource::canView($this->getRecord()) && EstimateResource::canViewAny())
+                ->authorize(fn (): bool => ProcurementResource::canView($this->getRecord()) && self::canViewEstimates())
                 ->action(function (): StreamedResponse {
                     $record = $this->getRecord();
-                    abort_unless(ProcurementResource::canView($record) && EstimateResource::canViewAny(), 403);
+                    abort_unless(ProcurementResource::canView($record) && self::canViewEstimates(), 403);
                     $binary = app(ProcurementEstimateExporter::class)->toXlsxBinary($record);
 
                     return response()->streamDownload(
@@ -195,10 +195,10 @@ class ViewProcurement extends ViewRecord
                 ->label('Экспорт сводки (JSON)')
                 ->icon(Heroicon::OutlinedArrowDownTray)
                 ->color('gray')
-                ->authorize(fn (): bool => ProcurementResource::canView($this->getRecord()) && EstimateResource::canViewAny())
+                ->authorize(fn (): bool => ProcurementResource::canView($this->getRecord()) && self::canViewEstimates())
                 ->action(function (): StreamedResponse {
                     $record = $this->getRecord();
-                    abort_unless(ProcurementResource::canView($record) && EstimateResource::canViewAny(), 403);
+                    abort_unless(ProcurementResource::canView($record) && self::canViewEstimates(), 403);
                     $json = app(ProcurementEstimateExporter::class)->toJson($record);
 
                     return response()->streamDownload(
@@ -217,5 +217,20 @@ class ViewProcurement extends ViewRecord
                 ->openUrlInNewTab()
                 ->visible(fn (): bool => ProcurementResource::externalCardUrl($this->getRecord()) !== null),
         ];
+    }
+
+    private static function canViewDocuments(): bool
+    {
+        return DocumentResource::canViewAny() && DocumentResource::getAuthorizationResponse('view')->allowed();
+    }
+
+    private static function canViewAnalyses(): bool
+    {
+        return AnalysisResource::canViewAny() && AnalysisResource::getAuthorizationResponse('view')->allowed();
+    }
+
+    private static function canViewEstimates(): bool
+    {
+        return EstimateResource::canViewAny() && EstimateResource::getAuthorizationResponse('view')->allowed();
     }
 }

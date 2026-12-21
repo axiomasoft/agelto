@@ -19,6 +19,7 @@ use App\Models\Procurement\Procurement;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\Query\Expression;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -361,6 +362,31 @@ final readonly class BaselineSearchRepository
             $visibleProcurements->whereIn('prc_procurements.id', $procurementIds);
         }
 
+        $scopedDocs = (clone $documentsScope)
+            ->publicPlatform()
+            ->whereNull('prc_documents.removed_at')
+            ->whereNull('prc_documents.deduplicated_by_document_id')
+            ->where('prc_documents.status', '!=', DocumentStatus::DeduplicatedSibling->value)
+            ->whereNotNull('prc_documents.current_version_id')
+            ->whereNotExists(static function (QueryBuilder $sub): void {
+                $sub->select(DB::raw('1'))
+                    ->from('prc_procurement_documents as pd')
+                    ->whereColumn('pd.procurement_id', 'prc_documents.procurement_id')
+                    ->whereColumn('pd.document_id', 'prc_documents.id')
+                    ->whereNotNull('pd.removed_at');
+            })
+            ->select([
+                'prc_documents.id',
+                'prc_documents.procurement_id',
+                'prc_documents.platform_id',
+                'prc_documents.current_version_id',
+                'prc_documents.parent_document_id',
+            ])
+            ->toBase();
+
+        $scopedSql = $scopedDocs->toSql();
+        $scopedBindings = $scopedDocs->getBindings();
+
         $query = (clone $documentsScope)
             ->publicPlatform()
             ->joinSub($visibleProcurements, 'vis_proc', static function (JoinClause $join): void {
@@ -378,6 +404,52 @@ final readonly class BaselineSearchRepository
                     ->whereColumn('pd.document_id', 'prc_documents.id')
                     ->whereNotNull('pd.removed_at');
             })
+            ->whereRaw(
+                new Expression(
+                    <<<SQL
+                    (
+                        prc_documents.parent_document_id IS NULL
+                        OR EXISTS (
+                            WITH RECURSIVE scoped_docs AS ({$scopedSql}),
+                            valid_chain AS (
+                                SELECT
+                                    d.id,
+                                    d.procurement_id,
+                                    d.platform_id,
+                                    d.current_version_id,
+                                    0 AS depth,
+                                    ARRAY[d.id] AS path
+                                FROM scoped_docs d
+                                WHERE d.parent_document_id IS NULL
+                                UNION ALL
+                                SELECT
+                                    c.id,
+                                    c.procurement_id,
+                                    c.platform_id,
+                                    c.current_version_id,
+                                    vc.depth + 1 AS depth,
+                                    vc.path || c.id AS path
+                                FROM scoped_docs c
+                                JOIN valid_chain vc
+                                  ON vc.id = c.parent_document_id
+                                 AND vc.procurement_id = c.procurement_id
+                                 AND vc.platform_id = c.platform_id
+                                JOIN prc_document_versions cv
+                                  ON cv.id = c.current_version_id
+                                 AND cv.document_id = c.id
+                                WHERE vc.depth < 10
+                                  AND NOT (c.id = ANY(vc.path))
+                                  AND (cv.parent_version_id IS NULL OR cv.parent_version_id = vc.current_version_id)
+                            )
+                            SELECT 1
+                            FROM valid_chain vc
+                            WHERE vc.id = prc_documents.id
+                        )
+                    )
+                    SQL
+                ),
+                $scopedBindings,
+            )
             ->select([
                 'prc_documents.id as document_id',
                 'prc_documents.procurement_id',

@@ -298,8 +298,8 @@ final readonly class PartitionRepository
 
         $prefix = preg_quote($parentName, '/');
         $pattern = $interval === 'daily'
-            ? "/^{$prefix}_(?:(?P<y1>\d{4})_(?P<m1>\d{2})_(?P<d1>\d{2})|p(?P<y2>\d{4})(?P<m2>\d{2})(?P<d2>\d{2}))$/"
-            : "/^{$prefix}_(?:(?P<y1>\d{4})_(?P<m1>\d{2})|p(?P<y2>\d{4})_(?P<m2>\d{2}))$/";
+            ? "/^{$prefix}_(?:(?P<y1>\d{4})_(?P<m1>\d{2})_(?P<d1>\d{2})|p(?P<y2>\d{4})_?(?P<m2>\d{2})_?(?P<d2>\d{2}))$/"
+            : "/^{$prefix}_(?:(?P<y1>\d{4})_(?P<m1>\d{2})|p(?P<y2>\d{4})_?(?P<m2>\d{2})(?:_?01)?)$/";
 
         $matches = [];
         foreach ($rows as $row) {

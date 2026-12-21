@@ -88,9 +88,23 @@ final readonly class ProjectionCheckpointRepository
      * @param  list<string>  $entityKinds
      * @return array{closed: bool, pending_outbox: bool, unapplied_transitions: bool}
      */
-    public function windowClosureStatus(string $projectorKey, array $entityKinds, string $coveredUntil): array
+    public function windowClosureStatus(string $projectorKey, array $entityKinds, string $coveredUntil, ?string $coveredFrom = null): array
     {
         $kindPlaceholders = LedgerRow::placeholders(count($entityKinds));
+        $coveredFromClause = $coveredFrom !== null ? 'AND t.occurred_at >= ?::timestamptz' : '';
+        $bindings = [
+            OutboxKind::Projection->value,
+            ...$entityKinds,
+            $coveredUntil,
+            $coveredUntil,
+            $projectorKey,
+            ...$entityKinds,
+        ];
+        if ($coveredFrom !== null) {
+            $bindings[] = $coveredFrom;
+        }
+        $bindings[] = $coveredUntil;
+
         $row = LedgerRow::one(
             <<<SQL
             SELECT
@@ -98,7 +112,10 @@ final readonly class ProjectionCheckpointRepository
                     SELECT 1
                     FROM prc_process_outbox o
                     LEFT JOIN prc_process_transitions t
-                      ON o.dedup_key = 'project:' || t.event_id::text
+                      ON t.event_id = CASE
+                          WHEN o.dedup_key ~ '^project:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+                          THEN substring(o.dedup_key FROM 9)::uuid
+                      END
                     WHERE o.kind = ?
                       AND o.published_at IS NULL
                       AND (
@@ -123,19 +140,12 @@ final readonly class ProjectionCheckpointRepository
                           AND t.new_state = 'admitted'
                           AND t.reason_code = 'capacity_wait'
                       )
+                      {$coveredFromClause}
                       AND t.occurred_at < ?::timestamptz
                       AND r.event_id IS NULL
                 ) AS unapplied_transitions
             SQL,
-            [
-                OutboxKind::Projection->value,
-                ...$entityKinds,
-                $coveredUntil,
-                $coveredUntil,
-                $projectorKey,
-                ...$entityKinds,
-                $coveredUntil,
-            ],
+            $bindings,
         ) ?? throw new \LogicException('Window closure query always returns a row.');
 
         $pendingOutbox = $row->bool('pending_outbox');

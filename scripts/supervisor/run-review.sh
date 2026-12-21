@@ -72,7 +72,7 @@ PY
 check_write_set_and_forbidden_set() {
   local worktree_abs="$1"
   SUPERVISOR_STATE_DIR="$STATE_DIR" SUPERVISOR_PLAN_DIR="$PLAN_DIR" \
-    python3 "$PROGRESS_PY" check-writeset "$SLICE" --worktree "$worktree_abs" --base pi/integration
+    python3 "$PROGRESS_PY" check-writeset "$SLICE" --worktree "$worktree_abs" --base pi/integration --include-worktree
 }
 
 invoke_codex_stage2() {

@@ -139,6 +139,9 @@ final readonly class PartiesParser
         if ($inn === null) {
             return false;
         }
+        if (substr($inn, 0, 2) === '00') {
+            return false;
+        }
         $length = strlen($inn);
         if ($length === 10 && ctype_digit($inn)) {
             $weights = [2, 4, 10, 3, 5, 9, 4, 6, 8];

@@ -376,6 +376,7 @@ final readonly class DemandRegistryExporter
         $clusterStatus = $cluster !== null ? $cluster->statusFor($source->id) : DuplicateClusterStatus::Canonical;
         $includedInMoney = $clusterStatus === DuplicateClusterStatus::Canonical
             && $source->estimateLevel === EstimateLevel::Local
+            && ! DemandLedgerBuilder::isOfferExampleEstimate($source)
             && $source->totalAmount !== null;
 
         return [

@@ -155,11 +155,19 @@ if git -C "$INTEGRATION_ABS" merge-base --is-ancestor "$HEAD_SHA" HEAD 2>/dev/nu
   exit 0
 fi
 
-# 1. Re-check writeSet & forbiddenSet.
+# 1. Re-check writeSet & forbiddenSet and ensure clean worktree.
 if ! SUPERVISOR_STATE_DIR="$STATE_DIR" SUPERVISOR_PLAN_DIR="$PLAN_DIR" \
-  python3 "$PROGRESS_PY" check-writeset "$SLICE" --worktree "$WORKTREE_ABS" --base pi/integration >>"$LOG_FILE" 2>&1; then
+  python3 "$PROGRESS_PY" check-writeset "$SLICE" --worktree "$WORKTREE_ABS" --base pi/integration --include-worktree >>"$LOG_FILE" 2>&1; then
   write_merge_receipt "BLOCKED" "$HEAD_SHA" "writeSet/forbiddenSet violation"
   emit_result "BLOCKED" "$SLICE" "$HEAD_SHA" "$RECEIPT_FILE" "STOP: writeSet/forbiddenSet violation, inspect ${LOG_FILE}"
+  exit 1
+fi
+
+DIRTY_STATUS="$(git -C "$WORKTREE_ABS" status --porcelain -uall)"
+if [[ -n "$DIRTY_STATUS" ]]; then
+  printf 'Dirty worktree before merge:\n%s\n' "$DIRTY_STATUS" >>"$LOG_FILE"
+  write_merge_receipt "BLOCKED" "$HEAD_SHA" "dirty worktree before merge"
+  emit_result "BLOCKED" "$SLICE" "$HEAD_SHA" "$RECEIPT_FILE" "STOP: uncommitted changes in worktree, inspect ${LOG_FILE}"
   exit 1
 fi
 

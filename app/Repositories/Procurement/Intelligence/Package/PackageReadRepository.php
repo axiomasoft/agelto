@@ -290,13 +290,13 @@ final readonly class PackageReadRepository
                     $parentVersionId = $version !== null ? $version['parent_version_id'] : null;
                     $parentTitle = $chain['direct_parent_title'];
                     $archiveEntryPath = $version !== null ? $version['archive_entry_path'] : null;
+                } elseif (! $chain['inaccessible']) {
+                    $exclusions[] = new PackageExclusion($docId, PackageExclusionReason::UnverifiedParentChain);
+
+                    continue;
                 } else {
                     $hasOwnActiveLink = isset($linksByDocId[$docId]) && $linksByDocId[$docId]['removed_at'] === null;
                     if (! $hasOwnActiveLink) {
-                        if (! $chain['inaccessible']) {
-                            $exclusions[] = new PackageExclusion($docId, PackageExclusionReason::UnverifiedParentChain);
-                        }
-
                         continue;
                     }
                 }

@@ -35,12 +35,16 @@ use App\Repositories\Procurement\Intelligence\Demand\DemandEstimateReadRepositor
 use App\Repositories\Procurement\Intelligence\Synthesis\IntelSynthesisRepository;
 use App\Services\Procurement\Analyzers\TechSpec\Validation\DocumentExtractionSchemaValidator;
 use App\Services\Procurement\Intelligence\Contract\CanonicalUnit;
+use App\Services\Procurement\Intelligence\Storage\PayloadIntegrityException;
 use App\Support\Numbers\DecimalNormalizer;
 use DomainException;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
+use League\Flysystem\FilesystemException;
 use PDOException;
+use RuntimeException;
 
 /**
  * Детерминированный построитель ведомости потребности по опубликованным сметам закупки (05.1, S05).
@@ -187,7 +191,7 @@ final readonly class DemandLedgerBuilder
         foreach ($records as $record) {
             $cluster = $clusterByEstimateId[$record->id];
             $clusterStatus = $cluster->statusFor($record->id);
-            $isOfferExampleRecord = $this->isOfferExampleEstimate($record);
+            $isOfferExampleRecord = self::isOfferExampleEstimate($record);
 
             if ($clusterStatus === DuplicateClusterStatus::Canonical && ! $isOfferExampleRecord && $record->totalAmount !== null) {
                 if ($record->estimateLevel === EstimateLevel::Local) {
@@ -288,8 +292,8 @@ final readonly class DemandLedgerBuilder
             workTypeTitle: null,
             code: null,
             name: $record->title,
-            demandKind: $this->isOfferExampleEstimate($record) ? DemandKind::OfferExample : DemandKind::SummaryTotal,
-            demandSubkind: $this->isOfferExampleEstimate($record) ? DemandSubkind::OfferExample : DemandSubkind::SummaryTotal,
+            demandKind: self::isOfferExampleEstimate($record) ? DemandKind::OfferExample : DemandKind::SummaryTotal,
+            demandSubkind: self::isOfferExampleEstimate($record) ? DemandSubkind::OfferExample : DemandSubkind::SummaryTotal,
             quantity: $emptyQty,
             unitPriceCurr: null,
             totalPriceCurr: $record->totalAmount,
@@ -326,7 +330,7 @@ final readonly class DemandLedgerBuilder
 
         $includedInSupply = $this->isEligibleForSupplyTotals($record, $clusterStatus, $demandKind, $quantity, $bucket);
         $includedInMoney = $clusterStatus->isCanonical()
-            && ! $this->isOfferExampleEstimate($record)
+            && ! self::isOfferExampleEstimate($record)
             && $record->estimateLevel->isAdditiveMoneyLevel()
             && $demandKind !== DemandKind::OfferExample
             && $demandKind !== DemandKind::SummaryTotal;
@@ -454,7 +458,7 @@ final readonly class DemandLedgerBuilder
      */
     private function classifyItem(DemandEstimateRecord $record, DemandEstimateItemRecord $item): array
     {
-        if ($this->isOfferExampleEstimate($record)) {
+        if (self::isOfferExampleEstimate($record)) {
             return [DemandKind::OfferExample, DemandSubkind::OfferExample];
         }
 
@@ -506,7 +510,7 @@ final readonly class DemandLedgerBuilder
         DemandEstimateItemRecord $item,
         DemandEstimateResourceRecord $resource,
     ): array {
-        if ($this->isOfferExampleEstimate($record)) {
+        if (self::isOfferExampleEstimate($record)) {
             return [DemandKind::OfferExample, DemandSubkind::OfferExample];
         }
 
@@ -568,7 +572,7 @@ final readonly class DemandLedgerBuilder
 
         if (
             $isConfirmedSupply
-            && ! $this->isOfferExampleEstimate($record)
+            && ! self::isOfferExampleEstimate($record)
             && $demandKind === DemandKind::Supply
             && $record->estimateLevel === EstimateLevel::Local
             && $quantity->isSummable
@@ -587,7 +591,7 @@ final readonly class DemandLedgerBuilder
         NormalizedQuantity $quantity,
         DemandSheetBucket $bucket,
     ): bool {
-        if ($this->isOfferExampleEstimate($record)) {
+        if (self::isOfferExampleEstimate($record)) {
             return false;
         }
 
@@ -610,7 +614,7 @@ final readonly class DemandLedgerBuilder
         return $quantity->isSummable && ! $quantity->isDeductible && $quantity->valueSi !== null;
     }
 
-    private function isOfferExampleEstimate(DemandEstimateRecord $record): bool
+    public static function isOfferExampleEstimate(DemandEstimateRecord $record): bool
     {
         if ($record->estimateLevel->isOfferExample()) {
             return true;
@@ -782,6 +786,13 @@ final readonly class DemandLedgerBuilder
         }
 
         $documents = $query
+            ->whereNotExists(static function (QueryBuilder $sub) use ($procurementId): void {
+                $sub->select('pd.document_id')
+                    ->from('prc_procurement_documents as pd')
+                    ->where('pd.procurement_id', $procurementId)
+                    ->whereColumn('pd.document_id', 'prc_documents.id')
+                    ->whereNotNull('pd.removed_at');
+            })
             ->orderBy('id')
             ->get(['id', 'title', 'extension', 'current_version_id']);
 
@@ -806,7 +817,7 @@ final readonly class DemandLedgerBuilder
                     documentVersionId: $docVersionId,
                     includePayload: true,
                 );
-            } catch (QueryException|PDOException) {
+            } catch (QueryException|PDOException|PayloadIntegrityException|FilesystemException|RuntimeException) {
                 continue;
             }
 
