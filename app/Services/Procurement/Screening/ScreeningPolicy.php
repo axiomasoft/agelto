@@ -252,6 +252,10 @@ final readonly class ScreeningPolicy
             return true;
         }
 
-        return $type === AiDocumentType::TechSpec && (bool) config('ai.tech_spec_extraction_enabled', false);
+        if ($type === AiDocumentType::TechSpec) {
+            return (bool) config('ai.tech_spec_extraction_enabled', false);
+        }
+
+        return $type === AiDocumentType::ContractDraft && (bool) config('ai.contract_draft_extraction_enabled', false);
     }
 }

@@ -15,7 +15,7 @@ final class IsolatedPromptCanon
     public static function install(): void
     {
         $root = self::root();
-        foreach (['ai/prompts', 'estimates/ai/prompts', 'tech_specs/ai/prompts'] as $directory) {
+        foreach (['ai/prompts', 'estimates/ai/prompts', 'tech_specs/ai/prompts', 'contract_drafts/ai/prompts'] as $directory) {
             $target = $root.'/'.$directory;
             TestFilesystemIsolation::assertNoSymlinks($target);
             if (! is_dir($target) && ! mkdir($target, 0700, true)) {

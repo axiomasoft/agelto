@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Enums\Procurement\Ai\CorePromptStep;
+use App\Enums\Procurement\Analyzers\ContractDraft\ContractDraftPromptStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Enums\Procurement\Analyzers\TechSpec\TechSpecPromptStep;
 use ControLlm\Infrastructure\Eloquent\Prompt;
@@ -12,9 +13,9 @@ use Database\Seeders\PromptSeeder;
 test('сидер создаёт по одной активной protected-записи на каждое значение PromptStep', function (): void {
     app(PromptSeeder::class)->run();
 
-    expect(Prompt::query()->count())->toBe(count([...CorePromptStep::cases(), ...EstimatePromptStep::cases(), ...TechSpecPromptStep::cases()]));
+    expect(Prompt::query()->count())->toBe(count([...CorePromptStep::cases(), ...EstimatePromptStep::cases(), ...TechSpecPromptStep::cases(), ...ContractDraftPromptStep::cases()]));
 
-    foreach ([...CorePromptStep::cases(), ...EstimatePromptStep::cases(), ...TechSpecPromptStep::cases()] as $step) {
+    foreach ([...CorePromptStep::cases(), ...EstimatePromptStep::cases(), ...TechSpecPromptStep::cases(), ...ContractDraftPromptStep::cases()] as $step) {
         $prompt = Prompt::query()->where('step', $step->value)->where('is_active', true)->sole();
 
         expect($prompt->is_protected)->toBeTrue()
@@ -27,7 +28,7 @@ test('сидер идемпотентен — повторный запуск н
     app(PromptSeeder::class)->run();
     app(PromptSeeder::class)->run();
 
-    expect(Prompt::query()->count())->toBe(count([...CorePromptStep::cases(), ...EstimatePromptStep::cases(), ...TechSpecPromptStep::cases()]));
+    expect(Prompt::query()->count())->toBe(count([...CorePromptStep::cases(), ...EstimatePromptStep::cases(), ...TechSpecPromptStep::cases(), ...ContractDraftPromptStep::cases()]));
 });
 
 test('деактивация исчезнувшего файла — is_active=false, не delete', function (): void {

@@ -7,6 +7,8 @@ namespace App\Filament\Support;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\CoreLlmPurpose;
 use App\Enums\Procurement\Ai\CorePromptStep;
+use App\Enums\Procurement\Analyzers\ContractDraft\ContractDraftLlmPurpose;
+use App\Enums\Procurement\Analyzers\ContractDraft\ContractDraftPromptStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Enums\Procurement\Analyzers\TechSpec\TechSpecLlmPurpose;
@@ -30,6 +32,7 @@ final class LlmPresentation
         return CorePromptStep::tryFrom($step->value)?->label()
             ?? EstimatePromptStep::tryFrom($step->value)?->label()
             ?? TechSpecPromptStep::tryFrom($step->value)?->label()
+            ?? ContractDraftPromptStep::tryFrom($step->value)?->label()
             ?? $step->value;
     }
 
@@ -38,6 +41,7 @@ final class LlmPresentation
         return CoreLlmPurpose::tryFrom($purpose->value)?->label()
             ?? EstimateLlmPurpose::tryFrom($purpose->value)?->label()
             ?? TechSpecLlmPurpose::tryFrom($purpose->value)?->label()
+            ?? ContractDraftLlmPurpose::tryFrom($purpose->value)?->label()
             ?? $purpose->value;
     }
 

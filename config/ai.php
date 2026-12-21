@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Services\Procurement\Analyzers\ContractDraft\ContractDraftAnalyzer;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAnalyzer;
 use App\Services\Procurement\Analyzers\TechSpec\TechSpecAnalyzer;
 
@@ -42,6 +43,7 @@ return [
     */
     'model_eol_warn_days' => (int) env('AI_MODEL_EOL_WARN_DAYS', 30),
     'tech_spec_extraction_enabled' => (bool) env('AI_TECH_SPEC_EXTRACTION_ENABLED', false),
+    'contract_draft_extraction_enabled' => (bool) env('AI_CONTRACT_DRAFT_EXTRACTION_ENABLED', false),
     'tech_spec' => [
         'pilot_procurement_ids' => $parsePositiveIntList(env('AI_TECH_SPEC_PILOT_PROCUREMENT_IDS', '')),
         'pilot_document_ids' => $parsePositiveIntList(env('AI_TECH_SPEC_PILOT_DOCUMENT_IDS', '')),
@@ -192,6 +194,7 @@ return [
     'analyzers' => [
         AiDocumentType::Estimate->value => EstimateAnalyzer::class,
         AiDocumentType::TechSpec->value => TechSpecAnalyzer::class,
+        AiDocumentType::ContractDraft->value => ContractDraftAnalyzer::class,
     ],
 
     /*

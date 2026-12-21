@@ -16,6 +16,9 @@ use App\Enums\Procurement\Ai\PromptSuggestionStatus;
 use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Enums\Procurement\Analyzers\ContractDraft\ContractDraftLlmPurpose;
+use App\Enums\Procurement\Analyzers\ContractDraft\ContractDraftPromptStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Enums\Procurement\Analyzers\TechSpec\TechSpecPromptStep;
 use App\Enums\Procurement\Crawler\CrawlerMode;
@@ -144,4 +147,12 @@ test('показывает русские подписи типов докуме
         expect($estimateOptions[$step->value] ?? null)->toBe($step->label())
             ->and($step->label() === $step->value)->toBeFalse();
     }
+
+    expect($presentation->documentTypeLabel(AiDocumentType::ContractDraft))->toBe('Проект договора')
+        ->and($presentation->promptStepLabel(ContractDraftPromptStep::ExtractionContractDraft))->toBe('Извлечение проекта договора и графика')
+        ->and($presentation->stepOptionsFor(AiDocumentType::ContractDraft))
+        ->toHaveKey('extraction:contract_draft', 'Извлечение проекта договора и графика')
+        ->and(LlmPresentation::purposeOptions(purposes: [ContractDraftLlmPurpose::ExtractContractDraft]))
+        ->toBe(['extract_contract_draft' => 'Извлечение условий проекта договора'])
+        ->and(TaskPurpose::ExtractContractDraft->label())->toBe('Извлечение условий проекта договора');
 });

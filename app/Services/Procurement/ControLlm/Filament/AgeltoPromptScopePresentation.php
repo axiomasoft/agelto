@@ -6,6 +6,7 @@ namespace App\Services\Procurement\ControLlm\Filament;
 
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\CorePromptStep;
+use App\Enums\Procurement\Analyzers\ContractDraft\ContractDraftPromptStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Enums\Procurement\Analyzers\TechSpec\TechSpecPromptStep;
 use App\Filament\Support\LlmPresentation;
@@ -57,6 +58,7 @@ final readonly class AgeltoPromptScopePresentation implements PromptScopePresent
         $steps = match ($scope->key()) {
             AiDocumentType::Estimate->value => EstimatePromptStep::cases(),
             AiDocumentType::TechSpec->value => TechSpecPromptStep::cases(),
+            AiDocumentType::ContractDraft->value => ContractDraftPromptStep::cases(),
             default => [],
         };
 
