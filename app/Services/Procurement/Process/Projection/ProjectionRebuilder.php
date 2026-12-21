@@ -11,6 +11,7 @@ use App\Enums\Procurement\Process\Projection\ProjectionMode;
 use App\Enums\Procurement\Process\Projection\RebuildStatus;
 use App\Exceptions\Procurement\Process\ProjectionSchemaError;
 use App\Exceptions\Procurement\Process\RebuildAborted;
+use App\Repositories\Procurement\Process\Projection\ProjectionCheckpointRepository;
 use App\Repositories\Procurement\Process\Projection\ProjectionRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
@@ -39,9 +40,10 @@ final readonly class ProjectionRebuilder
         private ProjectionPolicy $policy,
         private ProcessTransaction $transaction,
         private ProcessClock $clock,
+        private ProjectionCheckpointRepository $checkpoints = new ProjectionCheckpointRepository,
     ) {}
 
-    public function rebuild(string $projectorKey): RebuildResult
+    public function rebuild(string $projectorKey, bool $useCheckpoint = true): RebuildResult
     {
         $reducer = $this->registry->get($projectorKey);
         $catalogHash = $this->registry->catalogHash($reducer);
@@ -71,7 +73,7 @@ final readonly class ProjectionRebuilder
                 return RebuildResult::refused($refused);
             }
 
-            return $this->build($projectorKey, $token);
+            return $this->build($projectorKey, $token, $useCheckpoint);
         } catch (RebuildAborted $abort) {
             return RebuildResult::refused($abort->status);
         } finally {
@@ -96,7 +98,7 @@ final readonly class ProjectionRebuilder
         });
     }
 
-    private function build(string $projectorKey, ProcessUuid $token): RebuildResult
+    private function build(string $projectorKey, ProcessUuid $token, bool $useCheckpoint = true): RebuildResult
     {
         $reducer = $this->registry->get($projectorKey);
         $catalogHash = $this->registry->catalogHash($reducer);
@@ -106,7 +108,7 @@ final readonly class ProjectionRebuilder
         $baseGeneration = null;
 
         try {
-            $result = $this->snapshot(function () use ($projectorKey, $token, $reducer, $catalogHash, $deadline, &$baseGeneration): RebuildResult {
+            $result = $this->snapshot(function () use ($projectorKey, $token, $reducer, $catalogHash, $deadline, $useCheckpoint, &$baseGeneration): RebuildResult {
                 $state = $this->projections->stateForUpdate($projectorKey);
                 if ($state === null || $state->mode !== ProjectionMode::Maintenance || $state->maintenanceToken?->value !== $token->value) {
                     throw new RebuildAborted(RebuildStatus::Busy);
@@ -119,7 +121,11 @@ final readonly class ProjectionRebuilder
                     throw new RebuildAborted(RebuildStatus::CatalogMismatch);
                 }
                 $kinds = $reducer->entityKinds();
-                if ($this->projections->countEvents($kinds, $this->policy->rebuildMaxEvents + 1) > $this->policy->rebuildMaxEvents) {
+                $checkpoint = $useCheckpoint ? $this->checkpoints->latestCheckpoint($projectorKey) : null;
+                $eventCountInScope = $checkpoint !== null
+                    ? $this->projections->countEventsSince($kinds, $checkpoint['covered_until'], $this->policy->rebuildMaxEvents + 1)
+                    : $this->projections->countEvents($kinds, $this->policy->rebuildMaxEvents + 1);
+                if ($eventCountInScope > $this->policy->rebuildMaxEvents) {
                     throw new RebuildAborted(RebuildStatus::TooLarge);
                 }
 
@@ -128,13 +134,23 @@ final readonly class ProjectionRebuilder
                 /** @var array<string, int> $sums ключ `metric\0dimension` */
                 $sums = [];
                 $processed = 0;
+                $tailProcessed = 0;
                 $unapplied = 0;
-                $digest = hash_init('sha256');
+                $digestBytes = ProjectionCheckpointRepository::initialDigestBytes();
+                if ($checkpoint !== null) {
+                    foreach ($checkpoint['totals'] as $row) {
+                        $sums[$row->metricKey."\0".$row->dimensionKey] = $row->value;
+                    }
+                    $processed = $checkpoint['event_count'];
+                    $digestBytes = ProjectionCheckpointRepository::digestBytesFromHex($checkpoint['digest']);
+                }
                 $after = null;
                 do {
                     $this->boundByDeadline($deadline);
                     try {
-                        $page = $this->projections->eventPage($kinds, $after, $this->policy->rebuildPage);
+                        $page = $checkpoint !== null
+                            ? $this->projections->eventPageSince($kinds, $checkpoint['covered_until'], $after, $this->policy->rebuildPage)
+                            : $this->projections->eventPage($kinds, $after, $this->policy->rebuildPage);
                     } catch (\InvalidArgumentException) {
                         // Факт ledger не выражается типизированным событием (например, пустое состояние).
                         throw new RebuildAborted(RebuildStatus::UnsupportedFact);
@@ -153,18 +169,23 @@ final readonly class ProjectionRebuilder
                             $slot = $delta->metricKey."\0".$delta->dimensionKey;
                             $sums[$slot] = ($sums[$slot] ?? 0) + $delta->amount;
                         }
-                        hash_update($digest, $event->eventId->value);
+                        $digestBytes = ProjectionCheckpointRepository::addEventToDigest($digestBytes, $event->eventId->value);
                         $ids[] = $event->eventId;
                     }
                     $this->boundByDeadline($deadline);
                     $unapplied += $this->projections->insertReceipts($projectorKey, $ids);
+                    $tailProcessed += count($page);
                     $processed += count($page);
                     $after = $ids === [] ? $after : $ids[array_key_last($ids)];
                     $this->boundByDeadline($deadline);
                 } while (count($page) === $this->policy->rebuildPage);
 
                 $this->boundByDeadline($deadline);
-                if ($this->projections->receiptCount($projectorKey, $kinds) !== $processed) {
+                $actualReceipts = $checkpoint !== null
+                    ? $this->projections->receiptCountSince($projectorKey, $kinds, $checkpoint['covered_until'])
+                    : $this->projections->receiptCount($projectorKey, $kinds);
+                $expectedReceipts = $checkpoint !== null ? $tailProcessed : $processed;
+                if ($actualReceipts !== $expectedReceipts) {
                     throw new RebuildAborted(RebuildStatus::Inconsistent);
                 }
                 $newTotals = [];
@@ -189,7 +210,15 @@ final readonly class ProjectionRebuilder
                 // (возврат closure → COMMIT) закрывает серверный transaction_timeout, см. snapshot().
                 $this->assertWithinDeadline($deadline);
 
-                return new RebuildResult(RebuildStatus::Rebuilt, $generation, $processed, $unapplied, hash_final($digest), $oldTotals, $newTotals);
+                return new RebuildResult(
+                    RebuildStatus::Rebuilt,
+                    $generation,
+                    $processed,
+                    $unapplied,
+                    ProjectionCheckpointRepository::digestHex($digestBytes),
+                    $oldTotals,
+                    $newTotals,
+                );
             }, $deadline);
         } catch (\PDOException $failure) {
             // statement_timeout (57014) — тоже bounded отказ по времени, а не частичный flip.

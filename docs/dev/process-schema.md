@@ -242,6 +242,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_21_100000_prc_eis_details_nullable_booleans.php` | keep | Снятие NOT NULL и DEFAULT false с 5 булевых флагов prc_eis_details (bid_security_required, performance_security_required, is_smp_only, anti_dumping_applied, treasury_support) для различения NULL (не наблюдалось) и false (явно не требуется). |
 | `2026_12_21_110000_partition_prc_process_outbox.php` | keep | Дневное партиционирование prc_process_outbox по RANGE (created_at) с PK (created_at, message_id), глобальная таблица идемпотентности prc_process_outbox_dedup, DLQ prc_process_outbox_dead и частичный индекс (dedup_key) WHERE published_at IS NULL. |
 | `2026_12_21_120000_create_llm_cost_daily.php` | keep | Идемпотентная витрина дневных агрегатов стоимости и токенов LLM (llm_cost_daily) с PK (day, provider, model, billing_mode) и cost_micros = NULL для subscription_quota без партиционирования vendor-таблицы llm_provider_calls (M2.4). |
+| `2026_12_21_130000_create_projection_checkpoints_and_tune_transition_indexes.php` | keep | Неизменяемые checkpoint-снимки проекций (prc_process_projection_checkpoints) и перевод prc_process_transitions_run_time_idx / work_time_idx в частичные индексы WHERE run_id/work_id IS NOT NULL по ADR 0012 (M3.1). |
 
 Параметры Process Outbox — `PARTITION BY RANGE (created_at);`
 
@@ -701,11 +702,11 @@ Constraints:
 
 Indexes:
 - `CREATE UNIQUE INDEX prc_process_transitions_control_seq_unique ON prc_process_transitions (control_id, entity_seq) WHERE control_id IS NOT NULL;`
-- `CREATE INDEX prc_process_transitions_work_time_idx ON prc_process_transitions (work_id, occurred_at, event_id);`
+- `CREATE INDEX prc_process_transitions_work_time_idx ON prc_process_transitions (work_id, occurred_at, event_id) WHERE work_id IS NOT NULL;`
 - `CREATE UNIQUE INDEX prc_process_transitions_incident_seq_unique ON prc_process_transitions (incident_id, entity_seq) WHERE incident_id IS NOT NULL;`
 - `CREATE UNIQUE INDEX prc_process_transitions_work_seq_unique ON prc_process_transitions (work_id, entity_seq) WHERE work_id IS NOT NULL;`
 - `CREATE UNIQUE INDEX prc_process_transitions_run_seq_unique ON prc_process_transitions (run_id, entity_seq) WHERE run_id IS NOT NULL;`
-- `CREATE INDEX prc_process_transitions_run_time_idx ON prc_process_transitions (run_id, occurred_at, event_id);`
+- `CREATE INDEX prc_process_transitions_run_time_idx ON prc_process_transitions (run_id, occurred_at, event_id) WHERE run_id IS NOT NULL;`
 - `CREATE INDEX prc_process_transitions_occurred_idx ON public.prc_process_transitions USING btree (occurred_at, event_id)`
 - `CREATE INDEX prc_process_transitions_work_state_time_idx ON public.prc_process_transitions USING btree (entity_kind, new_state, occurred_at) WHERE (entity_kind = 'work'::text)`
 
@@ -1569,6 +1570,28 @@ Constraints:
 
 Indexes:
 - `CREATE UNIQUE INDEX llm_financial_actions_pkey ON public.llm_financial_actions USING btree (id)`
+
+#### prc_process_projection_checkpoints
+
+Owner: `Repositories/Procurement/Process`; retention: projection.
+
+| Column | Type | Nullable | Declaration / FK installed |
+| --- | --- | --- | --- |
+| projector_key | text | no | projector_key text NOT NULL REFERENCES prc_process_projection_states(projector_key) → prc_process_projection_states(projector_key) ON DELETE NO ACTION |
+| checkpoint_generation | bigint | no | checkpoint_generation bigint NOT NULL CHECK (checkpoint_generation > 0) |
+| covered_until | timestamptz | no | covered_until timestamptz NOT NULL |
+| totals_json | jsonb | no | totals_json jsonb NOT NULL |
+| event_count | bigint | no | event_count bigint NOT NULL CHECK (event_count >= 0) |
+| digest | text | no | digest text NOT NULL |
+| created_at | timestamptz | no | created_at timestamptz NOT NULL DEFAULT clock_timestamp() |
+
+Constraints:
+- `CONSTRAINT prc_process_projection_checkpoints_pkey PRIMARY KEY (projector_key, checkpoint_generation)`
+- `CONSTRAINT prc_process_projection_checkpoints_covered_unique UNIQUE (projector_key, covered_until)`
+- `CONSTRAINT prc_process_projection_checkpoints_totals_json_check CHECK (jsonb_typeof(totals_json) = 'array')`
+- `CONSTRAINT prc_process_projection_checkpoints_digest_check CHECK (digest ~ '^[0-9a-f]{64}$')`
+
+Indexes:
 
 ### Changes to retained baseline tables
 
@@ -5636,10 +5659,10 @@ Indexes:
 - `prc_process_transitions_occurred_idx`: `CREATE INDEX prc_process_transitions_occurred_idx ON public.prc_process_transitions USING btree (occurred_at, event_id)`
 - `prc_process_transitions_pkey`: `CREATE UNIQUE INDEX prc_process_transitions_pkey ON public.prc_process_transitions USING btree (event_id)`
 - `prc_process_transitions_run_seq_unique`: `CREATE UNIQUE INDEX prc_process_transitions_run_seq_unique ON public.prc_process_transitions USING btree (run_id, entity_seq) WHERE (run_id IS NOT NULL)`
-- `prc_process_transitions_run_time_idx`: `CREATE INDEX prc_process_transitions_run_time_idx ON public.prc_process_transitions USING btree (run_id, occurred_at, event_id)`
+- `prc_process_transitions_run_time_idx`: `CREATE INDEX prc_process_transitions_run_time_idx ON public.prc_process_transitions USING btree (run_id, occurred_at, event_id) WHERE (run_id IS NOT NULL)`
 - `prc_process_transitions_work_seq_unique`: `CREATE UNIQUE INDEX prc_process_transitions_work_seq_unique ON public.prc_process_transitions USING btree (work_id, entity_seq) WHERE (work_id IS NOT NULL)`
 - `prc_process_transitions_work_state_time_idx`: `CREATE INDEX prc_process_transitions_work_state_time_idx ON public.prc_process_transitions USING btree (entity_kind, new_state, occurred_at) WHERE (entity_kind = 'work'::text)`
-- `prc_process_transitions_work_time_idx`: `CREATE INDEX prc_process_transitions_work_time_idx ON public.prc_process_transitions USING btree (work_id, occurred_at, event_id)`
+- `prc_process_transitions_work_time_idx`: `CREATE INDEX prc_process_transitions_work_time_idx ON public.prc_process_transitions USING btree (work_id, occurred_at, event_id) WHERE (work_id IS NOT NULL)`
 
 #### prc_process_work
 
@@ -8364,5 +8387,32 @@ Constraints:
 
 Indexes:
 - `llm_cost_daily_pkey`: `CREATE UNIQUE INDEX llm_cost_daily_pkey ON public.llm_cost_daily USING btree (day, provider, model, billing_mode)`
+
+#### prc_process_projection_checkpoints
+
+Retention: projection.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| projector_key | text / text | NO | text NOT NULL |
+| checkpoint_generation | bigint / int8 | NO | bigint NOT NULL |
+| covered_until | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| totals_json | jsonb / jsonb | NO | jsonb NOT NULL |
+| event_count | bigint / int8 | NO | bigint NOT NULL |
+| digest | text / text | NO | text NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_process_projection_checkpoints_checkpoint_generation_check`: `CHECK ((checkpoint_generation > 0))`
+- `prc_process_projection_checkpoints_covered_unique`: `UNIQUE (projector_key, covered_until)`
+- `prc_process_projection_checkpoints_digest_check`: `CHECK ((digest ~ '^[0-9a-f]{64}$'::text))`
+- `prc_process_projection_checkpoints_event_count_check`: `CHECK ((event_count >= 0))`
+- `prc_process_projection_checkpoints_pkey`: `PRIMARY KEY (projector_key, checkpoint_generation)`
+- `prc_process_projection_checkpoints_projector_key_fkey`: `FOREIGN KEY (projector_key) REFERENCES prc_process_projection_states(projector_key)`
+- `prc_process_projection_checkpoints_totals_json_check`: `CHECK ((jsonb_typeof(totals_json) = 'array'::text))`
+
+Indexes:
+- `prc_process_projection_checkpoints_covered_unique`: `CREATE UNIQUE INDEX prc_process_projection_checkpoints_covered_unique ON public.prc_process_projection_checkpoints USING btree (projector_key, covered_until)`
+- `prc_process_projection_checkpoints_pkey`: `CREATE UNIQUE INDEX prc_process_projection_checkpoints_pkey ON public.prc_process_projection_checkpoints USING btree (projector_key, checkpoint_generation)`
 
 <!-- schema-inventory:end -->

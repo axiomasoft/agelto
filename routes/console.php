@@ -118,6 +118,10 @@ Schedule::command('process:diagnostics')
     ->everyFiveMinutes()
     ->withoutOverlapping(5)
     ->when(static fn (): bool => $hasTable('prc_process_transitions'));
+Schedule::command('process:projection-checkpoint')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->when(static fn (): bool => $hasTable('prc_process_projection_checkpoints'));
 Schedule::call(static fn (): int => app(PipelineAlert::class)->retryPendingResolved())
     ->name('pipeline-alerts-retry-resolved')
     ->everyMinute()

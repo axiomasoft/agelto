@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "a6a6ec63ec21b8c64336f6274dfcd1a0eb4040b568f182609f9c56b1b073009d",
-            "ddl_sha256": "09ec23300ecf8639fde81cd928a17c342ab2f654cc04c897d420ef1eb35046fd",
+            "migration_sha256": "1e6a6e46f203e6f58d4512a79566c366ccba12963cacd3d05d9fd6e93cb79941",
+            "ddl_sha256": "80226dd1f48c97cce928a49be58a89ff4ad96749479055f6ed4fe8f871f3d3c4",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -1257,6 +1257,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Идемпотентная витрина дневных агрегатов стоимости и токенов LLM (llm_cost_daily) с PK (day, provider, model, billing_mode) и cost_micros = NULL для subscription_quota без партиционирования vendor-таблицы llm_provider_calls (M2.4)."
+        },
+        {
+            "path": "database/migrations/2026_12_21_130000_create_projection_checkpoints_and_tune_transition_indexes.php",
+            "sha256": "fa65a5dc17f52cda4360595225571eba909c4b4b63db0db2a402179e8344b1f9",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Неизменяемые checkpoint-снимки проекций (prc_process_projection_checkpoints) и перевод prc_process_transitions_run_time_idx / work_time_idx в частичные индексы WHERE run_id/work_id IS NOT NULL по ADR 0012 (M3.1)."
         }
     ],
     "baseline": {
@@ -24604,7 +24611,7 @@
                         "tablename": "prc_process_transitions"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_transitions_run_time_idx ON public.prc_process_transitions USING btree (run_id, occurred_at, event_id)",
+                        "indexdef": "CREATE INDEX prc_process_transitions_run_time_idx ON public.prc_process_transitions USING btree (run_id, occurred_at, event_id) WHERE (run_id IS NOT NULL)",
                         "indexname": "prc_process_transitions_run_time_idx",
                         "schemaname": "public",
                         "tablename": "prc_process_transitions"
@@ -24622,7 +24629,7 @@
                         "tablename": "prc_process_transitions"
                     },
                     {
-                        "indexdef": "CREATE INDEX prc_process_transitions_work_time_idx ON public.prc_process_transitions USING btree (work_id, occurred_at, event_id)",
+                        "indexdef": "CREATE INDEX prc_process_transitions_work_time_idx ON public.prc_process_transitions USING btree (work_id, occurred_at, event_id) WHERE (work_id IS NOT NULL)",
                         "indexname": "prc_process_transitions_work_time_idx",
                         "schemaname": "public",
                         "tablename": "prc_process_transitions"
@@ -40991,6 +40998,148 @@
                         "tablename": "llm_cost_daily"
                     }
                 ]
+            },
+            "prc_process_projection_checkpoints": {
+                "owner": "Repositories/Procurement/Process",
+                "retention": "projection",
+                "definition": "CREATE TABLE public.prc_process_projection_checkpoints (\n    projector_key text NOT NULL,\n    checkpoint_generation bigint NOT NULL,\n    covered_until timestamp with time zone NOT NULL,\n    totals_json jsonb NOT NULL,\n    event_count bigint NOT NULL,\n    digest text NOT NULL,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT prc_process_projection_checkpoints_checkpoint_generation_check CHECK ((checkpoint_generation > 0)),\n    CONSTRAINT prc_process_projection_checkpoints_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT prc_process_projection_checkpoints_event_count_check CHECK ((event_count >= 0)),\n    CONSTRAINT prc_process_projection_checkpoints_totals_json_check CHECK ((jsonb_typeof(totals_json) = 'array'::text))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "projector_key",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_process_projection_checkpoints",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "checkpoint_generation",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_process_projection_checkpoints",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "covered_until",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_process_projection_checkpoints",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "totals_json",
+                        "data_type": "jsonb",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_process_projection_checkpoints",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "event_count",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "prc_process_projection_checkpoints",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "digest",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 6,
+                        "table_name": "prc_process_projection_checkpoints",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": "clock_timestamp()",
+                        "column_name": "created_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 7,
+                        "table_name": "prc_process_projection_checkpoints",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "CHECK ((checkpoint_generation > 0))",
+                        "name": "prc_process_projection_checkpoints_checkpoint_generation_check",
+                        "schema": "public",
+                        "table_name": "prc_process_projection_checkpoints",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "UNIQUE (projector_key, covered_until)",
+                        "name": "prc_process_projection_checkpoints_covered_unique",
+                        "schema": "public",
+                        "table_name": "prc_process_projection_checkpoints",
+                        "type": "u"
+                    },
+                    {
+                        "definition": "CHECK ((digest ~ '^[0-9a-f]{64}$'::text))",
+                        "name": "prc_process_projection_checkpoints_digest_check",
+                        "schema": "public",
+                        "table_name": "prc_process_projection_checkpoints",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((event_count >= 0))",
+                        "name": "prc_process_projection_checkpoints_event_count_check",
+                        "schema": "public",
+                        "table_name": "prc_process_projection_checkpoints",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (projector_key, checkpoint_generation)",
+                        "name": "prc_process_projection_checkpoints_pkey",
+                        "schema": "public",
+                        "table_name": "prc_process_projection_checkpoints",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (projector_key) REFERENCES prc_process_projection_states(projector_key)",
+                        "name": "prc_process_projection_checkpoints_projector_key_fkey",
+                        "schema": "public",
+                        "table_name": "prc_process_projection_checkpoints",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "CHECK ((jsonb_typeof(totals_json) = 'array'::text))",
+                        "name": "prc_process_projection_checkpoints_totals_json_check",
+                        "schema": "public",
+                        "table_name": "prc_process_projection_checkpoints",
+                        "type": "c"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_process_projection_checkpoints_covered_unique ON public.prc_process_projection_checkpoints USING btree (projector_key, covered_until)",
+                        "indexname": "prc_process_projection_checkpoints_covered_unique",
+                        "schemaname": "public",
+                        "tablename": "prc_process_projection_checkpoints"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_process_projection_checkpoints_pkey ON public.prc_process_projection_checkpoints USING btree (projector_key, checkpoint_generation)",
+                        "indexname": "prc_process_projection_checkpoints_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_process_projection_checkpoints"
+                    }
+                ]
             }
         },
         "enums": {},
@@ -42758,11 +42907,11 @@
             ],
             "indexes": [
                 "CREATE UNIQUE INDEX prc_process_transitions_control_seq_unique ON prc_process_transitions (control_id, entity_seq) WHERE control_id IS NOT NULL;",
-                "CREATE INDEX prc_process_transitions_work_time_idx ON prc_process_transitions (work_id, occurred_at, event_id);",
+                "CREATE INDEX prc_process_transitions_work_time_idx ON prc_process_transitions (work_id, occurred_at, event_id) WHERE work_id IS NOT NULL;",
                 "CREATE UNIQUE INDEX prc_process_transitions_incident_seq_unique ON prc_process_transitions (incident_id, entity_seq) WHERE incident_id IS NOT NULL;",
                 "CREATE UNIQUE INDEX prc_process_transitions_work_seq_unique    ON prc_process_transitions (work_id, entity_seq)    WHERE work_id IS NOT NULL;",
                 "CREATE UNIQUE INDEX prc_process_transitions_run_seq_unique     ON prc_process_transitions (run_id, entity_seq)     WHERE run_id IS NOT NULL;",
-                "CREATE INDEX prc_process_transitions_run_time_idx  ON prc_process_transitions (run_id, occurred_at, event_id);",
+                "CREATE INDEX prc_process_transitions_run_time_idx ON prc_process_transitions (run_id, occurred_at, event_id) WHERE run_id IS NOT NULL;",
                 "CREATE INDEX prc_process_transitions_occurred_idx ON public.prc_process_transitions USING btree (occurred_at, event_id)",
                 "CREATE INDEX prc_process_transitions_work_state_time_idx ON public.prc_process_transitions USING btree (entity_kind, new_state, occurred_at) WHERE (entity_kind = 'work'::text)"
             ],
@@ -45384,6 +45533,65 @@
                 "CREATE UNIQUE INDEX llm_financial_actions_pkey ON public.llm_financial_actions USING btree (id)"
             ],
             "contract": "documents-ai#s08,s09"
+        },
+        "prc_process_projection_checkpoints": {
+            "create_at": "P3.17",
+            "activate_at": "P3.17",
+            "owner": "Repositories/Procurement/Process",
+            "retention": "projection",
+            "columns": {
+                "projector_key": {
+                    "type": "text",
+                    "nullable": false,
+                    "definition": "projector_key text NOT NULL REFERENCES prc_process_projection_states(projector_key)",
+                    "references": {
+                        "table": "prc_process_projection_states",
+                        "columns": [
+                            "projector_key"
+                        ],
+                        "on_delete": "NO ACTION",
+                        "at": "P3.17"
+                    }
+                },
+                "checkpoint_generation": {
+                    "type": "bigint",
+                    "nullable": false,
+                    "definition": "checkpoint_generation bigint NOT NULL CHECK (checkpoint_generation > 0)"
+                },
+                "covered_until": {
+                    "type": "timestamptz",
+                    "nullable": false,
+                    "definition": "covered_until timestamptz NOT NULL"
+                },
+                "totals_json": {
+                    "type": "jsonb",
+                    "nullable": false,
+                    "definition": "totals_json jsonb NOT NULL"
+                },
+                "event_count": {
+                    "type": "bigint",
+                    "nullable": false,
+                    "definition": "event_count bigint NOT NULL CHECK (event_count >= 0)"
+                },
+                "digest": {
+                    "type": "text",
+                    "nullable": false,
+                    "definition": "digest text NOT NULL"
+                },
+                "created_at": {
+                    "type": "timestamptz",
+                    "nullable": false,
+                    "definition": "created_at timestamptz NOT NULL DEFAULT clock_timestamp()"
+                }
+            },
+            "constraints": [
+                "CONSTRAINT prc_process_projection_checkpoints_pkey PRIMARY KEY (projector_key, checkpoint_generation)",
+                "CONSTRAINT prc_process_projection_checkpoints_covered_unique UNIQUE (projector_key, covered_until)",
+                "CONSTRAINT prc_process_projection_checkpoints_totals_json_check CHECK (jsonb_typeof(totals_json) = 'array')",
+                "CONSTRAINT prc_process_projection_checkpoints_digest_check CHECK (digest ~ '^[0-9a-f]{64}$')"
+            ],
+            "indexes": [],
+            "contract": "adr-0012"
         }
     },
     "changes": [

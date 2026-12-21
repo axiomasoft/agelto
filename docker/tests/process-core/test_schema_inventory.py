@@ -138,9 +138,9 @@ class SchemaInventoryTest(unittest.TestCase):
         self.assertEqual(self.inventory["current_item"], "P3.17")
         self.assertEqual([m["path"] for m in self.inventory["migrations"]],
                          sorted(str(p.relative_to(ROOT)) for p in (ROOT / "database/migrations").glob("*.php")))
-        self.assertEqual(len(self.inventory["baseline"]["tables"]), 194)
+        self.assertEqual(len(self.inventory["baseline"]["tables"]), 195)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
-        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2439)
+        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2446)
         self.assertNotIn(
             "recipe_json",
             [c["column_name"] for c in self.inventory["baseline"]["tables"]["prc_analysis_runs"]["columns"]],
@@ -179,6 +179,13 @@ class SchemaInventoryTest(unittest.TestCase):
             ("llm_cost_daily", "output_tokens", "int8", "NO"),
             ("llm_cost_daily", "cost_micros", "int8", "YES"),
             ("llm_cost_daily", "updated_at", "timestamptz", "NO"),
+            ("prc_process_projection_checkpoints", "projector_key", "text", "NO"),
+            ("prc_process_projection_checkpoints", "checkpoint_generation", "int8", "NO"),
+            ("prc_process_projection_checkpoints", "covered_until", "timestamptz", "NO"),
+            ("prc_process_projection_checkpoints", "totals_json", "jsonb", "NO"),
+            ("prc_process_projection_checkpoints", "event_count", "int8", "NO"),
+            ("prc_process_projection_checkpoints", "digest", "text", "NO"),
+            ("prc_process_projection_checkpoints", "created_at", "timestamptz", "NO"),
         ):
             with self.subTest(table=table, field=field):
                 columns = self.inventory["baseline"]["tables"][table]["columns"]
@@ -228,6 +235,17 @@ class SchemaInventoryTest(unittest.TestCase):
         cost_daily_constraints = [c["name"] for c in self.inventory["baseline"]["tables"]["llm_cost_daily"]["constraints"]]
         self.assertIn("llm_cost_daily_pkey", cost_daily_constraints)
         self.assertIn("llm_cost_daily_subscription_cost_null_check", cost_daily_constraints)
+        checkpoint_constraints = [c["name"] for c in self.inventory["baseline"]["tables"]["prc_process_projection_checkpoints"]["constraints"]]
+        self.assertIn("prc_process_projection_checkpoints_pkey", checkpoint_constraints)
+        self.assertIn("prc_process_projection_checkpoints_covered_unique", checkpoint_constraints)
+        self.assertIn("prc_process_projection_checkpoints_totals_json_check", checkpoint_constraints)
+        self.assertIn("prc_process_projection_checkpoints_digest_check", checkpoint_constraints)
+        transition_indexes = {
+            i["indexname"]: i["indexdef"]
+            for i in self.inventory["baseline"]["tables"]["prc_process_transitions"]["indexes"]
+        }
+        self.assertIn("WHERE (run_id IS NOT NULL)", transition_indexes["prc_process_transitions_run_time_idx"])
+        self.assertIn("WHERE (work_id IS NOT NULL)", transition_indexes["prc_process_transitions_work_time_idx"])
         document = (ROOT / "docs/dev/process-schema.md").read_text()
         self.assertEqual(document.count("<!-- schema-inventory:begin -->"), 1)
         self.assertEqual(document.count("<!-- schema-inventory:end -->"), 1)

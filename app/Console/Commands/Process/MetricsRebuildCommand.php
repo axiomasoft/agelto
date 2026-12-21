@@ -18,7 +18,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
  */
 #[Description('Пересобирает counters projector из ledger одной bounded generation (не запускает work)')]
 #[AsCommand(name: 'process:metrics-rebuild')]
-#[Signature('process:metrics-rebuild {projector : projector_key зарегистрированного consumer}')]
+#[Signature('process:metrics-rebuild {projector : projector_key зарегистрированного consumer} {--full : Игнорировать checkpoint и пересобрать полностью с нуля}')]
 final class MetricsRebuildCommand extends Command
 {
     public function handle(ProjectionRebuilder $rebuilder, ProjectionRegistry $registry): int
@@ -29,7 +29,7 @@ final class MetricsRebuildCommand extends Command
 
             return self::INVALID;
         }
-        $result = $rebuilder->rebuild($key);
+        $result = $rebuilder->rebuild($key, useCheckpoint: ! (bool) $this->option('full'));
         if (! $result->rebuilt()) {
             $this->error("Rebuild {$key} отклонён: {$result->status->value}. Active generation и receipts не изменены.");
 

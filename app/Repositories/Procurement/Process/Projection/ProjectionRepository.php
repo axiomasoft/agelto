@@ -196,6 +196,19 @@ final readonly class ProjectionRepository
     }
 
     /**
+     * Ограниченный счёт хвоста событий с `occurred_at >= $occurredFrom` для checkpoint-rebuild.
+     *
+     * @param  list<string>  $kinds
+     */
+    public function countEventsSince(array $kinds, string $occurredFrom, int $limit): int
+    {
+        return (LedgerRow::one(
+            'SELECT count(*) AS n FROM (SELECT 1 FROM prc_process_transitions WHERE entity_kind IN ('.LedgerRow::placeholders(count($kinds)).') AND occurred_at >= ?::timestamptz LIMIT ?) s',
+            [...$kinds, $occurredFrom, $limit],
+        ) ?? throw new \LogicException('Aggregate query always returns a row.'))->int('n');
+    }
+
+    /**
      * Страница событий kinds после курсора по event_id (стабильный порядок в одном MVCC snapshot).
      *
      * @param  list<string>  $kinds
@@ -212,6 +225,56 @@ final readonly class ProjectionRepository
     }
 
     /**
+     * Страница хвоста событий с `occurred_at >= $occurredFrom` (для rebuild от checkpoint).
+     *
+     * @param  list<string>  $kinds
+     * @return list<ProjectedEvent>
+     */
+    public function eventPageSince(array $kinds, string $occurredFrom, ?ProcessUuid $after, int $limit): array
+    {
+        return array_map(self::projected(...), LedgerRow::all(
+            'SELECT '.self::EVENT_COLUMNS.' '.self::EVENT_FROM.'
+             WHERE t.entity_kind IN ('.LedgerRow::placeholders(count($kinds)).')
+               AND t.occurred_at >= ?::timestamptz
+               AND t.event_id > ?::uuid
+             ORDER BY t.event_id LIMIT ?',
+            [...$kinds, $occurredFrom, $after === null ? self::NIL_UUID : $after->value, $limit],
+        ));
+    }
+
+    /**
+     * Страница событий закрытого полуинтервала `[occurredFrom, occurredUntil)` (или `(-inf, occurredUntil)`).
+     *
+     * @param  list<string>  $kinds
+     * @return list<ProjectedEvent>
+     */
+    public function eventPageWindow(array $kinds, ?string $occurredFrom, string $occurredUntil, ?ProcessUuid $after, int $limit): array
+    {
+        $placeholders = LedgerRow::placeholders(count($kinds));
+        $afterId = $after === null ? self::NIL_UUID : $after->value;
+        if ($occurredFrom === null) {
+            return array_map(self::projected(...), LedgerRow::all(
+                'SELECT '.self::EVENT_COLUMNS.' '.self::EVENT_FROM."
+                 WHERE t.entity_kind IN ({$placeholders})
+                   AND t.occurred_at < ?::timestamptz
+                   AND t.event_id > ?::uuid
+                 ORDER BY t.event_id LIMIT ?",
+                [...$kinds, $occurredUntil, $afterId, $limit],
+            ));
+        }
+
+        return array_map(self::projected(...), LedgerRow::all(
+            'SELECT '.self::EVENT_COLUMNS.' '.self::EVENT_FROM."
+             WHERE t.entity_kind IN ({$placeholders})
+               AND t.occurred_at >= ?::timestamptz
+               AND t.occurred_at < ?::timestamptz
+               AND t.event_id > ?::uuid
+             ORDER BY t.event_id LIMIT ?",
+            [...$kinds, $occurredFrom, $occurredUntil, $afterId, $limit],
+        ));
+    }
+
+    /**
      * Receipts проектора по событиям kinds: должно совпасть с числом обработанных rebuild событий.
      *
      * @param  list<string>  $kinds
@@ -222,6 +285,20 @@ final readonly class ProjectionRepository
             'SELECT count(*) AS n FROM prc_process_projection_receipts r JOIN prc_process_transitions t ON t.event_id = r.event_id
              WHERE r.projector_key = ? AND t.entity_kind IN ('.LedgerRow::placeholders(count($kinds)).')',
             [$projectorKey, ...$kinds],
+        ) ?? throw new \LogicException('Aggregate query always returns a row.'))->int('n');
+    }
+
+    /**
+     * Receipts проектора по хвосту `occurred_at >= $occurredFrom` (проверка целостности checkpoint-rebuild).
+     *
+     * @param  list<string>  $kinds
+     */
+    public function receiptCountSince(string $projectorKey, array $kinds, string $occurredFrom): int
+    {
+        return (LedgerRow::one(
+            'SELECT count(*) AS n FROM prc_process_projection_receipts r JOIN prc_process_transitions t ON t.event_id = r.event_id
+             WHERE r.projector_key = ? AND t.entity_kind IN ('.LedgerRow::placeholders(count($kinds)).') AND t.occurred_at >= ?::timestamptz',
+            [$projectorKey, ...$kinds, $occurredFrom],
         ) ?? throw new \LogicException('Aggregate query always returns a row.'))->int('n');
     }
 

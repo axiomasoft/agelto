@@ -44,7 +44,7 @@ function projConcClean(): void
 {
     projConcDropTrigger();
     ExecutionFixtures::truncateLedger();
-    DB::statement('TRUNCATE prc_process_metric_totals, prc_process_projection_receipts, prc_process_projection_states');
+    DB::statement('TRUNCATE prc_process_projection_checkpoints, prc_process_metric_totals, prc_process_projection_receipts, prc_process_projection_states');
 }
 
 function projConcDropTrigger(): void
