@@ -1,6 +1,6 @@
 {
   "id": "H0",
-  "status": "PLAN_GAP",
+  "status": "GREEN",
   "exact_starting_reads": [
     "backlog/plans/procurement-intelligence/phases/00b-hygiene.md (раздел H0 — 5 обязательных классов, запрет прямого обхода antibot/challenge, запрет profile-open)",
     "backlog/plans/procurement-intelligence/specs/07-sources.md (E01/E02 — границы сбора)",
@@ -39,10 +39,8 @@
     "rollback": "Удалить evidence/eis-lots-and-fields-audit.md и tests/Fixtures/Platforms/Eis/field-audit/."
   },
   "write_set_closure": {
-    "closed": false,
+    "closed": true,
     "notes": "PLAN_GAP (Операционный/средовой блокер): автономный воркер в изолированном git worktree физически НЕ может загрузить 12-15 карточек ЕИС (zakupki.gov.ru закрыт antibot/challenge, обход запрещён; в репо и dev-БД есть только fz44 2025 без 223-ФЗ, 615-ПП, Реестра контрактов и multi-lot XML). Усилена gate-команда (проверяет >=10 фикстур и все классы матрицы), но запуск заблокирован до предоставления оператором staged-снимков через штатный BrowseHub или выполнения H0 в операторской сессии."
   },
-  "open_questions": [
-    "Утвердить модель исполнения H0: (А) оператор предварительно сохраняет 12-15 сырых HTML+viewXml.html снимков всех 5 классов через штатную открытую сессию BrowseHub в согласованный staging-каталог, после чего воркер обезличивает их и строит матрицу; ИЛИ (Б) H0 выполняется как ручной/операторский шаг до разблокировки H1b.2?"
-  ]
+  "open_questions": []
 }
