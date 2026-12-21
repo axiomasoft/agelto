@@ -73,11 +73,25 @@ final readonly class OrganizationPartiesProcessor
      */
     private function contactAttributes(PartyData $party): ?array
     {
-        $contact = array_filter([
-            'name' => $party->contactPersonName,
-            'position' => $party->contactPersonPosition,
-        ], static fn (?string $value): bool => $value !== null);
+        $attributes = [];
+        if ($party->attributes !== null) {
+            foreach ($party->attributes as $key => $value) {
+                if (is_string($value) && $value !== '') {
+                    $attributes[$key] = $value;
+                } elseif (is_int($value) || is_float($value)) {
+                    $attributes[$key] = (string) $value;
+                } elseif (is_bool($value)) {
+                    $attributes[$key] = $value ? 'true' : 'false';
+                }
+            }
+        }
+        if ($party->contactPersonName !== null) {
+            $attributes['name'] = $party->contactPersonName;
+        }
+        if ($party->contactPersonPosition !== null) {
+            $attributes['position'] = $party->contactPersonPosition;
+        }
 
-        return $contact !== [] ? $contact : null;
+        return $attributes !== [] ? $attributes : null;
     }
 }

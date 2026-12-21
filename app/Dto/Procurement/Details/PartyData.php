@@ -13,10 +13,14 @@ use App\Enums\Organization\ProcurementPartyRole;
  */
 final readonly class PartyData
 {
+    /**
+     * @param  array<string, mixed>|null  $attributes
+     */
     public function __construct(
         public ProcurementPartyRole $role,
         public OrganizationData $organization,
         public ?string $contactPersonName = null,
         public ?string $contactPersonPosition = null,
+        public ?array $attributes = null,
     ) {}
 }

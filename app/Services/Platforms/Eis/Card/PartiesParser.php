@@ -338,10 +338,15 @@ final readonly class PartiesParser
         $this->requireComplete($allCodes !== [] || $unlinkedCustomerPlan);
 
         if ($role === ProcurementPartyRole::Customer && ! $unlinkedCustomerPlan) {
-            $this->requireComplete(count($allCodes) === 1);
-            $customerCode = $allCodes[0];
-            $this->requireComplete($customers === [] || $customers === [$customerCode => $name]);
-            $customers[$customerCode] = $name;
+            if (count($allCodes) === 1) {
+                $customerCode = $allCodes[0];
+                $this->requireComplete($customers === [] || $customers === [$customerCode => $name]);
+                $customers[$customerCode] = $name;
+            } else {
+                // Совместная закупка, где организатором выступает один из заказчиков:
+                // каждый заказчик из `.lots-block` должен иметь собственный ИКЗ/customer_code.
+                $this->requireComplete($customers !== [] && count($customers) === count($allCodes));
+            }
         }
 
         $customerCodes = array_map('strval', array_keys($customers));
@@ -366,7 +371,7 @@ final readonly class PartiesParser
         $name = $this->normalize($link->text()) ?: $this->placementName($crawler) ?? '';
         $roleText = $this->normalize(str_replace($name, '', $this->definition($placement, 'Размещение осуществляет')
             ?? $this->definition($crawler, 'Размещение осуществляет') ?? ''));
-        $role = self::ROLE_MAP[$roleText] ?? null;
+        $role = $this->resolveRole($roleText);
         $this->requireComplete($name !== '');
         parse_str(parse_url($link->attr('href') ?? '', PHP_URL_QUERY) ?: '', $query);
         $code = $query['organizationCode'] ?? null;
@@ -435,8 +440,8 @@ final readonly class PartiesParser
         Crawler $contact,
     ): array {
         $contactRegion = self::regionCodeFromLabel($this->definition($contact, 'Регион'));
-        $isSelfCustomer = $role === ProcurementPartyRole::Customer && $allCodes !== [];
-        $selfTax = $isSelfCustomer
+        $isSelfSingleCustomer = $role === ProcurementPartyRole::Customer && count($allCodes) === 1;
+        $selfTax = $isSelfSingleCustomer
             ? self::extractTaxIdsFromCustomerCode($allCodes[0])
             : ['inn' => null, 'kpp' => null, 'region_code' => null];
         $organization = new OrganizationData(
@@ -446,7 +451,7 @@ final readonly class PartiesParser
             addressRaw: $this->definition($contact, 'Место нахождения'),
             phone: $this->definition($contact, 'Номер контактного телефона'),
             email: $this->definition($contact, 'Адрес электронной почты'),
-            identifiers: $isSelfCustomer
+            identifiers: $isSelfSingleCustomer
                 ? [new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'organization_code', value: $code),
                     new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'customer_code', value: $allCodes[0])]
                 : [new OrganizationIdentifierData(platformCode: EisDefinition::CODE, type: 'organization_code', value: $code)],
@@ -454,11 +459,11 @@ final readonly class PartiesParser
         );
         $person = $this->definition($contact, 'Ответственное должностное лицо');
         $parties = [new PartyData(role: ProcurementPartyRole::Placer, organization: $organization, contactPersonName: $person)];
-        if ($role !== null && $role !== ProcurementPartyRole::Placer) {
+        if ($role !== null && $role !== ProcurementPartyRole::Placer && ($role !== ProcurementPartyRole::Customer || $isSelfSingleCustomer || $allCodes === [])) {
             $parties[] = new PartyData(role: $role, organization: $organization, contactPersonName: $person);
         }
 
-        if ($role !== ProcurementPartyRole::Customer) {
+        if (! $isSelfSingleCustomer) {
             foreach ($customers as $customerCode => $customerName) {
                 $customerCodeStr = (string) $customerCode;
                 $customerTax = self::extractTaxIdsFromCustomerCode($customerCodeStr);
@@ -483,6 +488,11 @@ final readonly class PartiesParser
     /** @return array{parties: list<PartyData>, complete: bool} */
     private function customerWithoutOrganizationLink(Crawler $crawler): array
     {
+        $notice223 = $this->parseNotice223Organization($crawler);
+        if ($notice223 !== null) {
+            return $notice223;
+        }
+
         $name = $this->placementName($crawler);
         $codes = $this->customerCodes($crawler);
         if ($name === null || count($codes) !== 1 || $this->definition($crawler, 'Размещение осуществляет') !== 'Заказчик') {
@@ -504,6 +514,101 @@ final readonly class PartiesParser
             new PartyData(role: ProcurementPartyRole::Placer, organization: $organization),
             new PartyData(role: ProcurementPartyRole::Customer, organization: $organization),
         ], 'complete' => true];
+    }
+
+    /**
+     * Разбирает организацию из карточки 223-ФЗ (`notice223/common-info.html`) по матрице H0.
+     *
+     * @return array{parties: list<PartyData>, complete: bool}|null
+     */
+    private function parseNotice223Organization(Crawler $crawler): ?array
+    {
+        $node = $crawler->getNode(0);
+        if (! $node instanceof \DOMNode || ! $node->ownerDocument instanceof \DOMDocument) {
+            return null;
+        }
+
+        $xpath = new \DOMXPath($node->ownerDocument);
+        $name = $this->commonTextValue($xpath, 'Наименование организации');
+        if ($name === null) {
+            return null;
+        }
+
+        $readDivField = static function (string $label) use ($xpath): ?string {
+            $raw = $xpath->evaluate("string(//div[normalize-space(.)=\"{$label}\"]/following-sibling::div[1])");
+            $val = is_string($raw) ? CardDomHelper::normalizeWhitespace($raw) : '';
+
+            return $val !== '' ? $val : null;
+        };
+
+        $rawInn = $readDivField('ИНН');
+        $rawKpp = $readDivField('КПП');
+        $rawOgrn = $readDivField('ОГРН');
+        $inn = self::isValidInn($rawInn) ? $rawInn : null;
+        $kpp = self::isValidKpp($rawKpp) ? $rawKpp : null;
+        $ogrn = $rawOgrn !== null && preg_match('/^(?:\d{13}|\d{15})$/D', $rawOgrn) === 1 ? $rawOgrn : null;
+
+        $address = $this->commonTextValue($xpath, 'Место нахождения');
+        $contactName = $this->commonTextValue($xpath, 'Контактное лицо');
+        $email = $this->commonTextValue($xpath, 'Адрес электронной почты');
+        $phone = $this->commonTextValue($xpath, 'Контактный телефон');
+        $regionCode = self::regionCodeFromKpp($kpp) ?? self::regionCodeFromLabel($address);
+
+        $organization = new OrganizationData(
+            fullName: $name,
+            inn: $inn,
+            kpp: $kpp,
+            ogrn: $ogrn,
+            addressRaw: $address,
+            phone: $phone,
+            email: $email,
+            regionCode: $regionCode,
+        );
+
+        return [
+            'parties' => [
+                new PartyData(role: ProcurementPartyRole::Placer, organization: $organization, contactPersonName: $contactName),
+                new PartyData(role: ProcurementPartyRole::Customer, organization: $organization, contactPersonName: $contactName),
+            ],
+            'complete' => $inn !== null || $ogrn !== null,
+        ];
+    }
+
+    private function commonTextValue(\DOMXPath $xpath, string $title): ?string
+    {
+        $nodes = $xpath->query('//div[@class="common-text__title"]');
+        if ($nodes === false) {
+            return null;
+        }
+        foreach ($nodes as $node) {
+            if (! $node instanceof \DOMElement) {
+                continue;
+            }
+            if ($this->normalize($node->textContent) !== $title) {
+                continue;
+            }
+            $rawValue = $xpath->evaluate('string(./following-sibling::div[1])', $node);
+            $value = is_string($rawValue) ? $this->normalize($rawValue) : '';
+            if ($value !== '') {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
+    private function resolveRole(string $roleText): ?ProcurementPartyRole
+    {
+        if (isset(self::ROLE_MAP[$roleText])) {
+            return self::ROLE_MAP[$roleText];
+        }
+
+        $lower = mb_strtolower($this->normalize($roleText));
+        if (str_contains($lower, 'организатор совместн') || $lower === 'организатор торгов' || $lower === 'организатор закупки') {
+            return ProcurementPartyRole::AuthorizedBody;
+        }
+
+        return null;
     }
 
     private function placementName(Crawler $crawler): ?string
@@ -579,7 +684,7 @@ final readonly class PartiesParser
         }
 
         $roleText = trim($cells->eq(0)->text());
-        $role = self::ROLE_MAP[$roleText] ?? null;
+        $role = $this->resolveRole($roleText);
 
         if ($role === null) {
             CardDomHelper::logWarning('Неизвестная роль организации на вкладке common-info пропущена', ['role' => $roleText]);

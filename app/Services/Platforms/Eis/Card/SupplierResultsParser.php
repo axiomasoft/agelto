@@ -56,7 +56,8 @@ final readonly class SupplierResultsParser
             $protocol = $this->parseProtocol(CardDomHelper::readDefinitionValue($crawler, self::TERM_PROTOCOL, $rules->dom));
             $bids = $this->parseBids($crawler, $rules);
             $formedAt = $this->parseDateTime(CardDomHelper::readDefinitionValue($crawler, self::TERM_FORMED_AT, $rules->dom));
-            $award = $this->buildAward($bids, $protocol, $formedAt);
+            $awards = $this->buildAwards($bids, $protocol, $formedAt);
+            $award = count($awards) === 1 ? $awards[0] : null;
 
             if ($protocol === null && $bids === []) {
                 $this->drift?->record(new DriftSignal('supplier_results_empty', StageCode::Detail, 'supplier-def-result-participant-table'));
@@ -64,7 +65,7 @@ final readonly class SupplierResultsParser
 
             $this->warnIfBlockInfoSuppressed($crawler, $protocol, $bids);
 
-            return new SupplierResultsData(protocol: $protocol, bids: $bids, award: $award);
+            return new SupplierResultsData(protocol: $protocol, bids: $bids, award: $award, awards: $awards);
         } catch (\Throwable $exception) {
             if ($strict) {
                 throw $exception;
@@ -129,9 +130,10 @@ final readonly class SupplierResultsParser
         $tables = CardDomHelper::firstMatching($crawler, $rules->supplierResults?->containerSelectors, 'div[id^="supplier-def-result-participant-table-"] table.tableBlock');
         $tables->each(function (Crawler $table) use (&$bids, $rules): void {
             $columns = $this->bidColumns($table);
+            $tableLot = $this->extractTableLotContext($table);
             $rows = CardDomHelper::firstMatching($table, $rules->supplierResults?->participantRowSelectors, 'tbody > tr');
-            $rows->each(function (Crawler $row) use ($columns, &$bids): void {
-                $bid = $this->parseBidRow(row: $row, columns: $columns);
+            $rows->each(function (Crawler $row) use ($columns, $tableLot, &$bids): void {
+                $bid = $this->parseBidRow(row: $row, columns: $columns, tableLotNumber: $tableLot['lotNumber'], tableLotGuid: $tableLot['lotGuid']);
                 if ($bid !== null) {
                     $bids[] = $bid;
                 }
@@ -141,6 +143,72 @@ final readonly class SupplierResultsParser
         return $bids;
     }
 
+    /**
+     * Извлекает явный контекст лота для таблицы результатов, только если он явно указан
+     * в атрибутах контейнера или его заголовке (`data-lot-number`, `data-lot-guid`, `Лот №N`, `lotGuid=...`).
+     * Для неразмеченных таблиц возвращает `null`/`null`, сохраняя детекцию неоднозначности.
+     *
+     * @return array{lotNumber: ?int, lotGuid: ?string}
+     */
+    private function extractTableLotContext(Crawler $table): array
+    {
+        $lotNumber = null;
+        $lotGuid = null;
+
+        $candidates = [$table->getNode(0)];
+        $parent = $table->getNode(0)?->parentNode;
+        $depth = 0;
+        while ($parent instanceof \DOMElement && $depth < 3) {
+            $candidates[] = $parent;
+            $parent = $parent->parentNode;
+            $depth++;
+        }
+
+        foreach ($candidates as $node) {
+            if (! $node instanceof \DOMElement) {
+                continue;
+            }
+            if ($lotNumber === null && $node->hasAttribute('data-lot-number')) {
+                $raw = trim($node->getAttribute('data-lot-number'));
+                if ($raw !== '' && ctype_digit($raw) && (int) $raw >= 1) {
+                    $lotNumber = (int) $raw;
+                }
+            }
+            if ($lotGuid === null && $node->hasAttribute('data-lot-guid')) {
+                $raw = trim($node->getAttribute('data-lot-guid'));
+                if ($raw !== '') {
+                    $lotGuid = $raw;
+                }
+            }
+        }
+
+        // Проверяем заголовок/ссылку внутри ближайшего контейнера таблицы (не всего документа).
+        $container = $table->getNode(0)?->parentNode;
+        if ($container instanceof \DOMElement) {
+            $containerCrawler = new Crawler($container);
+            if ($lotGuid === null) {
+                $link = $containerCrawler->filter('a[href*="lotGuid="]')->first();
+                if ($link->count() === 1) {
+                    parse_str((string) (parse_url((string) $link->attr('href'), PHP_URL_QUERY) ?? ''), $query);
+                    if (isset($query['lotGuid']) && is_string($query['lotGuid']) && trim($query['lotGuid']) !== '') {
+                        $lotGuid = trim($query['lotGuid']);
+                    }
+                }
+            }
+            if ($lotNumber === null) {
+                $heading = $containerCrawler->filter('.lots-block-title, .blockInfo__title, h2, h3, h4, caption')->first();
+                if ($heading->count() === 1 && preg_match('/\bлот\s*№?\s*(\d+)\b/ui', $heading->text(), $match) === 1) {
+                    $num = (int) $match[1];
+                    if ($num >= 1) {
+                        $lotNumber = $num;
+                    }
+                }
+            }
+        }
+
+        return ['lotNumber' => $lotNumber, 'lotGuid' => $lotGuid];
+    }
+
     /** @return array<string, int> */
     private function bidColumns(Crawler $table): array
     {
@@ -148,6 +216,7 @@ final readonly class SupplierResultsParser
         $table->children('thead')->filter('th')->each(static function (Crawler $header, int $index) use (&$columns): void {
             $label = mb_strtolower(CardDomHelper::normalizeWhitespace($header->text()));
             $key = match (true) {
+                str_contains($label, 'лот') => 'lot',
                 str_contains($label, 'идентификационный номер'), str_contains($label, 'идентификационные номера'),
                 str_contains($label, 'номер заявки') => 'number',
                 str_contains($label, 'порядков'), str_contains($label, 'место') => 'rank',
@@ -168,7 +237,7 @@ final readonly class SupplierResultsParser
     }
 
     /** @param array<string, int> $columns */
-    private function parseBidRow(Crawler $row, array $columns): ?BidData
+    private function parseBidRow(Crawler $row, array $columns, ?int $tableLotNumber = null, ?string $tableLotGuid = null): ?BidData
     {
         $cells = $row->children('td');
 
@@ -196,6 +265,15 @@ final readonly class SupplierResultsParser
         $organization = $name !== '' && ($inn !== null || $ogrn !== null)
             ? new OrganizationData(fullName: $name, inn: $inn, kpp: $kpp, ogrn: $ogrn) : null;
 
+        $rowLotText = $cell('lot');
+        $lotNumber = $tableLotNumber;
+        if ($lotNumber === null && $rowLotText !== '' && preg_match('/(\d+)/u', $rowLotText, $lotMatch) === 1) {
+            $parsedLot = (int) $lotMatch[1];
+            if ($parsedLot >= 1) {
+                $lotNumber = $parsedLot;
+            }
+        }
+
         if ($bidNumber === '' && trim($description) === '' && $price === null && $organization === null) {
             return null;
         }
@@ -206,6 +284,8 @@ final readonly class SupplierResultsParser
             price: $price,
             status: $status,
             bidNumber: $bidNumber !== '' ? $bidNumber : null,
+            lotNumber: $lotNumber,
+            lotGuid: $tableLotGuid,
         );
     }
 
@@ -219,28 +299,45 @@ final readonly class SupplierResultsParser
     }
 
     /**
+     * Формирует список итогов по каждому лоту, где ровно один победитель.
+     * Если внутри одного лота более одного победителя — итог по этому лоту не формируется
+     * (и `SupplierResultsData::hasMultipleWinners()` возвращает `true`).
+     *
      * @param  list<BidData>  $bids
+     * @return list<AwardData>
      */
-    private function buildAward(array $bids, ?ProtocolData $protocol, ?Carbon $formedAt): ?AwardData
+    private function buildAwards(array $bids, ?ProtocolData $protocol, ?Carbon $formedAt): array
     {
-        $winners = array_values(array_filter($bids,
-            static fn (BidData $bid): bool => $bid->status === BidStatus::Winner,
-        ));
-
-        if (count($winners) !== 1) {
-            return null;
+        $winnersByLot = [];
+        foreach ($bids as $bid) {
+            if ($bid->status !== BidStatus::Winner) {
+                continue;
+            }
+            $lotKey = SupplierResultsData::lotScopeKey($bid->lotGuid, $bid->lotNumber);
+            $winnersByLot[$lotKey][] = $bid;
         }
 
-        $winningBid = $winners[0];
+        $awardedAt = $protocol === null
+            ? $formedAt
+            : ($protocol->publishedAt ?? $protocol->signedAt ?? $formedAt);
 
-        return new AwardData(
-            winner: $winningBid->organization,
-            finalPrice: $winningBid->price,
-            status: AwardStatus::Awarded,
-            awardedAt: $protocol === null
-                ? $formedAt
-                : ($protocol->publishedAt ?? $protocol->signedAt ?? $formedAt),
-        );
+        $awards = [];
+        foreach ($winnersByLot as $lotWinners) {
+            if (count($lotWinners) !== 1) {
+                continue;
+            }
+            $winningBid = $lotWinners[0];
+            $awards[] = new AwardData(
+                winner: $winningBid->organization,
+                finalPrice: $winningBid->price,
+                status: AwardStatus::Awarded,
+                awardedAt: $awardedAt,
+                lotNumber: $winningBid->lotNumber,
+                lotGuid: $winningBid->lotGuid,
+            );
+        }
+
+        return $awards;
     }
 
     private function parseDate(string $value): ?Carbon

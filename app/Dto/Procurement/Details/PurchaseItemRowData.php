@@ -25,5 +25,7 @@ final readonly class PurchaseItemRowData
         public ?string $quantity,
         public ?string $unitPrice,
         public ?string $totalCost,
+        public ?int $lotNumber = null,
+        public ?string $lotGuid = null,
     ) {}
 }

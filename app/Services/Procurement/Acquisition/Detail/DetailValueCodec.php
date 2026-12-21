@@ -17,6 +17,7 @@ use App\Dto\Procurement\Details\AwardData;
 use App\Dto\Procurement\Details\BidData;
 use App\Dto\Procurement\Details\FinancingRowData;
 use App\Dto\Procurement\Details\JournalEntryData;
+use App\Dto\Procurement\Details\LotData;
 use App\Dto\Procurement\Details\OrganizationData;
 use App\Dto\Procurement\Details\PartyData;
 use App\Dto\Procurement\Details\ProtocolData;
@@ -45,7 +46,8 @@ final readonly class DetailValueCodec
     private const array TYPES = [DetailProgress::class, DetailRequest::class, DetailResult::class,
         StatusProgress::class, StatusResult::class,
         ProcurementSnapshot::class, SnapshotPart::class, PartyData::class, OrganizationData::class,
-        PurchaseItemRowData::class, FinancingRowData::class, JournalEntryData::class, SupplierResultsData::class,
+        PurchaseItemRowData::class, FinancingRowData::class, JournalEntryData::class, LotData::class,
+        SupplierResultsData::class,
         BidData::class, AwardData::class, ProtocolData::class, SourceIdentity::class, PlatformCode::class,
         SourceIdentifierType::class, SourceIdentifierValue::class, ArtifactRef::class, ContentHash::class,
         DocumentReference::class, SourceDocumentKey::class, OrganizationIdentifierData::class,
@@ -121,6 +123,24 @@ final readonly class DetailValueCodec
                 if ($value->regionCode === null) {
                     unset($fields['regionCode']);
                 }
+                if ($value->lots === []) {
+                    unset($fields['lots']);
+                }
+            }
+            if ($value instanceof PurchaseItemRowData || $value instanceof BidData || $value instanceof AwardData) {
+                if ($value->lotNumber === null) {
+                    unset($fields['lotNumber']);
+                }
+                if ($value->lotGuid === null) {
+                    unset($fields['lotGuid']);
+                }
+            }
+            if ($value instanceof PartyData && $value->attributes === null) {
+                unset($fields['attributes']);
+            }
+            if ($value instanceof SupplierResultsData
+                && ($value->awards === [] || (count($value->awards) === 1 && $value->award !== null && $value->awards[0] === $value->award))) {
+                unset($fields['awards']);
             }
             if ($value instanceof DocumentReference && $value->kind === null) {
                 unset($fields['kind']);
@@ -205,7 +225,7 @@ final readonly class DetailValueCodec
             throw new \InvalidArgumentException('Immutable detail type required.');
         }
         if ($type === ProcurementSnapshot::class) {
-            $data += ['initialPrice' => null, 'regionCode' => null];
+            $data += ['initialPrice' => null, 'regionCode' => null, 'lots' => ['array' => []]];
         }
         if ($type === DocumentReference::class) {
             $data += ['kind' => null];
@@ -214,7 +234,16 @@ final readonly class DetailValueCodec
             $data += ['regionCode' => null];
         }
         if ($type === PurchaseItemRowData::class) {
-            $data += ['characteristics' => null];
+            $data += ['characteristics' => null, 'lotNumber' => null, 'lotGuid' => null];
+        }
+        if ($type === BidData::class || $type === AwardData::class) {
+            $data += ['lotNumber' => null, 'lotGuid' => null];
+        }
+        if ($type === PartyData::class) {
+            $data += ['attributes' => null];
+        }
+        if ($type === SupplierResultsData::class) {
+            $data += ['awards' => ['array' => []]];
         }
         $params = $class->getConstructor()?->getParameters() ?? [];
         $isExtension = in_array($type, $this->extensionTypes, true);

@@ -6,6 +6,7 @@ namespace App\Dto\Procurement\Acquisition\Detail;
 
 use App\Dto\Procurement\Details\FinancingRowData;
 use App\Dto\Procurement\Details\JournalEntryData;
+use App\Dto\Procurement\Details\LotData;
 use App\Dto\Procurement\Details\PartyData;
 use App\Dto\Procurement\Details\PurchaseItemRowData;
 use App\Dto\Procurement\Details\SupplierResultsData;
@@ -24,13 +25,14 @@ final readonly class ProcurementSnapshot
      * @param  list<DocumentReference>  $documents
      * @param  list<SnapshotPart>  $parts
      * @param  list<JournalEntryData>  $events
+     * @param  list<LotData>  $lots
      */
     public function __construct(
         public SourceIdentity $identity, public string $title, public string $sourceStage,
         public array $parties, public array $items, public array $financing, public array $documents,
         public array $parts, public ?object $extension = null, public ?string $sourceRevision = null,
         public array $events = [], public ?SupplierResultsData $results = null, public ?string $initialPrice = null,
-        public ?string $regionCode = null,
+        public ?string $regionCode = null, public array $lots = [],
     ) {
         if ($initialPrice !== null && ! preg_match('/^\d{1,16}(?:\.\d{1,2})?$/D', $initialPrice)) {
             throw new \InvalidArgumentException('Invalid decimal price.');
@@ -39,7 +41,8 @@ final readonly class ProcurementSnapshot
             throw new \InvalidArgumentException('Invalid region code.');
         }
         foreach (['parties' => PartyData::class, 'items' => PurchaseItemRowData::class, 'financing' => FinancingRowData::class,
-            'documents' => DocumentReference::class, 'parts' => SnapshotPart::class, 'events' => JournalEntryData::class] as $field => $type) {
+            'documents' => DocumentReference::class, 'parts' => SnapshotPart::class, 'events' => JournalEntryData::class,
+            'lots' => LotData::class] as $field => $type) {
             CollectionGuard::check($this->{$field}, $type);
         }
         $names = array_map(static fn (SnapshotPart $part): string => $part->name, $parts);

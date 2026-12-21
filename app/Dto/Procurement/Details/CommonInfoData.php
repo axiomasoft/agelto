@@ -17,5 +17,7 @@ final readonly class CommonInfoData
         public array $items = [],
         public ?string $initialPrice = null,
         public ?string $regionCode = null,
+        /** @var list<LotData> */
+        public array $lots = [],
     ) {}
 }

@@ -30,9 +30,11 @@ use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Document\DocumentReferenceLocks;
+use App\Repositories\Procurement\Intelligence\Lots\LotProfileRepository;
 use App\Repositories\Procurement\Intelligence\Membership\PackageMembershipEventRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\ProcurementDetailStoreRepository;
 use App\Services\Procurement\Acquisition\Detail\HeadSnapshot;
 use App\Services\Procurement\Acquisition\Detail\IdentityResolver;
 use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
@@ -56,7 +58,9 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         private EventJournalProcessor $events, private SupplierResultsProcessor $results,
         private UnmappedStatusReporter $unknown, private RefreshPolicy $policy,
         private DocumentCatalogRepository $documents, private RefreshRepository $refreshes,
-        private ?PackageMembershipEventRepository $membershipEvents = null) {}
+        private ?PackageMembershipEventRepository $membershipEvents = null,
+        private ?LotProfileRepository $lotProfiles = null,
+        private ?ProcurementDetailStoreRepository $detailStore = null) {}
 
     public function preparePublication(ValidatedStageResult $result): void
     {
@@ -152,15 +156,18 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
             processRunId: AcquisitionProvenance::runFor($input), observedAt: $observedAt);
         $hasItemsPart = $this->hasPart($s, 'items');
         $hasFinancingPart = $this->hasPart($s, 'financing');
+        $hasLotsPart = $this->hasPart($s, 'lots');
         $itemsComplete = $hasItemsPart ? isset($complete['items']) : isset($complete['attributes']);
         $financingComplete = $hasFinancingPart ? isset($complete['financing']) : isset($complete['attributes']);
+        $lotsComplete = $hasLotsPart ? isset($complete['lots']) : isset($complete['attributes']);
         $this->common->process($p, new CommonInfoSnapshot(
             status: isset($complete['attributes']) ? DetailSnapshotStatus::Complete : DetailSnapshotStatus::Incomplete,
-            commonInfo: new CommonInfoData(extension: $extension, financingRows: $s->financing, items: $s->items),
+            commonInfo: new CommonInfoData(extension: $extension, financingRows: $s->financing, items: $s->items, lots: $s->lots),
             parties: $s->parties,
             partiesComplete: isset($complete['parties']),
             itemsComplete: $itemsComplete,
             financingComplete: $financingComplete,
+            lotsComplete: $lotsComplete,
         ));
         if (isset($complete['events'])) {
             $patterns = $this->resolveEventPatterns($s->identity, $p->id);
@@ -241,6 +248,11 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
             ($this->membershipEvents ?? app(PackageMembershipEventRepository::class))
                 ->scheduleAfterCommit($membershipDeltas);
         }
+
+        $lotProfileInputs = ($this->detailStore ?? app(ProcurementDetailStoreRepository::class))
+            ->buildLotProfileInputs($p, $result->observedAt);
+        ($this->lotProfiles ?? app(LotProfileRepository::class))
+            ->scheduleAfterCommit($p->id, $lotProfileInputs);
 
         return [];
     }

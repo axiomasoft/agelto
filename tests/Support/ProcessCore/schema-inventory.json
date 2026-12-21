@@ -421,7 +421,7 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "1e6a6e46f203e6f58d4512a79566c366ccba12963cacd3d05d9fd6e93cb79941",
+            "migration_sha256": "ee5dea22900a8d06c4d00331b5b3905a72c08c872eb47d1f288e6ef6047f6464",
             "ddl_sha256": "80226dd1f48c97cce928a49be58a89ff4ad96749479055f6ed4fe8f871f3d3c4",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
@@ -1264,6 +1264,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Неизменяемые checkpoint-снимки проекций (prc_process_projection_checkpoints) и перевод prc_process_transitions_run_time_idx / work_time_idx в частичные индексы WHERE run_id/work_id IS NOT NULL по ADR 0012 (M3.1)."
+        },
+        {
+            "path": "database/migrations/2026_12_21_140000_update_prc_bids_lot_unique_indexes.php",
+            "sha256": "258f659d809439fe7b6379147f4a271c7d2f8a7d5b9603066262020b1b96091f",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Включение lot_id с NULLS NOT DISTINCT в оба частичных UNIQUE-индекса prc_bids (prc_bids_identified_participant_unique и prc_bids_anonymous_participant_unique) для поддержки подачи одного участника на разные лоты без PG 23505 (H1b.2)."
         }
     ],
     "baseline": {
@@ -13357,13 +13364,13 @@
                 ],
                 "indexes": [
                     {
-                        "indexdef": "CREATE UNIQUE INDEX prc_bids_anonymous_participant_unique ON public.prc_bids USING btree (procurement_id, protocol_id, participant_ordinal) NULLS NOT DISTINCT WHERE (organization_id IS NULL)",
+                        "indexdef": "CREATE UNIQUE INDEX prc_bids_anonymous_participant_unique ON public.prc_bids USING btree (procurement_id, lot_id, protocol_id, participant_ordinal) NULLS NOT DISTINCT WHERE ((organization_id IS NULL) AND (participant_ordinal IS NOT NULL))",
                         "indexname": "prc_bids_anonymous_participant_unique",
                         "schemaname": "public",
                         "tablename": "prc_bids"
                     },
                     {
-                        "indexdef": "CREATE UNIQUE INDEX prc_bids_identified_participant_unique ON public.prc_bids USING btree (procurement_id, protocol_id, organization_id) NULLS NOT DISTINCT WHERE (organization_id IS NOT NULL)",
+                        "indexdef": "CREATE UNIQUE INDEX prc_bids_identified_participant_unique ON public.prc_bids USING btree (procurement_id, lot_id, protocol_id, organization_id) NULLS NOT DISTINCT WHERE (organization_id IS NOT NULL)",
                         "indexname": "prc_bids_identified_participant_unique",
                         "schemaname": "public",
                         "tablename": "prc_bids"

@@ -7,6 +7,7 @@ namespace App\Services\Platforms\Eis\Card;
 use App\Dto\Organization\OrganizationIdentifierData;
 use App\Dto\Platforms\Eis\EisDetailExtension;
 use App\Dto\Procurement\Details\CommonInfoData;
+use App\Dto\Procurement\Details\LotData;
 use App\Dto\Procurement\Details\OrganizationData;
 use App\Dto\Procurement\Details\PartyData;
 use App\Dto\Procurement\Details\PurchaseItemRowData;
@@ -16,6 +17,7 @@ use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Enums\Organization\ProcurementPartyRole;
 use App\Enums\Platforms\Eis\EisXmlParseFailure;
+use App\Enums\Procurement\ProcurementStatus;
 use App\Services\Platforms\Eis\EisDefinition;
 use App\Services\Platforms\Eis\EisXmlLoader;
 
@@ -128,7 +130,8 @@ final readonly class EisXmlNoticeParser
         $noticeCustomerCode = $ikz !== null ? $ikz['ikz_customer_code'] : null;
         ['parties' => $parties, 'stats' => $partiesStats] = $this->extractParties($xpath, $noticeCustomerCode);
         ['documents' => $documents, 'stats' => $documentsStats] = $this->extractDocuments($xpath, $identity, $allowedDocumentHosts);
-        ['items' => $items, 'complete' => $itemsComplete] = $this->extractPurchaseItems($xpath);
+        $lots = $this->extractExplicitLots($xpath);
+        ['items' => $items, 'complete' => $itemsComplete] = $this->extractPurchaseItems($xpath, $lots);
         $details = $this->extractExtensionDetails($xpath);
         $regionCode = null;
         foreach ($parties as $party) {
@@ -183,6 +186,7 @@ final readonly class EisXmlNoticeParser
             items: $items,
             initialPrice: $initialPrice,
             regionCode: $regionCode,
+            lots: $lots,
         );
 
         $complete = $title !== '' && ($initialPrice !== null || $ikz !== null);
@@ -538,12 +542,27 @@ final readonly class EisXmlNoticeParser
         $seenExact = [];
         $seenByIdentity = [];
 
+        $responsibleRoleCode = mb_strtoupper($this->firstText($xpath, [
+            '//*[local-name()="purchaseResponsibleInfo"]/*[local-name()="responsibleRole"]',
+            '//*[local-name()="purchaseResponsible"]/*[local-name()="responsibleRole"]',
+        ]) ?? '');
+        $organizerExtraRole = match ($responsibleRoleCode) {
+            'OA', 'RA', 'RO', 'OAJ' => ProcurementPartyRole::AuthorizedBody,
+            'AI', 'AIJ' => ProcurementPartyRole::AuthorizedInstitution,
+            'SO' => ProcurementPartyRole::SpecializedOrganization,
+            default => null,
+        };
+
         $candidates = [
             ['expr' => '//*[local-name()="customerRequirementsInfo"]//*[local-name()="customer"]', 'role' => ProcurementPartyRole::Customer],
             ['expr' => '//*[local-name()="customerRequirements"]//*[local-name()="customer"]', 'role' => ProcurementPartyRole::Customer],
             ['expr' => '//*[local-name()="purchaseResponsibleInfo"]/*[local-name()="responsibleOrgInfo"]', 'role' => ProcurementPartyRole::Placer],
             ['expr' => '//*[local-name()="purchaseResponsible"]/*[local-name()="responsibleOrg"]', 'role' => ProcurementPartyRole::Placer],
         ];
+        if ($organizerExtraRole !== null) {
+            $candidates[] = ['expr' => '//*[local-name()="purchaseResponsibleInfo"]/*[local-name()="responsibleOrgInfo"]', 'role' => $organizerExtraRole];
+            $candidates[] = ['expr' => '//*[local-name()="purchaseResponsible"]/*[local-name()="responsibleOrg"]', 'role' => $organizerExtraRole];
+        }
 
         foreach ($candidates as $candidate) {
             $nodes = $xpath->query($candidate['expr']);
@@ -569,6 +588,7 @@ final readonly class EisXmlNoticeParser
                 $kpp = PartiesParser::isValidKpp($rawKpp) ? $rawKpp : null;
                 $localCustomerCode = null;
                 $derivedRegionCode = null;
+                $partyAttributes = null;
                 if ($candidate['role'] === ProcurementPartyRole::Customer) {
                     $localIkzRaw = $this->firstText($xpath, [
                         './ancestor::*[local-name()="customerRequirementInfo" or local-name()="customerRequirement"][1]//*[local-name()="IKZInfo"]/*[local-name()="purchaseCode"]',
@@ -586,6 +606,16 @@ final readonly class EisXmlNoticeParser
                         $kpp = $derived['kpp'];
                     }
                     $derivedRegionCode = $derived['region_code'];
+                    $shareRaw = $this->firstText($xpath, [
+                        './ancestor::*[local-name()="customerRequirementInfo" or local-name()="customerRequirement"][1]//*[local-name()="contractConditionsInfo"]/*[local-name()="maxPriceInfo"]/*[local-name()="maxPrice"]',
+                        './ancestor::*[local-name()="customerRequirementInfo" or local-name()="customerRequirement"][1]/*[local-name()="maxPrice"]',
+                    ], $node);
+                    $sharePrice = $shareRaw !== null ? CardDomHelper::normalizeMoney($shareRaw) : null;
+                    $attrs = array_filter([
+                        'ikz' => $localIkz['ikz'] ?? null,
+                        'customer_share_price' => $sharePrice,
+                    ], static fn (?string $v): bool => $v !== null);
+                    $partyAttributes = $attrs !== [] ? $attrs : null;
                 }
                 $partyRegionCode = PartiesParser::regionCodeFromKpp($kpp) ?? $derivedRegionCode;
                 $ogrn = $this->firstText($xpath, ['./*[local-name()="OGRN"]'], $node);
@@ -646,6 +676,7 @@ final readonly class EisXmlNoticeParser
                         identifiers: $identifiers,
                         regionCode: $partyRegionCode,
                     ),
+                    attributes: $partyAttributes,
                 );
                 $stats['accepted']++;
             }
@@ -794,9 +825,98 @@ final readonly class EisXmlNoticeParser
     }
 
     /**
+     * Извлекает явные лоты из XML (`<lots>/<lot>` или `<lotInfo>`).
+     * Для однолотовой закупки 44-ФЗ без явных лотов возвращает пустой список (без фиктивных лотов).
+     *
+     * @return list<LotData>
+     */
+    private function extractExplicitLots(\DOMXPath $xpath): array
+    {
+        $lotNodes = $xpath->query('//*[local-name()="lots"]/*[local-name()="lot" or local-name()="lotInfo"]');
+        if ($lotNodes === false || $lotNodes->length === 0) {
+            return [];
+        }
+
+        $lots = [];
+        $fallbackNumber = 0;
+        foreach ($lotNodes as $lotNode) {
+            if (! $lotNode instanceof \DOMElement) {
+                continue;
+            }
+            $lotGuid = $this->firstText($xpath, [
+                './*[local-name()="guid"]',
+                './*[local-name()="lotGuid"]',
+            ], $lotNode);
+            $lotNumRaw = $this->firstText($xpath, [
+                './*[local-name()="ordinalNumber"]',
+                './*[local-name()="lotNumber"]',
+                './*[local-name()="number"]',
+            ], $lotNode);
+            // Одиночный обёрточный `<lot>` без номера и GUID не является явным лотом.
+            if ($lotNodes->length === 1 && $lotGuid === null && $lotNumRaw === null) {
+                return [];
+            }
+
+            $fallbackNumber++;
+            $lotNumber = $lotNumRaw !== null && ctype_digit($lotNumRaw) && (int) $lotNumRaw >= 1
+                ? (int) $lotNumRaw
+                : $fallbackNumber;
+            $subject = $this->firstText($xpath, [
+                './*[local-name()="lotObjectInfo"]',
+                './*[local-name()="subject"]',
+                './*[local-name()="name"]',
+                './*[local-name()="lotData"]/*[local-name()="subject"]',
+            ], $lotNode);
+            if ($subject === null) {
+                continue;
+            }
+            $priceRaw = $this->firstText($xpath, [
+                './*[local-name()="maxPrice"]',
+                './*[local-name()="initialSum"]',
+                './*[local-name()="lotData"]/*[local-name()="initialSum"]',
+                './/*[local-name()="maxPriceInfo"]/*[local-name()="maxPrice"]',
+            ], $lotNode);
+            $initialPrice = $priceRaw !== null ? CardDomHelper::normalizeMoney($priceRaw) : null;
+            $currency = $this->firstText($xpath, [
+                './*[local-name()="currency"]/*[local-name()="code"]',
+                './*[local-name()="lotData"]/*[local-name()="currency"]/*[local-name()="code"]',
+            ], $lotNode);
+            $currency = $currency !== null && strlen($currency) === 3 ? strtoupper($currency) : null;
+            $okpd2Code = $this->firstText($xpath, [
+                './/*[local-name()="OKPD2"]/*[local-name()="OKPDCode"]',
+                './/*[local-name()="OKPD2"]/*[local-name()="code"]',
+            ], $lotNode);
+            $okvedCode = $this->firstText($xpath, [
+                './/*[local-name()="OKVED2"]/*[local-name()="code"]',
+                './/*[local-name()="OKVED"]/*[local-name()="code"]',
+            ], $lotNode);
+            $isCentralized = CardDomHelper::parseBooleanFlag($this->firstText($xpath, [
+                './*[local-name()="centralized"]',
+                './*[local-name()="isCentralized"]',
+            ], $lotNode)) ?? false;
+
+            $lots[] = new LotData(
+                lotNumber: $lotNumber,
+                subject: CardDomHelper::normalizeWhitespace($subject),
+                status: ProcurementStatus::Unknown->value,
+                lotGuid: $lotGuid,
+                isCentralized: $isCentralized,
+                initialPrice: $initialPrice,
+                currency: $currency,
+                okpd2Code: $okpd2Code,
+                okvedCode: $okvedCode,
+                attributes: ['source' => 'xml_notice'],
+            );
+        }
+
+        return $lots;
+    }
+
+    /**
+     * @param  list<LotData>  $explicitLots
      * @return array{items: list<PurchaseItemRowData>, complete: bool}
      */
-    private function extractPurchaseItems(\DOMXPath $xpath): array
+    private function extractPurchaseItems(\DOMXPath $xpath, array $explicitLots = []): array
     {
         $containers = $xpath->query(
             '//*[local-name()="purchaseObjectsInfo"] | //*[local-name()="purchaseObjects"] | //*[local-name()="notDrugPurchaseObjectsInfo"][not(ancestor::*[local-name()="purchaseObjectsInfo"])]'
@@ -818,18 +938,35 @@ final readonly class EisXmlNoticeParser
             return ['items' => [], 'complete' => false];
         }
 
-        $reservedPositions = [];
+        $reservedPositionsByLot = [];
         $rawItems = [];
         $skipped = 0;
+        $hasExplicitLots = $explicitLots !== [];
 
         foreach ($objectNodes as $objectNode) {
             if (! $objectNode instanceof \DOMElement) {
                 continue;
             }
 
+            $itemLotNumber = null;
+            $itemLotGuid = null;
+            if ($hasExplicitLots) {
+                $ancestorLots = $xpath->query('./ancestor::*[local-name()="lot" or local-name()="lotInfo"][1]', $objectNode);
+                $ancestorLot = $ancestorLots !== false && $ancestorLots->length > 0 ? $ancestorLots->item(0) : null;
+                if ($ancestorLot instanceof \DOMElement) {
+                    $itemLotGuid = $this->firstText($xpath, ['./*[local-name()="guid"]', './*[local-name()="lotGuid"]'], $ancestorLot);
+                    $lotNumRaw = $this->firstText($xpath, ['./*[local-name()="ordinalNumber"]', './*[local-name()="lotNumber"]', './*[local-name()="number"]'], $ancestorLot);
+                    if ($lotNumRaw !== null && ctype_digit($lotNumRaw) && (int) $lotNumRaw >= 1) {
+                        $itemLotNumber = (int) $lotNumRaw;
+                    }
+                }
+            }
+            $lotScopeKey = ($itemLotGuid ?? '').'|'.($itemLotNumber ?? '');
+
             $nameRaw = $this->firstText($xpath, [
                 './*[local-name()="name"]',
                 './*[local-name()="KTRU"]/*[local-name()="name"]',
+                './*[local-name()="OKPD2"]/*[local-name()="OKPDName"]',
                 './*[local-name()="OKPD2"]/*[local-name()="name"]',
                 './/*[local-name()="MNNName"]',
             ], $objectNode);
@@ -847,15 +984,18 @@ final readonly class EisXmlNoticeParser
             ], $objectNode);
             $explicitPosition = $posRaw !== null && ctype_digit($posRaw) ? (int) $posRaw : null;
             if ($explicitPosition !== null) {
-                if ($explicitPosition < 1 || $explicitPosition > 2_147_483_647 || isset($reservedPositions[$explicitPosition])) {
+                if ($explicitPosition < 1 || $explicitPosition > 2_147_483_647 || isset($reservedPositionsByLot[$lotScopeKey][$explicitPosition])) {
                     $explicitPosition = null;
                 } else {
-                    $reservedPositions[$explicitPosition] = true;
+                    $reservedPositionsByLot[$lotScopeKey][$explicitPosition] = true;
                 }
             }
 
             $ktruRaw = $this->firstText($xpath, ['./*[local-name()="KTRU"]/*[local-name()="code"]'], $objectNode);
-            $okpd2Raw = $this->firstText($xpath, ['./*[local-name()="OKPD2"]/*[local-name()="code"]'], $objectNode);
+            $okpd2Raw = $this->firstText($xpath, [
+                './*[local-name()="OKPD2"]/*[local-name()="OKPDCode"]',
+                './*[local-name()="OKPD2"]/*[local-name()="code"]',
+            ], $objectNode);
             $okpd2Code = null;
             $ktruCode = null;
             if ($ktruRaw !== null) {
@@ -884,6 +1024,9 @@ final readonly class EisXmlNoticeParser
             $sumRaw = $this->firstText($xpath, ['./*[local-name()="sum"]'], $objectNode);
 
             $rawItems[] = [
+                'lotScopeKey' => $lotScopeKey,
+                'lotNumber' => $itemLotNumber,
+                'lotGuid' => $itemLotGuid,
                 'explicitPosition' => $explicitPosition,
                 'name' => $name,
                 'characteristics' => $this->extractItemCharacteristics($xpath, $objectNode),
@@ -898,14 +1041,17 @@ final readonly class EisXmlNoticeParser
         }
 
         $items = [];
-        foreach ($rawItems as $index => $row) {
+        $lotPositionCounters = [];
+        foreach ($rawItems as $row) {
+            $scopeKey = $row['lotScopeKey'];
             $position = $row['explicitPosition'];
             if ($position === null) {
-                $position = $index + 1;
-                while (isset($reservedPositions[$position])) {
+                $position = ($lotPositionCounters[$scopeKey] ?? 0) + 1;
+                while (isset($reservedPositionsByLot[$scopeKey][$position])) {
                     $position++;
                 }
-                $reservedPositions[$position] = true;
+                $reservedPositionsByLot[$scopeKey][$position] = true;
+                $lotPositionCounters[$scopeKey] = $position;
             }
 
             $items[] = new PurchaseItemRowData(
@@ -919,6 +1065,8 @@ final readonly class EisXmlNoticeParser
                 quantity: $row['quantity'],
                 unitPrice: $row['unitPrice'],
                 totalCost: $row['totalCost'],
+                lotNumber: $row['lotNumber'],
+                lotGuid: $row['lotGuid'],
             );
         }
 

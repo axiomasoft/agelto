@@ -28,5 +28,7 @@ final readonly class BidData
         public ?string $price,
         public BidStatus $status,
         public ?string $bidNumber = null,
+        public ?int $lotNumber = null,
+        public ?string $lotGuid = null,
     ) {}
 }

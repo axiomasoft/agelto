@@ -243,6 +243,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_21_110000_partition_prc_process_outbox.php` | keep | Дневное партиционирование prc_process_outbox по RANGE (created_at) с PK (created_at, message_id), глобальная таблица идемпотентности prc_process_outbox_dedup, DLQ prc_process_outbox_dead и частичный индекс (dedup_key) WHERE published_at IS NULL. |
 | `2026_12_21_120000_create_llm_cost_daily.php` | keep | Идемпотентная витрина дневных агрегатов стоимости и токенов LLM (llm_cost_daily) с PK (day, provider, model, billing_mode) и cost_micros = NULL для subscription_quota без партиционирования vendor-таблицы llm_provider_calls (M2.4). |
 | `2026_12_21_130000_create_projection_checkpoints_and_tune_transition_indexes.php` | keep | Неизменяемые checkpoint-снимки проекций (prc_process_projection_checkpoints) и перевод prc_process_transitions_run_time_idx / work_time_idx в частичные индексы WHERE run_id/work_id IS NOT NULL по ADR 0012 (M3.1). |
+| `2026_12_21_140000_update_prc_bids_lot_unique_indexes.php` | keep | Включение lot_id с NULLS NOT DISTINCT в оба частичных UNIQUE-индекса prc_bids (prc_bids_identified_participant_unique и prc_bids_anonymous_participant_unique) для поддержки подачи одного участника на разные лоты без PG 23505 (H1b.2). |
 
 Параметры Process Outbox — `PARTITION BY RANGE (created_at);`
 
@@ -3822,8 +3823,8 @@ Constraints:
 - `prc_bids_protocol_id_foreign`: `FOREIGN KEY (protocol_id) REFERENCES prc_protocols(id) ON DELETE SET NULL`
 
 Indexes:
-- `prc_bids_anonymous_participant_unique`: `CREATE UNIQUE INDEX prc_bids_anonymous_participant_unique ON public.prc_bids USING btree (procurement_id, protocol_id, participant_ordinal) NULLS NOT DISTINCT WHERE (organization_id IS NULL)`
-- `prc_bids_identified_participant_unique`: `CREATE UNIQUE INDEX prc_bids_identified_participant_unique ON public.prc_bids USING btree (procurement_id, protocol_id, organization_id) NULLS NOT DISTINCT WHERE (organization_id IS NOT NULL)`
+- `prc_bids_anonymous_participant_unique`: `CREATE UNIQUE INDEX prc_bids_anonymous_participant_unique ON public.prc_bids USING btree (procurement_id, lot_id, protocol_id, participant_ordinal) NULLS NOT DISTINCT WHERE ((organization_id IS NULL) AND (participant_ordinal IS NOT NULL))`
+- `prc_bids_identified_participant_unique`: `CREATE UNIQUE INDEX prc_bids_identified_participant_unique ON public.prc_bids USING btree (procurement_id, lot_id, protocol_id, organization_id) NULLS NOT DISTINCT WHERE (organization_id IS NOT NULL)`
 - `prc_bids_lot_id_index`: `CREATE INDEX prc_bids_lot_id_index ON public.prc_bids USING btree (lot_id)`
 - `prc_bids_organization_id_index`: `CREATE INDEX prc_bids_organization_id_index ON public.prc_bids USING btree (organization_id)`
 - `prc_bids_pkey`: `CREATE UNIQUE INDEX prc_bids_pkey ON public.prc_bids USING btree (id)`

@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Detail;
 use App\Dto\Procurement\Details\CommonInfoData;
 use App\Dto\Procurement\Details\CommonInfoSnapshot;
 use App\Dto\Procurement\Details\FinancingRowData;
+use App\Dto\Procurement\Details\LotData;
 use App\Dto\Procurement\Details\PurchaseItemRowData;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Enums\Telemetry\LogChannel;
@@ -68,17 +69,41 @@ final readonly class CommonInfoProcessor
                     );
                 }
 
+                if ($snapshot->authorizesLotsReconciliation()) {
+                    foreach ($data->lots as $lot) {
+                        $this->storeRepository->upsertLot(
+                            procurementId: $procurement->id,
+                            lotNumber: $lot->lotNumber,
+                            attributes: $this->lotAttributes($lot),
+                        );
+                    }
+
+                    $this->storeRepository->deleteLotsMissing(
+                        procurementId: $procurement->id,
+                        lotNumbers: array_map(static fn (LotData $lot): int => $lot->lotNumber, $data->lots),
+                    );
+                }
+
                 if ($snapshot->authorizesItemsReconciliation()) {
+                    $lotMap = $this->storeRepository->lotLookupMap($procurement->id);
+                    $itemKeys = [];
+
                     foreach ($data->items as $item) {
+                        $lotId = $this->storeRepository->resolveLotIdFromMap($lotMap, $item->lotGuid, $item->lotNumber);
                         $this->storeRepository->upsertItem(
                             procurementId: $procurement->id,
-                            attributes: $this->itemAttributes($item),
+                            attributes: $this->itemAttributes($item, $lotId),
                         );
+                        $itemKeys[] = [
+                            'lot_id' => $lotId,
+                            'position_number' => $item->positionNumber,
+                        ];
                     }
 
                     $this->storeRepository->deleteItemsMissingFromSnapshot(
                         procurementId: $procurement->id,
                         positionNumbers: array_map(static fn (PurchaseItemRowData $item): int => $item->positionNumber, $data->items),
+                        itemKeys: $itemKeys,
                     );
                 }
             }
@@ -112,7 +137,26 @@ final readonly class CommonInfoProcessor
     /**
      * @return array<string, mixed>
      */
-    private function itemAttributes(PurchaseItemRowData $item): array
+    private function lotAttributes(LotData $lot): array
+    {
+        return [
+            'lot_number' => $lot->lotNumber,
+            'lot_guid' => $lot->lotGuid,
+            'subject' => $lot->subject,
+            'status' => $lot->status,
+            'is_centralized' => $lot->isCentralized,
+            'initial_price' => $lot->initialPrice,
+            'currency' => $lot->currency,
+            'okpd2_code' => $lot->okpd2Code,
+            'okved_code' => $lot->okvedCode,
+            'attributes' => $lot->attributes,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function itemAttributes(PurchaseItemRowData $item, ?int $lotId = null): array
     {
         $classifierCode = $item->classifierCodeOkpd2 ?? $item->classifierCodeKtru;
         $characteristics = $item->characteristics !== null && trim($item->characteristics) !== ''
@@ -120,6 +164,7 @@ final readonly class CommonInfoProcessor
             : null;
 
         return [
+            'lot_id' => $lotId,
             'position_number' => $item->positionNumber,
             'name' => $item->name,
             'characteristics' => $characteristics,

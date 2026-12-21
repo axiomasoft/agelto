@@ -246,6 +246,18 @@ class SchemaInventoryTest(unittest.TestCase):
         }
         self.assertIn("WHERE (run_id IS NOT NULL)", transition_indexes["prc_process_transitions_run_time_idx"])
         self.assertIn("WHERE (work_id IS NOT NULL)", transition_indexes["prc_process_transitions_work_time_idx"])
+        bid_indexes = {
+            i["indexname"]: i["indexdef"]
+            for i in self.inventory["baseline"]["tables"]["prc_bids"]["indexes"]
+        }
+        self.assertIn(
+            "(procurement_id, lot_id, protocol_id, organization_id) NULLS NOT DISTINCT WHERE (organization_id IS NOT NULL)",
+            bid_indexes["prc_bids_identified_participant_unique"],
+        )
+        self.assertIn(
+            "(procurement_id, lot_id, protocol_id, participant_ordinal) NULLS NOT DISTINCT WHERE ((organization_id IS NULL) AND (participant_ordinal IS NOT NULL))",
+            bid_indexes["prc_bids_anonymous_participant_unique"],
+        )
         document = (ROOT / "docs/dev/process-schema.md").read_text()
         self.assertEqual(document.count("<!-- schema-inventory:begin -->"), 1)
         self.assertEqual(document.count("<!-- schema-inventory:end -->"), 1)

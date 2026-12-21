@@ -23,5 +23,7 @@ final readonly class AwardData
         public ?string $finalPrice,
         public AwardStatus $status,
         public ?Carbon $awardedAt = null,
+        public ?int $lotNumber = null,
+        public ?string $lotGuid = null,
     ) {}
 }

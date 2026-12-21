@@ -8,11 +8,13 @@ use App\Dto\Platforms\Eis\EisDetailExtension;
 use App\Dto\Procurement\Details\CommonInfoData;
 use App\Dto\Procurement\Details\CommonInfoSnapshot;
 use App\Dto\Procurement\Details\FinancingRowData;
+use App\Dto\Procurement\Details\LotData;
 use App\Dto\Procurement\Details\PurchaseItemRowData;
 use App\Dto\Procurement\Parsing\Extraction\DriftSignal;
 use App\Dto\Procurement\Parsing\Rules\DetailRuleSetDto;
 use App\Enums\Procurement\DetailSnapshotStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\ProcurementStatus;
 use App\Services\Platforms\Eis\EisDefaultParsingRules;
 use App\Services\Procurement\Platform\Contracts\DomExtractor;
 use App\Services\Procurement\Platform\Contracts\DriftCollector;
@@ -68,6 +70,7 @@ final readonly class CommonInfoParser
             $contactPerson = CardDomHelper::parseContactPerson($crawler, $termContactName, $termContactEmail);
             $financingRows = $this->parseFinancingRows(crawler: $crawler, strict: $strict, financingTerms: $financingTerms);
             $items = $this->parseItems(crawler: $crawler, strict: $strict);
+            $lots = $this->parseNotice223LotList($crawler);
 
             $this->warnIfBlockInfoSuppressed($crawler, $ikz, $etp, $contactPerson, $financingRows, $items);
 
@@ -81,6 +84,12 @@ final readonly class CommonInfoParser
                 $this->drift?->record(new DriftSignal('common_info_incomplete', StageCode::Detail, $financingTerms[0] ?? self::TERM_FINANCING_TOTAL));
             }
             $initialPrice = $this->parseInitialPrice($crawler);
+            if ($initialPrice === null) {
+                $priceBlock = $crawler->filter('.price-block__value')->first();
+                if ($priceBlock->count() === 1) {
+                    $initialPrice = CardDomHelper::normalizeMoney($priceBlock->text());
+                }
+            }
             if ($initialPrice === null && $this->dom !== null && $rules->envelope?->priceSelectors !== null) {
                 $ownerDocument = $crawler->getNode(0)?->ownerDocument;
                 $xpath = $ownerDocument instanceof \DOMDocument
@@ -137,6 +146,7 @@ final readonly class CommonInfoParser
                     items: $items,
                     initialPrice: $initialPrice,
                     regionCode: $regionCode,
+                    lots: $lots,
                 ),
             );
         } catch (\Throwable $exception) {
@@ -152,6 +162,286 @@ final readonly class CommonInfoParser
                 commonInfo: new CommonInfoData,
             );
         }
+    }
+
+    /**
+     * Разбирает вкладку «Список лотов» 223-ФЗ (`notice223/lot-list.html`) по матрице H0.
+     * Для страниц без явных ссылок `/lot/lot-info.html` возвращает пустой список (без фиктивных лотов).
+     *
+     * @return list<LotData>
+     */
+    public function parseNotice223LotList(string|Crawler $html): array
+    {
+        $crawler = $html instanceof Crawler ? $html : new Crawler($html);
+        $node = $crawler->getNode(0);
+        if (! $node instanceof \DOMNode || ! $node->ownerDocument instanceof \DOMDocument) {
+            return [];
+        }
+
+        $xpath = new \DOMXPath($node->ownerDocument);
+        $rows = $xpath->query('//tr[td/a[contains(@href,"/lot/lot-info.html")]]');
+        if ($rows === false || $rows->length === 0) {
+            return [];
+        }
+
+        $lots = [];
+        $seen = [];
+
+        foreach ($rows as $row) {
+            if (! $row instanceof \DOMElement) {
+                continue;
+            }
+
+            $rawHref = $xpath->evaluate('string(./td[1]/a/@href)', $row);
+            $href = is_string($rawHref) ? trim($rawHref) : '';
+            if ($href === '') {
+                continue;
+            }
+            $query = [];
+            parse_str((string) (parse_url($href, PHP_URL_QUERY) ?? ''), $query);
+            $lotGuid = isset($query['lotGuid']) && is_string($query['lotGuid']) && trim($query['lotGuid']) !== ''
+                ? trim($query['lotGuid'])
+                : null;
+            $noticeGuid = isset($query['purchaseNoticeGuid']) && is_string($query['purchaseNoticeGuid']) && trim($query['purchaseNoticeGuid']) !== ''
+                ? trim($query['purchaseNoticeGuid'])
+                : null;
+            $noticeNumber = isset($query['purchaseNoticeNumber']) && is_string($query['purchaseNoticeNumber']) && trim($query['purchaseNoticeNumber']) !== ''
+                ? trim($query['purchaseNoticeNumber'])
+                : null;
+
+            $tdNodes = $xpath->query('./td', $row);
+            if ($tdNodes === false || $tdNodes->length === 0) {
+                continue;
+            }
+            $tdText = static function (int $index) use ($tdNodes): string {
+                $cell = $tdNodes->item($index);
+
+                return $cell instanceof \DOMNode ? CardDomHelper::normalizeWhitespace($cell->textContent) : '';
+            };
+
+            $firstCell = $tdText(0);
+            if (preg_match('/^(\d+)\s+(.+)$/u', $firstCell, $match) !== 1) {
+                continue;
+            }
+            $lotNumber = (int) $match[1];
+            $subject = trim($match[2]);
+            if ($lotNumber < 1 || $subject === '') {
+                continue;
+            }
+
+            $dedupKey = $lotGuid ?? 'lot:'.$lotNumber;
+            if (isset($seen[$dedupKey])) {
+                continue;
+            }
+            $seen[$dedupKey] = true;
+
+            $centralizedText = mb_strtolower($tdText(1));
+            $isCentralized = $centralizedText === 'да' || $centralizedText === 'true';
+
+            $priceCell = $tdText(2);
+            $initialPrice = $this->extractPriceFromLabelledText($priceCell);
+            $currency = $this->extractCurrencyFromText($priceCell);
+
+            $okpd2Code = $this->extractFirstClassifierCode($tdText(3));
+            $okvedCode = $this->extractFirstClassifierCode($tdText(4));
+
+            $attributes = array_filter([
+                'purchase_notice_guid' => $noticeGuid,
+                'purchase_notice_number' => $noticeNumber,
+                'source' => 'notice223_lot_list',
+            ], static fn (?string $v): bool => $v !== null);
+
+            // По матрице H0 общий статус извещения (напр. «Работа комиссии») не переносится в исход лота.
+            $lots[] = new LotData(
+                lotNumber: $lotNumber,
+                subject: $subject,
+                status: ProcurementStatus::Unknown->value,
+                lotGuid: $lotGuid,
+                isCentralized: $isCentralized,
+                initialPrice: $initialPrice,
+                currency: $currency,
+                okpd2Code: $okpd2Code,
+                okvedCode: $okvedCode,
+                attributes: $attributes,
+            );
+        }
+
+        return $lots;
+    }
+
+    /**
+     * Разбирает страницу конкретного лота 223-ФЗ (`notice223/lot/lot-info.html`) по матрице H0:
+     * метаданные лота и позиции с привязкой к `lotNumber` и `lotGuid`.
+     *
+     * @return array{lot: ?LotData, items: list<PurchaseItemRowData>}
+     */
+    public function parseNotice223LotInfo(string|Crawler $html, ?string $lotGuid = null): array
+    {
+        $crawler = $html instanceof Crawler ? $html : new Crawler($html);
+        $node = $crawler->getNode(0);
+        if (! $node instanceof \DOMNode || ! $node->ownerDocument instanceof \DOMDocument) {
+            return ['lot' => null, 'items' => []];
+        }
+
+        $xpath = new \DOMXPath($node->ownerDocument);
+        $lotNumberRaw = $this->readCommonTextValue($xpath, 'Номер лота');
+        $lotNumber = $lotNumberRaw !== null && preg_match('/^(\d+)/', $lotNumberRaw, $m) === 1 ? (int) $m[1] : null;
+        $subject = $this->readCommonTextValue($xpath, 'Наименование предмета договора (лота)');
+        $priceRaw = $this->readCommonTextValue($xpath, 'Начальная (максимальная) цена договора (цена лота)');
+        $initialPrice = $priceRaw !== null ? $this->extractPriceFromLabelledText($priceRaw) : null;
+        $currency = $priceRaw !== null ? $this->extractCurrencyFromText($priceRaw) : null;
+        $centralizedRaw = $this->readCommonTextValue($xpath, 'Централизованная закупка');
+        $isCentralized = $centralizedRaw !== null && mb_strtolower($centralizedRaw) === 'да';
+        $statusRaw = $this->readCommonTextValue($xpath, 'Статус лота');
+        $status = $this->mapLotStatus($statusRaw);
+
+        $items = [];
+        $okpd2FromItems = null;
+        $okvedFromItems = null;
+        $itemRows = $xpath->query('//table[.//th[contains(.,"Классификация по ОКПД2")]]//tr[td]');
+        if ($itemRows !== false) {
+            $positionCounter = 0;
+            foreach ($itemRows as $tr) {
+                if (! $tr instanceof \DOMElement) {
+                    continue;
+                }
+                $cells = $xpath->query('./td', $tr);
+                if ($cells === false || $cells->length < 5) {
+                    continue;
+                }
+                $cellAt = static function (int $idx) use ($cells): string {
+                    $cell = $cells->item($idx);
+
+                    return $cell instanceof \DOMNode ? CardDomHelper::normalizeWhitespace($cell->textContent) : '';
+                };
+
+                $posText = $cellAt(0);
+                $positionCounter++;
+                $positionNumber = $posText !== '' && ctype_digit($posText) ? (int) $posText : $positionCounter;
+                $okpd2Cell = $cellAt(1);
+                $okvedCell = $cellAt(2);
+                $unit = $cellAt(3) ?: null;
+                $quantity = CardDomHelper::normalizeAmount($cellAt(4));
+                $extraInfo = $cells->length > 5 ? $cellAt(5) : '';
+
+                $okpd2Code = $this->extractFirstClassifierCode($okpd2Cell);
+                $okvedCode = $this->extractFirstClassifierCode($okvedCell);
+                $okpd2FromItems ??= $okpd2Code;
+                $okvedFromItems ??= $okvedCode;
+
+                $okpd2Label = $okpd2Code !== null
+                    ? trim(preg_replace('/^'.preg_quote($okpd2Code, '/').'\s*/u', '', $okpd2Cell) ?? '')
+                    : $okpd2Cell;
+                $name = $extraInfo !== '' ? $extraInfo : ($okpd2Label !== '' ? $okpd2Label : ($subject ?? ''));
+                if ($name === '') {
+                    continue;
+                }
+
+                $items[] = new PurchaseItemRowData(
+                    positionNumber: $positionNumber,
+                    name: $name,
+                    characteristics: null,
+                    classifierScheme: $okpd2Code !== null ? 'okpd2' : 'none',
+                    classifierCodeOkpd2: $okpd2Code,
+                    classifierCodeKtru: null,
+                    unit: $unit,
+                    quantity: $quantity,
+                    unitPrice: null,
+                    totalCost: null,
+                    lotNumber: $lotNumber,
+                    lotGuid: $lotGuid,
+                );
+            }
+        }
+
+        $lot = null;
+        if ($lotNumber !== null && $lotNumber >= 1 && $subject !== null && $subject !== '') {
+            $lot = new LotData(
+                lotNumber: $lotNumber,
+                subject: $subject,
+                status: $status,
+                lotGuid: $lotGuid,
+                isCentralized: $isCentralized,
+                initialPrice: $initialPrice,
+                currency: $currency,
+                okpd2Code: $okpd2FromItems,
+                okvedCode: $okvedFromItems,
+                attributes: ['source' => 'notice223_lot_info'],
+            );
+        }
+
+        return ['lot' => $lot, 'items' => $items];
+    }
+
+    private function readCommonTextValue(\DOMXPath $xpath, string $title): ?string
+    {
+        $nodes = $xpath->query('//div[@class="common-text__title"]');
+        if ($nodes === false) {
+            return null;
+        }
+        foreach ($nodes as $node) {
+            if (! $node instanceof \DOMElement) {
+                continue;
+            }
+            if (CardDomHelper::normalizeWhitespace($node->textContent) !== $title) {
+                continue;
+            }
+            $rawValue = $xpath->evaluate('string(./following-sibling::div[1])', $node);
+            $value = is_string($rawValue) ? CardDomHelper::normalizeWhitespace($rawValue) : '';
+            if ($value !== '') {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
+    private function extractPriceFromLabelledText(string $text): ?string
+    {
+        if (preg_match('/(\d[\d\s\x{00A0}]*(?:[,.]\d{1,2})?)\s*(?:₽|руб\.?|RUB)?/u', $text, $match) !== 1) {
+            return null;
+        }
+
+        return CardDomHelper::normalizeMoney($match[1]);
+    }
+
+    private function extractCurrencyFromText(string $text): ?string
+    {
+        if (str_contains($text, '₽') || preg_match('/\b(?:руб\.?|RUB)\b/ui', $text) === 1) {
+            return 'RUB';
+        }
+        if (preg_match('/\b(USD|EUR|CNY)\b/u', $text, $match) === 1) {
+            return $match[1];
+        }
+
+        return null;
+    }
+
+    private function extractFirstClassifierCode(string $text): ?string
+    {
+        if (preg_match('/\b(\d{2}(?:\.\d{1,3}){1,3})\b/u', $text, $match) === 1) {
+            return $match[1];
+        }
+
+        return null;
+    }
+
+    private function mapLotStatus(?string $raw): string
+    {
+        if ($raw === null || trim($raw) === '') {
+            return ProcurementStatus::Unknown->value;
+        }
+        $lower = mb_strtolower(CardDomHelper::normalizeWhitespace($raw));
+
+        return match (true) {
+            str_contains($lower, 'отмен') => ProcurementStatus::Cancelled->value,
+            str_contains($lower, 'не состоял') => ProcurementStatus::Unsuccessful->value,
+            str_contains($lower, 'поставщик определ'), str_contains($lower, 'определение поставщика завершено') => ProcurementStatus::Awarded->value,
+            str_contains($lower, 'завершен') => ProcurementStatus::Completed->value,
+            str_contains($lower, 'работа комиссии') => ProcurementStatus::Evaluation->value,
+            str_contains($lower, 'подача заявок') => ProcurementStatus::Bidding->value,
+            default => ProcurementStatus::Unknown->value,
+        };
     }
 
     private function parseInitialPrice(Crawler $crawler): ?string

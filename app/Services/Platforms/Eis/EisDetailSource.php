@@ -14,6 +14,7 @@ use App\Dto\Procurement\Acquisition\Detail\SnapshotPart;
 use App\Dto\Procurement\Acquisition\Fetch\FetchBlocked;
 use App\Dto\Procurement\Acquisition\Fetch\FetchDeferred;
 use App\Dto\Procurement\Acquisition\Fetch\FetchItemRejected;
+use App\Dto\Procurement\Details\BidData;
 use App\Dto\Procurement\Details\CommonInfoData;
 use App\Dto\Procurement\Details\JournalEntryData;
 use App\Dto\Procurement\Details\PartyData;
@@ -215,7 +216,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         return new DetailFetched(new ProcurementSnapshot($s->identity, $s->title, $s->sourceStage,
             $s->parties, $s->items, $s->financing, $s->documents,
             array_values(array_filter($s->parts, static fn (SnapshotPart $p): bool => in_array($p->name, $names, true))),
-            $s->extension, $s->sourceRevision, $s->events, $s->results, initialPrice: $s->initialPrice, regionCode: $s->regionCode), desktopTaskId: $desktopTaskId);
+            $s->extension, $s->sourceRevision, $s->events, $s->results, initialPrice: $s->initialPrice, regionCode: $s->regionCode, lots: $s->lots), desktopTaskId: $desktopTaskId);
     }
 
     private function executePlan(
@@ -463,7 +464,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         }
 
         return new DetailFetched(new ProcurementSnapshot($request->identity, $title, $stage, $parties, $common->items,
-            $common->financingRows, $documents, $parts, $common->extension, events: $events, results: $results, initialPrice: $common->initialPrice, regionCode: $common->regionCode));
+            $common->financingRows, $documents, $parts, $common->extension, events: $events, results: $results, initialPrice: $common->initialPrice, regionCode: $common->regionCode, lots: $common->lots));
     }
 
     /**
@@ -573,8 +574,11 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                 break;
             }
         }
-        // Publication supports one group of bids and one award, with no lot identity.
-        $ambiguous = $tables->count() > 1 || $results->hasMultipleWinners();
+        // Многолотовые таблицы результатов допустимы только при наличии явного lotNumber/lotGuid
+        // на каждой заявке и отсутствии неоднозначности (>1 победителя) внутри одного лота.
+        $hasExplicitLotIdentity = $results->bids !== []
+            && array_all($results->bids, static fn (BidData $bid): bool => $bid->lotNumber !== null || $bid->lotGuid !== null);
+        $ambiguous = ($tables->count() > 1 && ! $hasExplicitLotIdentity) || $results->hasMultipleWinners();
         $complete = ! $ambiguous && $results->protocol !== null && $rows === $count
             && ($count > 0 || $results->protocol->type === ProtocolType::Failed->value || $noBidsExpected);
 
@@ -699,6 +703,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                 extension: $parsed['commonInfo']->extension,
                 initialPrice: $parsed['commonInfo']->initialPrice,
                 regionCode: $parsed['commonInfo']->regionCode,
+                lots: $parsed['commonInfo']->lots,
             ), desktopTaskId: $desktopTaskId);
         } else {
             $docCompleteness = $parsed['documentsComplete']

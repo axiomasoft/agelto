@@ -56,29 +56,48 @@ final readonly class SupplierResultsProcessor
         if ($data->protocol !== null) {
             $dates[] = $this->protocolEventAt(data: $data->protocol, observedAt: $observedAt);
         }
-        if ($data->award !== null) {
-            $dates[] = $data->award->awardedAt ?? $observedAt;
+        foreach ($data->awards as $award) {
+            $dates[] = $award->awardedAt ?? $observedAt;
         }
         $this->partitions->ensureMonths(table: 'prc_events', dates: $dates);
     }
 
     public function storePrepared(Procurement $procurement, SupplierResultsData $data, Carbon $observedAt): void
     {
-        if ($data->protocol === null && $data->bids === [] && $data->award === null) {
+        if ($data->protocol === null && $data->bids === [] && $data->awards === []) {
             return;
         }
         CallerTransaction::require('Supplier results publication');
+
+        $lotMap = $this->detailStoreRepository->lotLookupMap($procurement->id);
 
         $protocol = $data->protocol === null ? null : $this->storeProtocol(
             procurement: $procurement, data: $data->protocol, occurredAt: $this->protocolEventAt(data: $data->protocol, observedAt: $observedAt));
 
         foreach ($data->bids as $bid) {
-            $this->storeBid(procurement: $procurement, protocol: $protocol, data: $bid);
+            $lotId = $this->detailStoreRepository->resolveLotIdFromMap($lotMap, $bid->lotGuid, $bid->lotNumber);
+            $this->storeBid(procurement: $procurement, protocol: $protocol, data: $bid, lotId: $lotId);
         }
 
-        if ($data->award !== null) {
-            $this->storeAward(procurement: $procurement, data: $data->award,
-                occurredAt: ($data->award->awardedAt ?? $observedAt)->copy()->utc());
+        $resolvedWinners = false;
+        foreach ($data->awards as $awardData) {
+            $lotId = $this->detailStoreRepository->resolveLotIdFromMap($lotMap, $awardData->lotGuid, $awardData->lotNumber);
+            $award = $this->storeAward(
+                procurement: $procurement,
+                data: $awardData,
+                occurredAt: ($awardData->awardedAt ?? $observedAt)->copy()->utc(),
+                lotId: $lotId,
+            );
+            if ($awardData->winner !== null && $award->getAttribute('winner_org_id') !== null) {
+                $resolvedWinners = true;
+            }
+        }
+
+        if ($resolvedWinners) {
+            $this->partyStoreRepository->syncWinnerRoles(
+                procurementId: $procurement->id,
+                winnerOrgIds: $this->detailStoreRepository->winnerOrganizationIds($procurement->id),
+            );
         }
 
         $this->outcomeEvaluator->evaluate(procurement: $procurement);
@@ -121,7 +140,7 @@ final readonly class SupplierResultsProcessor
         return $protocol;
     }
 
-    private function storeBid(Procurement $procurement, ?Protocol $protocol, BidData $data): void
+    private function storeBid(Procurement $procurement, ?Protocol $protocol, BidData $data, ?int $lotId = null): void
     {
         // Участник без надёжного идентификатора (ИНН/ОГРН) не резолвится через
         // OrganizationResolver — см. SupplierResultsParser/BidData: без ИНН/ОГРН резолвер
@@ -141,10 +160,11 @@ final readonly class SupplierResultsProcessor
                 'price' => $data->price,
                 'status' => $data->status,
             ],
+            lotId: $lotId,
         );
     }
 
-    private function storeAward(Procurement $procurement, AwardData $data, Carbon $occurredAt): Award
+    private function storeAward(Procurement $procurement, AwardData $data, Carbon $occurredAt, ?int $lotId = null): Award
     {
         $winner = $data->winner !== null
             ? $this->organizationResolver->resolve(data: $data->winner, observedAt: $procurement->source_updated_at)
@@ -162,7 +182,7 @@ final readonly class SupplierResultsProcessor
 
         $award = $this->detailStoreRepository->upsertAward(
             procurementId: $procurement->id,
-            lotId: null,
+            lotId: $lotId,
             attributes: $attributes,
         );
 
@@ -173,20 +193,19 @@ final readonly class SupplierResultsProcessor
                 role: ProcurementPartyRole::Winner,
                 attributes: null,
             );
-
-            $this->partyStoreRepository->syncWinnerRoles(
-                procurementId: $procurement->id,
-                winnerOrgIds: [$winner->id],
-            );
         }
 
         if ($award->wasRecentlyCreated) {
+            $entityRef = ['award_id' => $award->id];
+            if ($lotId !== null) {
+                $entityRef['lot_id'] = $lotId;
+            }
             $this->procurementStoreRepository->storeEvent(
                 procurementId: $procurement->id,
                 eventType: ProcurementEventType::AwardMade,
                 occurredAt: $occurredAt,
-                entityRef: ['award_id' => $award->id],
-                payload: ['winner_org_id' => $winner?->id, 'final_price' => $data->finalPrice],
+                entityRef: $entityRef,
+                payload: ['winner_org_id' => $winner?->id, 'final_price' => $data->finalPrice, 'lot_id' => $lotId],
             );
         }
 
