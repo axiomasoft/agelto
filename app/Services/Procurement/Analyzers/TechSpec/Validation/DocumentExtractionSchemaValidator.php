@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Analyzers\TechSpec\Validation;
 
 use App\Dto\Procurement\Ai\Extraction\DocumentExtractionEnvelope;
+use App\Enums\Procurement\Intelligence\Demand\DemandKind;
 use App\Enums\Procurement\Intelligence\Storage\SectionRoleCode;
+use App\Enums\Procurement\Intelligence\Storage\SectionStatusCode;
+use App\Enums\Procurement\Intelligence\Storage\SourceChannelCode;
 use App\Services\Procurement\Analyzers\TechSpec\Contract\ProposalErrorCode;
 use App\Services\Procurement\Analyzers\TechSpec\Contract\ProposalValidationError;
 use App\Services\Procurement\Intelligence\Contract\CanonicalUnitRegistry;
@@ -29,6 +32,22 @@ use RuntimeException;
 final class DocumentExtractionSchemaValidator
 {
     public const string SPECIFICATION_SECTION_SCHEMA = 'specification/1';
+
+    public const string KAC_SECTION_SCHEMA = 'kac/1';
+
+    public const string MARKETPLACE_OFFER_SECTION_SCHEMA = 'marketplace-offer/1';
+
+    public const string ESTIMATE_REF_SECTION_SCHEMA = 'estimate-ref/1';
+
+    /** @var list<string> */
+    private const array FORBIDDEN_IMAGE_KEYS = [
+        'image_base64',
+        'image_bytes',
+        'raw_image',
+        'image_url',
+        'screenshot_base64',
+        'screenshot_bytes',
+    ];
 
     private const int MAX_SCHEMA_ERRORS = 32;
 
@@ -113,6 +132,22 @@ final class DocumentExtractionSchemaValidator
         ]);
     }
 
+    /**
+     * Проверяет отдельную секцию `kac` (`section_role_id = 6`) или `marketplace_offer` (`section_role_id = 7`)
+     * на строгий инвариант `role` ∈ {`offer`, `example`}, запрет `demand_kind = supply` и запрет републикации изображений.
+     *
+     * @param  array<string, mixed>  $section
+     */
+    public function validateOfferSection(array $section): DocumentExtractionValidationResult
+    {
+        return $this->validateEnvelopeArray([
+            'schema' => DocumentExtractionEnvelope::SCHEMA_VERSION,
+            'sections' => [$section],
+            'coverage' => (object) [],
+            'source_observed_at' => null,
+        ]);
+    }
+
     public function validateDecodedEnvelope(mixed $decoded): DocumentExtractionValidationResult
     {
         if (! is_object($decoded)) {
@@ -174,7 +209,10 @@ final class DocumentExtractionSchemaValidator
             );
         }
 
-        $semanticErrors = $this->validateSpecificationSectionsSemantics($decoded);
+        $semanticErrors = [
+            ...$this->validateSpecificationSectionsSemantics($decoded),
+            ...$this->validateOfferAndEstimateRefSectionsSemantics($decoded),
+        ];
 
         return new DocumentExtractionValidationResult(
             valid: $semanticErrors === [],
@@ -369,6 +407,296 @@ final class DocumentExtractionSchemaValidator
         }
 
         return $errors;
+    }
+
+    /**
+     * Проверяет строгие инварианты секций `kac` (`section_role_id = 6`),
+     * `marketplace_offer` (`section_role_id = 7`) и `estimate_ref` (`section_role_id = 8`).
+     *
+     * @return list<ProposalValidationError>
+     */
+    private function validateOfferAndEstimateRefSectionsSemantics(object $envelope): array
+    {
+        $errors = [];
+        /** @var array<string, mixed> $vars */
+        $vars = get_object_vars($envelope);
+        $sections = $vars['sections'] ?? [];
+        if (! is_array($sections)) {
+            return [];
+        }
+
+        foreach ($sections as $sectionIndex => $section) {
+            if (! is_object($section)) {
+                continue;
+            }
+            /** @var array<string, mixed> $secVars */
+            $secVars = get_object_vars($section);
+            $role = is_string($secVars['role'] ?? null) ? $secVars['role'] : '';
+            $status = is_string($secVars['status'] ?? null) ? $secVars['status'] : '';
+            $sectionPath = "$.sections[{$sectionIndex}]";
+
+            if ($role === SectionRoleCode::EstimateRef->key()) {
+                if ($status !== SectionStatusCode::RefOnly->key()) {
+                    $errors[] = new ProposalValidationError(
+                        code: ProposalErrorCode::UnsupportedValue,
+                        path: "{$sectionPath}.status",
+                        message: 'Section role "estimate_ref" must have status "ref_only".',
+                    );
+                }
+                if (! is_int($secVars['estimate_id'] ?? null) || $secVars['estimate_id'] < 1) {
+                    $errors[] = new ProposalValidationError(
+                        code: ProposalErrorCode::SchemaInvalid,
+                        path: "{$sectionPath}.estimate_id",
+                        message: 'Section role "estimate_ref" requires a positive estimate_id.',
+                    );
+                }
+                if (($secVars['payload'] ?? null) !== null) {
+                    $errors[] = new ProposalValidationError(
+                        code: ProposalErrorCode::SchemaInvalid,
+                        path: "{$sectionPath}.payload",
+                        message: 'Section role "estimate_ref" must have null payload.',
+                    );
+                }
+
+                continue;
+            }
+
+            if ($role !== SectionRoleCode::Kac->key() && $role !== SectionRoleCode::MarketplaceOffer->key()) {
+                continue;
+            }
+
+            if ($status === SectionStatusCode::Empty->key() || $status === SectionStatusCode::Failed->key()) {
+                continue;
+            }
+
+            $sourceChannel = is_string($secVars['source_channel'] ?? null) ? $secVars['source_channel'] : null;
+            if ($sourceChannel === null) {
+                $errors[] = new ProposalValidationError(
+                    code: ProposalErrorCode::UnsupportedValue,
+                    path: "{$sectionPath}.source_channel",
+                    message: sprintf('Section role "%s" requires source_channel in [ozon, wildberries, vendor_kp, price_list].', $role),
+                );
+            } else {
+                try {
+                    SourceChannelCode::fromKey($sourceChannel);
+                } catch (InvalidArgumentException) {
+                    $errors[] = new ProposalValidationError(
+                        code: ProposalErrorCode::UnsupportedValue,
+                        path: "{$sectionPath}.source_channel",
+                        message: sprintf('Unsupported source_channel "%s" for section "%s".', $sourceChannel, $role),
+                    );
+                }
+            }
+
+            $payloadObj = $secVars['payload'] ?? null;
+            if (! is_object($payloadObj)) {
+                $errors[] = new ProposalValidationError(
+                    code: ProposalErrorCode::SchemaInvalid,
+                    path: "{$sectionPath}.payload",
+                    message: sprintf('Accepted section "%s" requires an object payload.', $role),
+                );
+
+                continue;
+            }
+
+            /** @var array<string, mixed> $payload */
+            $payload = get_object_vars($payloadObj);
+            $this->scanForForbiddenImageRepublication($payload, "{$sectionPath}.payload", $errors);
+
+            if (($payload['image_republished'] ?? false) === true) {
+                $errors[] = new ProposalValidationError(
+                    code: ProposalErrorCode::UnsupportedValue,
+                    path: "{$sectionPath}.payload.image_republished",
+                    message: 'Republishing original marketplace/KAC images is forbidden (Civil Code Art. 1259).',
+                );
+            }
+
+            $items = $payload['items'] ?? null;
+            if (! is_array($items) || $items === []) {
+                $errors[] = new ProposalValidationError(
+                    code: ProposalErrorCode::SchemaInvalid,
+                    path: "{$sectionPath}.payload.items",
+                    message: sprintf('Accepted section "%s" must contain at least one offer item.', $role),
+                );
+
+                continue;
+            }
+
+            $seenIds = [];
+            foreach ($items as $itemIndex => $rawItem) {
+                $itemPath = "{$sectionPath}.payload.items[{$itemIndex}]";
+                if (! is_object($rawItem)) {
+                    $errors[] = new ProposalValidationError(
+                        code: ProposalErrorCode::SchemaInvalid,
+                        path: $itemPath,
+                        message: 'Offer section item must be a JSON object.',
+                    );
+
+                    continue;
+                }
+
+                /** @var array<string, mixed> $item */
+                $item = get_object_vars($rawItem);
+                $itemId = is_string($item['id'] ?? null) ? $item['id'] : '';
+                if ($itemId !== '' && isset($seenIds[$itemId])) {
+                    $errors[] = new ProposalValidationError(
+                        code: ProposalErrorCode::IdCollision,
+                        path: "{$itemPath}.id",
+                        message: sprintf('Duplicate offer item ID "%s".', $itemId),
+                        claimId: $itemId,
+                    );
+                }
+                if ($itemId !== '') {
+                    $seenIds[$itemId] = true;
+                }
+
+                $itemName = is_string($item['name'] ?? null) ? trim($item['name']) : '';
+                if ($itemName === '') {
+                    $errors[] = new ProposalValidationError(
+                        code: ProposalErrorCode::SchemaInvalid,
+                        path: "{$itemPath}.name",
+                        message: 'Offer section item requires a non-empty name.',
+                        claimId: $itemId !== '' ? $itemId : null,
+                    );
+                }
+
+                // Жёсткий инвариант 05.2c / S11: только role = offer | example, НИКОГДА required!
+                $itemRole = is_string($item['role'] ?? null) ? strtolower(trim($item['role'])) : '';
+                if ($itemRole !== 'offer' && $itemRole !== 'example') {
+                    $errors[] = new ProposalValidationError(
+                        code: ProposalErrorCode::UnsupportedValue,
+                        path: "{$itemPath}.role",
+                        message: sprintf(
+                            'Section "%s" item must strictly have role "offer" or "example", got "%s".',
+                            $role,
+                            $itemRole !== '' ? $itemRole : 'null',
+                        ),
+                        claimId: $itemId !== '' ? $itemId : null,
+                    );
+                }
+
+                // Жёсткий инвариант 05.2c / S05: demand_kind (если задан) может быть ТОЛЬКО offer_example, НИКОГДА supply!
+                if (array_key_exists('demand_kind', $item) && $item['demand_kind'] !== null) {
+                    $itemDemandKind = is_string($item['demand_kind']) ? strtolower(trim($item['demand_kind'])) : '';
+                    if ($itemDemandKind !== DemandKind::OfferExample->value) {
+                        $errors[] = new ProposalValidationError(
+                            code: ProposalErrorCode::UnsupportedValue,
+                            path: "{$itemPath}.demand_kind",
+                            message: sprintf(
+                                'Section "%s" item cannot use demand_kind "%s"; only "%s" is permitted.',
+                                $role,
+                                $itemDemandKind,
+                                DemandKind::OfferExample->value,
+                            ),
+                            claimId: $itemId !== '' ? $itemId : null,
+                        );
+                    }
+                }
+
+                if (($item['image_republished'] ?? false) === true) {
+                    $errors[] = new ProposalValidationError(
+                        code: ProposalErrorCode::UnsupportedValue,
+                        path: "{$itemPath}.image_republished",
+                        message: 'Offer section item must not republish original image content.',
+                        claimId: $itemId !== '' ? $itemId : null,
+                    );
+                }
+
+                if (isset($item['price'])) {
+                    $rawPrice = is_string($item['price']) ? $item['price'] : '';
+                    if (DecimalNormalizer::normalize($rawPrice) === null) {
+                        $errors[] = new ProposalValidationError(
+                            code: ProposalErrorCode::UnsupportedValue,
+                            path: "{$itemPath}.price",
+                            message: sprintf('Invalid offer price decimal "%s".', $rawPrice),
+                            claimId: $itemId !== '' ? $itemId : null,
+                        );
+                    }
+                }
+
+                $evidenceList = is_array($item['evidence'] ?? null) ? $item['evidence'] : [];
+                if ($evidenceList === []) {
+                    $errors[] = new ProposalValidationError(
+                        code: ProposalErrorCode::SchemaInvalid,
+                        path: "{$itemPath}.evidence",
+                        message: 'Offer section item must include at least one evidence entry.',
+                        claimId: $itemId !== '' ? $itemId : null,
+                    );
+                }
+
+                foreach ($evidenceList as $evIndex => $rawEv) {
+                    if (! is_object($rawEv)) {
+                        continue;
+                    }
+                    /** @var array<string, mixed> $ev */
+                    $ev = get_object_vars($rawEv);
+                    $evQuote = is_string($ev['quote'] ?? null) ? trim($ev['quote']) : '';
+                    $evFragId = is_string($ev['fragment_id'] ?? null) ? trim($ev['fragment_id']) : '';
+                    if ($evFragId === '' || $evQuote === '') {
+                        $errors[] = new ProposalValidationError(
+                            code: ProposalErrorCode::SchemaInvalid,
+                            path: "{$itemPath}.evidence[{$evIndex}]",
+                            message: 'Offer item evidence requires non-empty fragment_id and quote.',
+                            claimId: $itemId !== '' ? $itemId : null,
+                        );
+                    }
+                    $locator = is_object($ev['locator'] ?? null) ? get_object_vars($ev['locator']) : [];
+                    $charStart = is_int($locator['char_start'] ?? null) ? $locator['char_start'] : -1;
+                    $charEnd = is_int($locator['char_end'] ?? null) ? $locator['char_end'] : -1;
+                    if ($charStart < 0 || $charEnd <= $charStart) {
+                        $errors[] = new ProposalValidationError(
+                            code: ProposalErrorCode::SchemaInvalid,
+                            path: "{$itemPath}.evidence[{$evIndex}].locator",
+                            message: 'Offer item evidence locator must have non-empty character bounds (char_end > char_start).',
+                            claimId: $itemId !== '' ? $itemId : null,
+                        );
+                    }
+                }
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
+     * @param  list<ProposalValidationError>  $errors
+     */
+    private function scanForForbiddenImageRepublication(mixed $node, string $path, array &$errors): void
+    {
+        if (is_string($node)) {
+            if (preg_match('/data:image\/[a-z0-9.+-]+;base64,/i', $node) === 1) {
+                $errors[] = new ProposalValidationError(
+                    code: ProposalErrorCode::UnsupportedValue,
+                    path: $path,
+                    message: 'Embedded base64 image data URI is forbidden in offer/KAC sections.',
+                );
+            }
+
+            return;
+        }
+
+        if (is_object($node)) {
+            $node = get_object_vars($node);
+        }
+
+        if (! is_array($node)) {
+            return;
+        }
+
+        foreach ($node as $key => $value) {
+            $keyStr = (string) $key;
+            $childPath = is_int($key) ? "{$path}[{$key}]" : "{$path}.{$keyStr}";
+            if (is_string($key) && in_array(strtolower($key), self::FORBIDDEN_IMAGE_KEYS, true)) {
+                $errors[] = new ProposalValidationError(
+                    code: ProposalErrorCode::UnsupportedValue,
+                    path: $childPath,
+                    message: sprintf('Forbidden image republication field "%s" in offer/KAC section.', $key),
+                );
+
+                continue;
+            }
+            $this->scanForForbiddenImageRepublication($value, $childPath, $errors);
+        }
     }
 
     private function isQuantityOnlyFromDimensionTuple(string $quantity, string $combinedQuotes): bool

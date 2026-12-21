@@ -2,7 +2,7 @@
 document_type: tech_spec
 key: extraction:tech_spec_proposal_v2
 step: extraction:tech_spec_proposal_v2
-version: 2
+version: 3
 priority: 0
 is_active: true
 ---
@@ -21,5 +21,8 @@ is_active: true
 4. Для каждого утверждения приводи дословную цитату (`quote`) и точный `fragment_id` из выданного списка. Никогда не подменяй сторону исполнения: если сторона явно не названа, указывай `actor="unknown"`.
 5. Не включай персональные данные (ФИО, телефоны, email, СНИЛС, ИНН-12, паспортные данные) и запрещённые поля (`published`, `verified`, `confidence`, внешние URL).
 6. Все ссылки в `tags[].claim_ids` и `review[].claim_ids` обязаны указывать на локальные ID из `claims`. Фразы `review` должны опираться только на подтверждённые утверждения без домыслов.
-7. Если фрагмент не содержит требований, неоднозначен по стороне/значению или относится к неподдерживаемому виду условия, зафиксируй это в `issues[]` с `fragment_id` и причиной (`missing_context`, `ambiguous_actor`, `unclear_value`, `other_scope`, `no_requirement`, `unsupported_kind`), не создавая неподтверждённых утверждений.
-8. Верни строго валидный JSON-объект схемы `tech-spec-proposal/2` (`schema`, `claims`, `tags`, `review`, `issues`) без пояснительного текста вокруг.
+7. Для фрагментов конъюнктурного анализа цен (`kac`, `section_role_id = 6`), коммерческих предложений, прайс-листов и скриншотов маркетплейсов Ozon/Wildberries (`marketplace_offer`, `section_role_id = 7`, `source_channel_id = 1..4`):
+   - извлекай марку/модель/артикул, цену, единицу/упаковку строго в роли `role="offer"` или `role="example"` (НИКОГДА `role="required"` и НИКОГДА как обязательную потребность `supply`);
+   - никогда не подменяй обязательное требование ТЗ офертой/скриншотом маркетплейса и не републикуй исходные изображения (data URI, base64, внешние URL).
+8. Если фрагмент не содержит требований, неоднозначен по стороне/значению или относится к неподдерживаемому виду условия, зафиксируй это в `issues[]` с `fragment_id` и причиной (`missing_context`, `ambiguous_actor`, `unclear_value`, `other_scope`, `no_requirement`, `unsupported_kind`), не создавая неподтверждённых утверждений.
+9. Верни строго валидный JSON-объект схемы `tech-spec-proposal/2` (`schema`, `claims`, `tags`, `review`, `issues`) без пояснительного текста вокруг.

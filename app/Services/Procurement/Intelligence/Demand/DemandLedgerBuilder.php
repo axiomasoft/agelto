@@ -12,6 +12,9 @@ use App\Dto\Procurement\Intelligence\Demand\DemandLine;
 use App\Dto\Procurement\Intelligence\Demand\DemandQuantityTotal;
 use App\Dto\Procurement\Intelligence\Demand\EstimateDuplicateCluster;
 use App\Dto\Procurement\Intelligence\Demand\NormalizedQuantity;
+use App\Enums\Procurement\Ai\EstimateSubtype;
+use App\Enums\Procurement\Estimate\EstimateFormVariant;
+use App\Enums\Procurement\Estimate\EstimateType;
 use App\Enums\Procurement\Estimate\ResourceType;
 use App\Enums\Procurement\Intelligence\Demand\DemandKind;
 use App\Enums\Procurement\Intelligence\Demand\DemandSheetBucket;
@@ -22,6 +25,7 @@ use App\Enums\Procurement\Intelligence\Demand\EstimateSourceFormat;
 use App\Enums\Procurement\Intelligence\Demand\QuantityBasis;
 use App\Enums\Procurement\Intelligence\Storage\SectionRoleCode;
 use App\Enums\Procurement\Intelligence\Storage\SectionStatusCode;
+use App\Enums\Procurement\Intelligence\Storage\SourceChannelCode;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Guards\Admin\Permissions\Procurement\DocumentPermission;
 use App\Models\Procurement\Document\Document;
@@ -32,6 +36,7 @@ use App\Repositories\Procurement\Intelligence\Synthesis\IntelSynthesisRepository
 use App\Services\Procurement\Analyzers\TechSpec\Validation\DocumentExtractionSchemaValidator;
 use App\Services\Procurement\Intelligence\Contract\CanonicalUnit;
 use App\Support\Numbers\DecimalNormalizer;
+use DomainException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
@@ -58,6 +63,39 @@ final readonly class DemandLedgerBuilder
 
     public const string SOURCE_ORIGIN_DEFECT_LIST_RESOURCE = 'defect_list_resource';
 
+    public const string SOURCE_ORIGIN_KAC_OFFER = 'intel_kac_offer';
+
+    public const string SOURCE_ORIGIN_MARKETPLACE_OFFER = 'intel_marketplace_offer';
+
+    /**
+     * Жёсткий инвариант 05.2c / S05: любая строка из секции `kac` / `marketplace_offer`
+     * или сметы `EstimateType::MarketAnalysis` / `EstimateType::CommercialProposal`
+     * всегда обязана иметь `DemandKind::OfferExample` и никогда не может быть `DemandKind::Supply`.
+     *
+     * @throws DomainException
+     */
+    public static function assertOfferExampleDemandKind(
+        SectionRoleCode|EstimateType $source,
+        DemandKind $demandKind,
+    ): DemandKind {
+        $isOfferSource = match (true) {
+            $source instanceof SectionRoleCode => $source === SectionRoleCode::Kac || $source === SectionRoleCode::MarketplaceOffer,
+            $source instanceof EstimateType => $source === EstimateType::MarketAnalysis || $source === EstimateType::CommercialProposal,
+        };
+
+        if ($isOfferSource && $demandKind !== DemandKind::OfferExample) {
+            $sourceName = $source instanceof SectionRoleCode ? $source->key() : $source->value;
+            throw new DomainException(sprintf(
+                'DemandKind invariant violation: source "%s" must always use "%s", "%s" is forbidden.',
+                $sourceName,
+                DemandKind::OfferExample->value,
+                $demandKind->value,
+            ));
+        }
+
+        return $demandKind;
+    }
+
     public function __construct(
         private DemandEstimateReadRepository $repository = new DemandEstimateReadRepository,
         private QuantityNormalizer $quantityNormalizer = new QuantityNormalizer,
@@ -83,13 +121,18 @@ final readonly class DemandLedgerBuilder
             actor: $actor,
         );
 
-        $specificationSources = $this->loadSpecificationSources(
+        $intelSources = $this->loadIntelSectionSources(
             procurementId: $procurementId,
             documentScope: $documentScope,
             actor: $actor,
         );
 
-        return $this->buildFromRecords($procurementId, $records, $specificationSources);
+        return $this->buildFromRecords(
+            procurementId: $procurementId,
+            records: $records,
+            specificationSources: $intelSources['specifications'],
+            offerSources: $intelSources['offers'],
+        );
     }
 
     /**
@@ -103,9 +146,25 @@ final readonly class DemandLedgerBuilder
      *     span_hash: string,
      *     section: array<string, mixed>,
      * }>  $specificationSources
+     * @param  list<array{
+     *     synthesis_id: string,
+     *     document_id: int,
+     *     document_version_id: int,
+     *     document_title: ?string,
+     *     document_extension: ?string,
+     *     section_role: SectionRoleCode,
+     *     source_channel: ?SourceChannelCode,
+     *     linked_estimate_id: ?int,
+     *     span_hash: string,
+     *     section: array<string, mixed>,
+     * }>  $offerSources
      */
-    public function buildFromRecords(int $procurementId, array $records, array $specificationSources = []): DemandLedger
-    {
+    public function buildFromRecords(
+        int $procurementId,
+        array $records,
+        array $specificationSources = [],
+        array $offerSources = [],
+    ): DemandLedger {
         $clusters = $this->clusterBuilder->build($records);
 
         /** @var array<int, EstimateDuplicateCluster> $clusterByEstimateId */
@@ -128,8 +187,9 @@ final readonly class DemandLedgerBuilder
         foreach ($records as $record) {
             $cluster = $clusterByEstimateId[$record->id];
             $clusterStatus = $cluster->statusFor($record->id);
+            $isOfferExampleRecord = $this->isOfferExampleEstimate($record);
 
-            if ($clusterStatus === DuplicateClusterStatus::Canonical && $record->totalAmount !== null) {
+            if ($clusterStatus === DuplicateClusterStatus::Canonical && ! $isOfferExampleRecord && $record->totalAmount !== null) {
                 if ($record->estimateLevel === EstimateLevel::Local) {
                     $lsrMoneyTotals[$record->currency] = bcadd($lsrMoneyTotals[$record->currency] ?? '0.00', $record->totalAmount, 2);
                 } elseif ($record->estimateLevel === EstimateLevel::Summary) {
@@ -168,6 +228,10 @@ final readonly class DemandLedgerBuilder
 
         foreach ($this->buildSpecificationLines($procurementId, $specificationSources) as $specLine) {
             $lines[] = $specLine;
+        }
+
+        foreach ($this->buildOfferLines($procurementId, $offerSources) as $offerLine) {
+            $lines[] = $offerLine;
         }
 
         ksort($lsrMoneyTotals);
@@ -224,8 +288,8 @@ final readonly class DemandLedgerBuilder
             workTypeTitle: null,
             code: null,
             name: $record->title,
-            demandKind: $record->estimateLevel->isOfferExample() ? DemandKind::OfferExample : DemandKind::SummaryTotal,
-            demandSubkind: $record->estimateLevel->isOfferExample() ? DemandSubkind::OfferExample : DemandSubkind::SummaryTotal,
+            demandKind: $this->isOfferExampleEstimate($record) ? DemandKind::OfferExample : DemandKind::SummaryTotal,
+            demandSubkind: $this->isOfferExampleEstimate($record) ? DemandSubkind::OfferExample : DemandSubkind::SummaryTotal,
             quantity: $emptyQty,
             unitPriceCurr: null,
             totalPriceCurr: $record->totalAmount,
@@ -262,6 +326,7 @@ final readonly class DemandLedgerBuilder
 
         $includedInSupply = $this->isEligibleForSupplyTotals($record, $clusterStatus, $demandKind, $quantity, $bucket);
         $includedInMoney = $clusterStatus->isCanonical()
+            && ! $this->isOfferExampleEstimate($record)
             && $record->estimateLevel->isAdditiveMoneyLevel()
             && $demandKind !== DemandKind::OfferExample
             && $demandKind !== DemandKind::SummaryTotal;
@@ -389,7 +454,7 @@ final readonly class DemandLedgerBuilder
      */
     private function classifyItem(DemandEstimateRecord $record, DemandEstimateItemRecord $item): array
     {
-        if ($record->estimateLevel->isOfferExample()) {
+        if ($this->isOfferExampleEstimate($record)) {
             return [DemandKind::OfferExample, DemandSubkind::OfferExample];
         }
 
@@ -441,7 +506,7 @@ final readonly class DemandLedgerBuilder
         DemandEstimateItemRecord $item,
         DemandEstimateResourceRecord $resource,
     ): array {
-        if ($record->estimateLevel->isOfferExample()) {
+        if ($this->isOfferExampleEstimate($record)) {
             return [DemandKind::OfferExample, DemandSubkind::OfferExample];
         }
 
@@ -503,6 +568,7 @@ final readonly class DemandLedgerBuilder
 
         if (
             $isConfirmedSupply
+            && ! $this->isOfferExampleEstimate($record)
             && $demandKind === DemandKind::Supply
             && $record->estimateLevel === EstimateLevel::Local
             && $quantity->isSummable
@@ -521,6 +587,10 @@ final readonly class DemandLedgerBuilder
         NormalizedQuantity $quantity,
         DemandSheetBucket $bucket,
     ): bool {
+        if ($this->isOfferExampleEstimate($record)) {
+            return false;
+        }
+
         if ($clusterStatus !== DuplicateClusterStatus::Canonical) {
             return false;
         }
@@ -538,6 +608,44 @@ final readonly class DemandLedgerBuilder
         }
 
         return $quantity->isSummable && ! $quantity->isDeductible && $quantity->valueSi !== null;
+    }
+
+    private function isOfferExampleEstimate(DemandEstimateRecord $record): bool
+    {
+        if ($record->estimateLevel->isOfferExample()) {
+            return true;
+        }
+
+        $candidates = [
+            $record->passport['type'] ?? null,
+            $record->passport['estimate_type'] ?? null,
+            $record->passport['form_variant'] ?? null,
+            $record->analysisProvenance['estimate_subtype'] ?? null,
+            $record->screeningResult['estimate_subtype'] ?? null,
+        ];
+
+        foreach ($candidates as $candidate) {
+            if (! is_string($candidate)) {
+                continue;
+            }
+
+            $normalized = strtolower(trim($candidate));
+            if (in_array($normalized, [
+                EstimateType::MarketAnalysis->value,
+                EstimateType::CommercialProposal->value,
+                EstimateFormVariant::MarketAnalysis402->value,
+                EstimateFormVariant::CommercialFreeform->value,
+                EstimateSubtype::MarketAnalysis->value,
+                EstimateSubtype::Commercial->value,
+                'offer_example',
+                'kac',
+                'marketplace_offer',
+            ], true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function itemHasSupplyResources(DemandEstimateItemRecord $item): bool
@@ -616,27 +724,42 @@ final readonly class DemandLedgerBuilder
     }
 
     /**
-     * Загружает активные секции `specification` (`section_role_id = 2`) из `agelto_intel`
-     * по видимым документам закупки с соблюдением прав AzGuard и маскировки заголовков.
+     * Загружает активные секции `specification` (`section_role_id = 2`), `kac` (`section_role_id = 6`)
+     * и `marketplace_offer` (`section_role_id = 7`) из `agelto_intel` по видимым документам закупки
+     * с соблюдением прав AzGuard и маскировки заголовков.
      *
      * @param  Builder<Document>|null  $documentScope
-     * @return list<array{
-     *     synthesis_id: string,
-     *     document_id: int,
-     *     document_version_id: int,
-     *     document_title: ?string,
-     *     document_extension: ?string,
-     *     span_hash: string,
-     *     section: array<string, mixed>,
-     * }>
+     * @return array{
+     *     specifications: list<array{
+     *         synthesis_id: string,
+     *         document_id: int,
+     *         document_version_id: int,
+     *         document_title: ?string,
+     *         document_extension: ?string,
+     *         span_hash: string,
+     *         section: array<string, mixed>,
+     *     }>,
+     *     offers: list<array{
+     *         synthesis_id: string,
+     *         document_id: int,
+     *         document_version_id: int,
+     *         document_title: ?string,
+     *         document_extension: ?string,
+     *         section_role: SectionRoleCode,
+     *         source_channel: ?SourceChannelCode,
+     *         linked_estimate_id: ?int,
+     *         span_hash: string,
+     *         section: array<string, mixed>,
+     *     }>,
+     * }
      */
-    private function loadSpecificationSources(
+    private function loadIntelSectionSources(
         int $procurementId,
         ?Builder $documentScope,
         ?User $actor,
     ): array {
         if ($procurementId < 1) {
-            return [];
+            return ['specifications' => [], 'offers' => []];
         }
 
         if ($documentScope !== null) {
@@ -648,7 +771,7 @@ final readonly class DemandLedgerBuilder
             $canViewTitles = true;
         } else {
             if (! DocumentResource::canViewAny()) {
-                return [];
+                return ['specifications' => [], 'offers' => []];
             }
             $user = $actor ?? Auth::user();
             $canViewTitles = $user instanceof User && $user->hasPermission(DocumentPermission::View);
@@ -663,10 +786,11 @@ final readonly class DemandLedgerBuilder
             ->get(['id', 'title', 'extension', 'current_version_id']);
 
         if ($documents->isEmpty()) {
-            return [];
+            return ['specifications' => [], 'offers' => []];
         }
 
-        $sources = [];
+        $specifications = [];
+        $offers = [];
         foreach ($documents as $document) {
             $versionId = $document->getAttribute('current_version_id');
             if (! is_int($versionId) && ! (is_string($versionId) && ctype_digit($versionId))) {
@@ -703,48 +827,88 @@ final readonly class DemandLedgerBuilder
             $docTitle = $canViewTitles ? (string) $document->title : null;
             $docExtension = is_string($document->extension) ? $document->extension : null;
 
+            $linkedEstimateId = null;
             foreach ($active['sections'] as $sectionRow) {
-                if ($sectionRow['role'] !== SectionRoleCode::Specification) {
-                    continue;
+                if ($sectionRow['role'] === SectionRoleCode::EstimateRef && is_int($sectionRow['estimate_id']) && $sectionRow['estimate_id'] > 0) {
+                    $linkedEstimateId = $sectionRow['estimate_id'];
+                    break;
                 }
+            }
+
+            foreach ($active['sections'] as $sectionRow) {
                 if ($sectionRow['status'] !== SectionStatusCode::Accepted && $sectionRow['status'] !== SectionStatusCode::Partial) {
                     continue;
                 }
 
-                $matchedPayloadSection = $this->matchPayloadSpecificationSection(
-                    payloadSections: $payload['sections'],
-                    expectedSpanHash: $sectionRow['span_hash'],
-                );
-                if ($matchedPayloadSection === null) {
+                if ($sectionRow['role'] === SectionRoleCode::Specification) {
+                    $matchedPayloadSection = $this->matchPayloadSection(
+                        payloadSections: $payload['sections'],
+                        expectedRole: SectionRoleCode::Specification,
+                        expectedSpanHash: $sectionRow['span_hash'],
+                    );
+                    if ($matchedPayloadSection === null) {
+                        continue;
+                    }
+
+                    $specifications[] = [
+                        'synthesis_id' => $active['synthesis_id']->value,
+                        'document_id' => $docId,
+                        'document_version_id' => $docVersionId,
+                        'document_title' => $docTitle,
+                        'document_extension' => $docExtension,
+                        'span_hash' => $sectionRow['span_hash'],
+                        'section' => $matchedPayloadSection,
+                    ];
+
                     continue;
                 }
 
-                $sources[] = [
-                    'synthesis_id' => $active['synthesis_id']->value,
-                    'document_id' => $docId,
-                    'document_version_id' => $docVersionId,
-                    'document_title' => $docTitle,
-                    'document_extension' => $docExtension,
-                    'span_hash' => $sectionRow['span_hash'],
-                    'section' => $matchedPayloadSection,
-                ];
+                if ($sectionRow['role'] === SectionRoleCode::Kac || $sectionRow['role'] === SectionRoleCode::MarketplaceOffer) {
+                    $matchedPayloadSection = $this->matchPayloadSection(
+                        payloadSections: $payload['sections'],
+                        expectedRole: $sectionRow['role'],
+                        expectedSpanHash: $sectionRow['span_hash'],
+                    );
+                    if ($matchedPayloadSection === null) {
+                        continue;
+                    }
+
+                    $offers[] = [
+                        'synthesis_id' => $active['synthesis_id']->value,
+                        'document_id' => $docId,
+                        'document_version_id' => $docVersionId,
+                        'document_title' => $docTitle,
+                        'document_extension' => $docExtension,
+                        'section_role' => $sectionRow['role'],
+                        'source_channel' => $sectionRow['source_channel'],
+                        'linked_estimate_id' => $linkedEstimateId,
+                        'span_hash' => $sectionRow['span_hash'],
+                        'section' => $matchedPayloadSection,
+                    ];
+                }
             }
         }
 
-        return $sources;
+        return [
+            'specifications' => $specifications,
+            'offers' => $offers,
+        ];
     }
 
     /**
      * @param  array<array-key, mixed>  $payloadSections
      * @return array<string, mixed>|null
      */
-    private function matchPayloadSpecificationSection(array $payloadSections, string $expectedSpanHash): ?array
-    {
+    private function matchPayloadSection(
+        array $payloadSections,
+        SectionRoleCode $expectedRole,
+        string $expectedSpanHash,
+    ): ?array {
         foreach ($payloadSections as $candidate) {
             if (! is_array($candidate)) {
                 continue;
             }
-            if (($candidate['role'] ?? null) !== SectionRoleCode::Specification->key()) {
+            if (($candidate['role'] ?? null) !== $expectedRole->key()) {
                 continue;
             }
             $candidateSpanHash = is_string($candidate['span_hash'] ?? null) ? strtolower(trim($candidate['span_hash'])) : null;
@@ -937,6 +1101,188 @@ final readonly class DemandLedgerBuilder
     }
 
     /**
+     * Преобразует валидированные секции `kac` (`section_role_id = 6`) и `marketplace_offer` (`section_role_id = 7`)
+     * в строки `DemandLine` со строгим инвариантом `DemandKind::OfferExample` (НИКОГДА `supply` и НИКОГДА в итогах ЛСР).
+     *
+     * @param  list<array{
+     *     synthesis_id: string,
+     *     document_id: int,
+     *     document_version_id: int,
+     *     document_title: ?string,
+     *     document_extension: ?string,
+     *     section_role: SectionRoleCode,
+     *     source_channel: ?SourceChannelCode,
+     *     linked_estimate_id: ?int,
+     *     span_hash: string,
+     *     section: array<string, mixed>,
+     * }>  $offerSources
+     * @return list<DemandLine>
+     */
+    private function buildOfferLines(int $procurementId, array $offerSources): array
+    {
+        if ($offerSources === []) {
+            return [];
+        }
+
+        usort($offerSources, static fn (array $a, array $b): int => ($a['document_version_id'] <=> $b['document_version_id'])
+            ?: ($a['section_role']->value <=> $b['section_role']->value)
+            ?: (($a['source_channel'] !== null ? $a['source_channel']->value : 0) <=> ($b['source_channel'] !== null ? $b['source_channel']->value : 0))
+            ?: strcmp($a['span_hash'], $b['span_hash'])
+            ?: strcmp($a['synthesis_id'], $b['synthesis_id']));
+
+        /** @var array<string, DemandLine> $linesByKey */
+        $linesByKey = [];
+
+        foreach ($offerSources as $source) {
+            $sectionRole = $source['section_role'];
+            if ($sectionRole !== SectionRoleCode::Kac && $sectionRole !== SectionRoleCode::MarketplaceOffer) {
+                continue;
+            }
+
+            $section = $source['section'];
+            if (! $this->extractionValidator->validateOfferSection($section)->valid) {
+                continue;
+            }
+
+            $payload = is_array($section['payload'] ?? null) ? $section['payload'] : [];
+            $items = is_array($payload['items'] ?? null) ? $payload['items'] : [];
+            if ($items === []) {
+                continue;
+            }
+
+            $channel = $source['source_channel'];
+            if ($channel === null && is_string($section['source_channel'] ?? null)) {
+                try {
+                    $channel = SourceChannelCode::fromKey($section['source_channel']);
+                } catch (\InvalidArgumentException) {
+                    $channel = null;
+                }
+            }
+
+            $spanHashPrefix = substr($source['span_hash'], 0, 12);
+            $sourceFormat = EstimateSourceFormat::resolve($source['document_extension']);
+            $clusterKey = sprintf('%s:%d:%s', $sectionRole->key(), $source['document_version_id'], $spanHashPrefix);
+            $sourceOrigin = $sectionRole === SectionRoleCode::MarketplaceOffer
+                ? self::SOURCE_ORIGIN_MARKETPLACE_OFFER
+                : self::SOURCE_ORIGIN_KAC_OFFER;
+            $sectionTitle = $channel !== null
+                ? sprintf('%s (%s)', $sectionRole->label(), $channel->label())
+                : $sectionRole->label();
+
+            $rowOrdinal = 0;
+            foreach ($items as $rawItem) {
+                if (! is_array($rawItem)) {
+                    continue;
+                }
+                $rowOrdinal++;
+
+                $itemRole = is_string($rawItem['role'] ?? null) ? strtolower(trim($rawItem['role'])) : '';
+                if ($itemRole !== 'offer' && $itemRole !== 'example') {
+                    continue;
+                }
+
+                if (isset($rawItem['demand_kind']) && is_string($rawItem['demand_kind'])) {
+                    $requestedKind = DemandKind::tryFrom(strtolower(trim($rawItem['demand_kind'])));
+                    if ($requestedKind === null || $requestedKind !== DemandKind::OfferExample) {
+                        continue;
+                    }
+                }
+
+                $demandKind = self::assertOfferExampleDemandKind($sectionRole, DemandKind::OfferExample);
+
+                $itemId = is_string($rawItem['id'] ?? null) ? $rawItem['id'] : (string) $rowOrdinal;
+                $lineKey = sprintf('offer:%s:%s:%s:%s', $sectionRole->key(), $source['synthesis_id'], $spanHashPrefix, $itemId);
+                if (isset($linesByKey[$lineKey])) {
+                    continue;
+                }
+
+                $name = is_string($rawItem['name'] ?? null) && trim($rawItem['name']) !== ''
+                    ? trim($rawItem['name'])
+                    : $itemId;
+                $quantityRaw = is_string($rawItem['quantity'] ?? null) ? $rawItem['quantity'] : null;
+                $unitRaw = is_string($rawItem['unit_raw'] ?? null) ? $rawItem['unit_raw'] : null;
+                $priceRaw = is_string($rawItem['price'] ?? null) ? DecimalNormalizer::normalize($rawItem['price']) : null;
+                $currencyRaw = is_string($rawItem['currency'] ?? null) && trim($rawItem['currency']) !== ''
+                    ? strtoupper(trim($rawItem['currency']))
+                    : DemandEstimateReadRepository::UNKNOWN_CURRENCY;
+
+                $quantity = $this->quantityNormalizer->normalize(
+                    quantity: $quantityRaw,
+                    unitRaw: $unitRaw,
+                );
+
+                $article = is_string($rawItem['article'] ?? null) && trim($rawItem['article']) !== ''
+                    ? trim($rawItem['article'])
+                    : null;
+                $brand = is_string($rawItem['brand_as_written'] ?? null) && trim($rawItem['brand_as_written']) !== ''
+                    ? trim($rawItem['brand_as_written'])
+                    : null;
+
+                $evidenceRefs = [
+                    'synthesis:'.$source['synthesis_id'],
+                    'section:'.$sectionRole->key().':'.$spanHashPrefix,
+                    'offer_role:'.$itemRole,
+                ];
+                if ($channel !== null) {
+                    $evidenceRefs[] = 'source_channel:'.$channel->key();
+                }
+                if ($source['linked_estimate_id'] !== null && $source['linked_estimate_id'] > 0) {
+                    $evidenceRefs[] = 'estimate_ref:'.$source['linked_estimate_id'];
+                }
+                if ($article !== null) {
+                    $evidenceRefs[] = 'article:'.$article;
+                }
+                if (is_string($rawItem['packaging'] ?? null) && trim($rawItem['packaging']) !== '') {
+                    $evidenceRefs[] = 'packaging:'.trim($rawItem['packaging']);
+                }
+                $rawEvidence = is_array($rawItem['evidence'] ?? null) ? $rawItem['evidence'] : [];
+                foreach ($rawEvidence as $ev) {
+                    if (is_array($ev) && is_string($ev['fragment_id'] ?? null)) {
+                        $evidenceRefs[] = 'fragment:'.$ev['fragment_id'];
+                    }
+                }
+
+                $linesByKey[$lineKey] = new DemandLine(
+                    lineKey: $lineKey,
+                    procurementId: $procurementId,
+                    estimateId: 0,
+                    documentId: $source['document_id'],
+                    documentVersionId: $source['document_version_id'],
+                    documentTitle: $source['document_title'],
+                    estimateNumber: null,
+                    estimateLevel: EstimateLevel::OfferExample,
+                    sourceFormat: $sourceFormat,
+                    clusterKey: $clusterKey,
+                    clusterStatus: DuplicateClusterStatus::Canonical,
+                    canonicalEstimateId: null,
+                    sourceOrigin: $sourceOrigin,
+                    itemId: null,
+                    resourceId: null,
+                    rowIndex: $rowOrdinal,
+                    sourcePositionNumber: $itemId,
+                    sectionTitle: $sectionTitle,
+                    workTypeTitle: $channel?->key(),
+                    code: $article ?? $brand,
+                    name: $name,
+                    demandKind: $demandKind,
+                    demandSubkind: DemandSubkind::OfferExample,
+                    quantity: $quantity,
+                    unitPriceCurr: $priceRaw,
+                    totalPriceCurr: null,
+                    currency: $currencyRaw,
+                    bucket: DemandSheetBucket::NormativeResources,
+                    includedInSupplyTotals: false,
+                    includedInMoneyTotals: false,
+                    clarificationReason: null,
+                    evidenceRefs: array_values(array_unique($evidenceRefs)),
+                );
+            }
+        }
+
+        return array_values($linesByKey);
+    }
+
+    /**
      * @param  list<DemandLine>  $lines
      * @return array<string, DemandQuantityTotal>
      */
@@ -946,7 +1292,13 @@ final readonly class DemandLedgerBuilder
         $buckets = [];
 
         foreach ($lines as $line) {
-            if (! $line->includedInSupplyTotals) {
+            if (
+                ! $line->includedInSupplyTotals
+                || $line->demandKind !== DemandKind::Supply
+                || $line->estimateLevel->isOfferExample()
+                || $line->sourceOrigin === self::SOURCE_ORIGIN_KAC_OFFER
+                || $line->sourceOrigin === self::SOURCE_ORIGIN_MARKETPLACE_OFFER
+            ) {
                 continue;
             }
 

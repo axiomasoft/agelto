@@ -100,6 +100,7 @@ final readonly class TechSpecExtractionHandler implements StageHandler
         private TechSpecEligibilityPolicy $eligibility = new TechSpecEligibilityPolicy,
         private AnalysisPayloadStore $payloadStore = new AnalysisPayloadStore,
         private SpecificationSectionExtractor $specificationExtractor = new SpecificationSectionExtractor,
+        private MixedOfferSectionExtractor $mixedOfferExtractor = new MixedOfferSectionExtractor,
         private DocumentExtractionSchemaValidator $extractionSchemaValidator = new DocumentExtractionSchemaValidator,
     ) {}
 
@@ -300,6 +301,21 @@ final readonly class TechSpecExtractionHandler implements StageHandler
             $sections[] = $specificationSection;
         }
 
+        $offerExtraction = $this->mixedOfferExtractor->extractWithDiagnostics(
+            manifest: $manifest,
+            promptVersion: $promptVersion,
+            validated: $validated,
+            review: $review,
+        );
+        foreach ($offerExtraction['sections'] as $offerSection) {
+            $sections[] = $offerSection;
+        }
+
+        $effectivePiiState = PiiStateCode::fromKey($validated->piiState->value);
+        if ($offerExtraction['pii_state'] === PiiStateCode::Redacted) {
+            $effectivePiiState = PiiStateCode::Redacted;
+        }
+
         $envelope = new DocumentExtractionEnvelope(
             sections: $sections,
             coverage: $manifest->coverage->toArray(),
@@ -324,7 +340,7 @@ final readonly class TechSpecExtractionHandler implements StageHandler
                 analysisRunId: $run->id,
                 recipeHash: $run->recipe->hash,
                 envelope: $envelope,
-                piiState: PiiStateCode::fromKey($validated->piiState->value),
+                piiState: $effectivePiiState,
                 redactorVersion: $validated->redactorVersion,
                 step: AnalysisStep::Extraction,
             );
