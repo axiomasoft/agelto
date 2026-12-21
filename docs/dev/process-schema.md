@@ -247,6 +247,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_21_150000_partition_transitions_and_receipts.php` | keep | Месячное партиционирование prc_process_transitions по occurred_at (PK (occurred_at, event_id), удаление occurred_idx, occurred_at в 4 *_seq_unique) и дневное партиционирование prc_process_projection_receipts по event_occurred_at (PK (projector_key, event_occurred_at, event_id), applied_generation, снятие FK ON DELETE RESTRICT) по ADR 0012 (M3.2). |
 | `2026_12_21_160000_prc_process_attempts_retention.php` | keep | ADR 0013 (Вариант A): компактная сводка сбоев prc_process_failures (PK attempt_id, без FK), тюнинг autovacuum на prc_process_attempts и частичные индексы для FK-safe батч-очистки >30д (M2.3). |
 | `2026_12_21_170000_process_work_and_intents_retention.php` | keep | M1.5b: частичные TTL-индексы на prc_process_work(updated_at, id) и prc_operation_intents(requested_at, id) и недостающие FK-индексы для FK-safe NOT EXISTS очистки при сохранении финансовых RESTRICT FK. |
+| `2026_12_21_180000_create_eis_analytics_dictionaries.php` | keep | H1c: аналитические справочники ЕИС (ref_okei, ref_oktmo, ref_etp, ref_eis_doc_kinds, ref_eis_requirements, ref_pp615_work_types, ref_budget_levels, ref_okopf). |
 
 Параметры Process Outbox — `PARTITION BY RANGE (created_at);`
 
@@ -7483,6 +7484,74 @@ Constraints:
 Indexes:
 - `pxm_temporary_artifacts_pkey`: `CREATE UNIQUE INDEX pxm_temporary_artifacts_pkey ON public.pxm_temporary_artifacts USING btree (id)`
 
+#### ref_budget_levels
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| code | character varying / varchar | NO | character varying(10) NOT NULL |
+| name | text / text | NO | text NOT NULL |
+| group_code | text / text | NO | text NOT NULL |
+
+Constraints:
+- `ref_budget_levels_pkey`: `PRIMARY KEY (code)`
+
+Indexes:
+- `ref_budget_levels_pkey`: `CREATE UNIQUE INDEX ref_budget_levels_pkey ON public.ref_budget_levels USING btree (code)`
+
+#### ref_eis_doc_kinds
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| code | character varying / varchar | NO | character varying(32) NOT NULL |
+| name | text / text | NO | text NOT NULL |
+| canonical_role | text / text | NO | text NOT NULL |
+
+Constraints:
+- `ref_eis_doc_kinds_pkey`: `PRIMARY KEY (code)`
+
+Indexes:
+- `ref_eis_doc_kinds_pkey`: `CREATE UNIQUE INDEX ref_eis_doc_kinds_pkey ON public.ref_eis_doc_kinds USING btree (code)`
+
+#### ref_eis_requirements
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| code | character varying / varchar | NO | character varying(32) NOT NULL |
+| law | text / text | NO | text NOT NULL |
+| kind | text / text | NO | text NOT NULL |
+| name | text / text | NO | text NOT NULL |
+| normative_ref | text / text | YES | text |
+
+Constraints:
+- `ref_eis_requirements_pkey`: `PRIMARY KEY (code)`
+
+Indexes:
+- `ref_eis_requirements_pkey`: `CREATE UNIQUE INDEX ref_eis_requirements_pkey ON public.ref_eis_requirements USING btree (code)`
+
+#### ref_etp
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| code | text / text | NO | text NOT NULL |
+| name | text / text | NO | text NOT NULL |
+| url | text / text | YES | text |
+| aliases | jsonb / jsonb | NO | jsonb DEFAULT '[]'::jsonb NOT NULL |
+
+Constraints:
+- `ref_etp_aliases_array_check`: `CHECK ((jsonb_typeof(aliases) = 'array'::text))`
+- `ref_etp_pkey`: `PRIMARY KEY (code)`
+
+Indexes:
+- `ref_etp_pkey`: `CREATE UNIQUE INDEX ref_etp_pkey ON public.ref_etp USING btree (code)`
+
 #### ref_kbk
 
 Retention: business.
@@ -7536,6 +7605,40 @@ Indexes:
 - `ref_ktru_parent_code_index`: `CREATE INDEX ref_ktru_parent_code_index ON public.ref_ktru USING btree (parent_code)`
 - `ref_ktru_pkey`: `CREATE UNIQUE INDEX ref_ktru_pkey ON public.ref_ktru USING btree (id)`
 
+#### ref_okei
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| code | character varying / varchar | NO | character varying(10) NOT NULL |
+| national_code | text / text | NO | text NOT NULL |
+| name | text / text | NO | text NOT NULL |
+| base_unit_code | character varying / varchar | YES | character varying(10) |
+| si_factor | numeric / numeric | YES | numeric(18,6) |
+
+Constraints:
+- `ref_okei_pkey`: `PRIMARY KEY (code)`
+
+Indexes:
+- `ref_okei_pkey`: `CREATE UNIQUE INDEX ref_okei_pkey ON public.ref_okei USING btree (code)`
+
+#### ref_okopf
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| code | character varying / varchar | NO | character varying(10) NOT NULL |
+| name | text / text | NO | text NOT NULL |
+| group_code | text / text | NO | text NOT NULL |
+
+Constraints:
+- `ref_okopf_pkey`: `PRIMARY KEY (code)`
+
+Indexes:
+- `ref_okopf_pkey`: `CREATE UNIQUE INDEX ref_okopf_pkey ON public.ref_okopf USING btree (code)`
+
 #### ref_okpd2
 
 Retention: business.
@@ -7562,6 +7665,24 @@ Indexes:
 - `ref_okpd2_parent_code_index`: `CREATE INDEX ref_okpd2_parent_code_index ON public.ref_okpd2 USING btree (parent_code)`
 - `ref_okpd2_pkey`: `CREATE UNIQUE INDEX ref_okpd2_pkey ON public.ref_okpd2 USING btree (id)`
 
+#### ref_oktmo
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| code | character varying / varchar | NO | character varying(11) NOT NULL |
+| region_code | character / bpchar | NO | character(2) NOT NULL |
+| parent_code | character varying / varchar | YES | character varying(11) |
+| name | text / text | NO | text NOT NULL |
+| level | smallint / int2 | NO | smallint NOT NULL |
+
+Constraints:
+- `ref_oktmo_pkey`: `PRIMARY KEY (code)`
+
+Indexes:
+- `ref_oktmo_pkey`: `CREATE UNIQUE INDEX ref_oktmo_pkey ON public.ref_oktmo USING btree (code)`
+
 #### ref_okved2
 
 Retention: business.
@@ -7587,6 +7708,21 @@ Indexes:
 - `ref_okved2_code_unique`: `CREATE UNIQUE INDEX ref_okved2_code_unique ON public.ref_okved2 USING btree (code)`
 - `ref_okved2_parent_code_index`: `CREATE INDEX ref_okved2_parent_code_index ON public.ref_okved2 USING btree (parent_code)`
 - `ref_okved2_pkey`: `CREATE UNIQUE INDEX ref_okved2_pkey ON public.ref_okved2 USING btree (id)`
+
+#### ref_pp615_work_types
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| code | text / text | NO | text NOT NULL |
+| name | text / text | NO | text NOT NULL |
+
+Constraints:
+- `ref_pp615_work_types_pkey`: `PRIMARY KEY (code)`
+
+Indexes:
+- `ref_pp615_work_types_pkey`: `CREATE UNIQUE INDEX ref_pp615_work_types_pkey ON public.ref_pp615_work_types USING btree (code)`
 
 #### sessions
 

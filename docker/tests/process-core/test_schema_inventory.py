@@ -138,9 +138,9 @@ class SchemaInventoryTest(unittest.TestCase):
         self.assertEqual(self.inventory["current_item"], "P3.17")
         self.assertEqual([m["path"] for m in self.inventory["migrations"]],
                          sorted(str(p.relative_to(ROOT)) for p in (ROOT / "database/migrations").glob("*.php")))
-        self.assertEqual(len(self.inventory["baseline"]["tables"]), 196)
+        self.assertEqual(len(self.inventory["baseline"]["tables"]), 204)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
-        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2463)
+        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2493)
         self.assertNotIn(
             "recipe_json",
             [c["column_name"] for c in self.inventory["baseline"]["tables"]["prc_analysis_runs"]["columns"]],
@@ -203,6 +203,36 @@ class SchemaInventoryTest(unittest.TestCase):
             ("prc_process_failures", "started_at", "timestamptz", "NO"),
             ("prc_process_failures", "finished_at", "timestamptz", "NO"),
             ("prc_process_failures", "archived_at", "timestamptz", "NO"),
+            ("ref_okei", "code", "varchar", "NO"),
+            ("ref_okei", "national_code", "text", "NO"),
+            ("ref_okei", "name", "text", "NO"),
+            ("ref_okei", "base_unit_code", "varchar", "YES"),
+            ("ref_okei", "si_factor", "numeric", "YES"),
+            ("ref_oktmo", "code", "varchar", "NO"),
+            ("ref_oktmo", "region_code", "bpchar", "NO"),
+            ("ref_oktmo", "parent_code", "varchar", "YES"),
+            ("ref_oktmo", "name", "text", "NO"),
+            ("ref_oktmo", "level", "int2", "NO"),
+            ("ref_etp", "code", "text", "NO"),
+            ("ref_etp", "name", "text", "NO"),
+            ("ref_etp", "url", "text", "YES"),
+            ("ref_etp", "aliases", "jsonb", "NO"),
+            ("ref_eis_doc_kinds", "code", "varchar", "NO"),
+            ("ref_eis_doc_kinds", "name", "text", "NO"),
+            ("ref_eis_doc_kinds", "canonical_role", "text", "NO"),
+            ("ref_eis_requirements", "code", "varchar", "NO"),
+            ("ref_eis_requirements", "law", "text", "NO"),
+            ("ref_eis_requirements", "kind", "text", "NO"),
+            ("ref_eis_requirements", "name", "text", "NO"),
+            ("ref_eis_requirements", "normative_ref", "text", "YES"),
+            ("ref_pp615_work_types", "code", "text", "NO"),
+            ("ref_pp615_work_types", "name", "text", "NO"),
+            ("ref_budget_levels", "code", "varchar", "NO"),
+            ("ref_budget_levels", "name", "text", "NO"),
+            ("ref_budget_levels", "group_code", "text", "NO"),
+            ("ref_okopf", "code", "varchar", "NO"),
+            ("ref_okopf", "name", "text", "NO"),
+            ("ref_okopf", "group_code", "text", "NO"),
         ):
             with self.subTest(table=table, field=field):
                 columns = self.inventory["baseline"]["tables"][table]["columns"]
@@ -269,6 +299,30 @@ class SchemaInventoryTest(unittest.TestCase):
         cost_daily_constraints = [c["name"] for c in self.inventory["baseline"]["tables"]["llm_cost_daily"]["constraints"]]
         self.assertIn("llm_cost_daily_pkey", cost_daily_constraints)
         self.assertIn("llm_cost_daily_subscription_cost_null_check", cost_daily_constraints)
+        etp_constraints = [c["name"] for c in self.inventory["baseline"]["tables"]["ref_etp"]["constraints"]]
+        self.assertIn("ref_etp_pkey", etp_constraints)
+        self.assertIn("ref_etp_aliases_array_check", etp_constraints)
+        etp_aliases_col = next(
+            c for c in self.inventory["baseline"]["tables"]["ref_etp"]["columns"]
+            if c["column_name"] == "aliases"
+        )
+        self.assertEqual(etp_aliases_col["column_default"], "'[]'::jsonb")
+        for ref_table in (
+            "ref_okei",
+            "ref_oktmo",
+            "ref_etp",
+            "ref_eis_doc_kinds",
+            "ref_eis_requirements",
+            "ref_pp615_work_types",
+            "ref_budget_levels",
+            "ref_okopf",
+        ):
+            with self.subTest(ref_table=ref_table):
+                table_constraints = {
+                    c["name"]: c["definition"]
+                    for c in self.inventory["baseline"]["tables"][ref_table]["constraints"]
+                }
+                self.assertEqual(table_constraints[f"{ref_table}_pkey"], "PRIMARY KEY (code)")
         checkpoint_constraints = [c["name"] for c in self.inventory["baseline"]["tables"]["prc_process_projection_checkpoints"]["constraints"]]
         self.assertIn("prc_process_projection_checkpoints_pkey", checkpoint_constraints)
         self.assertIn("prc_process_projection_checkpoints_covered_unique", checkpoint_constraints)

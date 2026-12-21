@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "7134d4a45490e5eb8b32c6c81c100317511909ba52a7652988a423c2166d9f2d",
-            "ddl_sha256": "106298e983108272c7d80dd11e0c2f79f6a24208226d9189fffd9d6b1a638227",
+            "migration_sha256": "2eee79569e67f221eade2e32adf03db1a3df128c055f3c5ca1e795ae3b20f234",
+            "ddl_sha256": "08a45ca62110c32d0f4766287249a03bbf1324008885e06d1559d8031f655e8a",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -1292,6 +1292,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "M1.5b: частичные TTL-индексы на prc_process_work(updated_at, id) и prc_operation_intents(requested_at, id) и недостающие FK-индексы для FK-safe NOT EXISTS очистки при сохранении финансовых RESTRICT FK."
+        },
+        {
+            "path": "database/migrations/2026_12_21_180000_create_eis_analytics_dictionaries.php",
+            "sha256": "1b2c78ddaf597d135247ab4463ff00d665ff85491445ec270ced65b299be3de9",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "H1c: аналитические справочники ЕИС (ref_okei, ref_oktmo, ref_etp, ref_eis_doc_kinds, ref_eis_requirements, ref_pp615_work_types, ref_budget_levels, ref_okopf)."
         }
     ],
     "baseline": {
@@ -35643,6 +35650,259 @@
                     }
                 ]
             },
+            "ref_budget_levels": {
+                "owner": "Reference",
+                "retention": "business",
+                "definition": "CREATE TABLE public.ref_budget_levels (\n    code character varying(10) NOT NULL,\n    name text NOT NULL,\n    group_code text NOT NULL\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "code",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "ref_budget_levels",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "name",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "ref_budget_levels",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "group_code",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "ref_budget_levels",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "PRIMARY KEY (code)",
+                        "name": "ref_budget_levels_pkey",
+                        "schema": "public",
+                        "table_name": "ref_budget_levels",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX ref_budget_levels_pkey ON public.ref_budget_levels USING btree (code)",
+                        "indexname": "ref_budget_levels_pkey",
+                        "schemaname": "public",
+                        "tablename": "ref_budget_levels"
+                    }
+                ]
+            },
+            "ref_eis_doc_kinds": {
+                "owner": "Reference",
+                "retention": "business",
+                "definition": "CREATE TABLE public.ref_eis_doc_kinds (\n    code character varying(32) NOT NULL,\n    name text NOT NULL,\n    canonical_role text NOT NULL\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "code",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "ref_eis_doc_kinds",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "name",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "ref_eis_doc_kinds",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "canonical_role",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "ref_eis_doc_kinds",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "PRIMARY KEY (code)",
+                        "name": "ref_eis_doc_kinds_pkey",
+                        "schema": "public",
+                        "table_name": "ref_eis_doc_kinds",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX ref_eis_doc_kinds_pkey ON public.ref_eis_doc_kinds USING btree (code)",
+                        "indexname": "ref_eis_doc_kinds_pkey",
+                        "schemaname": "public",
+                        "tablename": "ref_eis_doc_kinds"
+                    }
+                ]
+            },
+            "ref_eis_requirements": {
+                "owner": "Reference",
+                "retention": "business",
+                "definition": "CREATE TABLE public.ref_eis_requirements (\n    code character varying(32) NOT NULL,\n    law text NOT NULL,\n    kind text NOT NULL,\n    name text NOT NULL,\n    normative_ref text\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "code",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "ref_eis_requirements",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "law",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "ref_eis_requirements",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "kind",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "ref_eis_requirements",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "name",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "ref_eis_requirements",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "normative_ref",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 5,
+                        "table_name": "ref_eis_requirements",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "PRIMARY KEY (code)",
+                        "name": "ref_eis_requirements_pkey",
+                        "schema": "public",
+                        "table_name": "ref_eis_requirements",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX ref_eis_requirements_pkey ON public.ref_eis_requirements USING btree (code)",
+                        "indexname": "ref_eis_requirements_pkey",
+                        "schemaname": "public",
+                        "tablename": "ref_eis_requirements"
+                    }
+                ]
+            },
+            "ref_etp": {
+                "owner": "Reference",
+                "retention": "business",
+                "definition": "CREATE TABLE public.ref_etp (\n    code text NOT NULL,\n    name text NOT NULL,\n    url text,\n    aliases jsonb DEFAULT '[]'::jsonb NOT NULL,\n    CONSTRAINT ref_etp_aliases_array_check CHECK ((jsonb_typeof(aliases) = 'array'::text))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "code",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "ref_etp",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "name",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "ref_etp",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "url",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 3,
+                        "table_name": "ref_etp",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": "'[]'::jsonb",
+                        "column_name": "aliases",
+                        "data_type": "jsonb",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "ref_etp",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "CHECK ((jsonb_typeof(aliases) = 'array'::text))",
+                        "name": "ref_etp_aliases_array_check",
+                        "schema": "public",
+                        "table_name": "ref_etp",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (code)",
+                        "name": "ref_etp_pkey",
+                        "schema": "public",
+                        "table_name": "ref_etp",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX ref_etp_pkey ON public.ref_etp USING btree (code)",
+                        "indexname": "ref_etp_pkey",
+                        "schemaname": "public",
+                        "tablename": "ref_etp"
+                    }
+                ]
+            },
             "ref_kbk": {
                 "owner": "Reference",
                 "retention": "business",
@@ -35939,6 +36199,134 @@
                     }
                 ]
             },
+            "ref_okei": {
+                "owner": "Reference",
+                "retention": "business",
+                "definition": "CREATE TABLE public.ref_okei (\n    code character varying(10) NOT NULL,\n    national_code text NOT NULL,\n    name text NOT NULL,\n    base_unit_code character varying(10),\n    si_factor numeric(18,6)\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "code",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "ref_okei",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "national_code",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "ref_okei",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "name",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "ref_okei",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "base_unit_code",
+                        "data_type": "character varying",
+                        "is_nullable": "YES",
+                        "ordinal_position": 4,
+                        "table_name": "ref_okei",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "si_factor",
+                        "data_type": "numeric",
+                        "is_nullable": "YES",
+                        "ordinal_position": 5,
+                        "table_name": "ref_okei",
+                        "table_schema": "public",
+                        "udt_name": "numeric"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "PRIMARY KEY (code)",
+                        "name": "ref_okei_pkey",
+                        "schema": "public",
+                        "table_name": "ref_okei",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX ref_okei_pkey ON public.ref_okei USING btree (code)",
+                        "indexname": "ref_okei_pkey",
+                        "schemaname": "public",
+                        "tablename": "ref_okei"
+                    }
+                ]
+            },
+            "ref_okopf": {
+                "owner": "Reference",
+                "retention": "business",
+                "definition": "CREATE TABLE public.ref_okopf (\n    code character varying(10) NOT NULL,\n    name text NOT NULL,\n    group_code text NOT NULL\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "code",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "ref_okopf",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "name",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "ref_okopf",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "group_code",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "ref_okopf",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "PRIMARY KEY (code)",
+                        "name": "ref_okopf_pkey",
+                        "schema": "public",
+                        "table_name": "ref_okopf",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX ref_okopf_pkey ON public.ref_okopf USING btree (code)",
+                        "indexname": "ref_okopf_pkey",
+                        "schemaname": "public",
+                        "tablename": "ref_okopf"
+                    }
+                ]
+            },
             "ref_okpd2": {
                 "owner": "Reference",
                 "retention": "business",
@@ -36082,6 +36470,80 @@
                     }
                 ]
             },
+            "ref_oktmo": {
+                "owner": "Reference",
+                "retention": "business",
+                "definition": "CREATE TABLE public.ref_oktmo (\n    code character varying(11) NOT NULL,\n    region_code character(2) NOT NULL,\n    parent_code character varying(11),\n    name text NOT NULL,\n    level smallint NOT NULL\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "code",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "ref_oktmo",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "region_code",
+                        "data_type": "character",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "ref_oktmo",
+                        "table_schema": "public",
+                        "udt_name": "bpchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "parent_code",
+                        "data_type": "character varying",
+                        "is_nullable": "YES",
+                        "ordinal_position": 3,
+                        "table_name": "ref_oktmo",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "name",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "ref_oktmo",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "level",
+                        "data_type": "smallint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "ref_oktmo",
+                        "table_schema": "public",
+                        "udt_name": "int2"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "PRIMARY KEY (code)",
+                        "name": "ref_oktmo_pkey",
+                        "schema": "public",
+                        "table_name": "ref_oktmo",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX ref_oktmo_pkey ON public.ref_oktmo USING btree (code)",
+                        "indexname": "ref_oktmo_pkey",
+                        "schemaname": "public",
+                        "tablename": "ref_oktmo"
+                    }
+                ]
+            },
             "ref_okved2": {
                 "owner": "Reference",
                 "retention": "business",
@@ -36222,6 +36684,50 @@
                         "indexname": "ref_okved2_pkey",
                         "schemaname": "public",
                         "tablename": "ref_okved2"
+                    }
+                ]
+            },
+            "ref_pp615_work_types": {
+                "owner": "Reference",
+                "retention": "business",
+                "definition": "CREATE TABLE public.ref_pp615_work_types (\n    code text NOT NULL,\n    name text NOT NULL\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "code",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "ref_pp615_work_types",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "name",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "ref_pp615_work_types",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "PRIMARY KEY (code)",
+                        "name": "ref_pp615_work_types_pkey",
+                        "schema": "public",
+                        "table_name": "ref_pp615_work_types",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX ref_pp615_work_types_pkey ON public.ref_pp615_work_types USING btree (code)",
+                        "indexname": "ref_pp615_work_types_pkey",
+                        "schemaname": "public",
+                        "tablename": "ref_pp615_work_types"
                     }
                 ]
             },
