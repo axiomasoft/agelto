@@ -421,7 +421,7 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "df73067dc289d9e98e949f7bfc0d3571e183a449510e7d48e0ea3141cfdd19ff",
+            "migration_sha256": "7134d4a45490e5eb8b32c6c81c100317511909ba52a7652988a423c2166d9f2d",
             "ddl_sha256": "106298e983108272c7d80dd11e0c2f79f6a24208226d9189fffd9d6b1a638227",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
@@ -1285,6 +1285,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "ADR 0013 (Вариант A): компактная сводка сбоев prc_process_failures (PK attempt_id, без FK), тюнинг autovacuum на prc_process_attempts и частичные индексы для FK-safe батч-очистки >30д (M2.3)."
+        },
+        {
+            "path": "database/migrations/2026_12_21_170000_process_work_and_intents_retention.php",
+            "sha256": "e3769a57256774f6f1ae1a303b362192b21cab614676cf0a4abe8116ddab36a9",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "M1.5b: частичные TTL-индексы на prc_process_work(updated_at, id) и prc_operation_intents(requested_at, id) и недостающие FK-индексы для FK-safe NOT EXISTS очистки при сохранении финансовых RESTRICT FK."
         }
     ],
     "baseline": {
@@ -9318,6 +9325,12 @@
                         "indexname": "prc_admission_groups_retention_released_idx",
                         "schemaname": "public",
                         "tablename": "prc_admission_groups"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_admission_groups_work_idx ON public.prc_admission_groups USING btree (work_id)",
+                        "indexname": "prc_admission_groups_work_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_admission_groups"
                     }
                 ]
             },
@@ -13579,6 +13592,12 @@
                     {
                         "indexdef": "CREATE UNIQUE INDEX prc_browsehub_task_links_pkey ON public.prc_browsehub_task_links USING btree (task_id)",
                         "indexname": "prc_browsehub_task_links_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_browsehub_task_links"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_browsehub_task_links_work_idx ON public.prc_browsehub_task_links USING btree (work_id)",
+                        "indexname": "prc_browsehub_task_links_work_idx",
                         "schemaname": "public",
                         "tablename": "prc_browsehub_task_links"
                     },
@@ -20557,6 +20576,12 @@
                         "tablename": "prc_operation_intents"
                     },
                     {
+                        "indexdef": "CREATE INDEX prc_operation_intents_retention_terminal_idx ON public.prc_operation_intents USING btree (requested_at, id) WHERE (state = 'terminal'::text)",
+                        "indexname": "prc_operation_intents_retention_terminal_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_operation_intents"
+                    },
+                    {
                         "indexdef": "CREATE INDEX prc_operation_intents_state_due_idx ON public.prc_operation_intents USING btree (state, next_due_at)",
                         "indexname": "prc_operation_intents_state_due_idx",
                         "schemaname": "public",
@@ -24028,6 +24053,12 @@
                         "indexname": "prc_process_reservations_pkey",
                         "schemaname": "public",
                         "tablename": "prc_process_reservations"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_process_reservations_work_idx ON public.prc_process_reservations USING btree (work_id)",
+                        "indexname": "prc_process_reservations_work_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_process_reservations"
                     }
                 ]
             },
@@ -25531,6 +25562,12 @@
                     {
                         "indexdef": "CREATE INDEX prc_process_work_provider_recovery_due_idx ON public.prc_process_work USING btree (provider_recovery_due_at, id) WHERE ((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text))",
                         "indexname": "prc_process_work_provider_recovery_due_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_process_work"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_process_work_retention_terminal_idx ON public.prc_process_work USING btree (updated_at, id) WHERE (state = ANY (ARRAY['succeeded'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text]))",
+                        "indexname": "prc_process_work_retention_terminal_idx",
                         "schemaname": "public",
                         "tablename": "prc_process_work"
                     },
@@ -28131,6 +28168,12 @@
                         "tablename": "prc_storage_reservations"
                     },
                     {
+                        "indexdef": "CREATE INDEX prc_storage_reservations_repair_restore_work_idx ON public.prc_storage_reservations USING btree (repair_restore_work_id) WHERE (repair_restore_work_id IS NOT NULL)",
+                        "indexname": "prc_storage_reservations_repair_restore_work_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_storage_reservations"
+                    },
+                    {
                         "indexdef": "CREATE INDEX prc_storage_reservations_retention_terminal_idx ON public.prc_storage_reservations USING btree (created_at, id) WHERE (status <> ALL (ARRAY['reserved'::text, 'writing'::text, 'staged'::text, 'cleaning'::text]))",
                         "indexname": "prc_storage_reservations_retention_terminal_idx",
                         "schemaname": "public",
@@ -28139,6 +28182,12 @@
                     {
                         "indexdef": "CREATE UNIQUE INDEX prc_storage_reservations_upload_intent_id_key ON public.prc_storage_reservations USING btree (upload_intent_id)",
                         "indexname": "prc_storage_reservations_upload_intent_id_key",
+                        "schemaname": "public",
+                        "tablename": "prc_storage_reservations"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_storage_reservations_work_idx ON public.prc_storage_reservations USING btree (work_id) WHERE (work_id IS NOT NULL)",
+                        "indexname": "prc_storage_reservations_work_idx",
                         "schemaname": "public",
                         "tablename": "prc_storage_reservations"
                     }

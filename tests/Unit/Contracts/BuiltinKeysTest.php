@@ -25,6 +25,7 @@ test('реестр сохраняет порядок встроенных пол
         'documents.non_estimates', 'documents.temporary', 'process.transitions', 'process.raw', 'process.staged',
         'analysis.diagnostics', 'proxyma.retention', 'llm.caches',
         'operational.admission_groups', 'operational.storage_reservations', 'operational.bh_tasks', 'operational.detail_snapshots',
+        'operational.process_work', 'operational.operation_intents',
     ];
     $registry = app(CleanupRegistry::class);
     expect(array_column(CleanupHandlerKey::cases(), 'value'))->toBe($expected)

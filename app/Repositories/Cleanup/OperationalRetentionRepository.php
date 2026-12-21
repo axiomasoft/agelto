@@ -25,6 +25,10 @@ final readonly class OperationalRetentionRepository
 
     public const string TABLE_DETAIL_SNAPSHOTS = 'prc_detail_snapshots';
 
+    public const string TABLE_PROCESS_WORK = 'prc_process_work';
+
+    public const string TABLE_OPERATION_INTENTS = 'prc_operation_intents';
+
     /** @var array<string, CleanupHandlerKey> */
     private const array TABLE_HANDLERS = [
         self::TABLE_ADMISSION_GROUPS => CleanupHandlerKey::OperationalAdmissionGroups,
@@ -32,6 +36,41 @@ final readonly class OperationalRetentionRepository
         self::TABLE_BROWSEHUB_TASKS => CleanupHandlerKey::OperationalBrowseHubTasks,
         self::TABLE_DETAIL_SNAPSHOTS => CleanupHandlerKey::OperationalDetailSnapshots,
     ];
+
+    /** @var array<string, CleanupHandlerKey> */
+    private const array PROCESS_CORE_TABLE_HANDLERS = [
+        self::TABLE_PROCESS_WORK => CleanupHandlerKey::OperationalProcessWork,
+        self::TABLE_OPERATION_INTENTS => CleanupHandlerKey::OperationalOperationIntents,
+    ];
+
+    private const string TERMINAL_WORK_STATES_SQL = "'succeeded', 'failed_item', 'cancelled', 'superseded'";
+
+    /**
+     * Все 11 входящих FK на prc_process_work (включая финансовые RESTRICT FK
+     * prc_analysis_llm_requests и prc_direct_batch_items, а также prc_work_runtime_states
+     * с ON DELETE CASCADE, чтобы не удалять доказательства восстановления).
+     */
+    private const string PROCESS_WORK_UNREFERENCED_SQL = <<<'SQL'
+        NOT EXISTS (SELECT 1 FROM prc_process_attempts a WHERE a.work_id = w.id)
+        AND NOT EXISTS (SELECT 1 FROM prc_process_transitions t WHERE t.work_id = w.id)
+        AND NOT EXISTS (SELECT 1 FROM prc_admission_groups g WHERE g.work_id = w.id)
+        AND NOT EXISTS (SELECT 1 FROM prc_process_reservations r WHERE r.work_id = w.id)
+        AND NOT EXISTS (SELECT 1 FROM prc_process_run_work rw WHERE rw.work_id = w.id)
+        AND NOT EXISTS (SELECT 1 FROM prc_storage_reservations sr WHERE sr.work_id = w.id)
+        AND NOT EXISTS (SELECT 1 FROM prc_storage_reservations sr WHERE sr.repair_restore_work_id = w.id)
+        AND NOT EXISTS (SELECT 1 FROM prc_analysis_llm_requests lr WHERE lr.work_id = w.id)
+        AND NOT EXISTS (SELECT 1 FROM prc_browsehub_task_links bl WHERE bl.work_id = w.id)
+        AND NOT EXISTS (SELECT 1 FROM prc_direct_batch_items bi WHERE bi.work_id = w.id)
+        AND NOT EXISTS (SELECT 1 FROM prc_work_runtime_states wrs WHERE wrs.work_id = w.id)
+        SQL;
+
+    /**
+     * Оба входящих FK на prc_operation_intents.
+     */
+    private const string OPERATION_INTENT_UNREFERENCED_SQL = <<<'SQL'
+        NOT EXISTS (SELECT 1 FROM prc_process_work w WHERE w.intent_id = i.id)
+        AND NOT EXISTS (SELECT 1 FROM prc_status_refreshes sr WHERE sr.intent_id = i.id)
+        SQL;
 
     private const string STORAGE_RESERVATION_ELIGIBLE_SQL = <<<'SQL'
         s.status NOT IN ('reserved', 'writing', 'staged', 'cleaning')
@@ -258,6 +297,141 @@ final readonly class OperationalRetentionRepository
     }
 
     /**
+     * Двухшаговое удаление терминальных prc_process_work старше TTL без всех 11 входящих FK:
+     * 1) SELECT ... FOR UPDATE OF w SKIP LOCKED берёт блокировку строки;
+     * 2) отдельный DELETE в READ COMMITTED с новым снимком повторно проверяет состояние,
+     *    возраст и все NOT EXISTS под блокировкой строки (защита от конкурентных ссылок и 23503).
+     */
+    public function batchDeleteProcessWork(CleanupContext $context): CleanupResult
+    {
+        $this->assertBounds($context);
+        $cutoff = $this->formatCutoff($context->now, $context->ttlHours);
+        $terminalStates = self::TERMINAL_WORK_STATES_SQL;
+        $unreferenced = self::PROCESS_WORK_UNREFERENCED_SQL;
+
+        $selectSql = <<<SQL
+            SELECT w.id::text AS id
+            FROM prc_process_work w
+            WHERE w.state IN ({$terminalStates})
+              AND w.updated_at < ?::timestamptz
+              AND {$unreferenced}
+            ORDER BY w.updated_at, w.id
+            LIMIT ?
+            SQL;
+
+        $lockSql = $selectSql."\nFOR UPDATE OF w SKIP LOCKED";
+
+        $deleteSqlBuilder = static fn (string $placeholders): string => <<<SQL
+            DELETE FROM prc_process_work w
+            WHERE w.id IN ({$placeholders})
+              AND w.state IN ({$terminalStates})
+              AND w.updated_at < ?::timestamptz
+              AND {$unreferenced}
+            RETURNING w.id
+            SQL;
+
+        return $this->runLockedRecheckedBatch(
+            $context,
+            $selectSql,
+            [$cutoff, $context->limit],
+            $lockSql,
+            $deleteSqlBuilder,
+            [$cutoff],
+        );
+    }
+
+    /**
+     * Двухшаговое удаление терминальных prc_operation_intents старше TTL с next_due_at IS NULL
+     * и без ссылок из prc_process_work и prc_status_refreshes:
+     * 1) SELECT ... FOR UPDATE OF i SKIP LOCKED защищает от конкурентного StatusFinalizer;
+     * 2) отдельный DELETE в READ COMMITTED с новым снимком повторно проверяет state='terminal',
+     *    next_due_at IS NULL, requested_at и NOT EXISTS (защита dueLag() и отсутствие 23503).
+     */
+    public function batchDeleteOperationIntents(CleanupContext $context): CleanupResult
+    {
+        $this->assertBounds($context);
+        $cutoff = $this->formatCutoff($context->now, $context->ttlHours);
+        $unreferenced = self::OPERATION_INTENT_UNREFERENCED_SQL;
+
+        $selectSql = <<<SQL
+            SELECT i.id::text AS id
+            FROM prc_operation_intents i
+            WHERE i.state = 'terminal'
+              AND i.next_due_at IS NULL
+              AND i.requested_at < ?::timestamptz
+              AND {$unreferenced}
+            ORDER BY i.requested_at, i.id
+            LIMIT ?
+            SQL;
+
+        $lockSql = $selectSql."\nFOR UPDATE OF i SKIP LOCKED";
+
+        $deleteSqlBuilder = static fn (string $placeholders): string => <<<SQL
+            DELETE FROM prc_operation_intents i
+            WHERE i.id IN ({$placeholders})
+              AND i.state = 'terminal'
+              AND i.next_due_at IS NULL
+              AND i.requested_at < ?::timestamptz
+              AND {$unreferenced}
+            RETURNING i.id
+            SQL;
+
+        return $this->runLockedRecheckedBatch(
+            $context,
+            $selectSql,
+            [$cutoff, $context->limit],
+            $lockSql,
+            $deleteSqlBuilder,
+            [$cutoff],
+        );
+    }
+
+    /**
+     * @param  list<string>  $tables
+     * @return array<string, array{
+     *     handler: string,
+     *     lag_seconds: int,
+     *     saturated: bool,
+     *     oldest_row_age_seconds: int,
+     *     table_bytes: int
+     * }>
+     */
+    public function collectProcessCoreMetrics(array $tables = [], ?DateTimeImmutable $now = null): array
+    {
+        $selected = $tables === [] ? array_keys(self::PROCESS_CORE_TABLE_HANDLERS) : array_values(array_unique($tables));
+        foreach ($selected as $table) {
+            if (! isset(self::PROCESS_CORE_TABLE_HANDLERS[$table])) {
+                throw new InvalidArgumentException("Unsupported Process Core retention table: {$table}");
+            }
+        }
+
+        $at = $now ?? $this->clock->dbNow()->value;
+        $overrides = $this->policies->overrides();
+        $metrics = [];
+
+        foreach ($selected as $table) {
+            $handler = self::PROCESS_CORE_TABLE_HANDLERS[$table]->value;
+            $policy = $this->policies->get($handler, $overrides);
+            $signal = $this->signals->read($handler, $policy, $at->getTimestamp());
+            $tableBytes = $this->tableBytes($table);
+            $stats = match ($table) {
+                self::TABLE_PROCESS_WORK => $this->processWorkMetrics($at, $policy->hours(), $policy->batch_limit),
+                self::TABLE_OPERATION_INTENTS => $this->operationIntentMetrics($at, $policy->hours(), $policy->batch_limit),
+            };
+
+            $metrics[$table] = [
+                'handler' => $handler,
+                'lag_seconds' => $stats['lag_seconds'],
+                'saturated' => $signal['state'] === 'saturated' || $stats['backlog'] >= $policy->batch_limit,
+                'oldest_row_age_seconds' => $stats['oldest_row_age_seconds'],
+                'table_bytes' => $tableBytes,
+            ];
+        }
+
+        return $metrics;
+    }
+
+    /**
      * @param  list<string>  $tables
      * @return array<string, array{
      *     handler: string,
@@ -444,6 +618,73 @@ final readonly class OperationalRetentionRepository
         return $this->ageAndLag($row->nullableString('oldest'), $now, $cutoff, $row->int('backlog'));
     }
 
+    /** @return array{lag_seconds: int, oldest_row_age_seconds: int, backlog: int} */
+    private function processWorkMetrics(DateTimeImmutable $now, int $ttlHours, int $batchLimit): array
+    {
+        $cutoff = $now->modify("-{$ttlHours} hours");
+        $terminalStates = self::TERMINAL_WORK_STATES_SQL;
+        $unreferenced = self::PROCESS_WORK_UNREFERENCED_SQL;
+
+        $row = LedgerRow::one(
+            <<<SQL
+            SELECT
+                (SELECT w.updated_at
+                 FROM prc_process_work w
+                 WHERE w.state IN ({$terminalStates})
+                   AND {$unreferenced}
+                 ORDER BY w.updated_at, w.id
+                 LIMIT 1) AS oldest,
+                (SELECT count(*)
+                 FROM (
+                     SELECT 1
+                     FROM prc_process_work w
+                     WHERE w.state IN ({$terminalStates})
+                       AND w.updated_at < ?::timestamptz
+                       AND {$unreferenced}
+                     ORDER BY w.updated_at, w.id
+                     LIMIT ?
+                 ) bounded) AS backlog
+            SQL,
+            [$cutoff->format('Y-m-d H:i:s.uP'), $batchLimit],
+        ) ?? throw new \LogicException('Missing process work retention metrics.');
+
+        return $this->ageAndLag($row->nullableString('oldest'), $now, $cutoff, $row->int('backlog'));
+    }
+
+    /** @return array{lag_seconds: int, oldest_row_age_seconds: int, backlog: int} */
+    private function operationIntentMetrics(DateTimeImmutable $now, int $ttlHours, int $batchLimit): array
+    {
+        $cutoff = $now->modify("-{$ttlHours} hours");
+        $unreferenced = self::OPERATION_INTENT_UNREFERENCED_SQL;
+
+        $row = LedgerRow::one(
+            <<<SQL
+            SELECT
+                (SELECT i.requested_at
+                 FROM prc_operation_intents i
+                 WHERE i.state = 'terminal'
+                   AND i.next_due_at IS NULL
+                   AND {$unreferenced}
+                 ORDER BY i.requested_at, i.id
+                 LIMIT 1) AS oldest,
+                (SELECT count(*)
+                 FROM (
+                     SELECT 1
+                     FROM prc_operation_intents i
+                     WHERE i.state = 'terminal'
+                       AND i.next_due_at IS NULL
+                       AND i.requested_at < ?::timestamptz
+                       AND {$unreferenced}
+                     ORDER BY i.requested_at, i.id
+                     LIMIT ?
+                 ) bounded) AS backlog
+            SQL,
+            [$cutoff->format('Y-m-d H:i:s.uP'), $batchLimit],
+        ) ?? throw new \LogicException('Missing operation intent retention metrics.');
+
+        return $this->ageAndLag($row->nullableString('oldest'), $now, $cutoff, $row->int('backlog'));
+    }
+
     public function effectiveBrowseHubFailedTtlHours(int $consumedTtlHours): int
     {
         if ($consumedTtlHours === 0) {
@@ -491,6 +732,64 @@ final readonly class OperationalRetentionRepository
         });
     }
 
+    /**
+     * Выполняет dry-run через SELECT либо двухшаговое удаление (FOR UPDATE SKIP LOCKED + DELETE с новым снимком READ COMMITTED).
+     *
+     * @param  list<int|string>  $selectBindings
+     * @param  callable(string): string  $deleteSqlBuilder
+     * @param  list<int|string>  $deleteExtraBindings
+     */
+    private function runLockedRecheckedBatch(
+        CleanupContext $context,
+        string $selectSql,
+        array $selectBindings,
+        string $lockSql,
+        callable $deleteSqlBuilder,
+        array $deleteExtraBindings,
+    ): CleanupResult {
+        $nested = DB::transactionLevel() > 0;
+
+        return DB::transaction(function () use ($context, $nested, $selectSql, $selectBindings, $lockSql, $deleteSqlBuilder, $deleteExtraBindings): CleanupResult {
+            $saved = $nested ? $this->timeouts->readLocalTimeouts() : null;
+            try {
+                if (($stop = $context->budget?->stopReason()) !== null) {
+                    return new CleanupResult(reason: $stop);
+                }
+                $remaining = $context->budget?->remainingMs() ?? 50_000;
+                if ($remaining < 101) {
+                    return new CleanupResult(reason: 'partial_budget');
+                }
+                $this->boundTimeouts($remaining);
+
+                if ($context->dryRun) {
+                    $rows = DB::select($selectSql, $selectBindings);
+
+                    return CleanupResult::counted(count($rows), true);
+                }
+
+                $lockedRows = DB::select($lockSql, $selectBindings, useReadPdo: false);
+                if ($lockedRows === []) {
+                    return CleanupResult::counted(0, false);
+                }
+
+                /** @var list<string> $ids */
+                $ids = array_map(static fn (object $row): string => (string) $row->id, $lockedRows);
+                $placeholders = implode(', ', array_fill(0, count($ids), '?::uuid'));
+                $deletedRows = DB::select(
+                    $deleteSqlBuilder($placeholders),
+                    [...$ids, ...$deleteExtraBindings],
+                    useReadPdo: false,
+                );
+
+                return CleanupResult::counted(count($deletedRows), false);
+            } finally {
+                if ($saved !== null) {
+                    $this->timeouts->restoreLocalTimeouts($saved);
+                }
+            }
+        });
+    }
+
     private function assertBounds(CleanupContext $context): void
     {
         $maxBatch = max(1, Config::integer('retention.max_batch_size', 10_000));
@@ -520,6 +819,8 @@ final readonly class OperationalRetentionRepository
             self::TABLE_STORAGE_RESERVATIONS => 'public.prc_storage_reservations',
             self::TABLE_BROWSEHUB_TASKS => 'public.bh_tasks',
             self::TABLE_DETAIL_SNAPSHOTS => 'public.prc_detail_snapshots',
+            self::TABLE_PROCESS_WORK => 'public.prc_process_work',
+            self::TABLE_OPERATION_INTENTS => 'public.prc_operation_intents',
             default => throw new InvalidArgumentException("Unsupported operational retention table: {$table}"),
         };
 

@@ -23,4 +23,6 @@ enum CleanupHandlerKey: string
     case OperationalStorageReservations = 'operational.storage_reservations';
     case OperationalBrowseHubTasks = 'operational.bh_tasks';
     case OperationalDetailSnapshots = 'operational.detail_snapshots';
+    case OperationalProcessWork = 'operational.process_work';
+    case OperationalOperationIntents = 'operational.operation_intents';
 }

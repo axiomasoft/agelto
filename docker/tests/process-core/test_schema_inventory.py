@@ -250,6 +250,13 @@ class SchemaInventoryTest(unittest.TestCase):
             ("prc_process_failures", "prc_process_failures_work_gen_idx"),
             ("prc_process_failures", "prc_process_failures_finished_idx"),
             ("prc_process_failures", "prc_process_failures_error_code_idx"),
+            ("prc_process_work", "prc_process_work_retention_terminal_idx"),
+            ("prc_operation_intents", "prc_operation_intents_retention_terminal_idx"),
+            ("prc_admission_groups", "prc_admission_groups_work_idx"),
+            ("prc_browsehub_task_links", "prc_browsehub_task_links_work_idx"),
+            ("prc_process_reservations", "prc_process_reservations_work_idx"),
+            ("prc_storage_reservations", "prc_storage_reservations_work_idx"),
+            ("prc_storage_reservations", "prc_storage_reservations_repair_restore_work_idx"),
         ):
             with self.subTest(table=table, index=index_name):
                 indexes = [i["indexname"] for i in self.inventory["baseline"]["tables"][table]["indexes"]]
@@ -317,6 +324,35 @@ class SchemaInventoryTest(unittest.TestCase):
             "prc_storage_reservations.prc_storage_reservations_attempt_id_fkey",
             "prc_storage_reservations.prc_storage_reservations_attempt_work_fk",
             "prc_storage_reservations.prc_storage_reservations_repair_attempt_id_fkey",
+        ])
+        incoming_work_fks = sorted(
+            f"{tname}.{c['name']}"
+            for tname, table in self.inventory["baseline"]["tables"].items()
+            for c in table["constraints"]
+            if c["type"] == "f" and "REFERENCES prc_process_work(" in c["definition"]
+        )
+        self.assertEqual(incoming_work_fks, [
+            "prc_admission_groups.prc_admission_groups_work_id_fkey",
+            "prc_analysis_llm_requests.prc_analysis_llm_requests_work_id_fkey",
+            "prc_browsehub_task_links.prc_browsehub_task_links_work_id_fkey",
+            "prc_direct_batch_items.prc_direct_batch_items_work_id_fkey",
+            "prc_process_attempts.prc_process_attempts_work_id_fkey",
+            "prc_process_reservations.prc_process_reservations_work_id_fkey",
+            "prc_process_run_work.prc_process_run_work_work_id_fkey",
+            "prc_process_transitions.prc_process_transitions_work_id_fkey",
+            "prc_storage_reservations.prc_storage_reservations_repair_restore_work_id_fkey",
+            "prc_storage_reservations.prc_storage_reservations_work_id_fkey",
+            "prc_work_runtime_states.prc_work_runtime_states_work_id_foreign",
+        ])
+        incoming_intent_fks = sorted(
+            f"{tname}.{c['name']}"
+            for tname, table in self.inventory["baseline"]["tables"].items()
+            for c in table["constraints"]
+            if c["type"] == "f" and "REFERENCES prc_operation_intents(" in c["definition"]
+        )
+        self.assertEqual(incoming_intent_fks, [
+            "prc_process_work.prc_process_work_intent_id_fkey",
+            "prc_status_refreshes.prc_status_refreshes_intent_id_fkey",
         ])
         bid_indexes = {
             i["indexname"]: i["indexdef"]

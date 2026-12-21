@@ -246,6 +246,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_21_140000_update_prc_bids_lot_unique_indexes.php` | keep | Включение lot_id с NULLS NOT DISTINCT в оба частичных UNIQUE-индекса prc_bids (prc_bids_identified_participant_unique и prc_bids_anonymous_participant_unique) для поддержки подачи одного участника на разные лоты без PG 23505 (H1b.2). |
 | `2026_12_21_150000_partition_transitions_and_receipts.php` | keep | Месячное партиционирование prc_process_transitions по occurred_at (PK (occurred_at, event_id), удаление occurred_idx, occurred_at в 4 *_seq_unique) и дневное партиционирование prc_process_projection_receipts по event_occurred_at (PK (projector_key, event_occurred_at, event_id), applied_generation, снятие FK ON DELETE RESTRICT) по ADR 0012 (M3.2). |
 | `2026_12_21_160000_prc_process_attempts_retention.php` | keep | ADR 0013 (Вариант A): компактная сводка сбоев prc_process_failures (PK attempt_id, без FK), тюнинг autovacuum на prc_process_attempts и частичные индексы для FK-safe батч-очистки >30д (M2.3). |
+| `2026_12_21_170000_process_work_and_intents_retention.php` | keep | M1.5b: частичные TTL-индексы на prc_process_work(updated_at, id) и prc_operation_intents(requested_at, id) и недостающие FK-индексы для FK-safe NOT EXISTS очистки при сохранении финансовых RESTRICT FK. |
 
 Параметры Process Outbox — `PARTITION BY RANGE (created_at);`
 
@@ -3181,6 +3182,7 @@ Indexes:
 - `prc_admission_groups_attempt_idx`: `CREATE INDEX prc_admission_groups_attempt_idx ON public.prc_admission_groups USING btree (attempt_id) WHERE (attempt_id IS NOT NULL)`
 - `prc_admission_groups_pkey`: `CREATE UNIQUE INDEX prc_admission_groups_pkey ON public.prc_admission_groups USING btree (id)`
 - `prc_admission_groups_retention_released_idx`: `CREATE INDEX prc_admission_groups_retention_released_idx ON public.prc_admission_groups USING btree (released_at, id) WHERE (released_at IS NOT NULL)`
+- `prc_admission_groups_work_idx`: `CREATE INDEX prc_admission_groups_work_idx ON public.prc_admission_groups USING btree (work_id)`
 
 #### prc_ai_analyses
 
@@ -3865,6 +3867,7 @@ Indexes:
 - `prc_bh_links_active_work_unique`: `CREATE UNIQUE INDEX prc_bh_links_active_work_unique ON public.prc_browsehub_task_links USING btree (work_id) WHERE (is_active = true)`
 - `prc_bh_links_blob_idx`: `CREATE INDEX prc_bh_links_blob_idx ON public.prc_browsehub_task_links USING btree (uploaded_blob_id) WHERE (uploaded_blob_id IS NOT NULL)`
 - `prc_browsehub_task_links_pkey`: `CREATE UNIQUE INDEX prc_browsehub_task_links_pkey ON public.prc_browsehub_task_links USING btree (task_id)`
+- `prc_browsehub_task_links_work_idx`: `CREATE INDEX prc_browsehub_task_links_work_idx ON public.prc_browsehub_task_links USING btree (work_id)`
 - `prc_retention_tasks_idx`: `CREATE INDEX prc_retention_tasks_idx ON public.prc_browsehub_task_links USING btree (document_id) WHERE is_active`
 
 #### prc_cancellations
@@ -4962,6 +4965,7 @@ Indexes:
 - `prc_operation_intents_intent_key_unique`: `CREATE UNIQUE INDEX prc_operation_intents_intent_key_unique ON public.prc_operation_intents USING btree (intent_key)`
 - `prc_operation_intents_one_active_unique`: `CREATE UNIQUE INDEX prc_operation_intents_one_active_unique ON public.prc_operation_intents USING btree (stage, subject_kind, subject_id) WHERE (state = 'active'::text)`
 - `prc_operation_intents_pkey`: `CREATE UNIQUE INDEX prc_operation_intents_pkey ON public.prc_operation_intents USING btree (id)`
+- `prc_operation_intents_retention_terminal_idx`: `CREATE INDEX prc_operation_intents_retention_terminal_idx ON public.prc_operation_intents USING btree (requested_at, id) WHERE (state = 'terminal'::text)`
 - `prc_operation_intents_state_due_idx`: `CREATE INDEX prc_operation_intents_state_due_idx ON public.prc_operation_intents USING btree (state, next_due_at)`
 - `prc_retention_intents_idx`: `CREATE INDEX prc_retention_intents_idx ON public.prc_operation_intents USING btree (subject_kind, subject_id, state) WHERE (stage = ANY (ARRAY['download'::text, 'screening'::text]))`
 
@@ -5565,6 +5569,7 @@ Constraints:
 Indexes:
 - `prc_process_reservations_lane_state_idx`: `CREATE INDEX prc_process_reservations_lane_state_idx ON public.prc_process_reservations USING btree (lane_id, state)`
 - `prc_process_reservations_pkey`: `CREATE UNIQUE INDEX prc_process_reservations_pkey ON public.prc_process_reservations USING btree (admission_group_id, lane_id)`
+- `prc_process_reservations_work_idx`: `CREATE INDEX prc_process_reservations_work_idx ON public.prc_process_reservations USING btree (work_id)`
 
 #### prc_process_run_work
 
@@ -5785,6 +5790,7 @@ Indexes:
 - `prc_process_work_pkey`: `CREATE UNIQUE INDEX prc_process_work_pkey ON public.prc_process_work USING btree (id)`
 - `prc_process_work_procurement_idx`: `CREATE INDEX prc_process_work_procurement_idx ON public.prc_process_work USING btree (procurement_id) WHERE (procurement_id IS NOT NULL)`
 - `prc_process_work_provider_recovery_due_idx`: `CREATE INDEX prc_process_work_provider_recovery_due_idx ON public.prc_process_work USING btree (provider_recovery_due_at, id) WHERE ((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text))`
+- `prc_process_work_retention_terminal_idx`: `CREATE INDEX prc_process_work_retention_terminal_idx ON public.prc_process_work USING btree (updated_at, id) WHERE (state = ANY (ARRAY['succeeded'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text]))`
 - `prc_process_work_run_idx`: `CREATE INDEX prc_process_work_run_idx ON public.prc_process_work USING btree (origin_run_id, stage, state)`
 - `prc_process_work_updated_idx`: `CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)`
 - `prc_process_work_work_key_unique`: `CREATE UNIQUE INDEX prc_process_work_work_key_unique ON public.prc_process_work USING btree (work_key)`
@@ -6231,8 +6237,10 @@ Indexes:
 - `prc_storage_reservations_disk_object_key_key`: `CREATE UNIQUE INDEX prc_storage_reservations_disk_object_key_key ON public.prc_storage_reservations USING btree (disk, object_key)`
 - `prc_storage_reservations_pkey`: `CREATE UNIQUE INDEX prc_storage_reservations_pkey ON public.prc_storage_reservations USING btree (id)`
 - `prc_storage_reservations_repair_attempt_idx`: `CREATE INDEX prc_storage_reservations_repair_attempt_idx ON public.prc_storage_reservations USING btree (repair_attempt_id) WHERE (repair_attempt_id IS NOT NULL)`
+- `prc_storage_reservations_repair_restore_work_idx`: `CREATE INDEX prc_storage_reservations_repair_restore_work_idx ON public.prc_storage_reservations USING btree (repair_restore_work_id) WHERE (repair_restore_work_id IS NOT NULL)`
 - `prc_storage_reservations_retention_terminal_idx`: `CREATE INDEX prc_storage_reservations_retention_terminal_idx ON public.prc_storage_reservations USING btree (created_at, id) WHERE (status <> ALL (ARRAY['reserved'::text, 'writing'::text, 'staged'::text, 'cleaning'::text]))`
 - `prc_storage_reservations_upload_intent_id_key`: `CREATE UNIQUE INDEX prc_storage_reservations_upload_intent_id_key ON public.prc_storage_reservations USING btree (upload_intent_id)`
+- `prc_storage_reservations_work_idx`: `CREATE INDEX prc_storage_reservations_work_idx ON public.prc_storage_reservations USING btree (work_id) WHERE (work_id IS NOT NULL)`
 
 #### prc_work_runtime_states
 

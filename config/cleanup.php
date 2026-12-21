@@ -39,5 +39,7 @@ return [
         CleanupHandlerKey::OperationalStorageReservations->value => $handler(Handlers\Operational\StorageReservationsRetention::class, 'Завершённые резервы хранилища', 24, 15, 5000, 'Активные резервы (reserved, writing, staged, cleaning) и неподтверждённые tool-маркеры не удаляются.'),
         CleanupHandlerKey::OperationalBrowseHubTasks->value => $handler(Handlers\Operational\BrowseHubTasksRetention::class, 'Завершённые задачи BrowseHub', 336, 60, 5000, 'Consumed через 14 дней, failed через 30 дней; активные связи prc_browsehub_task_links защищены.'),
         CleanupHandlerKey::OperationalDetailSnapshots->value => $handler(Handlers\Operational\DetailSnapshotsRetention::class, 'Устаревшие снимки деталей закупок', 720, 60, 5000, 'Последний опубликованный снимок закупки и снимки активных intents (:request/:reference) защищены.'),
+        CleanupHandlerKey::OperationalProcessWork->value => $handler(Handlers\Operational\ProcessWorkRetention::class, 'Терминальные работы Process Core', 720, 60, 5000, 'Только терминальные работы старше 30 дней без всех входящих ссылок (включая финансовые RESTRICT FK).'),
+        CleanupHandlerKey::OperationalOperationIntents->value => $handler(Handlers\Operational\OperationIntentsRetention::class, 'Терминальные намерения Process Core', 168, 60, 5000, 'Только terminal старше 7 дней с next_due_at IS NULL без ссылок из prc_process_work и prc_status_refreshes.'),
     ],
 ];
