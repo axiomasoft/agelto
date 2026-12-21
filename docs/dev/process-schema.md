@@ -239,6 +239,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_20_110000_operational_retention_tuning.php` | keep | Partial TTL-индексы для 4 операционных таблиц (admission_groups, storage_reservations, bh_tasks, detail_snapshots) и параметры хранения prc_admission_groups (fillfactor=75, autovacuum_vacuum_scale_factor=0.01). |
 | `2026_12_20_120000_prc_detail_snapshots_compression_and_dedup.php` | keep | Добавление nullable payload_hash (SHA-256 32 байта) для дедупликации снимков и сжатие LZ4 на result_ref в prc_detail_snapshots. |
 | `2026_12_20_130000_analysis_recipes_drop_json.php` | keep | Удаление дублирующей колонки prc_analysis_runs.recipe_json и переходного sync-триггера после fail-closed проверки 100% соответствия prc_analysis_recipes. |
+| `2026_12_21_100000_prc_eis_details_nullable_booleans.php` | keep | Снятие NOT NULL и DEFAULT false с 5 булевых флагов prc_eis_details (bid_security_required, performance_security_required, is_smp_only, anti_dumping_applied, treasury_support) для различения NULL (не наблюдалось) и false (явно не требуется). |
 
 Параметры Process Outbox — `WITH (fillfactor='75', autovacuum_vacuum_threshold='200', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2', autovacuum_vacuum_scale_factor='0.01');`
 
@@ -4367,15 +4368,15 @@ Retention: business.
 | ikz_kvr | text / text | YES | text |
 | plan_graph_position | text / text | YES | text |
 | plan_graph_url | text / text | YES | text |
-| bid_security_required | boolean / bool | NO | boolean DEFAULT false NOT NULL |
+| bid_security_required | boolean / bool | YES | boolean |
 | bid_security_percent | numeric / numeric | YES | numeric(5,2) |
 | bid_security_amount | numeric / numeric | YES | numeric(18,2) |
-| performance_security_required | boolean / bool | NO | boolean DEFAULT false NOT NULL |
+| performance_security_required | boolean / bool | YES | boolean |
 | performance_security_percent | numeric / numeric | YES | numeric(5,2) |
 | performance_security_amount | numeric / numeric | YES | numeric(18,2) |
-| is_smp_only | boolean / bool | NO | boolean DEFAULT false NOT NULL |
-| anti_dumping_applied | boolean / bool | NO | boolean DEFAULT false NOT NULL |
-| treasury_support | boolean / bool | NO | boolean DEFAULT false NOT NULL |
+| is_smp_only | boolean / bool | YES | boolean |
+| anti_dumping_applied | boolean / bool | YES | boolean |
+| treasury_support | boolean / bool | YES | boolean |
 | advantages | jsonb / jsonb | YES | jsonb |
 | national_regime | jsonb / jsonb | YES | jsonb |
 | participant_requirements | jsonb / jsonb | YES | jsonb |

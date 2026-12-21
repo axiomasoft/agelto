@@ -197,30 +197,57 @@ final readonly class DetailValueCodec
             $data += ['initialPrice' => null];
         }
         $params = $class->getConstructor()?->getParameters() ?? [];
+        $isExtension = in_array($type, $this->extensionTypes, true);
         $keys = array_keys($data);
         $expected = array_map(fn (\ReflectionParameter $p): string => $p->getName(), $params);
-        sort($keys);
-        sort($expected);
-        if ($keys !== $expected) {
-            throw new \InvalidArgumentException('Detail fields mismatch.');
+        $missing = [];
+        if ($isExtension) {
+            if (array_diff($keys, $expected) !== []) {
+                throw new \InvalidArgumentException('Detail fields mismatch.');
+            }
+            foreach ($params as $p) {
+                $paramName = $p->getName();
+                if (! array_key_exists($paramName, $data)) {
+                    if (! $p->isOptional() || ! $p->isDefaultValueAvailable()) {
+                        throw new \InvalidArgumentException('Detail fields mismatch.');
+                    }
+                    $missing[$paramName] = true;
+                }
+            }
+        } else {
+            sort($keys);
+            sort($expected);
+            if ($keys !== $expected) {
+                throw new \InvalidArgumentException('Detail fields mismatch.');
+            }
         }
         $args = [];
         foreach ($params as $p) {
             $paramName = $p->getName();
+            if (isset($missing[$paramName])) {
+                $args[] = $p->getDefaultValue();
+
+                continue;
+            }
             if (! array_key_exists($paramName, $data)) {
                 throw new \LogicException("Missing detail field {$paramName}.");
-            }
-            $v = $this->unpack($data[$paramName]);
-            // Version 1 checkpoints initially wrote supplier money as JSON numbers.
-            if ((is_float($v) || is_int($v)) && (($type === BidData::class && $p->getName() === 'price')
-                || ($type === AwardData::class && $p->getName() === 'finalPrice'))) {
-                $v = number_format($v, 2, '.', '');
             }
             $t = $p->getType();
             if (! $t instanceof \ReflectionNamedType) {
                 throw new \LogicException('Unsupported detail schema type.');
             }
             $name = $t->getName();
+            $raw = $data[$paramName];
+            if ($isExtension && $name === 'array' && is_array($raw) && ! self::isArrayEnvelope($raw) && ! self::isTypeEnvelope($raw)) {
+                $v = self::unpackRawJsonArray($raw);
+            } else {
+                $v = $this->unpack($raw);
+            }
+            // Version 1 checkpoints initially wrote supplier money as JSON numbers.
+            if ((is_float($v) || is_int($v)) && (($type === BidData::class && $p->getName() === 'price')
+                || ($type === AwardData::class && $p->getName() === 'finalPrice'))) {
+                $v = number_format($v, 2, '.', '');
+            }
             $valid = $v === null ? $t->allowsNull() : match ($name) {
                 'string' => is_string($v), 'int' => is_int($v), 'bool' => is_bool($v), 'float' => is_float($v) || is_int($v),
                 'array' => is_array($v), 'object' => is_object($v) && in_array($v::class, $this->extensionTypes, true),
@@ -233,5 +260,46 @@ final readonly class DetailValueCodec
         }
 
         return $class->newInstanceArgs($args);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $value
+     */
+    private static function isArrayEnvelope(array $value): bool
+    {
+        return count($value) === 1 && isset($value['array']) && is_array($value['array']);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $value
+     */
+    private static function isTypeEnvelope(array $value): bool
+    {
+        return count($value) === 2 && isset($value['type']) && array_key_exists('value', $value) && is_string($value['type']);
+    }
+
+    /**
+     * Accepts raw JSON arrays stored inside prc_revisions.snapshot['extension'] without weakening typed envelopes.
+     *
+     * @param  array<array-key, mixed>  $value
+     * @return array<array-key, mixed>
+     */
+    private static function unpackRawJsonArray(array $value): array
+    {
+        $result = [];
+        foreach ($value as $key => $item) {
+            if (is_array($item)) {
+                if (self::isTypeEnvelope($item)) {
+                    throw new \InvalidArgumentException('Invalid detail value schema.');
+                }
+                $result[$key] = self::unpackRawJsonArray($item);
+            } elseif (is_string($item) || is_int($item) || is_float($item) || is_bool($item) || $item === null) {
+                $result[$key] = $item;
+            } else {
+                throw new \InvalidArgumentException('Invalid detail value schema.');
+            }
+        }
+
+        return $result;
     }
 }

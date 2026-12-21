@@ -88,6 +88,7 @@ final readonly class CommonInfoParser
                     : $this->dom->loadHtml(is_string($html) ? $html : $crawler->html());
                 $initialPrice = CardDomHelper::normalizeMoney($this->dom->firstText($xpath, $rules->envelope->priceSelectors) ?? '');
             }
+            $details = $this->parseExtensionDetails($crawler);
 
             return new CommonInfoSnapshot(
                 status: $isComplete
@@ -107,7 +108,25 @@ final readonly class CommonInfoParser
                         etpUrl: $etp['url'] ?? null,
                         contactPersonName: $contactPerson['name'] ?? null,
                         contactPersonEmail: $contactPerson['email'] ?? null,
+                        ikz: $ikz['ikz'] ?? null,
                         hasCommonInfo: true,
+                        planGraphPosition: $details['plan_graph_position'],
+                        planGraphUrl: $details['plan_graph_url'],
+                        bidSecurityRequired: $details['bid_security_required'],
+                        bidSecurityPercent: $details['bid_security_percent'],
+                        bidSecurityAmount: $details['bid_security_amount'],
+                        performanceSecurityRequired: $details['performance_security_required'],
+                        performanceSecurityPercent: $details['performance_security_percent'],
+                        performanceSecurityAmount: $details['performance_security_amount'],
+                        isSmpOnly: $details['is_smp_only'],
+                        antiDumpingApplied: $details['anti_dumping_applied'],
+                        treasurySupport: $details['treasury_support'],
+                        advantages: $details['advantages'],
+                        nationalRegime: $details['national_regime'],
+                        participantRequirements: $details['participant_requirements'],
+                        executionStartsAt: $details['execution_starts_at'],
+                        executionEndsAt: $details['execution_ends_at'],
+                        printFormUrls: $details['print_form_urls'],
                     ),
                     contactPersonName: $contactPerson['name'] ?? null,
                     contactPersonEmail: $contactPerson['email'] ?? null,
@@ -143,6 +162,204 @@ final readonly class CommonInfoParser
         }
 
         return null;
+    }
+
+    /**
+     * @return array{
+     *     plan_graph_position: string|null,
+     *     plan_graph_url: string|null,
+     *     bid_security_required: bool|null,
+     *     bid_security_percent: string|null,
+     *     bid_security_amount: string|null,
+     *     performance_security_required: bool|null,
+     *     performance_security_percent: string|null,
+     *     performance_security_amount: string|null,
+     *     is_smp_only: bool|null,
+     *     anti_dumping_applied: bool|null,
+     *     treasury_support: bool|null,
+     *     advantages: list<string>|null,
+     *     national_regime: list<string>|null,
+     *     participant_requirements: list<string>|null,
+     *     execution_starts_at: string|null,
+     *     execution_ends_at: string|null,
+     *     print_form_urls: list<string>|null,
+     * }
+     */
+    private function parseExtensionDetails(Crawler $crawler): array
+    {
+        $planGraphTerms = ['Номер позиции плана-графика', 'Позиция плана-графика'];
+        $planGraphPosition = $this->firstDefinitionValue($crawler, $planGraphTerms);
+        $planGraphUrl = $this->firstDefinitionLink($crawler, [...$planGraphTerms, 'Ссылка на позицию плана-графика']);
+
+        $bidSecurity = $this->parseSecurityBlock(
+            crawler: $crawler,
+            flagTerms: ['Требование обеспечения заявки', 'Обеспечение заявки на участие в закупке', 'Обеспечение заявки'],
+            amountTerms: ['Размер обеспечения заявки', 'Размер обеспечения заявки на участие в закупке'],
+            percentTerms: ['Размер обеспечения заявки (в процентах)', 'Процент обеспечения заявки'],
+        );
+
+        $performanceSecurity = $this->parseSecurityBlock(
+            crawler: $crawler,
+            flagTerms: ['Требование обеспечения исполнения контракта', 'Обеспечение исполнения контракта'],
+            amountTerms: ['Размер обеспечения исполнения контракта'],
+            percentTerms: ['Размер обеспечения исполнения контракта (в процентах)', 'Процент обеспечения исполнения контракта'],
+        );
+
+        $advantages = $this->collectSectionLists($crawler, ['Преимущества']);
+        $nationalRegime = $this->collectSectionLists($crawler, [
+            'Национальный режим',
+            'Условия допуска товаров',
+            'Ограничение допуска',
+            'Запрет на допуск',
+        ]);
+        $participantRequirements = $this->collectSectionLists($crawler, [
+            'Требования к участникам закупки',
+            'Единые требования к участникам',
+            'Дополнительные требования к участникам закупки',
+        ]);
+
+        return [
+            'plan_graph_position' => $planGraphPosition,
+            'plan_graph_url' => $planGraphUrl,
+            'bid_security_required' => $bidSecurity['required'],
+            'bid_security_percent' => $bidSecurity['percent'],
+            'bid_security_amount' => $bidSecurity['amount'],
+            'performance_security_required' => $performanceSecurity['required'],
+            'performance_security_percent' => $performanceSecurity['percent'],
+            'performance_security_amount' => $performanceSecurity['amount'],
+            'is_smp_only' => $this->parseSmpOnly($crawler),
+            'anti_dumping_applied' => CardDomHelper::parseBooleanFlag($this->firstDefinitionValue($crawler, ['Применение антидемпинговых мер', 'Антидемпинговые меры'])),
+            'treasury_support' => CardDomHelper::parseBooleanFlag($this->firstDefinitionValue($crawler, ['Казначейское сопровождение'])),
+            'advantages' => $advantages,
+            'national_regime' => $nationalRegime,
+            'participant_requirements' => $participantRequirements,
+            'execution_starts_at' => $this->firstDefinitionValue($crawler, ['Дата начала исполнения контракта', 'Срок исполнения контракта (начало)']),
+            'execution_ends_at' => $this->firstDefinitionValue($crawler, ['Дата окончания исполнения контракта', 'Срок исполнения контракта (окончание)', 'Срок исполнения контракта']),
+            'print_form_urls' => $this->parsePrintFormUrls($crawler),
+        ];
+    }
+
+    /**
+     * @param  list<string>  $flagTerms
+     * @param  list<string>  $amountTerms
+     * @param  list<string>  $percentTerms
+     * @return array{required: bool|null, percent: string|null, amount: string|null}
+     */
+    private function parseSecurityBlock(Crawler $crawler, array $flagTerms, array $amountTerms, array $percentTerms): array
+    {
+        $flagText = $this->firstDefinitionValue($crawler, $flagTerms);
+        $amountText = $this->firstDefinitionValue($crawler, $amountTerms);
+        $percentText = $this->firstDefinitionValue($crawler, $percentTerms);
+
+        $required = CardDomHelper::parseBooleanFlag($flagText);
+        $amount = CardDomHelper::normalizeMoney($amountText ?? '');
+        $percent = CardDomHelper::parsePercent($percentText) ?? ($amountText !== null && str_contains($amountText, '%') ? CardDomHelper::parsePercent($amountText) : null);
+
+        if ($required === null && ($amount !== null || $percent !== null)) {
+            $required = true;
+        }
+
+        return [
+            'required' => $required,
+            'percent' => $percent,
+            'amount' => $amount,
+        ];
+    }
+
+    private function parseSmpOnly(Crawler $crawler): ?bool
+    {
+        $flagText = $this->firstDefinitionValue($crawler, [
+            'Ограничение участия (СМП, СОНО)',
+            'Ограничение для субъектов малого предпринимательства',
+            'Закупка у СМП и СОНО',
+            'Преимущество для субъектов малого предпринимательства',
+        ]);
+        $flag = CardDomHelper::parseBooleanFlag($flagText);
+        if ($flag !== null) {
+            return $flag;
+        }
+        $restrictionsText = $this->firstDefinitionValue($crawler, ['Ограничения участия в определении поставщика (подрядчика, исполнителя)']);
+        if ($restrictionsText !== null) {
+            $lower = mb_strtolower(CardDomHelper::normalizeWhitespace($restrictionsText));
+            if (preg_match('/(?:субъект(?:ам|ов)\s+малого\s+предпринимательства|смп\s+и\s+соно)/u', $lower) === 1
+                && preg_match('/\bне\s+установлен/u', $lower) !== 1) {
+                return true;
+            }
+            if (CardDomHelper::parseBooleanFlag($lower) === false) {
+                return false;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<string>  $terms
+     */
+    private function firstDefinitionValue(Crawler $crawler, array $terms): ?string
+    {
+        foreach ($terms as $term) {
+            $value = CardDomHelper::readDefinitionValue($crawler, $term);
+            if ($value !== null) {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<string>  $terms
+     */
+    private function firstDefinitionLink(Crawler $crawler, array $terms): ?string
+    {
+        foreach ($terms as $term) {
+            $link = CardDomHelper::readDefinitionLink($crawler, $term);
+            if ($link !== null && trim($link) !== '') {
+                return trim($link);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<string>  $terms
+     * @return list<string>|null
+     */
+    private function collectSectionLists(Crawler $crawler, array $terms): ?array
+    {
+        $items = [];
+        foreach ($terms as $term) {
+            $found = CardDomHelper::parseSectionList($crawler, $term);
+            if ($found !== null) {
+                array_push($items, ...$found);
+            }
+        }
+
+        return $items === [] ? null : array_values(array_unique($items));
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    private function parsePrintFormUrls(Crawler $crawler): ?array
+    {
+        $urls = [];
+        foreach (['Ссылки на печатные формы', 'Печатная форма'] as $term) {
+            $section = CardDomHelper::titleSection($crawler, $term);
+            if ($section === null) {
+                continue;
+            }
+            foreach ($section->filter('a[href]') as $anchor) {
+                $href = trim((string) (new Crawler($anchor))->attr('href'));
+                if ($href !== '') {
+                    $urls[] = $href;
+                }
+            }
+        }
+
+        return $urls === [] ? null : array_values(array_unique($urls));
     }
 
     /**

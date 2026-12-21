@@ -332,13 +332,88 @@ final readonly class CardDomHelper
     }
 
     /**
-     * @return array{ikz_year?: int, ikz_customer_code?: string, ikz_plan_number?: string, ikz_plangraph_number?: string, ikz_okpd_class?: string, ikz_okpd_subclass?: string, ikz_okpd_group?: string, ikz_kvr?: string}
+     * @return array{ikz?: string, ikz_year?: int, ikz_customer_code?: string, ikz_plan_number?: string, ikz_plangraph_number?: string, ikz_okpd_class?: string, ikz_okpd_subclass?: string, ikz_okpd_group?: string, ikz_kvr?: string}
      */
     public static function parseIkz(Crawler $crawler, string $term, int $expectedLength = 36): array
     {
         $ikz = self::readDefinitionValue($crawler, $term);
 
         return EisIkzParser::parseStrict($ikz, $expectedLength) ?? [];
+    }
+
+    public static function parseBooleanFlag(?string $raw): ?bool
+    {
+        if ($raw === null) {
+            return null;
+        }
+        $normalized = mb_strtolower(self::normalizeWhitespace($raw));
+        if ($normalized === '') {
+            return null;
+        }
+        if (preg_match('/^(?:не\s+требуется|не\s+установлен[оа]?|не\s+применяется|нет|отсутствует|false|0)$/u', $normalized) === 1) {
+            return false;
+        }
+        if (preg_match('/^(?:требуется|установлен[оа]?|применяется|да|true|1)$/u', $normalized) === 1) {
+            return true;
+        }
+
+        return null;
+    }
+
+    public static function parsePercent(?string $raw): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+        $normalized = self::normalizeWhitespace($raw);
+        if ($normalized === '') {
+            return null;
+        }
+        if (preg_match('/(\d{1,3}(?:[.,]\d{1,4})?)\s*%/u', $normalized, $match) === 1) {
+            $value = str_replace(',', '.', $match[1]);
+        } else {
+            $candidate = str_replace(',', '.', str_replace(' ', '', $normalized));
+            if (preg_match('/^\d{1,3}(?:\.\d{1,4})?$/D', $candidate) !== 1) {
+                return null;
+            }
+            $value = $candidate;
+        }
+        if (! is_numeric($value) || bccomp($value, '0', 4) < 0 || bccomp($value, '100', 4) > 0) {
+            return null;
+        }
+
+        return bcround($value, 2, \RoundingMode::HalfAwayFromZero);
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    public static function parseSectionList(Crawler $crawler, string $term): ?array
+    {
+        $section = self::titleSection($crawler, $term);
+        if ($section === null) {
+            return null;
+        }
+        $info = self::infoNode($section);
+        $scope = $info ?? $section;
+
+        $items = [];
+        $listNodes = $scope->filter('li');
+        if ($listNodes->count() > 0) {
+            foreach ($listNodes as $node) {
+                $text = self::normalizeWhitespace($node->textContent);
+                if ($text !== '') {
+                    $items[] = $text;
+                }
+            }
+        } elseif ($info !== null) {
+            $text = self::normalizeWhitespace($info->text());
+            if ($text !== '') {
+                $items[] = $text;
+            }
+        }
+
+        return $items === [] ? null : array_values(array_unique($items));
     }
 
     /**

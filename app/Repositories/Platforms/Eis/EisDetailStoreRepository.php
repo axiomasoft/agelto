@@ -17,17 +17,46 @@ final readonly class EisDetailStoreRepository
         $attributes = array_filter([
             'ikz' => $extension->ikz, 'etp_number' => $extension->etpNumber, 'registry_guid' => $extension->registryGuid,
         ], static fn (?string $value): bool => $value !== null);
+        $contact = array_filter(['name' => $extension->contactPersonName, 'email' => $extension->contactPersonEmail],
+            static fn (?string $value): bool => $value !== null);
+        $encodeJson = static fn (?array $value): ?string => $value === null
+            ? null
+            : json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $commonAttributes = [
+            'ikz_year' => $extension->ikzYear,
+            'ikz_customer_code' => $extension->ikzCustomerCode,
+            'ikz_plan_number' => $extension->ikzPlanNumber,
+            'ikz_plangraph_number' => $extension->ikzPlangraphNumber,
+            'ikz_okpd_class' => $extension->ikzOkpdClass,
+            'ikz_okpd_subclass' => $extension->ikzOkpdSubclass,
+            'ikz_okpd_group' => $extension->ikzOkpdGroup,
+            'ikz_kvr' => $extension->ikzKvr,
+            'etp_name' => $extension->etpName,
+            'etp_url' => $extension->etpUrl,
+            'contact_person' => $contact === [] ? null : json_encode($contact, JSON_THROW_ON_ERROR),
+            'plan_graph_position' => $extension->planGraphPosition,
+            'plan_graph_url' => $extension->planGraphUrl,
+            'bid_security_required' => $extension->bidSecurityRequired,
+            'bid_security_percent' => $extension->bidSecurityPercent,
+            'bid_security_amount' => $extension->bidSecurityAmount,
+            'performance_security_required' => $extension->performanceSecurityRequired,
+            'performance_security_percent' => $extension->performanceSecurityPercent,
+            'performance_security_amount' => $extension->performanceSecurityAmount,
+            'is_smp_only' => $extension->isSmpOnly,
+            'anti_dumping_applied' => $extension->antiDumpingApplied,
+            'treasury_support' => $extension->treasurySupport,
+            'advantages' => $encodeJson($extension->advantages),
+            'national_regime' => $encodeJson($extension->nationalRegime),
+            'participant_requirements' => $encodeJson($extension->participantRequirements),
+            'execution_starts_at' => $extension->executionStartsAt,
+            'execution_ends_at' => $extension->executionEndsAt,
+            'print_form_urls' => $encodeJson($extension->printFormUrls),
+        ];
         if ($extension->hasCommonInfo) {
-            $contact = array_filter(['name' => $extension->contactPersonName, 'email' => $extension->contactPersonEmail],
-                static fn (?string $value): bool => $value !== null);
-            $attributes += [
-                'ikz_year' => $extension->ikzYear, 'ikz_customer_code' => $extension->ikzCustomerCode,
-                'ikz_plan_number' => $extension->ikzPlanNumber, 'ikz_plangraph_number' => $extension->ikzPlangraphNumber,
-                'ikz_okpd_class' => $extension->ikzOkpdClass, 'ikz_okpd_subclass' => $extension->ikzOkpdSubclass,
-                'ikz_okpd_group' => $extension->ikzOkpdGroup, 'ikz_kvr' => $extension->ikzKvr,
-                'etp_name' => $extension->etpName, 'etp_url' => $extension->etpUrl,
-                'contact_person' => $contact === [] ? null : json_encode($contact, JSON_THROW_ON_ERROR),
-            ];
+            $attributes += $commonAttributes;
+        } else {
+            // Partial updates must never overwrite already populated fields with NULL.
+            $attributes += array_filter($commonAttributes, static fn (mixed $value): bool => $value !== null);
         }
         if ($attributes === []) {
             return;

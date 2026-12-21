@@ -17,6 +17,7 @@ final class EisIkzParser
      * Строгий разбор 36-значной строки цифр (HTML-карточка).
      *
      * @return array{
+     *     ikz: string,
      *     ikz_year: int,
      *     ikz_customer_code: string,
      *     ikz_plan_number: string,
@@ -40,6 +41,7 @@ final class EisIkzParser
      * Разбор ИКЗ из XML с предварительной очисткой нецифровых разделителей.
      *
      * @return array{
+     *     ikz: string,
      *     ikz_year: int,
      *     ikz_customer_code: string,
      *     ikz_plan_number: string,
@@ -65,6 +67,7 @@ final class EisIkzParser
 
     /**
      * @return array{
+     *     ikz: string,
      *     ikz_year: int,
      *     ikz_customer_code: string,
      *     ikz_plan_number: string,
@@ -78,6 +81,7 @@ final class EisIkzParser
     private static function slice(string $digits): array
     {
         return [
+            'ikz' => $digits,
             'ikz_year' => (int) substr($digits, 0, 2),
             'ikz_customer_code' => substr($digits, 2, 20),
             'ikz_plan_number' => substr($digits, 22, 4),

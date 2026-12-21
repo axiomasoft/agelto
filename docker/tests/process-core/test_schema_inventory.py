@@ -160,11 +160,34 @@ class SchemaInventoryTest(unittest.TestCase):
             ("prc_analysis_recipes", "recipe_json", "jsonb", "NO"),
             ("prc_analysis_recipes", "created_at", "timestamptz", "NO"),
             ("prc_detail_snapshots", "payload_hash", "bytea", "YES"),
+            ("prc_eis_details", "bid_security_required", "bool", "YES"),
+            ("prc_eis_details", "performance_security_required", "bool", "YES"),
+            ("prc_eis_details", "is_smp_only", "bool", "YES"),
+            ("prc_eis_details", "anti_dumping_applied", "bool", "YES"),
+            ("prc_eis_details", "treasury_support", "bool", "YES"),
         ):
             with self.subTest(table=table, field=field):
                 columns = self.inventory["baseline"]["tables"][table]["columns"]
                 found = [(c["udt_name"], c["is_nullable"]) for c in columns if c["column_name"] == field]
                 self.assertEqual(found, [(kind, nullable)])
+        eis_bools = {
+            c["column_name"]: (c["is_nullable"], c["column_default"])
+            for c in self.inventory["baseline"]["tables"]["prc_eis_details"]["columns"]
+            if c["column_name"] in (
+                "bid_security_required",
+                "performance_security_required",
+                "is_smp_only",
+                "anti_dumping_applied",
+                "treasury_support",
+            )
+        }
+        self.assertEqual(eis_bools, {
+            "bid_security_required": ("YES", None),
+            "performance_security_required": ("YES", None),
+            "is_smp_only": ("YES", None),
+            "anti_dumping_applied": ("YES", None),
+            "treasury_support": ("YES", None),
+        })
         adapter_columns = {c["column_name"]: (c["udt_name"], c["is_nullable"])
                            for c in self.inventory["baseline"]["tables"]["prc_outbound_operations"]["columns"]
                            if c["column_name"] in ("adapter_health_id", "adapter_health_epoch")}

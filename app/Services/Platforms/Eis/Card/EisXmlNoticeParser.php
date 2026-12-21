@@ -126,6 +126,7 @@ final readonly class EisXmlNoticeParser
 
         ['parties' => $parties, 'stats' => $partiesStats] = $this->extractParties($xpath);
         ['documents' => $documents, 'stats' => $documentsStats] = $this->extractDocuments($xpath, $identity, $allowedDocumentHosts);
+        $details = $this->extractExtensionDetails($xpath);
 
         $commonInfo = new CommonInfoData(
             extension: new EisDetailExtension(
@@ -141,7 +142,25 @@ final readonly class EisXmlNoticeParser
                 etpUrl: $etpUrl,
                 contactPersonName: $contactName,
                 contactPersonEmail: $contactEmail,
+                ikz: $ikz !== null ? $ikz['ikz'] : null,
                 hasCommonInfo: true,
+                planGraphPosition: $details['plan_graph_position'],
+                planGraphUrl: $details['plan_graph_url'],
+                bidSecurityRequired: $details['bid_security_required'],
+                bidSecurityPercent: $details['bid_security_percent'],
+                bidSecurityAmount: $details['bid_security_amount'],
+                performanceSecurityRequired: $details['performance_security_required'],
+                performanceSecurityPercent: $details['performance_security_percent'],
+                performanceSecurityAmount: $details['performance_security_amount'],
+                isSmpOnly: $details['is_smp_only'],
+                antiDumpingApplied: $details['anti_dumping_applied'],
+                treasurySupport: $details['treasury_support'],
+                advantages: $details['advantages'],
+                nationalRegime: $details['national_regime'],
+                participantRequirements: $details['participant_requirements'],
+                executionStartsAt: $details['execution_starts_at'],
+                executionEndsAt: $details['execution_ends_at'],
+                printFormUrls: $details['print_form_urls'],
             ),
             contactPersonName: $contactName,
             contactPersonEmail: $contactEmail,
@@ -229,6 +248,7 @@ final readonly class EisXmlNoticeParser
 
     /**
      * @return array{
+     *     ikz: string,
      *     ikz_year: int,
      *     ikz_customer_code: string,
      *     ikz_plan_number: string,
@@ -242,6 +262,239 @@ final readonly class EisXmlNoticeParser
     private function splitIkz(?string $raw): ?array
     {
         return EisIkzParser::parseLoose($raw);
+    }
+
+    /**
+     * @return array{
+     *     plan_graph_position: string|null,
+     *     plan_graph_url: string|null,
+     *     bid_security_required: bool|null,
+     *     bid_security_percent: string|null,
+     *     bid_security_amount: string|null,
+     *     performance_security_required: bool|null,
+     *     performance_security_percent: string|null,
+     *     performance_security_amount: string|null,
+     *     is_smp_only: bool|null,
+     *     anti_dumping_applied: bool|null,
+     *     treasury_support: bool|null,
+     *     advantages: list<array<string, string>>|null,
+     *     national_regime: list<array<string, string>>|null,
+     *     participant_requirements: list<array<string, string>>|null,
+     *     execution_starts_at: string|null,
+     *     execution_ends_at: string|null,
+     *     print_form_urls: list<string>|null,
+     * }
+     */
+    private function extractExtensionDetails(\DOMXPath $xpath): array
+    {
+        $bidSecurity = $this->extractSecurityBlock($xpath, '//*[local-name()="applicationGuarantee"]');
+        $performanceSecurity = $this->extractSecurityBlock($xpath, '//*[local-name()="contractGuarantee"]');
+
+        $advantages = $this->extractStructuredEntries($xpath, [
+            '//*[local-name()="preferenseRequirementInfo"]',
+            '//*[local-name()="preferensesInfo"]/*[local-name()="preferenseInfo"]',
+            '//*[local-name()="advantagesInfo"]/*[local-name()="advantageInfo"]',
+        ]);
+        $nationalRegime = $this->extractStructuredEntries($xpath, [
+            '//*[local-name()="nationalRegimeInfo"]/*',
+            '//*[local-name()="restrictionsInfo"]/*[local-name()="restrictionInfo"]',
+            '//*[local-name()="restrictionsSt14Info"]/*',
+            '//*[local-name()="impositionRestrictionsInfo"]/*',
+        ]);
+        $participantRequirements = $this->extractStructuredEntries($xpath, [
+            '//*[local-name()="requirementsInfo"]/*[local-name()="requirementInfo"]',
+            '//*[local-name()="participantRequirementsInfo"]/*',
+        ]);
+
+        return [
+            'plan_graph_position' => $this->firstText($xpath, [
+                '//*[local-name()="tenderPlan2020Info"]/*[local-name()="positionNumber"]',
+                '//*[local-name()="tenderPlanInfo"]/*[local-name()="positionNumber"]',
+                '//*[local-name()="planInfo"]/*[local-name()="positionNumber"]',
+            ]),
+            'plan_graph_url' => $this->firstText($xpath, [
+                '//*[local-name()="tenderPlan2020Info"]/*[local-name()="url"]',
+                '//*[local-name()="tenderPlanInfo"]/*[local-name()="url"]',
+                '//*[local-name()="planInfo"]/*[local-name()="url"]',
+            ]),
+            'bid_security_required' => $bidSecurity['required'],
+            'bid_security_percent' => $bidSecurity['percent'],
+            'bid_security_amount' => $bidSecurity['amount'],
+            'performance_security_required' => $performanceSecurity['required'],
+            'performance_security_percent' => $performanceSecurity['percent'],
+            'performance_security_amount' => $performanceSecurity['amount'],
+            'is_smp_only' => $this->extractSmpOnly($xpath),
+            'anti_dumping_applied' => CardDomHelper::parseBooleanFlag($this->firstText($xpath, [
+                '//*[local-name()="antiDumpingInfo"]/*[local-name()="applied"]',
+                '//*[local-name()="antiDumpingApplied"]',
+                '//*[local-name()="isAntiDumping"]',
+            ])),
+            'treasury_support' => CardDomHelper::parseBooleanFlag($this->firstText($xpath, [
+                '//*[local-name()="treasurySupportInfo"]/*[local-name()="isRequired"]',
+                '//*[local-name()="treasurySupport"]',
+                '//*[local-name()="isTreasurySupport"]',
+            ])),
+            'advantages' => $advantages,
+            'national_regime' => $nationalRegime,
+            'participant_requirements' => $participantRequirements,
+            'execution_starts_at' => $this->firstText($xpath, [
+                '//*[local-name()="executionDate"]/*[local-name()="startDate"]',
+                '//*[local-name()="contractExecutionTerms"]/*[local-name()="startDate"]',
+                '//*[local-name()="contractExecutionTerms"]/*[local-name()="executionStart"]',
+                '//*[local-name()="executionStartDate"]',
+                '//*[local-name()="startExecutionTerm"]',
+            ]),
+            'execution_ends_at' => $this->firstText($xpath, [
+                '//*[local-name()="executionDate"]/*[local-name()="endDate"]',
+                '//*[local-name()="contractExecutionTerms"]/*[local-name()="endDate"]',
+                '//*[local-name()="contractExecutionTerms"]/*[local-name()="executionEnd"]',
+                '//*[local-name()="executionEndDate"]',
+                '//*[local-name()="endExecutionTerm"]',
+            ]),
+            'print_form_urls' => $this->extractPrintFormUrls($xpath),
+        ];
+    }
+
+    /**
+     * @return array{required: bool|null, percent: string|null, amount: string|null}
+     */
+    private function extractSecurityBlock(\DOMXPath $xpath, string $blockExpr): array
+    {
+        $nodes = $xpath->query($blockExpr);
+        if ($nodes === false || $nodes->length === 0) {
+            return ['required' => null, 'percent' => null, 'amount' => null];
+        }
+        $block = $nodes->item(0);
+        if (! $block instanceof \DOMNode) {
+            return ['required' => null, 'percent' => null, 'amount' => null];
+        }
+
+        $notEstablished = CardDomHelper::parseBooleanFlag($this->firstText($xpath, [
+            './*[local-name()="notEstablished"]',
+            './*[local-name()="isNotEstablished"]',
+        ], $block));
+        $requiredFlag = CardDomHelper::parseBooleanFlag($this->firstText($xpath, [
+            './*[local-name()="isRequired"]',
+            './*[local-name()="required"]',
+        ], $block));
+        $amountRaw = $this->firstText($xpath, ['./*[local-name()="amount"]'], $block);
+        $percentRaw = $this->firstText($xpath, ['./*[local-name()="part"]', './*[local-name()="percent"]'], $block);
+
+        $amount = $amountRaw !== null ? CardDomHelper::normalizeMoney($amountRaw) : null;
+        $percent = CardDomHelper::parsePercent($percentRaw);
+
+        $required = match (true) {
+            $notEstablished === true => false,
+            $requiredFlag !== null => $requiredFlag,
+            $amount !== null || $percent !== null => true,
+            default => null,
+        };
+
+        return [
+            'required' => $required,
+            'percent' => $percent,
+            'amount' => $amount,
+        ];
+    }
+
+    private function extractSmpOnly(\DOMXPath $xpath): ?bool
+    {
+        $explicit = CardDomHelper::parseBooleanFlag($this->firstText($xpath, [
+            '//*[local-name()="isSMPOnly"]',
+            '//*[local-name()="onlySMP"]',
+        ]));
+        if ($explicit !== null) {
+            return $explicit;
+        }
+        $restrictionNodes = $xpath->query(
+            '//*[local-name()="restrictionsInfo"]/*[local-name()="restrictionInfo"] | //*[local-name()="restrictionsInfo"]/*[local-name()="restrictionSt30"]'
+        );
+        if ($restrictionNodes === false || $restrictionNodes->length === 0) {
+            return null;
+        }
+        foreach ($restrictionNodes as $node) {
+            if (! $node instanceof \DOMNode) {
+                continue;
+            }
+            $shortName = mb_strtoupper($this->firstText($xpath, ['./*[local-name()="shortName"]'], $node) ?? '');
+            $name = mb_strtolower($this->firstText($xpath, ['./*[local-name()="name"]'], $node) ?? '');
+            if ($node->localName === 'restrictionSt30'
+                || str_contains($shortName, 'SMP')
+                || str_contains($name, 'субъектам малого предпринимательства')
+                || str_contains($name, 'смп и соно')) {
+                return true;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<string>  $expressions
+     * @return list<array<string, string>>|null
+     */
+    private function extractStructuredEntries(\DOMXPath $xpath, array $expressions): ?array
+    {
+        $entries = [];
+        $seen = [];
+        foreach ($expressions as $expr) {
+            $nodes = $xpath->query($expr);
+            if ($nodes === false) {
+                continue;
+            }
+            foreach ($nodes as $node) {
+                if (! $node instanceof \DOMElement) {
+                    continue;
+                }
+                $entry = array_filter([
+                    'code' => $this->firstText($xpath, ['./*[local-name()="shortName"]', './*[local-name()="code"]'], $node),
+                    'name' => $this->firstText($xpath, ['./*[local-name()="name"]'], $node),
+                    'content' => $this->firstText($xpath, ['./*[local-name()="content"]'], $node),
+                    'value' => $this->firstText($xpath, ['./*[local-name()="prefValue"]'], $node),
+                ], static fn (?string $v): bool => $v !== null && $v !== '');
+                if ($entry === []) {
+                    continue;
+                }
+                $entry['type'] = (string) $node->localName;
+                $signature = json_encode($entry, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+                if (isset($seen[$signature])) {
+                    continue;
+                }
+                $seen[$signature] = true;
+                $entries[] = $entry;
+            }
+        }
+
+        return $entries === [] ? null : $entries;
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    private function extractPrintFormUrls(\DOMXPath $xpath): ?array
+    {
+        $urls = [];
+        foreach ([
+            '//*[local-name()="printFormInfo"]/*[local-name()="url"]',
+            '//*[local-name()="printForm"]/*[local-name()="url"]',
+            '//*[local-name()="printFormFieldsInfo"]/*[local-name()="url"]',
+        ] as $expr) {
+            $nodes = $xpath->query($expr);
+            if ($nodes === false) {
+                continue;
+            }
+            foreach ($nodes as $node) {
+                if (! $node instanceof \DOMNode) {
+                    continue;
+                }
+                $url = trim((string) $node->textContent);
+                if ($url !== '') {
+                    $urls[] = $url;
+                }
+            }
+        }
+
+        return $urls === [] ? null : array_values(array_unique($urls));
     }
 
     /**

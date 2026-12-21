@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "5f63c4fe51bbfa8864b4041063a13e57b0c1b7a09d7dfeff42a3105c1589a1b1",
-            "ddl_sha256": "b7ad7b66c07851e5175e0f7b6f84f83ef131201870e60b22922f72d994095e37",
+            "migration_sha256": "615791b848403baf302f4ce4119708144c450d9f28853b3e0a362e09c9dcc6da",
+            "ddl_sha256": "1cc0f46025edccc84b20821497f11d16cf9b60aac92a7573be3401b6e7efd976",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -1236,6 +1236,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Удаление дублирующей колонки prc_analysis_runs.recipe_json и переходного sync-триггера после fail-closed проверки 100% соответствия prc_analysis_recipes."
+        },
+        {
+            "path": "database/migrations/2026_12_21_100000_prc_eis_details_nullable_booleans.php",
+            "sha256": "57fb48025ed64babcefdbbd51a35747070af8a767ab89b2174d8d4b5b07545cc",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Снятие NOT NULL и DEFAULT false с 5 булевых флагов prc_eis_details (bid_security_required, performance_security_required, is_smp_only, anti_dumping_applied, treasury_support) для различения NULL (не наблюдалось) и false (явно не требуется)."
         }
     ],
     "baseline": {
@@ -16791,7 +16798,7 @@
             "prc_eis_details": {
                 "owner": "Platforms/Eis (extension writer P2.14)",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_eis_details (\n    procurement_id bigint NOT NULL,\n    ikz text,\n    etp_number text,\n    registry_guid text,\n    ikz_year integer,\n    ikz_customer_code text,\n    ikz_plan_number text,\n    ikz_plangraph_number text,\n    ikz_okpd_class text,\n    ikz_okpd_subclass text,\n    ikz_okpd_group text,\n    ikz_kvr text,\n    plan_graph_position text,\n    plan_graph_url text,\n    bid_security_required boolean DEFAULT false NOT NULL,\n    bid_security_percent numeric(5,2),\n    bid_security_amount numeric(18,2),\n    performance_security_required boolean DEFAULT false NOT NULL,\n    performance_security_percent numeric(5,2),\n    performance_security_amount numeric(18,2),\n    is_smp_only boolean DEFAULT false NOT NULL,\n    anti_dumping_applied boolean DEFAULT false NOT NULL,\n    treasury_support boolean DEFAULT false NOT NULL,\n    advantages jsonb,\n    national_regime jsonb,\n    participant_requirements jsonb,\n    etp_name text,\n    etp_url text,\n    execution_starts_at text,\n    execution_ends_at text,\n    contact_person jsonb,\n    print_form_urls jsonb,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone\n);",
+                "definition": "CREATE TABLE public.prc_eis_details (\n    procurement_id bigint NOT NULL,\n    ikz text,\n    etp_number text,\n    registry_guid text,\n    ikz_year integer,\n    ikz_customer_code text,\n    ikz_plan_number text,\n    ikz_plangraph_number text,\n    ikz_okpd_class text,\n    ikz_okpd_subclass text,\n    ikz_okpd_group text,\n    ikz_kvr text,\n    plan_graph_position text,\n    plan_graph_url text,\n    bid_security_required boolean,\n    bid_security_percent numeric(5,2),\n    bid_security_amount numeric(18,2),\n    performance_security_required boolean,\n    performance_security_percent numeric(5,2),\n    performance_security_amount numeric(18,2),\n    is_smp_only boolean,\n    anti_dumping_applied boolean,\n    treasury_support boolean,\n    advantages jsonb,\n    national_regime jsonb,\n    participant_requirements jsonb,\n    etp_name text,\n    etp_url text,\n    execution_starts_at text,\n    execution_ends_at text,\n    contact_person jsonb,\n    print_form_urls jsonb,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -16934,10 +16941,10 @@
                         "udt_name": "text"
                     },
                     {
-                        "column_default": "false",
+                        "column_default": null,
                         "column_name": "bid_security_required",
                         "data_type": "boolean",
-                        "is_nullable": "NO",
+                        "is_nullable": "YES",
                         "ordinal_position": 15,
                         "table_name": "prc_eis_details",
                         "table_schema": "public",
@@ -16964,10 +16971,10 @@
                         "udt_name": "numeric"
                     },
                     {
-                        "column_default": "false",
+                        "column_default": null,
                         "column_name": "performance_security_required",
                         "data_type": "boolean",
-                        "is_nullable": "NO",
+                        "is_nullable": "YES",
                         "ordinal_position": 18,
                         "table_name": "prc_eis_details",
                         "table_schema": "public",
@@ -16994,30 +17001,30 @@
                         "udt_name": "numeric"
                     },
                     {
-                        "column_default": "false",
+                        "column_default": null,
                         "column_name": "is_smp_only",
                         "data_type": "boolean",
-                        "is_nullable": "NO",
+                        "is_nullable": "YES",
                         "ordinal_position": 21,
                         "table_name": "prc_eis_details",
                         "table_schema": "public",
                         "udt_name": "bool"
                     },
                     {
-                        "column_default": "false",
+                        "column_default": null,
                         "column_name": "anti_dumping_applied",
                         "data_type": "boolean",
-                        "is_nullable": "NO",
+                        "is_nullable": "YES",
                         "ordinal_position": 22,
                         "table_name": "prc_eis_details",
                         "table_schema": "public",
                         "udt_name": "bool"
                     },
                     {
-                        "column_default": "false",
+                        "column_default": null,
                         "column_name": "treasury_support",
                         "data_type": "boolean",
-                        "is_nullable": "NO",
+                        "is_nullable": "YES",
                         "ordinal_position": 23,
                         "table_name": "prc_eis_details",
                         "table_schema": "public",
