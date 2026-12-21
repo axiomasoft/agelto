@@ -54,6 +54,15 @@ final readonly class AuthorizedIntelligenceReadGate
         'execute',
         'ddl',
         'dml',
+        'actor_id',
+        'user_id',
+        'impersonate',
+        'as_admin',
+        'bypass_auth',
+        'bypass_guard',
+        'role_override',
+        'override_permissions',
+        'sudo',
     ];
 
     private const string RAW_SQL_PATTERN = '/(?:\b(?:SELECT\s+.+\s+FROM|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|DROP\s+(?:TABLE|DATABASE|INDEX|SCHEMA)|TRUNCATE\s+TABLE|ALTER\s+TABLE|CREATE\s+(?:TABLE|INDEX|FUNCTION|TRIGGER)|UNION\s+(?:ALL\s+)?SELECT|PG_SLEEP\s*\(|COPY\s+\S+\s+(?:FROM|TO))\b|;\s*(?:--|\b(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|GRANT|REVOKE)\b))/is';

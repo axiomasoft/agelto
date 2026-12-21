@@ -6,19 +6,21 @@ namespace App\Services\Procurement\Intelligence\Agent;
 
 use App\Models\User;
 use App\Services\Procurement\Intelligence\Agent\Operations\AgentOperationInterface;
+use App\Services\Procurement\Intelligence\Agent\Operations\AggregateOperation;
 use App\Services\Procurement\Intelligence\Agent\Operations\CompareOperation;
+use App\Services\Procurement\Intelligence\Agent\Operations\ContributorsOperation;
 use App\Services\Procurement\Intelligence\Agent\Operations\EvidenceOperation;
 use App\Services\Procurement\Intelligence\Agent\Operations\PackageOperation;
 use App\Services\Procurement\Intelligence\Agent\Operations\SearchOperation;
 use Illuminate\Auth\Access\AuthorizationException;
 
 /**
- * Единый строго read-only фасад диспетчеризации операций агента (06.1a, S06, D01, I9).
+ * Единый строго read-only фасад диспетчеризации операций агента (06.1a, 06.1b, S06, D01, I9).
  *
  * Гарантии:
- * - принимает только зарегистрированные read-only операции (`search`, `package`, `evidence`, `compare`);
+ * - принимает только зарегистрированные read-only операции (`search`, `package`, `evidence`, `compare`, `aggregate`, `contributors`);
  * - жёстко отклоняет любые мутирующие/незарегистрированные операции и raw SQL;
- * - прогоняет каждый вызов через `AuthorizedIntelligenceReadGate`.
+ * - прогоняет каждый вызов через `AuthorizedIntelligenceReadGate` и опционально через `AgentBudgetGuard`.
  */
 final readonly class AgentReadFacade
 {
@@ -26,7 +28,7 @@ final readonly class AgentReadFacade
     private array $operations;
 
     /**
-     * @param  list<AgentOperationInterface>  $additionalOperations  Точка расширения для read-only операций 06.1b (`aggregate`, `contributors`).
+     * @param  list<AgentOperationInterface>  $additionalOperations
      */
     public function __construct(
         private AuthorizedIntelligenceReadGate $gate = new AuthorizedIntelligenceReadGate,
@@ -34,6 +36,8 @@ final readonly class AgentReadFacade
         ?PackageOperation $package = null,
         ?EvidenceOperation $evidence = null,
         ?CompareOperation $compare = null,
+        ?AggregateOperation $aggregate = null,
+        ?ContributorsOperation $contributors = null,
         array $additionalOperations = [],
     ) {
         $registry = [
@@ -41,6 +45,8 @@ final readonly class AgentReadFacade
             AgentOperationName::Package->value => $package ?? new PackageOperation(gate: $this->gate),
             AgentOperationName::Evidence->value => $evidence ?? new EvidenceOperation(gate: $this->gate),
             AgentOperationName::Compare->value => $compare ?? new CompareOperation(gate: $this->gate),
+            AgentOperationName::Aggregate->value => $aggregate ?? new AggregateOperation(gate: $this->gate),
+            AgentOperationName::Contributors->value => $contributors ?? new ContributorsOperation(gate: $this->gate),
         ];
 
         foreach ($additionalOperations as $extra) {
@@ -125,6 +131,30 @@ final readonly class AgentReadFacade
     }
 
     /**
+     * Выполняет read-only операцию под жёстким контролем бюджета `AgentBudgetGuard` (<= 8 вызовов, <= 45 с).
+     *
+     * @param  array<string, mixed>  $input
+     */
+    public function dispatchWithBudget(
+        User $actor,
+        AgentBudgetGuard $budget,
+        string|AgentOperationName $operation,
+        array $input = [],
+    ): AgentOperationResponse {
+        $name = $operation instanceof AgentOperationName
+            ? $operation->value
+            : strtolower(trim($operation));
+
+        $selectionId = is_string($input['selection_id'] ?? null) ? $input['selection_id'] : null;
+
+        return $budget->run(
+            operation: $name,
+            callback: fn (): AgentOperationResponse => $this->dispatch($actor, $name, $input),
+            selectionId: $selectionId,
+        );
+    }
+
+    /**
      * @param  array<string, mixed>  $options
      */
     public function compare(User $actor, int $procurementId, array $options = []): AgentOperationResponse
@@ -132,6 +162,29 @@ final readonly class AgentReadFacade
         return $this->dispatch($actor, AgentOperationName::Compare, [
             ...$options,
             'procurement_id' => $procurementId,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     */
+    public function aggregate(User $actor, string $selectionId, string $metric, array $options = []): AgentOperationResponse
+    {
+        return $this->dispatch($actor, AgentOperationName::Aggregate, [
+            ...$options,
+            'selection_id' => $selectionId,
+            'metric' => $metric,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     */
+    public function contributors(User $actor, string $calculationId, array $options = []): AgentOperationResponse
+    {
+        return $this->dispatch($actor, AgentOperationName::Contributors, [
+            ...$options,
+            'calculation_id' => $calculationId,
         ]);
     }
 }

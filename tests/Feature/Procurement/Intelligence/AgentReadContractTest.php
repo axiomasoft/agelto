@@ -226,11 +226,17 @@ test('AC-1 и откат: intel_agent_selections соблюдает CHECK(tenant
         expect($e->getCode())->toBe('23514');
     }
 
-    // Откат миграции 06.1a (step=1) чисто удаляет только intel_agent_selections, не затрагивая остальные таблицы.
+    // Откат миграции 06.1a (динамический --step до 2026_12_21_000004 включительно) чисто удаляет
+    // intel_agent_selections (и зависимые последующие миграции), не затрагивая более ранние таблицы.
+    $stepsToSelections = (int) $intel->table('migrations')
+        ->where('migration', '>=', '2026_12_21_000004_create_intel_agent_selections_table')
+        ->count();
+    expect($stepsToSelections)->toBeGreaterThanOrEqual(1);
+
     expect(Artisan::call('migrate:rollback', [
         '--database' => 'intel',
         '--path' => 'database/migrations/intel',
-        '--step' => 1,
+        '--step' => $stepsToSelections,
         '--force' => true,
         '--no-interaction' => true,
     ]))->toBe(0);
