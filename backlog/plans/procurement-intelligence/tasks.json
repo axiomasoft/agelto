@@ -1175,7 +1175,10 @@
       "tests/Feature/Procurement/Extraction/AnalysisRecipeDropJsonTest.php",
       "tests/Feature/Procurement/Intelligence/BaselineSearchTest.php",
       "tests/Feature/Procurement/Registry/ProcurementPackageReadTest.php",
-      "tests/Feature/Procurement/Extraction/AnalysisRecipeHashTest.php"
+      "tests/Feature/Procurement/Extraction/AnalysisRecipeHashTest.php",
+      "tests/Feature/Procurement/Intelligence/DemandLineNormalizationTest.php",
+      "tests/Fixtures/ProcessCore/Llm/acceptance-v1.json",
+      "tests/Fixtures/ProcessCore/manifest.json"
     ],
     "new_test_files": [
       "tests/Feature/Procurement/Extraction/AnalysisRecipeDropJsonTest.php"
