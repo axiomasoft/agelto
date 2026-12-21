@@ -48,6 +48,8 @@ use App\Services\Procurement\Analyzers\TechSpec\Input\FragmentManifest;
 use App\Services\Procurement\Analyzers\TechSpec\Input\ManifestHashDriftException;
 use App\Services\Procurement\Analyzers\TechSpec\Review\TechSpecReview;
 use App\Services\Procurement\Analyzers\TechSpec\Review\TechSpecReviewBuilder;
+use App\Services\Procurement\Analyzers\TechSpec\Specification\SpecificationSectionExtractor;
+use App\Services\Procurement\Analyzers\TechSpec\Validation\DocumentExtractionSchemaValidator;
 use App\Services\Procurement\Analyzers\TechSpec\Validation\TechSpecProposalValidator;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
@@ -97,6 +99,8 @@ final readonly class TechSpecExtractionHandler implements StageHandler
         private TechSpecReviewBuilder $reviewBuilder = new TechSpecReviewBuilder,
         private TechSpecEligibilityPolicy $eligibility = new TechSpecEligibilityPolicy,
         private AnalysisPayloadStore $payloadStore = new AnalysisPayloadStore,
+        private SpecificationSectionExtractor $specificationExtractor = new SpecificationSectionExtractor,
+        private DocumentExtractionSchemaValidator $extractionSchemaValidator = new DocumentExtractionSchemaValidator,
     ) {}
 
     public static function inputHash(AnalysisRunSnapshot $run): ContentHash
@@ -271,24 +275,41 @@ final readonly class TechSpecExtractionHandler implements StageHandler
         ];
 
         $promptVersion = TechSpecPromptStep::ExtractionProposalV2->value.'@'.$taskSnapshot->prompt->version;
-        $envelope = new DocumentExtractionEnvelope(
-            sections: [
-                [
-                    'role' => SectionRoleCode::TechSpec->key(),
-                    'fragment_span' => $fragmentSpan,
-                    'schema' => TechSpecReview::SCHEMA_VERSION,
-                    'status' => SectionStatusCode::Accepted->key(),
-                    'null_reason' => null,
-                    'payload' => $review->toArray(),
-                    'prompt_version' => $promptVersion,
-                    'span_hash' => ContentHash::of(CanonicalJson::encode($fragmentSpan))->hex,
-                    'claims_count' => count($review->activeClaims),
-                    'issues_count' => count($validated->issues),
-                ],
+        $sections = [
+            [
+                'role' => SectionRoleCode::TechSpec->key(),
+                'fragment_span' => $fragmentSpan,
+                'schema' => TechSpecReview::SCHEMA_VERSION,
+                'status' => SectionStatusCode::Accepted->key(),
+                'null_reason' => null,
+                'payload' => $review->toArray(),
+                'prompt_version' => $promptVersion,
+                'span_hash' => ContentHash::of(CanonicalJson::encode($fragmentSpan))->hex,
+                'claims_count' => count($review->activeClaims),
+                'issues_count' => count($validated->issues),
             ],
+        ];
+
+        $specificationSection = $this->specificationExtractor->extract(
+            validated: $validated,
+            review: $review,
+            manifest: $manifest,
+            promptVersion: $promptVersion,
+        );
+        if ($specificationSection !== null) {
+            $sections[] = $specificationSection;
+        }
+
+        $envelope = new DocumentExtractionEnvelope(
+            sections: $sections,
             coverage: $manifest->coverage->toArray(),
             sourceObservedAt: gmdate('Y-m-d\TH:i:s\Z'),
         );
+
+        $envelopeValidation = $this->extractionSchemaValidator->validateEnvelopeArray($envelope->toArray());
+        if (! $envelopeValidation->valid) {
+            return $this->rejectResponse($inputHash, $physicalCallId, $receipt, $progress->reaskOrdinal, BlockedReason::AiResponseInvalid);
+        }
 
         try {
             $candidate = $this->syntheses->upsertCandidate(
@@ -397,7 +418,7 @@ final readonly class TechSpecExtractionHandler implements StageHandler
             ));
 
             $envelope = DocumentExtractionEnvelope::fromArray($payload);
-            if ($envelope->sections === []) {
+            if ($envelope->sections === [] || ! $this->extractionSchemaValidator->validateEnvelopeArray($envelope->toArray())->valid) {
                 return new StageBlocked(BlockedReason::ChunkConflict);
             }
 

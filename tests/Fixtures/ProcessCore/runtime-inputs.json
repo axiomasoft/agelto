@@ -500,8 +500,14 @@
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/tech_specs/ai/prompts/extraction-tech-spec-proposal-v2/0-extraction-tech-spec-proposal-v2.md",
-            "sha256": "202b256515a33a8e111c99b8c33d7a3fed43398b1bcfda0a87ae916e2510b212",
+            "sha256": "9d2ab8bca82c802a3b7111c4d5f083515ea335920e5245bd61eae3d52f62a1c7",
             "source": "resources/tech_specs/ai/prompts/extraction-tech-spec-proposal-v2/0-extraction-tech-spec-proposal-v2.md"
+        },
+        {
+            "provenance": "versioned document-extraction/1 specification section schema",
+            "runtime": "resources/ai/schemas/agelto_document_extraction.v1.schema.json",
+            "sha256": "93eae8d7898039eec6d17446a8b4d823f391d04e18905be544b1e1210ae67e8e",
+            "source": "resources/ai/schemas/agelto_document_extraction.v1.schema.json"
         }
     ],
     "format": "process-core-runtime-inputs/v1",

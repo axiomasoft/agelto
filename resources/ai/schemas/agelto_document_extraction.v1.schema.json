@@ -1,0 +1,717 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agelto. Контейнер не-оконного извлечения document-extraction/1 со строгой секцией specification (section_role_id=2)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "sections",
+    "coverage",
+    "source_observed_at"
+  ],
+  "properties": {
+    "schema": {
+      "const": "document-extraction/1"
+    },
+    "sections": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/specification_section"
+          },
+          {
+            "$ref": "#/$defs/non_specification_section"
+          }
+        ]
+      }
+    },
+    "coverage": {
+      "type": "object"
+    },
+    "source_observed_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "local_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+    },
+    "sha256_hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "decimal_str": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,6})?$"
+    },
+    "unit_raw_str": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "pattern": "^(?!\\s*$)(?!\\d+(?:[.,]\\d+)?$)(?!^[?\\-_=+*#@!$%^&()\\[\\]{};:,.<>\\/\\\\]+$).+$"
+    },
+    "null_reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "not_read",
+        "not_stated",
+        "not_applicable",
+        "conflict",
+        null
+      ]
+    },
+    "section_status": {
+      "enum": [
+        "accepted",
+        "partial",
+        "empty",
+        "failed",
+        "ref_only"
+      ]
+    },
+    "source_channel": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "ozon",
+        "wildberries",
+        "vendor_kp",
+        "price_list",
+        null
+      ]
+    },
+    "evidence_locator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "document_version_id",
+        "representation_id",
+        "navigation_type",
+        "block_index",
+        "char_start",
+        "char_end"
+      ],
+      "properties": {
+        "document_version_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "representation_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "navigation_type": {
+          "enum": [
+            "original_page",
+            "representation_block"
+          ]
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "block_index": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "char_start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "char_end": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "specification_fragment_span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "representation_id",
+        "fragment_ids",
+        "fragment_count",
+        "first_fragment_id",
+        "last_fragment_id"
+      ],
+      "properties": {
+        "representation_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fragment_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/local_id"
+          },
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true
+        },
+        "fragment_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "first_fragment_id": {
+          "$ref": "#/$defs/local_id"
+        },
+        "last_fragment_id": {
+          "$ref": "#/$defs/local_id"
+        },
+        "heading_path": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240,
+            "pattern": "\\S"
+          },
+          "maxItems": 16
+        }
+      }
+    },
+    "specification_item_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fragment_id",
+        "quote",
+        "locator"
+      ],
+      "properties": {
+        "fragment_id": {
+          "$ref": "#/$defs/local_id"
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "locator": {
+          "$ref": "#/$defs/evidence_locator"
+        }
+      }
+    },
+    "specification_parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parameter",
+        "operator",
+        "value",
+        "unit_raw"
+      ],
+      "properties": {
+        "parameter": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S"
+        },
+        "operator": {
+          "enum": [
+            "gt",
+            "gte",
+            "lt",
+            "lte",
+            "eq",
+            "between"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/decimal_str"
+        },
+        "value_max": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/decimal_str"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit_raw": {
+          "$ref": "#/$defs/unit_raw_str"
+        },
+        "canonical_unit_code": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value_si": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]{0,17})(\\.[0-9]{1,6})?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value_max_si": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]{0,17})(\\.[0-9]{1,6})?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "specification_footnote": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fragment_id",
+        "text"
+      ],
+      "properties": {
+        "fragment_id": {
+          "$ref": "#/$defs/local_id"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "specification_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "item_ref",
+        "name",
+        "quantity",
+        "unit_raw",
+        "role",
+        "actor",
+        "provenance_tier",
+        "null_reason",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/local_id"
+        },
+        "item_ref": {
+          "$ref": "#/$defs/local_id"
+        },
+        "parent_item_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/local_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "row_ref": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "heading_path": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240,
+            "pattern": "\\S"
+          },
+          "maxItems": 16
+        },
+        "node_ref": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "pattern": "\\S"
+        },
+        "brand_as_written": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "alternatives_allowed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "alternatives_note": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kit_composition": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/local_id"
+          },
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "quantity": {
+          "$ref": "#/$defs/decimal_str"
+        },
+        "unit_raw": {
+          "$ref": "#/$defs/unit_raw_str"
+        },
+        "canonical_unit_code": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dimension": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base_si_unit": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value_si": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]{0,17})(\\.[0-9]{1,6})?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "enum": [
+            "required",
+            "example",
+            "offer",
+            "context",
+            "uncertain"
+          ]
+        },
+        "actor": {
+          "enum": [
+            "contractor",
+            "customer",
+            "other",
+            "unknown"
+          ]
+        },
+        "provenance_tier": {
+          "enum": [
+            "structured",
+            "text",
+            "ocr",
+            "inferred"
+          ]
+        },
+        "null_reason": {
+          "$ref": "#/$defs/null_reason"
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/specification_parameter"
+          },
+          "maxItems": 32
+        },
+        "applicable_footnotes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/specification_footnote"
+          },
+          "maxItems": 16
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/specification_item_evidence"
+          },
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true
+        }
+      }
+    },
+    "specification_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "items"
+      ],
+      "properties": {
+        "schema": {
+          "const": "specification/1"
+        },
+        "heading_path": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240,
+            "pattern": "\\S"
+          },
+          "maxItems": 16
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/specification_item"
+          },
+          "minItems": 1,
+          "maxItems": 256
+        }
+      }
+    },
+    "specification_section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "fragment_span",
+        "schema",
+        "status",
+        "null_reason",
+        "payload"
+      ],
+      "properties": {
+        "role": {
+          "const": "specification"
+        },
+        "fragment_span": {
+          "$ref": "#/$defs/specification_fragment_span"
+        },
+        "schema": {
+          "const": "specification/1"
+        },
+        "status": {
+          "$ref": "#/$defs/section_status"
+        },
+        "null_reason": {
+          "$ref": "#/$defs/null_reason"
+        },
+        "payload": {
+          "$ref": "#/$defs/specification_payload"
+        },
+        "prompt_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "\\S"
+        },
+        "span_hash": {
+          "$ref": "#/$defs/sha256_hex"
+        },
+        "estimate_id": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_channel": {
+          "$ref": "#/$defs/source_channel"
+        },
+        "claims_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "issues_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "non_specification_section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "fragment_span",
+        "schema",
+        "status",
+        "null_reason",
+        "payload"
+      ],
+      "properties": {
+        "role": {
+          "enum": [
+            "tech_spec",
+            "vor",
+            "contract_draft",
+            "schedule",
+            "kac",
+            "marketplace_offer",
+            "estimate_ref",
+            "psd_stamp",
+            "other"
+          ]
+        },
+        "fragment_span": {
+          "type": "object"
+        },
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "\\S"
+        },
+        "status": {
+          "$ref": "#/$defs/section_status"
+        },
+        "null_reason": {
+          "$ref": "#/$defs/null_reason"
+        },
+        "payload": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "prompt_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "\\S"
+        },
+        "span_hash": {
+          "$ref": "#/$defs/sha256_hex"
+        },
+        "estimate_id": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_channel": {
+          "$ref": "#/$defs/source_channel"
+        },
+        "claims_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "issues_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}
