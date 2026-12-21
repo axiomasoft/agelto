@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Intelligence\Taxonomy;
 
+use App\Enums\Procurement\Intelligence\Storage\SynthesisStateCode;
+use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use RuntimeException;
@@ -447,9 +449,43 @@ final readonly class IntelTaxonomyRepository
             $pruneStale,
         ): int {
             $connection->selectOne(
+                'SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))',
+                [IntelTakedownRepository::LOCK_KEY_PREFIX.$procurementId],
+            );
+
+            $connection->selectOne(
                 'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))',
                 [sprintf('intel-entity-tags:%s:%d:%s', $epochMonth, $entityKind->value, $normalizedEntityId)],
             );
+
+            $takedownRow = $connection->selectOne(<<<'SQL'
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM intel_archive_takedowns
+                    WHERE procurement_id = ?
+                      AND redacted_at IS NOT NULL
+                ) AS active
+                SQL, [$procurementId]);
+
+            if ($takedownRow !== null && self::isTruthy(self::rowArray($takedownRow)['active'] ?? false)) {
+                return 0;
+            }
+
+            if ($entityKind === TaxonomyEntityKindCode::DocumentVersion && ctype_digit($normalizedEntityId)) {
+                $docRedactedRow = $connection->selectOne(<<<'SQL'
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM intel_document_syntheses
+                        WHERE document_version_id = ?
+                          AND tenant_id IS NULL
+                          AND (redacted_at IS NOT NULL OR state = ?)
+                    ) AS active
+                    SQL, [(int) $normalizedEntityId, SynthesisStateCode::Redacted->value]);
+
+                if ($docRedactedRow !== null && self::isTruthy(self::rowArray($docRedactedRow)['active'] ?? false)) {
+                    return 0;
+                }
+            }
 
             $activeTermIds = [];
             foreach ($deduped as $tag) {
@@ -548,6 +584,12 @@ final readonly class IntelTaxonomyRepository
             WHERE procurement_id = ?
               AND tenant_id IS NULL
               AND is_active = true
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM intel_archive_takedowns t
+                  WHERE t.procurement_id = intel_entity_tags.procurement_id
+                    AND t.redacted_at IS NOT NULL
+              )
               {$lotClause}
             ORDER BY term_id ASC
             SQL, $bindings);
@@ -559,6 +601,24 @@ final readonly class IntelTaxonomyRepository
         }
 
         return $termIds;
+    }
+
+    /**
+     * Удаляет теги конкретной версии документа при смене `current_version_id` / `removed_at` / отзыве.
+     */
+    public function deleteTagsForDocumentVersion(int $procurementId, int $documentVersionId): int
+    {
+        if ($procurementId <= 0 || $documentVersionId <= 0) {
+            return 0;
+        }
+
+        return DB::connection($this->connection)->delete(<<<'SQL'
+            DELETE FROM intel_entity_tags
+            WHERE procurement_id = ?
+              AND entity_kind_id = ?
+              AND entity_id = ?
+              AND tenant_id IS NULL
+            SQL, [$procurementId, TaxonomyEntityKindCode::DocumentVersion->value, (string) $documentVersionId]);
     }
 
     /**
@@ -577,6 +637,12 @@ final readonly class IntelTaxonomyRepository
             WHERE procurement_id = ?
               AND lot_external_key = ?
               AND tenant_id IS NULL
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM intel_archive_takedowns t
+                  WHERE t.procurement_id = intel_lot_profiles.procurement_id
+                    AND t.redacted_at IS NOT NULL
+              )
             SQL, [$termId, $procurementId, trim($lotExternalKey)]);
     }
 
@@ -767,6 +833,11 @@ final readonly class IntelTaxonomyRepository
         }
 
         return null;
+    }
+
+    private static function isTruthy(mixed $value): bool
+    {
+        return $value === true || $value === 't' || $value === 'true' || $value === 1 || $value === '1';
     }
 
     /**

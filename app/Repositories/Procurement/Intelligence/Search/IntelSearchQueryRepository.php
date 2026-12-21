@@ -87,6 +87,8 @@ final readonly class IntelSearchQueryRepository
             'f.tenant_id IS NULL',
             'f.redacted_at IS NULL',
             'f.pii_state IN (1, 2)',
+            'NOT EXISTS (SELECT 1 FROM intel_archive_takedowns t WHERE t.procurement_id = f.procurement_id AND t.redacted_at IS NOT NULL)',
+            '(f.synthesis_id IS NULL OR EXISTS (SELECT 1 FROM intel_document_syntheses s WHERE s.epoch_month = f.epoch_month AND s.id = f.synthesis_id AND s.tenant_id IS NULL AND s.is_active = true AND s.redacted_at IS NULL))',
             'f.procurement_id = ANY(?::bigint[])',
             'f.source_family_id = ANY(?::smallint[])',
         ];
@@ -418,6 +420,24 @@ final readonly class IntelSearchQueryRepository
               AND tenant_id IS NULL
               AND redacted_at IS NULL
               AND pii_state IN (1, 2)
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM intel_archive_takedowns t
+                  WHERE t.procurement_id = intel_review_sentences.procurement_id
+                    AND t.redacted_at IS NOT NULL
+              )
+              AND (
+                  intel_review_sentences.synthesis_id IS NULL
+                  OR EXISTS (
+                      SELECT 1
+                      FROM intel_document_syntheses s
+                      WHERE s.epoch_month = intel_review_sentences.epoch_month
+                        AND s.id = intel_review_sentences.synthesis_id
+                        AND s.tenant_id IS NULL
+                        AND s.is_active = true
+                        AND s.redacted_at IS NULL
+                  )
+              )
               {$textClause}
             ORDER BY procurement_id ASC, level_id ASC, sentence_ordinal ASC
             SQL, $bindings);
@@ -465,6 +485,12 @@ final readonly class IntelSearchQueryRepository
               AND is_active = true
               AND redacted_at IS NULL
               AND pii_state IN (1, 2)
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM intel_archive_takedowns t
+                  WHERE t.procurement_id = intel_document_syntheses.procurement_id
+                    AND t.redacted_at IS NOT NULL
+              )
             ORDER BY document_version_id ASC, published_at DESC NULLS LAST
             SQL, [$procurementId]);
 

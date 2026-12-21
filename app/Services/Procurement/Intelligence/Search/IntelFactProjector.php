@@ -19,6 +19,7 @@ use App\Repositories\Procurement\Intelligence\Search\IntelFactIndexRepository;
 use App\Repositories\Procurement\Intelligence\Search\IntelFactInput;
 use App\Repositories\Procurement\Intelligence\Search\IntelReviewSentenceInput;
 use App\Repositories\Procurement\Intelligence\Search\IntelSearchQueryRepository;
+use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Repositories\Procurement\Intelligence\Synthesis\IntelSynthesisRepository;
 use App\Repositories\Procurement\Intelligence\Taxonomy\IntelTaxonomyRepository;
 use App\Repositories\Procurement\Intelligence\Taxonomy\TaxonomyAxisCode;
@@ -52,6 +53,7 @@ final readonly class IntelFactProjector
         private PiiRedactor $piiRedactor = new PiiRedactor,
         private CanonicalUnitRegistry $unitRegistry = new CanonicalUnitRegistry,
         private IntelPartitionManager $partitionManager = new IntelPartitionManager,
+        private IntelTakedownRepository $takedownRepository = new IntelTakedownRepository,
     ) {}
 
     /**
@@ -66,6 +68,15 @@ final readonly class IntelFactProjector
         array $taxonomyTermIds = [],
         array $lotTermIdsByLotId = [],
     ): array {
+        if ($this->takedownRepository->isTakedownActive($procurementId)) {
+            return [
+                'card_items' => 0,
+                'estimates' => 0,
+                'synthesis_facts' => 0,
+                'review_sentences' => 0,
+            ];
+        }
+
         $cardItems = $this->projectPurchaseItems($procurementId, $taxonomyTermIds, $lotTermIdsByLotId);
         $estimates = $this->projectEstimates($procurementId, $taxonomyTermIds);
         $syntheses = $this->projectProcurementSyntheses($procurementId, $taxonomyTermIds, $lotTermIdsByLotId);
@@ -79,6 +90,38 @@ final readonly class IntelFactProjector
     }
 
     /**
+     * Синхронно удаляет устаревшие факты, фразы обзора и теги конкретной версии документа
+     * при смене `current_version_id`, установке `superseded_at` или `removed_at`.
+     *
+     * @return array{facts_deleted: int, sentences_deleted: int, tags_deleted: int}
+     */
+    public function purgeStaleDocumentVersion(int $procurementId, int $documentVersionId): array
+    {
+        return [
+            'facts_deleted' => $this->indexRepository->deleteFactsByDocumentVersion($procurementId, $documentVersionId),
+            'sentences_deleted' => $this->indexRepository->deleteReviewSentencesByDocumentVersion($procurementId, $documentVersionId),
+            'tags_deleted' => $this->taxonomyRepository->deleteTagsForDocumentVersion($procurementId, $documentVersionId),
+        ];
+    }
+
+    /**
+     * Синхронизирует свежесть индекса закупки: удаляет устаревшие факты/фразы при смене
+     * `current_version_id`, `superseded_at` или `removed_at` и перепроецирует актуальные источники
+     * (никогда не воскрешая закупку под 152-ФЗ отзывом).
+     *
+     * @param  list<int>  $taxonomyTermIds
+     * @param  array<int, list<int>>  $lotTermIdsByLotId
+     * @return array{card_items: int, estimates: int, synthesis_facts: int, review_sentences: int}
+     */
+    public function syncFreshnessForProcurement(
+        int $procurementId,
+        array $taxonomyTermIds = [],
+        array $lotTermIdsByLotId = [],
+    ): array {
+        return $this->projectProcurement($procurementId, $taxonomyTermIds, $lotTermIdsByLotId);
+    }
+
+    /**
      * Проецирует позиции карточки закупки (`prc_items`) в `intel_searchable_facts`.
      *
      * @param  list<int>  $taxonomyTermIds
@@ -89,6 +132,10 @@ final readonly class IntelFactProjector
         array $taxonomyTermIds = [],
         array $lotTermIdsByLotId = [],
     ): int {
+        if ($this->takedownRepository->isTakedownActive($procurementId)) {
+            return 0;
+        }
+
         $snapshot = $this->sourceRepository->loadProcurementSnapshot($procurementId);
         if ($snapshot === null) {
             return 0;
@@ -99,10 +146,13 @@ final readonly class IntelFactProjector
 
         $items = $this->sourceRepository->loadPurchaseItems($procurementId);
         if ($items === []) {
+            $this->indexRepository->pruneSourceResultsForProcurement($procurementId, 'card_item:', []);
+
             return 0;
         }
 
         $count = 0;
+        $liveSourceIds = [];
         foreach ($items as $item) {
             $lotId = $item['lot_id'];
             $directTermIds = $this->collectDirectTermIds(
@@ -182,12 +232,16 @@ final readonly class IntelFactProjector
                 sourceObservedAt: $snapshot['source_observed_at'],
             );
 
+            $sourceResultId = 'card_item:'.$item['id'];
+            $liveSourceIds[] = $sourceResultId;
             $count += $this->indexRepository->upsertFacts(
                 epochMonth: $epochMonth,
-                sourceResultId: 'card_item:'.$item['id'],
+                sourceResultId: $sourceResultId,
                 facts: [$fact],
             );
         }
+
+        $this->indexRepository->pruneSourceResultsForProcurement($procurementId, 'card_item:', $liveSourceIds);
 
         return $count;
     }
@@ -203,6 +257,10 @@ final readonly class IntelFactProjector
         array $taxonomyTermIds = [],
         ?int $lotId = null,
     ): int {
+        if ($this->takedownRepository->isTakedownActive($procurementId)) {
+            return 0;
+        }
+
         $snapshot = $this->sourceRepository->loadProcurementSnapshot($procurementId);
         if ($snapshot === null) {
             return 0;
@@ -213,6 +271,8 @@ final readonly class IntelFactProjector
 
         $estimates = $this->sourceRepository->loadPrimaryEstimates($procurementId);
         if ($estimates === []) {
+            $this->indexRepository->pruneSourceResultsForProcurement($procurementId, 'estimate:', []);
+
             return 0;
         }
 
@@ -229,7 +289,12 @@ final readonly class IntelFactProjector
         $effectiveTermIds = $this->taxonomyRepository->computeEffectiveTermIds($directTermIds);
 
         $totalUpserted = 0;
+        $liveEstimateSourceIds = [];
         foreach ($estimates as $estimate) {
+            if ($this->takedownRepository->isTakedownActive($procurementId, $estimate['document_version_id'])) {
+                continue;
+            }
+
             $facts = [];
             $ordinal = 0;
 
@@ -361,18 +426,23 @@ final readonly class IntelFactProjector
                 }
             }
 
+            $sourceResultId = 'estimate:'.$estimate['estimate_id'];
+            $liveEstimateSourceIds[] = $sourceResultId;
             $totalUpserted += $this->indexRepository->upsertFacts(
                 epochMonth: $epochMonth,
-                sourceResultId: 'estimate:'.$estimate['estimate_id'],
+                sourceResultId: $sourceResultId,
                 facts: $facts,
             );
         }
+
+        $this->indexRepository->pruneSourceResultsForProcurement($procurementId, 'estimate:', $liveEstimateSourceIds);
 
         return $totalUpserted;
     }
 
     /**
-     * Проецирует все активные синтезы закупки из `intel.intel_document_syntheses`.
+     * Проецирует все активные синтезы закупки из `intel.intel_document_syntheses`,
+     * отсекая устаревшие/удалённые версии и зачищая устаревшие `synthesis:*` и `intel_review_sentences`.
      *
      * @param  list<int>  $taxonomyTermIds
      * @param  array<int, list<int>>  $lotTermIdsByLotId
@@ -383,22 +453,48 @@ final readonly class IntelFactProjector
         array $taxonomyTermIds = [],
         array $lotTermIdsByLotId = [],
     ): array {
+        if ($this->takedownRepository->isTakedownActive($procurementId)) {
+            return ['facts' => 0, 'sentences' => 0];
+        }
+
+        $liveVersions = $this->sourceRepository->resolveLiveSynthesisDocumentVersionIds($procurementId);
         $syntheses = $this->queryRepository->findActiveSynthesesForProcurement($procurementId);
         $totalFacts = 0;
         $totalSentences = 0;
+        $keptSynthesisSourceIds = [];
+        $keptSentenceVersionIds = [];
 
         foreach ($syntheses as $entry) {
+            $versionId = $entry['document_version_id'];
+            if (! isset($liveVersions[$versionId])) {
+                continue;
+            }
+            $activeSynthIds = $liveVersions[$versionId]['active_synthesis_ids'];
+            if ($activeSynthIds !== [] && ! in_array($entry['synthesis_id'], $activeSynthIds, true)) {
+                continue;
+            }
+            if ($this->takedownRepository->isTakedownActive($procurementId, $versionId)) {
+                continue;
+            }
+
             $lotId = $entry['lot_id'];
             $extraTerms = [...$taxonomyTermIds, ...($lotId !== null ? ($lotTermIdsByLotId[$lotId] ?? []) : [])];
             $projected = $this->projectSynthesis(
                 epochMonth: $entry['epoch_month'],
-                documentVersionId: $entry['document_version_id'],
+                documentVersionId: $versionId,
                 taxonomyTermIds: $extraTerms,
                 lotIdOverride: $lotId,
             );
             $totalFacts += $projected['facts'];
             $totalSentences += $projected['sentences'];
+            $keptSynthesisSourceIds[] = 'synthesis:'.$entry['synthesis_id'];
+            if ($projected['sentences'] > 0) {
+                $keptSentenceVersionIds[] = $versionId;
+            }
         }
+
+        $this->indexRepository->pruneSourceResultsForProcurement($procurementId, 'synthesis:', $keptSynthesisSourceIds);
+        $this->indexRepository->pruneDocumentReviewSentencesForProcurement($procurementId, $keptSentenceVersionIds);
 
         return [
             'facts' => $totalFacts,
@@ -410,6 +506,9 @@ final readonly class IntelFactProjector
      * Проецирует один активный синтез документа (`intel_document_syntheses`) в
      * `intel_searchable_facts` (`source_result_id = synthesis:<uuid>`) и `intel_review_sentences`.
      *
+     * Перед записью обязательно проверяет `!isTakedownActive()` и актуальность версии в `agelto`
+     * (`current_version_id`, `removed_at`, `superseded_at`), предотвращая воскрешение старой v1 после v2.
+     *
      * @param  list<int>  $taxonomyTermIds
      * @return array{facts: int, sentences: int}
      */
@@ -419,6 +518,10 @@ final readonly class IntelFactProjector
         array $taxonomyTermIds = [],
         ?int $lotIdOverride = null,
     ): array {
+        if ($this->takedownRepository->isTakedownActive(documentVersionId: $documentVersionId)) {
+            return ['facts' => 0, 'sentences' => 0];
+        }
+
         $active = $this->synthesisRepository->findActiveForVersion(
             documentVersionId: $documentVersionId,
             epochMonth: $epochMonth,
@@ -429,10 +532,29 @@ final readonly class IntelFactProjector
             return ['facts' => 0, 'sentences' => 0];
         }
 
+        $procurementId = $active['procurement_id'];
+        if ($this->takedownRepository->isTakedownActive($procurementId, $documentVersionId)) {
+            return ['facts' => 0, 'sentences' => 0];
+        }
+
+        // Гонка индексации старой версии v1 после активации v2 / removed_at / superseded_at:
+        // старые факты v1 не воскрешают голову v2 и синхронно удаляются.
+        if (
+            $procurementId !== null
+            && ! $this->sourceRepository->isDocumentVersionLiveForSynthesis(
+                procurementId: $procurementId,
+                documentVersionId: $documentVersionId,
+                synthesisId: $active['synthesis_id']->value,
+            )
+        ) {
+            $this->purgeStaleDocumentVersion($procurementId, $documentVersionId);
+
+            return ['facts' => 0, 'sentences' => 0];
+        }
+
         $resolvedEpoch = $active['epoch_month'];
         $this->ensurePartition($resolvedEpoch);
 
-        $procurementId = $active['procurement_id'];
         $lotId = $lotIdOverride ?? $active['lot_id'];
         $snapshot = $procurementId !== null
             ? $this->sourceRepository->loadProcurementSnapshot($procurementId)

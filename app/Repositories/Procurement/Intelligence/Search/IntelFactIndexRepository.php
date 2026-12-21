@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Intelligence\Search;
 
+use App\Enums\Procurement\Intelligence\Storage\SynthesisStateCode;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -66,13 +68,54 @@ final readonly class IntelFactIndexRepository
             $deduped,
             $pruneStaleOrdinals,
         ): int {
+            $procurementIds = [];
+            $documentVersionIds = [];
+            foreach ($deduped as $fact) {
+                if ($fact->procurementId !== null && $fact->procurementId > 0) {
+                    $procurementIds[$fact->procurementId] = true;
+                }
+                if ($fact->documentVersionId !== null && $fact->documentVersionId > 0) {
+                    $documentVersionIds[$fact->documentVersionId] = true;
+                }
+            }
+            $sortedProcIds = array_keys($procurementIds);
+            sort($sortedProcIds, SORT_NUMERIC);
+            $sortedDocVersionIds = array_keys($documentVersionIds);
+            sort($sortedDocVersionIds, SORT_NUMERIC);
+
+            // Сериализуем запись с эксклюзивной блокировкой 152-ФЗ отзыва по закупке.
+            foreach ($sortedProcIds as $procId) {
+                $connection->selectOne(
+                    'SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))',
+                    [IntelTakedownRepository::LOCK_KEY_PREFIX.$procId],
+                );
+            }
+
             $connection->selectOne(
                 'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))',
                 [sprintf('intel-facts:%s:%s', $epochMonth, $normalizedSourceId)],
             );
 
+            $blockedProcIds = self::loadBlockedProcurementIds($connection, $sortedProcIds);
+            $blockedVersionIds = self::loadRedactedDocumentVersionIds($connection, $sortedDocVersionIds);
+
+            $allowedFacts = [];
+            foreach ($deduped as $ordinalKey => $fact) {
+                if ($fact->procurementId !== null && isset($blockedProcIds[$fact->procurementId])) {
+                    continue;
+                }
+                if ($fact->documentVersionId !== null && isset($blockedVersionIds[$fact->documentVersionId])) {
+                    continue;
+                }
+                $allowedFacts[$ordinalKey] = $fact;
+            }
+
+            if ($deduped !== [] && $allowedFacts === []) {
+                return 0;
+            }
+
             $ordinals = [];
-            foreach ($deduped as $fact) {
+            foreach ($allowedFacts as $fact) {
                 $effectiveTermIds = self::normalizePositiveInts($fact->effectiveTermIds);
                 $regimeFlagsJson = json_encode(
                     $fact->regimeFlags === [] ? (object) [] : $fact->regimeFlags,
@@ -275,13 +318,49 @@ final readonly class IntelFactIndexRepository
             $deduped,
             $pruneStaleOrdinals,
         ): int {
+            $procurementIds = [];
+            foreach ($deduped as $sentence) {
+                if ($sentence->procurementId > 0) {
+                    $procurementIds[$sentence->procurementId] = true;
+                }
+            }
+            $sortedProcIds = array_keys($procurementIds);
+            sort($sortedProcIds, SORT_NUMERIC);
+
+            foreach ($sortedProcIds as $procId) {
+                $connection->selectOne(
+                    'SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))',
+                    [IntelTakedownRepository::LOCK_KEY_PREFIX.$procId],
+                );
+            }
+
             $connection->selectOne(
                 'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))',
                 [sprintf('intel-review-sentences:%s:%d:%d', $epochMonth, $levelId, $subjectId)],
             );
 
+            $blockedProcIds = self::loadBlockedProcurementIds($connection, $sortedProcIds);
+            $blockedVersionIds = $levelId === 1
+                ? self::loadRedactedDocumentVersionIds($connection, [$subjectId])
+                : [];
+
+            $allowedSentences = [];
+            foreach ($deduped as $ordinalKey => $sentence) {
+                if (isset($blockedProcIds[$sentence->procurementId])) {
+                    continue;
+                }
+                if ($levelId === 1 && isset($blockedVersionIds[$subjectId])) {
+                    continue;
+                }
+                $allowedSentences[$ordinalKey] = $sentence;
+            }
+
+            if ($deduped !== [] && $allowedSentences === []) {
+                return 0;
+            }
+
             $ordinals = [];
-            foreach ($deduped as $sentence) {
+            foreach ($allowedSentences as $sentence) {
                 $sentenceId = $sentence->id ?? (string) Str::uuid7();
                 $factRefsJson = json_encode($sentence->factRefs, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                 $issueRefsJson = json_encode($sentence->issueRefs, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -374,6 +453,117 @@ final readonly class IntelFactIndexRepository
             SQL, [$epochMonth, trim($sourceResultId)]);
     }
 
+    /**
+     * Удаляет все факты витрины для устаревшей/удалённой версии документа (`current_version_id`,
+     * `superseded_at`, `removed_at`).
+     */
+    public function deleteFactsByDocumentVersion(int $procurementId, int $documentVersionId): int
+    {
+        if ($procurementId <= 0 || $documentVersionId <= 0) {
+            return 0;
+        }
+
+        return DB::connection($this->connection)->delete(<<<'SQL'
+            DELETE FROM intel_searchable_facts
+            WHERE procurement_id = ?
+              AND document_version_id = ?
+              AND tenant_id IS NULL
+            SQL, [$procurementId, $documentVersionId]);
+    }
+
+    /**
+     * Удаляет фразы обзора уровня документа (`level_id = 1`) для устаревшей/удалённой версии документа.
+     */
+    public function deleteReviewSentencesByDocumentVersion(int $procurementId, int $documentVersionId): int
+    {
+        if ($procurementId <= 0 || $documentVersionId <= 0) {
+            return 0;
+        }
+
+        return DB::connection($this->connection)->delete(<<<'SQL'
+            DELETE FROM intel_review_sentences
+            WHERE procurement_id = ?
+              AND level_id = 1
+              AND subject_id = ?
+              AND tenant_id IS NULL
+            SQL, [$procurementId, $documentVersionId]);
+    }
+
+    /**
+     * Удаляет устаревшие `source_result_id` с заданным префиксом (`card_item:`, `estimate:`, `synthesis:`)
+     * для закупки, не входящие в актуальный список `$keepSourceResultIds`.
+     *
+     * @param  list<string>  $keepSourceResultIds
+     */
+    public function pruneSourceResultsForProcurement(
+        int $procurementId,
+        string $sourceResultPrefix,
+        array $keepSourceResultIds,
+    ): int {
+        if ($procurementId <= 0 || trim($sourceResultPrefix) === '') {
+            return 0;
+        }
+
+        $escapedPrefix = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $sourceResultPrefix);
+        $likePattern = $escapedPrefix.'%';
+
+        $cleanKeep = array_values(array_unique(array_filter(
+            array_map(static fn (string $v): string => trim($v), $keepSourceResultIds),
+            static fn (string $v): bool => $v !== '',
+        )));
+
+        if ($cleanKeep === []) {
+            return DB::connection($this->connection)->delete(<<<'SQL'
+                DELETE FROM intel_searchable_facts
+                WHERE procurement_id = ?
+                  AND tenant_id IS NULL
+                  AND source_result_id LIKE ? ESCAPE '\'
+                SQL, [$procurementId, $likePattern]);
+        }
+
+        return DB::connection($this->connection)->delete(<<<'SQL'
+            DELETE FROM intel_searchable_facts
+            WHERE procurement_id = ?
+              AND tenant_id IS NULL
+              AND source_result_id LIKE ? ESCAPE '\'
+              AND NOT (source_result_id = ANY(?::text[]))
+            SQL, [$procurementId, $likePattern, self::encodePgTextArray($cleanKeep)]);
+    }
+
+    /**
+     * Удаляет устаревшие фразы обзора уровня документа (`level_id = 1`) для закупки,
+     * чьи `subject_id` (`document_version_id`) больше не входят в актуальный список.
+     *
+     * @param  list<int>  $keepDocumentVersionIds
+     */
+    public function pruneDocumentReviewSentencesForProcurement(
+        int $procurementId,
+        array $keepDocumentVersionIds,
+    ): int {
+        if ($procurementId <= 0) {
+            return 0;
+        }
+
+        $cleanKeep = self::normalizePositiveInts($keepDocumentVersionIds);
+
+        if ($cleanKeep === []) {
+            return DB::connection($this->connection)->delete(<<<'SQL'
+                DELETE FROM intel_review_sentences
+                WHERE procurement_id = ?
+                  AND level_id = 1
+                  AND tenant_id IS NULL
+                SQL, [$procurementId]);
+        }
+
+        return DB::connection($this->connection)->delete(<<<'SQL'
+            DELETE FROM intel_review_sentences
+            WHERE procurement_id = ?
+              AND level_id = 1
+              AND tenant_id IS NULL
+              AND NOT (subject_id = ANY(?::bigint[]))
+            SQL, [$procurementId, self::encodePgIntArray($cleanKeep)]);
+    }
+
     public function countFactsForSourceResult(string $epochMonth, string $sourceResultId): int
     {
         self::assertValidEpochMonth($epochMonth);
@@ -406,6 +596,84 @@ final readonly class IntelFactIndexRepository
         sort($result, SORT_NUMERIC);
 
         return $result;
+    }
+
+    /**
+     * @param  list<int>  $procurementIds
+     * @return array<int, true>
+     */
+    private static function loadBlockedProcurementIds(ConnectionInterface $connection, array $procurementIds): array
+    {
+        if ($procurementIds === []) {
+            return [];
+        }
+
+        $rows = $connection->select(<<<'SQL'
+            SELECT procurement_id
+            FROM intel_archive_takedowns
+            WHERE procurement_id = ANY(?::bigint[])
+              AND redacted_at IS NOT NULL
+            SQL, [self::encodePgIntArray($procurementIds)]);
+
+        $blocked = [];
+        foreach ($rows as $row) {
+            if (is_object($row)) {
+                $val = get_object_vars($row)['procurement_id'] ?? null;
+                if (is_int($val) || (is_string($val) && ctype_digit($val))) {
+                    $blocked[(int) $val] = true;
+                }
+            }
+        }
+
+        return $blocked;
+    }
+
+    /**
+     * @param  list<int>  $documentVersionIds
+     * @return array<int, true>
+     */
+    private static function loadRedactedDocumentVersionIds(ConnectionInterface $connection, array $documentVersionIds): array
+    {
+        if ($documentVersionIds === []) {
+            return [];
+        }
+
+        $rows = $connection->select(<<<'SQL'
+            SELECT DISTINCT document_version_id
+            FROM intel_document_syntheses
+            WHERE document_version_id = ANY(?::bigint[])
+              AND tenant_id IS NULL
+              AND (redacted_at IS NOT NULL OR state = ?)
+            SQL, [self::encodePgIntArray($documentVersionIds), SynthesisStateCode::Redacted->value]);
+
+        $blocked = [];
+        foreach ($rows as $row) {
+            if (is_object($row)) {
+                $val = get_object_vars($row)['document_version_id'] ?? null;
+                if (is_int($val) || (is_string($val) && ctype_digit($val))) {
+                    $blocked[(int) $val] = true;
+                }
+            }
+        }
+
+        return $blocked;
+    }
+
+    /**
+     * @param  list<string>  $values
+     */
+    private static function encodePgTextArray(array $values): string
+    {
+        if ($values === []) {
+            return '{}';
+        }
+
+        $escaped = array_map(
+            static fn (string $v): string => '"'.str_replace(['\\', '"'], ['\\\\', '\\"'], $v).'"',
+            $values,
+        );
+
+        return '{'.implode(',', $escaped).'}';
     }
 
     /**

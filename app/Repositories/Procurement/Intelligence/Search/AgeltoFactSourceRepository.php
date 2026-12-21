@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Intelligence\Search;
 
 use App\Dto\Procurement\Intelligence\Package\PackageReadScope;
 use App\Enums\Procurement\Ai\AnalysisStatus;
+use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
@@ -356,6 +357,163 @@ final readonly class AgeltoFactSourceRepository
     }
 
     /**
+     * Возвращает актуальные (не удалённые, `current_version_id`, без снятой связи
+     * `prc_procurement_documents.removed_at` и без вытесненного/отклонённого extraction-анализа)
+     * версии документов закупки, допустимые для проекции синтезов в `intel_searchable_facts`.
+     *
+     * @return array<int, array{document_id: int, active_synthesis_ids: list<string>}>
+     */
+    public function resolveLiveSynthesisDocumentVersionIds(int $procurementId): array
+    {
+        if ($procurementId <= 0) {
+            return [];
+        }
+
+        $docRows = DB::connection($this->connection)->select(<<<'SQL'
+            SELECT d.id AS document_id, d.current_version_id
+            FROM prc_documents d
+            WHERE d.procurement_id = ?
+              AND d.current_version_id IS NOT NULL
+              AND d.removed_at IS NULL
+              AND d.deduplicated_by_document_id IS NULL
+              AND d.status <> ?
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM prc_procurement_documents pd
+                  WHERE pd.procurement_id = d.procurement_id
+                    AND pd.document_id = d.id
+                    AND pd.removed_at IS NOT NULL
+              )
+            ORDER BY d.id ASC
+            SQL, [$procurementId, DocumentStatus::DeduplicatedSibling->value]);
+
+        if ($docRows === []) {
+            return [];
+        }
+
+        $docIdByVersion = [];
+        foreach ($docRows as $row) {
+            $attrs = self::rowArray($row);
+            $versionId = self::reqInt($attrs, 'current_version_id');
+            $docIdByVersion[$versionId] = self::reqInt($attrs, 'document_id');
+        }
+
+        $versionIds = array_keys($docIdByVersion);
+        $analysisRows = DB::connection($this->connection)->select(<<<'SQL'
+            SELECT
+                a.document_version_id,
+                a.status,
+                a.review_status,
+                a.superseded_at,
+                COALESCE(a.result->>'intel_synthesis_id', a.result->>'synthesis_id') AS intel_synthesis_id
+            FROM prc_ai_analyses a
+            WHERE a.document_version_id = ANY(?::bigint[])
+              AND a.step = ?
+            ORDER BY a.id ASC
+            SQL, [self::encodePgIntArray($versionIds), AnalysisStep::Extraction->value]);
+
+        $hasExtractionAnalysis = [];
+        $activeExtractionByVersion = [];
+        /** @var array<int, list<string>> $activeSynthesisIdsByVersion */
+        $activeSynthesisIdsByVersion = [];
+
+        foreach ($analysisRows as $analysisRow) {
+            $attrs = self::rowArray($analysisRow);
+            $vid = self::reqInt($attrs, 'document_version_id');
+            $hasExtractionAnalysis[$vid] = true;
+
+            $supersededAt = $attrs['superseded_at'] ?? null;
+            $status = self::nullableString($attrs, 'status');
+            $reviewStatus = self::nullableString($attrs, 'review_status');
+            if (
+                $supersededAt === null
+                && $status === AnalysisStatus::Succeeded->value
+                && $reviewStatus !== ReviewStatus::Rejected->value
+            ) {
+                $activeExtractionByVersion[$vid] = true;
+                $synthId = self::nullableString($attrs, 'intel_synthesis_id');
+                if ($synthId !== null && trim($synthId) !== '') {
+                    $activeSynthesisIdsByVersion[$vid][] = trim($synthId);
+                }
+            }
+        }
+
+        $live = [];
+        foreach ($docIdByVersion as $versionId => $documentId) {
+            if (isset($hasExtractionAnalysis[$versionId]) && ! isset($activeExtractionByVersion[$versionId])) {
+                continue;
+            }
+
+            $synthIds = isset($activeSynthesisIdsByVersion[$versionId])
+                ? array_values(array_unique($activeSynthesisIdsByVersion[$versionId]))
+                : [];
+
+            $live[$versionId] = [
+                'document_id' => $documentId,
+                'active_synthesis_ids' => $synthIds,
+            ];
+        }
+
+        return $live;
+    }
+
+    /**
+     * Проверяет, остаётся ли `document_version_id` (и опционально конкретный `synthesis_id`)
+     * актуальным в основной БД `agelto` для проекции синтеза (защита от гонки v1 после v2).
+     */
+    public function isDocumentVersionLiveForSynthesis(
+        int $procurementId,
+        int $documentVersionId,
+        ?string $synthesisId = null,
+    ): bool {
+        if ($procurementId <= 0 || $documentVersionId <= 0) {
+            return false;
+        }
+
+        $live = $this->resolveLiveSynthesisDocumentVersionIds($procurementId);
+        if (! isset($live[$documentVersionId])) {
+            return false;
+        }
+
+        $activeSynthIds = $live[$documentVersionId]['active_synthesis_ids'];
+        if ($synthesisId !== null && $activeSynthIds !== [] && ! in_array($synthesisId, $activeSynthIds, true)) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Загружает актуальные `head_generation` видимых закупок в `agelto` для детекции отставания проекции.
+     *
+     * @param  list<int>  $procurementIds
+     * @return array<int, int>
+     */
+    public function loadProcurementHeadGenerations(array $procurementIds, ?PackageReadScope $scope = null): array
+    {
+        if ($procurementIds === []) {
+            return [];
+        }
+
+        $query = $scope !== null && $scope->procurements !== null
+            ? (clone $scope->procurements)->publicPlatform()
+            : Procurement::query()->publicPlatform();
+
+        $rows = $query
+            ->whereIn('prc_procurements.id', $procurementIds)
+            ->orderBy('prc_procurements.id')
+            ->get(['prc_procurements.id', 'prc_procurements.head_generation']);
+
+        $generations = [];
+        foreach ($rows as $row) {
+            $id = self::reqInt(['v' => $row->getAttribute('id')], 'v');
+            $generations[$id] = max(1, self::nullableInt(['v' => $row->getAttribute('head_generation')], 'v') ?? 1);
+        }
+
+        return $generations;
+    }
+
+    /**
      * Шаг 3 двухшаговой авторизации AzGuard (строго в `agelto`, без кросс-БД JOIN):
      * перепроверяет `document_version_id` кандидатов, найденных в `agelto_intel`, на актуальность
      * (`current_version_id`, не удалён, публичная площадка) и права `DocumentPermission::View`,
@@ -365,7 +523,9 @@ final readonly class AgeltoFactSourceRepository
      * @return array{
      *     visible_versions: array<int, array{document_id: int, procurement_id: int, title: ?string}>,
      *     analysis_allowed_versions: array<int, true>,
-     *     estimate_allowed_versions: array<int, true>
+     *     active_synthesis_ids_by_version: array<int, list<string>>,
+     *     estimate_allowed_versions: array<int, true>,
+     *     stale_versions: array<int, true>
      * }
      */
     public function verifyDocumentBackedVersions(
@@ -384,7 +544,9 @@ final readonly class AgeltoFactSourceRepository
             return [
                 'visible_versions' => [],
                 'analysis_allowed_versions' => [],
+                'active_synthesis_ids_by_version' => [],
                 'estimate_allowed_versions' => [],
+                'stale_versions' => [],
             ];
         }
 
@@ -396,7 +558,9 @@ final readonly class AgeltoFactSourceRepository
             return [
                 'visible_versions' => [],
                 'analysis_allowed_versions' => [],
+                'active_synthesis_ids_by_version' => [],
                 'estimate_allowed_versions' => [],
+                'stale_versions' => [],
             ];
         }
 
@@ -435,52 +599,88 @@ final readonly class AgeltoFactSourceRepository
             ];
         }
 
+        // Отмечаем версии, которые существуют в доступных документах публичной площадки, но устарели
+        // (`current_version_id` сменился или документ удалён), не раскрывая закрытые/чужие площадки.
+        $staleVersions = [];
+        $missingVersionIds = array_values(array_diff($versionIdList, array_keys($visibleVersions)));
+        if ($missingVersionIds !== []) {
+            /** @var Builder<Document> $staleDocQuery */
+            $staleDocQuery = $scope !== null && $scope->documents !== null
+                ? (clone $scope->documents)
+                : Document::query();
+
+            $staleRows = $staleDocQuery
+                ->publicPlatform()
+                ->join('prc_document_versions as v', 'v.document_id', '=', 'prc_documents.id')
+                ->whereIn('v.id', $missingVersionIds)
+                ->pluck('v.id');
+
+            foreach ($staleRows as $staleVid) {
+                if (is_int($staleVid) || (is_string($staleVid) && ctype_digit($staleVid))) {
+                    $staleVersions[(int) $staleVid] = true;
+                }
+            }
+        }
+
         if ($visibleVersions === []) {
             return [
                 'visible_versions' => [],
                 'analysis_allowed_versions' => [],
+                'active_synthesis_ids_by_version' => [],
                 'estimate_allowed_versions' => [],
+                'stale_versions' => $staleVersions,
             ];
         }
 
         $liveVersionIds = array_keys($visibleVersions);
 
-        // Проверка доступа к анализам/синтезам (AnalysisPermission::View + актуальность в prc_ai_analyses).
+        // Проверка доступа к анализам/синтезам (AnalysisPermission::View + актуальность extraction в prc_ai_analyses).
         $analysisAllowedVersions = [];
+        /** @var array<int, list<string>> $activeSynthesisIdsByVersion */
+        $activeSynthesisIdsByVersion = [];
         if ($this->canViewAnalyses($actor, $scope)) {
             if ($scope !== null && $scope->analyses !== null) {
-                $allowedIds = (clone $scope->analyses)
+                $allowedRows = (clone $scope->analyses)
                     ->publicPlatform()
                     ->active()
+                    ->where('prc_ai_analyses.step', AnalysisStep::Extraction->value)
                     ->where('prc_ai_analyses.status', AnalysisStatus::Succeeded->value)
                     ->where('prc_ai_analyses.review_status', '!=', ReviewStatus::Rejected->value)
                     ->whereIn('prc_ai_analyses.document_version_id', $liveVersionIds)
-                    ->pluck('prc_ai_analyses.document_version_id');
+                    ->get([
+                        'prc_ai_analyses.document_version_id',
+                        'prc_ai_analyses.result',
+                    ]);
 
-                foreach ($allowedIds as $vid) {
-                    if (is_int($vid) || (is_string($vid) && ctype_digit($vid))) {
-                        $analysisAllowedVersions[(int) $vid] = true;
+                foreach ($allowedRows as $allowedRow) {
+                    $vid = self::reqInt(['v' => $allowedRow->getAttribute('document_version_id')], 'v');
+                    $analysisAllowedVersions[$vid] = true;
+                    $synthId = self::extractIntelSynthesisId($allowedRow->result?->all());
+                    if ($synthId !== null) {
+                        $activeSynthesisIdsByVersion[$vid][] = $synthId;
                     }
                 }
             } else {
-                // Если для версии существуют записи в prc_ai_analyses, проверяем, что есть активная
-                // неотклонённая запись; если синтез ещё без квитанции prc_ai_analyses, версия уже
-                // проверена на current_version_id + DocumentPermission::View + AnalysisPermission::View.
+                // Если для версии существуют extraction-записи в prc_ai_analyses, проверяем, что есть активная
+                // неотклонённая запись (`superseded_at IS NULL`); если синтез ещё без квитанции prc_ai_analyses,
+                // версия уже проверена на current_version_id + DocumentPermission::View + AnalysisPermission::View.
                 $analysesByVersion = Analysis::query()
                     ->publicPlatform()
+                    ->where('prc_ai_analyses.step', AnalysisStep::Extraction->value)
                     ->whereIn('prc_ai_analyses.document_version_id', $liveVersionIds)
                     ->get([
                         'prc_ai_analyses.document_version_id',
                         'prc_ai_analyses.status',
                         'prc_ai_analyses.review_status',
                         'prc_ai_analyses.superseded_at',
+                        'prc_ai_analyses.result',
                     ]);
 
-                $hasAnyAnalysis = [];
-                $hasActiveValidAnalysis = [];
+                $hasAnyExtraction = [];
+                $hasActiveValidExtraction = [];
                 foreach ($analysesByVersion as $analysisRow) {
                     $vid = self::reqInt(['v' => $analysisRow->getAttribute('document_version_id')], 'v');
-                    $hasAnyAnalysis[$vid] = true;
+                    $hasAnyExtraction[$vid] = true;
                     $statusValue = $analysisRow->getRawOriginal('status');
                     $reviewStatusValue = $analysisRow->getRawOriginal('review_status');
                     if (
@@ -488,16 +688,26 @@ final readonly class AgeltoFactSourceRepository
                         && $statusValue === AnalysisStatus::Succeeded->value
                         && $reviewStatusValue !== ReviewStatus::Rejected->value
                     ) {
-                        $hasActiveValidAnalysis[$vid] = true;
+                        $hasActiveValidExtraction[$vid] = true;
+                        $synthId = self::extractIntelSynthesisId($analysisRow->result?->all());
+                        if ($synthId !== null) {
+                            $activeSynthesisIdsByVersion[$vid][] = $synthId;
+                        }
                     }
                 }
 
                 foreach ($liveVersionIds as $vid) {
-                    if (! isset($hasAnyAnalysis[$vid]) || isset($hasActiveValidAnalysis[$vid])) {
+                    if (! isset($hasAnyExtraction[$vid]) || isset($hasActiveValidExtraction[$vid])) {
                         $analysisAllowedVersions[$vid] = true;
+                    } else {
+                        $staleVersions[$vid] = true;
                     }
                 }
             }
+        }
+
+        foreach ($activeSynthesisIdsByVersion as $vid => $ids) {
+            $activeSynthesisIdsByVersion[$vid] = array_values(array_unique($ids));
         }
 
         // Проверка доступа к сметам (DocumentPermission::View + EstimatePermission::View + primary nonDuplicate).
@@ -525,7 +735,9 @@ final readonly class AgeltoFactSourceRepository
         return [
             'visible_versions' => $visibleVersions,
             'analysis_allowed_versions' => $analysisAllowedVersions,
+            'active_synthesis_ids_by_version' => $activeSynthesisIdsByVersion,
             'estimate_allowed_versions' => $estimateAllowedVersions,
+            'stale_versions' => $staleVersions,
         ];
     }
 
@@ -604,6 +816,31 @@ final readonly class AgeltoFactSourceRepository
         }
 
         return $scope !== null && $scope->estimates !== null;
+    }
+
+    /**
+     * @param  array<array-key, mixed>|null  $result
+     */
+    private static function extractIntelSynthesisId(?array $result): ?string
+    {
+        if ($result === null) {
+            return null;
+        }
+
+        $candidate = $result['intel_synthesis_id'] ?? $result['synthesis_id'] ?? null;
+        if (is_string($candidate) && trim($candidate) !== '') {
+            return trim($candidate);
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<int>  $values
+     */
+    private static function encodePgIntArray(array $values): string
+    {
+        return '{'.implode(',', $values).'}';
     }
 
     private static function parseRegionId(?string $regionCode): int

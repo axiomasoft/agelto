@@ -19,6 +19,7 @@ use App\Enums\Procurement\Intelligence\Storage\PiiStateCode;
 use App\Enums\Procurement\Intelligence\Storage\SectionRoleCode;
 use App\Enums\Procurement\Intelligence\Storage\SectionStatusCode;
 use App\Enums\Procurement\Intelligence\Storage\SubjectKindCode;
+use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\Analyses\Pages\ViewAnalysis;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
@@ -30,10 +31,12 @@ use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
+use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Procurement;
 use App\Models\User;
 use App\Repositories\Procurement\Intelligence\Synthesis\IntelSynthesisRepository;
 use App\Services\Procurement\Analyzers\TechSpec\Review\TechSpecReview;
+use App\Services\Procurement\Intelligence\Search\IntelArchiveTakedownService;
 use App\Services\Procurement\Intelligence\Storage\IntelPartitionManager;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Testing\TestAction;
@@ -45,6 +48,7 @@ use Livewire\Livewire;
 use Tests\Support\RefreshesIntelDatabase;
 
 use function Pest\Laravel\actingAs;
+use function Pest\Laravel\get;
 
 uses(RefreshesIntelDatabase::class);
 
@@ -678,4 +682,93 @@ test('AC-2 негатив и гонка: подтверждение или пр�
         ->assertActionHidden('approve')
         ->assertActionHidden('rejectWithCorrection')
         ->assertActionHidden('reportSourceError');
+});
+
+test('AC-3: 152-ФЗ отзыв через IntelArchiveTakedownService немедленно переводит обзор ТЗ в статус отзыва, скрывает текст и удаляет S3 payload', function (): void {
+    Storage::fake('intel_s3');
+    config()->set('intel.payload.storage', 'hybrid_s3');
+    config()->set('intel.payload.disk', 'intel_s3');
+    config()->set('intel.payload.inline_max_bytes', 64);
+
+    $fixture = createIntelTechSpecAnalysis(forceExternalPayload: true);
+    $analysis = $fixture['analysis'];
+    $document = $fixture['document'];
+    $pointer = $fixture['pointer'];
+
+    expect($pointer->payloadStorage)->toBe(PayloadStorageCode::S3)
+        ->and($pointer->payloadRef)->not->toBeNull()
+        ->and(Storage::disk('intel_s3')->exists((string) $pointer->payloadRef))->toBeTrue();
+
+    actingAs(techSpecOperator());
+
+    // До отзыва обзор полностью виден.
+    Livewire::test(ViewAnalysis::class, ['record' => $analysis->id])
+        ->assertSuccessful()
+        ->assertSee('Проверенный обзор документа (agelto_intel)')
+        ->assertSee('Насос центробежный НС-1');
+
+    // Выполняем 152-ФЗ отзыв.
+    $takedown = app(IntelArchiveTakedownService::class)->takedownProcurement(
+        procurementId: (int) $document->procurement_id,
+        reason: '152-ФЗ: отзыв по требованию субъекта',
+    );
+    expect($takedown['takedown_recorded'])->toBeTrue()
+        ->and($takedown['s3_objects_deleted'])->toBe(1)
+        ->and(Storage::disk('intel_s3')->missing((string) $pointer->payloadRef))->toBeTrue();
+
+    // После отзыва карточка открывается без 500, показывает статус отзыва и скрывает отозванный контент.
+    Livewire::test(ViewAnalysis::class, ['record' => $analysis->id])
+        ->assertSuccessful()
+        ->assertSee('Ограниченный режим (без полного тела обзора)')
+        ->assertSee('отозвана по 152-ФЗ')
+        ->assertDontSee('Насос центробежный НС-1')
+        ->assertDontSee('Подрядчик поставляет для НС-1 4 насоса');
+});
+
+test('AC-3: статус актуальности и ограниченные права на просмотре обзора ТЗ (без Analysis.View, без Edit/Document.View, скрытая площадка)', function (): void {
+    $fixture = createIntelTechSpecAnalysis();
+    $analysis = $fixture['analysis'];
+    $document = $fixture['document'];
+    $documentUrl = DocumentResource::getUrl('view', ['record' => $document]);
+
+    // 1. Пользователь без AnalysisPermission::View получает 403/404 (запись скрыта AzGuard) без утечки текста.
+    $noAccessUser = User::factory()->create();
+    actingAs($noAccessUser);
+    $noAccessResponse = get(AnalysisResource::getUrl('view', ['record' => $analysis]));
+    expect($noAccessResponse->getStatusCode())->toBeIn([403, 404]);
+    $noAccessResponse->assertDontSee('Насос центробежный НС-1');
+
+    // 2. Пользователь только с AnalysisPermission::View (без DocumentPermission::View и без AnalysisPermission::Update):
+    //    видит текст обзора, но не видит ссылку на документ, скачивание и любые действия ревью/изменения.
+    $readOnlyReader = techSpecAnalysisReaderWithoutDocumentView();
+    actingAs($readOnlyReader);
+    Livewire::test(ViewAnalysis::class, ['record' => $analysis->id])
+        ->assertSuccessful()
+        ->assertSee('Насос центробежный НС-1')
+        ->assertDontSeeHtml($documentUrl)
+        ->assertActionHidden('downloadDocument')
+        ->assertActionHidden('approve')
+        ->assertActionHidden('rejectWithCorrection')
+        ->assertActionHidden('reportSourceError');
+
+    // 3. При смене current_version_id на новую версию и установке superseded_at старая карточка остаётся доступной
+    //    без 500, но все действия ревью/замечаний скрыты.
+    $newVersion = DocumentVersion::factory()->create(['document_id' => $document->id]);
+    $document->forceFill(['current_version_id' => $newVersion->id])->save();
+    DB::table('prc_ai_analyses')->where('id', $analysis->id)->update(['superseded_at' => now()]);
+
+    actingAs(techSpecOperator());
+    Livewire::test(ViewAnalysis::class, ['record' => $analysis->id])
+        ->assertSuccessful()
+        ->assertActionHidden('approve')
+        ->assertActionHidden('rejectWithCorrection')
+        ->assertActionHidden('reportSourceError')
+        ->assertActionHidden('reportUnitError')
+        ->assertActionHidden('reportWrongProduct');
+
+    // 4. При скрытии площадки (is_public = false) доступ к карточке обзора закрывается (404/403).
+    Platform::query()->where('id', $document->platform_id)->update(['is_public' => false]);
+    $response = get(AnalysisResource::getUrl('view', ['record' => $analysis]));
+    expect($response->getStatusCode())->toBeIn([403, 404]);
+    $response->assertDontSee('Насос центробежный НС-1');
 });

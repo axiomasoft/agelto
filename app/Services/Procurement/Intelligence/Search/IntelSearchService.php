@@ -13,8 +13,10 @@ use App\Repositories\Procurement\Intelligence\Search\IntelSearchHitRow;
 use App\Repositories\Procurement\Intelligence\Search\IntelSearchQueryRepository;
 use App\Repositories\Procurement\Intelligence\Taxonomy\IntelTaxonomyRepository;
 use App\Repositories\Procurement\Intelligence\Taxonomy\TaxonomyAxisCode;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use InvalidArgumentException;
+use PDOException;
 
 /**
  * Сервис структурированного и полнотекстового поиска по витрине `agelto_intel` (04.2, S04, S11).
@@ -84,85 +86,99 @@ final readonly class IntelSearchService
             );
         }
 
-        // Разрешение фасетов таксономии (иерархия parent_id + синонимы aliases).
-        $expandedFacets = [];
-        $facetTermIdGroups = [];
-        foreach ($criteria->facets as $axisKey => $rawValues) {
-            if ($rawValues === []) {
-                continue;
-            }
-
-            $axis = TaxonomyAxisCode::fromKey($axisKey);
-            $resolvedRootIds = [];
-            foreach ($rawValues as $rawValue) {
-                if (is_int($rawValue)) {
-                    if ($rawValue > 0) {
-                        $resolvedRootIds[] = $rawValue;
-                    }
-
+        // Разрешение фасетов таксономии (иерархия parent_id + синонимы aliases) и шаг 2 в agelto_intel.
+        // При недоступности DB::connection('intel') возвращаем мягкий degraded-ответ без 500.
+        try {
+            $expandedFacets = [];
+            $facetTermIdGroups = [];
+            foreach ($criteria->facets as $axisKey => $rawValues) {
+                if ($rawValues === []) {
                     continue;
                 }
 
-                foreach ($this->taxonomyRepository->resolveAliases($rawValue, $axis) as $term) {
-                    $resolvedRootIds[] = $term->id;
+                $axis = TaxonomyAxisCode::fromKey($axisKey);
+                $resolvedRootIds = [];
+                foreach ($rawValues as $rawValue) {
+                    if (is_int($rawValue)) {
+                        if ($rawValue > 0) {
+                            $resolvedRootIds[] = $rawValue;
+                        }
+
+                        continue;
+                    }
+
+                    foreach ($this->taxonomyRepository->resolveAliases($rawValue, $axis) as $term) {
+                        $resolvedRootIds[] = $term->id;
+                    }
+                }
+
+                $expanded = $this->taxonomyRepository->expandHierarchy($resolvedRootIds);
+                if ($expanded === []) {
+                    // Запрошенный фасет не сопоставился ни с одним известным термином — выдачу не расширяем.
+                    return new IntelSearchResult(
+                        engine: $this->queryRepository->activeEngine(),
+                        totalProcurements: 0,
+                        totalFacts: 0,
+                        hits: [],
+                        expandedFacets: $expandedFacets,
+                        elapsedMs: self::elapsedMs($startedAt),
+                    );
+                }
+
+                $expandedFacets[$axis->key()] = $expanded;
+                $facetTermIdGroups[] = $expanded;
+            }
+
+            if ($criteria->termIds !== []) {
+                $expandedTerms = $this->taxonomyRepository->expandHierarchy($criteria->termIds);
+                if ($expandedTerms === []) {
+                    return new IntelSearchResult(
+                        engine: $this->queryRepository->activeEngine(),
+                        totalProcurements: 0,
+                        totalFacts: 0,
+                        hits: [],
+                        expandedFacets: $expandedFacets,
+                        elapsedMs: self::elapsedMs($startedAt),
+                    );
+                }
+
+                $expandedFacets['terms'] = $expandedTerms;
+                $facetTermIdGroups[] = $expandedTerms;
+            }
+
+            // Разрешение синонимов текстового запроса (`aliases`).
+            $queryAliasTermIds = [];
+            $normalizedQuery = $criteria->normalizedQuery();
+            if ($criteria->resolveQueryAliases && $normalizedQuery !== '') {
+                $matchedAliasIds = array_map(
+                    static fn ($term): int => $term->id,
+                    $this->taxonomyRepository->resolveAliases($normalizedQuery),
+                );
+                if ($matchedAliasIds !== []) {
+                    $queryAliasTermIds = $this->taxonomyRepository->expandHierarchy($matchedAliasIds);
                 }
             }
 
-            $expanded = $this->taxonomyRepository->expandHierarchy($resolvedRootIds);
-            if ($expanded === []) {
-                // Запрошенный фасет не сопоставился ни с одним известным термином — выдачу не расширяем.
-                return new IntelSearchResult(
-                    engine: $this->queryRepository->activeEngine(),
-                    totalProcurements: 0,
-                    totalFacts: 0,
-                    hits: [],
-                    expandedFacets: $expandedFacets,
-                    elapsedMs: self::elapsedMs($startedAt),
-                );
-            }
-
-            $expandedFacets[$axis->key()] = $expanded;
-            $facetTermIdGroups[] = $expanded;
-        }
-
-        if ($criteria->termIds !== []) {
-            $expandedTerms = $this->taxonomyRepository->expandHierarchy($criteria->termIds);
-            if ($expandedTerms === []) {
-                return new IntelSearchResult(
-                    engine: $this->queryRepository->activeEngine(),
-                    totalProcurements: 0,
-                    totalFacts: 0,
-                    hits: [],
-                    expandedFacets: $expandedFacets,
-                    elapsedMs: self::elapsedMs($startedAt),
-                );
-            }
-
-            $expandedFacets['terms'] = $expandedTerms;
-            $facetTermIdGroups[] = $expandedTerms;
-        }
-
-        // Разрешение синонимов текстового запроса (`aliases`).
-        $queryAliasTermIds = [];
-        $normalizedQuery = $criteria->normalizedQuery();
-        if ($criteria->resolveQueryAliases && $normalizedQuery !== '') {
-            $matchedAliasIds = array_map(
-                static fn ($term): int => $term->id,
-                $this->taxonomyRepository->resolveAliases($normalizedQuery),
+            // Шаг 2 (в agelto_intel): выполняем ранжированный запрос по витрине intel_searchable_facts.
+            $searchOutput = $this->queryRepository->searchFacts(
+                criteria: $criteria,
+                allowedProcurementIds: $allowedProcurementIds,
+                allowedSourceFamilyIds: $allowedSourceFamilyIds,
+                facetTermIdGroups: $facetTermIdGroups,
+                queryAliasTermIds: $queryAliasTermIds,
             );
-            if ($matchedAliasIds !== []) {
-                $queryAliasTermIds = $this->taxonomyRepository->expandHierarchy($matchedAliasIds);
-            }
+        } catch (QueryException|PDOException) {
+            return new IntelSearchResult(
+                engine: 'fallback',
+                totalProcurements: 0,
+                totalFacts: 0,
+                hits: [],
+                elapsedMs: self::elapsedMs($startedAt),
+                isPartial: true,
+                partialReason: 'intel_unavailable',
+                completeTotalAvailable: false,
+            );
         }
-
-        // Шаг 2 (в agelto_intel): выполняем ранжированный запрос по витрине intel_searchable_facts.
-        $searchOutput = $this->queryRepository->searchFacts(
-            criteria: $criteria,
-            allowedProcurementIds: $allowedProcurementIds,
-            allowedSourceFamilyIds: $allowedSourceFamilyIds,
-            facetTermIdGroups: $facetTermIdGroups,
-            queryAliasTermIds: $queryAliasTermIds,
-        );
 
         $candidateRows = $searchOutput['rows'];
         if ($candidateRows === []) {
@@ -178,9 +194,11 @@ final readonly class IntelSearchService
             );
         }
 
-        // Шаг 3 (в agelto, без кросс-БД JOIN): перепроверяем document_version_id и права AzGuard.
+        // Шаг 3 (в agelto, без кросс-БД JOIN): перепроверяем document_version_id, актуальность и права AzGuard.
         $docVersionIds = [];
+        $candidateProcIds = [];
         foreach ($candidateRows as $row) {
+            $candidateProcIds[$row->procurementId] = $row->procurementId;
             if ($row->documentVersionId !== null) {
                 $docVersionIds[$row->documentVersionId] = $row->documentVersionId;
             }
@@ -191,18 +209,34 @@ final readonly class IntelSearchService
             actor: $resolvedActor,
             scope: $scope,
         );
+        $headGenerations = $this->ageltoSource->loadProcurementHeadGenerations(
+            procurementIds: array_values($candidateProcIds),
+            scope: $scope,
+        );
 
         /** @var array<int, list<IntelSearchHitRow>> $factsByProcurement */
         $factsByProcurement = [];
         /** @var array<int, float> $topScoreByProcurement */
         $topScoreByProcurement = [];
         $totalVerifiedFacts = 0;
+        $staleFactsExcluded = 0;
+        $projectionLagDetected = false;
 
         foreach ($candidateRows as $row) {
+            $liveGeneration = $headGenerations[$row->procurementId] ?? null;
+            if ($liveGeneration !== null && $row->snapshotGeneration < $liveGeneration) {
+                $projectionLagDetected = true;
+            }
+
             if ($row->documentVersionId !== null) {
                 $versionId = $row->documentVersionId;
                 $versionMeta = $verification['visible_versions'][$versionId] ?? null;
                 if ($versionMeta === null || $versionMeta['procurement_id'] !== $row->procurementId) {
+                    if (isset($verification['stale_versions'][$versionId])) {
+                        $staleFactsExcluded++;
+                        $projectionLagDetected = true;
+                    }
+
                     continue;
                 }
 
@@ -212,6 +246,23 @@ final readonly class IntelSearchService
                     }
                 } elseif (self::isAnalysisSourceFamily($row->sourceFamily)) {
                     if (! isset($verification['analysis_allowed_versions'][$versionId])) {
+                        if (isset($verification['stale_versions'][$versionId])) {
+                            $staleFactsExcluded++;
+                            $projectionLagDetected = true;
+                        }
+
+                        continue;
+                    }
+
+                    $activeSynthIds = $verification['active_synthesis_ids_by_version'][$versionId] ?? [];
+                    if (
+                        $row->synthesisId !== null
+                        && $activeSynthIds !== []
+                        && ! in_array($row->synthesisId, $activeSynthIds, true)
+                    ) {
+                        $staleFactsExcluded++;
+                        $projectionLagDetected = true;
+
                         continue;
                     }
                 }
@@ -237,6 +288,10 @@ final readonly class IntelSearchService
                 expandedFacets: $expandedFacets,
                 compiledQuery: $searchOutput['compiled'],
                 elapsedMs: self::elapsedMs($startedAt),
+                isPartial: $projectionLagDetected,
+                partialReason: $projectionLagDetected ? 'projection_lag' : null,
+                completeTotalAvailable: ! $projectionLagDetected,
+                staleFactsExcluded: $staleFactsExcluded,
             );
         }
 
@@ -247,15 +302,19 @@ final readonly class IntelSearchService
         /** @var array<int, list<array{id: string, epoch_month: string, procurement_id: int, subject_id: int, level_id: int, mode_id: int, sentence_ordinal: int, text: string, fact_refs: list<string>, issue_refs: list<string>}>> $sentencesByProcurement */
         $sentencesByProcurement = [];
         if ($criteria->includeReviewSentences && $this->ageltoSource->canViewAnalyses($resolvedActor, $scope)) {
-            $sentences = $this->queryRepository->findReviewSentencesForProcurements(
-                procurementIds: $verifiedProcurementIds,
-                query: $normalizedQuery !== '' ? $normalizedQuery : null,
-            );
-            foreach ($sentences as $sentence) {
-                if ($sentence['level_id'] === 1 && ! isset($verification['analysis_allowed_versions'][$sentence['subject_id']])) {
-                    continue;
+            try {
+                $sentences = $this->queryRepository->findReviewSentencesForProcurements(
+                    procurementIds: $verifiedProcurementIds,
+                    query: $normalizedQuery !== '' ? $normalizedQuery : null,
+                );
+                foreach ($sentences as $sentence) {
+                    if ($sentence['level_id'] === 1 && ! isset($verification['analysis_allowed_versions'][$sentence['subject_id']])) {
+                        continue;
+                    }
+                    $sentencesByProcurement[$sentence['procurement_id']][] = $sentence;
                 }
-                $sentencesByProcurement[$sentence['procurement_id']][] = $sentence;
+            } catch (QueryException|PDOException) {
+                $projectionLagDetected = true;
             }
         }
 
@@ -290,6 +349,10 @@ final readonly class IntelSearchService
             expandedFacets: $expandedFacets,
             compiledQuery: $searchOutput['compiled'],
             elapsedMs: self::elapsedMs($startedAt),
+            isPartial: $projectionLagDetected,
+            partialReason: $projectionLagDetected ? 'projection_lag' : null,
+            completeTotalAvailable: ! $projectionLagDetected,
+            staleFactsExcluded: $staleFactsExcluded,
         );
     }
 

@@ -26,6 +26,10 @@ final readonly class IntelSearchResult
         public array $expandedFacets = [],
         public ?CompiledIntelSearchQuery $compiledQuery = null,
         public float $elapsedMs = 0.0,
+        public bool $isPartial = false,
+        public ?string $partialReason = null,
+        public bool $completeTotalAvailable = true,
+        public int $staleFactsExcluded = 0,
     ) {}
 
     /**
