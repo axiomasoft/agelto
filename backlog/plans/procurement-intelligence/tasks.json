@@ -3552,7 +3552,8 @@
       "docker/tests/process-core/test_schema_inventory.py",
       "tests/Feature/Cleanup/CleanupIntegrationTest.php",
       "tests/Feature/Procurement/Process/Execution/ProcessLedgerSchemaTest.php",
-      "tests/Feature/Cleanup/OutboxPartitionRetentionTest.php"
+      "tests/Feature/Cleanup/OutboxPartitionRetentionTest.php",
+      "database/migrations/2026_07_04_100047_setup_pg_partman.php"
     ],
     "new_test_files": [
       "tests/Feature/Cleanup/OutboxPartitionRetentionTest.php"
