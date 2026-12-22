@@ -25,7 +25,7 @@ test('оператор находит соответствие по этапу �
     await expect(main.getByLabel('Статус в реестре закупок', { exact: false })).toBeVisible();
 });
 
-test('оператор исправляет некорректный адрес провайдера и сохраняет подключение', async ({ page }) => {
+test('оператор исправляет некорректный адрес провайдера и сохраняет подключение', async ({ page }, testInfo) => {
     const providers = '/admin/ai/providers';
     const code = `e2e-${randomUUID()}`;
     const endpoint = 'https://provider.e2e.test';
@@ -33,11 +33,13 @@ test('оператор исправляет некорректный адрес 
     await page.goto(`${providers}/create`);
 
     const main = page.getByRole('main');
-    const address = main.getByRole('textbox', { name: 'Базовый URL API' });
+    const address = main.getByRole('textbox', { name: 'Адрес API', exact: true });
     const create = main.getByRole('button', { name: 'Создать', exact: true });
 
     await main.getByRole('textbox', { name: /^Код провайдера/ }).fill(code);
-    await main.getByRole('textbox', { name: /^Драйвер/ }).fill('gemini');
+    await main.getByRole('textbox', { name: /^Тип подключения/ }).fill('gemini');
+    const transport = main.getByLabel(/^Тип транспорта/);
+    await expect(transport).toHaveValue('direct_api');
     await address.fill('некорректный-адрес');
     await create.click();
 
@@ -50,4 +52,12 @@ test('оператор исправляет некорректный адрес 
     await expect(page).toHaveURL(/\/providers\/[^/]+\/edit$/);
     await expect(main.getByRole('textbox', { name: /^Код провайдера/ })).toHaveValue(code);
     await expect(address).toHaveValue(endpoint);
+    await expect(transport).toHaveValue('direct_api');
+    await expect(main).not.toContainText('controllm::');
+    if (process.env.E2E_COMPOSE_PROJECT?.startsWith('agelto_e2e_')) {
+        await testInfo.attach('provider-connection', {
+            body: await main.screenshot({ animations: 'disabled' }),
+            contentType: 'image/png',
+        });
+    }
 });

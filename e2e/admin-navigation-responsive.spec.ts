@@ -127,6 +127,13 @@ test('доказывает exact owner routes, Sections и mobile table actions'
         await expect(page.getByText('Текст инструкции', { exact: true }).first()).toBeVisible();
         await expect(page.getByText('История версий', { exact: true })).toBeVisible();
         await expectNoHorizontalOverflow(page);
+        await expect(page.getByRole('main')).not.toContainText('controllm::');
+        if (process.env.E2E_COMPOSE_PROJECT?.startsWith('agelto_e2e_')) {
+            await testInfo.attach(`prompt-settings-${viewport.name}`, {
+                body: await page.screenshot({ animations: 'disabled', mask: [page.locator('.whitespace-pre-wrap.font-mono')] }),
+                contentType: 'image/png',
+            });
+        }
     }
 
     expect(failures).toEqual([]);

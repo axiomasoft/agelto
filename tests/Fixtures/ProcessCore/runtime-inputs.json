@@ -540,10 +540,10 @@
             }
         },
         "controllm": {
-            "commit": "d639b031a3736bd480cfa5428d894830a1ef6314",
+            "commit": "21ca1faaff7c82b3bea65b9bb0dbc0f63efcc347",
             "packages": {
                 "packages/core": "e5374d03f42e23a505475ea451fb2f1bc56a48a836473434c7d9313f0841b8ed",
-                "packages/filament": "d1c3ac8abaf2cc4d961744f98603176f3a1c4fe36085e89969d4fc967c5171dd",
+                "packages/filament": "dba2752f7d2ac4ec42fb9fa23f9fb0181ae7cf5a37a1a63e5628e0db58d92c6e",
                 "packages/proxyma-bridge": "91e1da79e2a3726484c3c57f3310ed012169d98945a986296db3e5f8d2f540b5"
             }
         },
