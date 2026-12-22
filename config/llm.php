@@ -46,7 +46,7 @@ return [
                 'estimate_validator_preset' => env('AGENTHUB_ESTIMATE_VALIDATOR_PRESET'),
                 'credential_key' => 'agenthub_default',
                 'webhook_secret_key' => 'agenthub_webhook_secret',
-                'webhook_require_signed_connection' => filter_var(env('AGENTHUB_WEBHOOK_REQUIRE_SIGNED_CONNECTION', false), FILTER_VALIDATE_BOOL),
+                'webhook_require_signed_connection' => filter_var(env('AGENTHUB_WEBHOOK_REQUIRE_SIGNED_CONNECTION', false), FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) ?? true,
                 'webhook_url' => env('AGENTHUB_WEBHOOK_URL', ''),
                 'budget_account' => env('AGENTHUB_BUDGET_ACCOUNT', 'agenthub-default'),
                 'request_timeout_seconds' => (int) env('AGENTHUB_REQUEST_TIMEOUT', 60),

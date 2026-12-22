@@ -82,17 +82,25 @@ final readonly class AgentHubWebhookController
             return $this->json(['error' => 'Invalid webhook payload.'], 422);
         }
 
-        [$eventId, $jobId, $status, $hasConnectionId, $payloadConnectionId] = $payload;
-
-        if ($hasConnectionId) {
-            if (! is_string($payloadConnectionId)
-                || ! self::isValidConnectionId($payloadConnectionId)
-                || ! hash_equals($connectionId, $payloadConnectionId)) {
+        if (array_key_exists('connection_id', $payload)) {
+            $signed = $payload['connection_id'];
+            if (! is_string($signed) || ! self::isValidConnectionId($signed) || ! hash_equals($connectionId, $signed)) {
                 return $this->json(['error' => 'Webhook connection mismatch.'], 401);
             }
         } elseif (self::requireSignedConnection($connectionId)) {
             return $this->json(['error' => 'Missing signed webhook connection_id.'], 401);
         }
+
+        $eventId = $payload['event_id'] ?? null;
+        $jobId = $payload['job_id'] ?? null;
+        $status = AsyncOperationStatus::fromHub($payload['status'] ?? null);
+        if (! is_string($eventId) || ! Str::isUuid($eventId)
+            || ! is_string($jobId) || ! Str::isUuid($jobId)
+            || $status === null || ! $status->isReportedByHub()) {
+            return $this->json(['error' => 'Invalid webhook payload.'], 422);
+        }
+        $eventId = strtolower($eventId);
+        $jobId = strtolower($jobId);
 
         if (! $status->isTerminal()) {
             return $this->json(['ignored' => true], 200);
@@ -151,7 +159,7 @@ final readonly class AgentHubWebhookController
 
     public static function isValidConnectionId(string $value): bool
     {
-        return preg_match('/^[a-z0-9][a-z0-9_-]{0,63}$/', $value) === 1;
+        return preg_match('/^[a-z0-9][a-z0-9_-]{0,63}$/D', $value) === 1;
     }
 
     public static function requireSignedConnection(string $connectionId): bool
@@ -163,7 +171,7 @@ final readonly class AgentHubWebhookController
             return true;
         }
 
-        return filter_var($connections[$connectionId]['webhook_require_signed_connection'] ?? false, FILTER_VALIDATE_BOOL);
+        return filter_var($connections[$connectionId]['webhook_require_signed_connection'] ?? false, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) ?? true;
     }
 
     public static function configuredSecretKey(string $connectionId): ?string
@@ -185,16 +193,45 @@ final readonly class AgentHubWebhookController
 
     private function resolveRequestConnectionId(Request $request): ?string
     {
-        if (! $request->query->has('connection')) {
-            return 'default';
+        $rawQuery = $request->server->get('QUERY_STRING', '');
+        if (! is_string($rawQuery)) {
+            return null;
         }
-
-        $rawConnection = $request->query->all()['connection'] ?? null;
-        if (! is_string($rawConnection) || ! self::isValidConnectionId($rawConnection)) {
+        try {
+            $connection = self::queryConnection($rawQuery);
+        } catch (\InvalidArgumentException) {
             return null;
         }
 
-        return $rawConnection;
+        // Reject discrepancies with PHP parsing or middleware normalization.
+        $query = $request->query->all();
+        if (array_key_exists('connection', $query) !== ($connection !== null)
+            || ($query['connection'] ?? null) !== $connection) {
+            return null;
+        }
+
+        return $connection ?? 'default';
+    }
+
+    /** Parse before PHP can collapse repeated keys or Laravel can trim the value. */
+    public static function queryConnection(string $rawQuery): ?string
+    {
+        $connection = null;
+        foreach (explode('&', $rawQuery) as $pair) {
+            $parts = explode('=', $pair, 2);
+            $key = urldecode($parts[0]);
+            if ($key !== 'connection' && ! str_starts_with($key, 'connection[')) {
+                continue;
+            }
+
+            $value = urldecode($parts[1] ?? '');
+            if ($connection !== null || $key !== 'connection' || ! self::isValidConnectionId($value)) {
+                throw new \InvalidArgumentException('Некорректный или повторный параметр connection.');
+            }
+            $connection = $value;
+        }
+
+        return $connection;
     }
 
     private function resolveWebhookSecret(string $connectionId): ?string
@@ -262,7 +299,7 @@ final readonly class AgentHubWebhookController
         return [$timestamp, $signature];
     }
 
-    /** @return array{0: string, 1: string, 2: AsyncOperationStatus, 3: bool, 4: mixed}|null */
+    /** @return array<array-key, mixed>|null */
     private function decodePayload(string $rawBody): ?array
     {
         if ($rawBody === '') {
@@ -275,23 +312,7 @@ final readonly class AgentHubWebhookController
             return null;
         }
 
-        if (! is_array($decoded)) {
-            return null;
-        }
-
-        $eventId = $decoded['event_id'] ?? null;
-        $jobId = $decoded['job_id'] ?? null;
-        $status = AsyncOperationStatus::fromHub($decoded['status'] ?? null);
-        $hasConnectionId = array_key_exists('connection_id', $decoded);
-        $payloadConnectionId = $hasConnectionId ? $decoded['connection_id'] : null;
-
-        if (! is_string($eventId) || ! Str::isUuid($eventId)
-            || ! is_string($jobId) || ! Str::isUuid($jobId)
-            || $status === null || ! $status->isReportedByHub()) {
-            return null;
-        }
-
-        return [strtolower($eventId), strtolower($jobId), $status, $hasConnectionId, $payloadConnectionId];
+        return is_array($decoded) ? $decoded : null;
     }
 
     /**

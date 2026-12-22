@@ -33,7 +33,7 @@ final class RegisterAgentHubWebhookCommand extends Command
 
             return self::INVALID;
         }
-        $connectionId = trim($rawConnection);
+        $connectionId = $rawConnection;
         if (! AgentHubWebhookController::isValidConnectionId($connectionId)) {
             $this->error("Некорректный идентификатор подключения AgentHub '{$connectionId}'. Ожидается формат ^[a-z0-9][a-z0-9_-]{0,63}$.");
 
@@ -114,6 +114,12 @@ final class RegisterAgentHubWebhookCommand extends Command
             return self::FAILURE;
         }
 
+        $created = $createResponse->json();
+        if (! is_array($created) || (array_key_exists('connection_id', $created) && $created['connection_id'] !== $connectionId)) {
+            $this->error('Ответ AgentHub не соответствует подключению вебхука.');
+
+            return self::FAILURE;
+        }
         $endpointId = $createResponse->json('id');
         $registeredUrl = $createResponse->json('url');
         $signingSecret = $createResponse->json('signing_secret');
@@ -125,6 +131,11 @@ final class RegisterAgentHubWebhookCommand extends Command
         }
 
         $finalUrl = is_string($registeredUrl) && $registeredUrl !== '' ? $registeredUrl : $webhookUrl;
+        if ($this->normalizeUrl($finalUrl) !== $this->normalizeUrl($webhookUrl)) {
+            $this->error('Адрес зарегистрированного вебхука не совпадает с запрошенным.');
+
+            return self::FAILURE;
+        }
         if (! $this->persistEndpointMetadata($options, $connectionId, $endpointId, $finalUrl, $secretKey)) {
             return self::FAILURE;
         }
@@ -157,7 +168,7 @@ final class RegisterAgentHubWebhookCommand extends Command
         }
 
         $validated = filter_var($rawCandidate, FILTER_VALIDATE_URL);
-        if (! is_string($validated)) {
+        if (! is_string($validated) || str_contains($validated, '#')) {
             return null;
         }
 
@@ -172,19 +183,10 @@ final class RegisterAgentHubWebhookCommand extends Command
     private function withConnectionQuery(string $url, string $connectionId): string
     {
         $rawQuery = parse_url($url, PHP_URL_QUERY);
-        $query = [];
-        if (is_string($rawQuery) && $rawQuery !== '') {
-            parse_str($rawQuery, $query);
-        }
-
-        if (array_key_exists('connection', $query)) {
-            $existing = $query['connection'];
-            if (! is_string($existing) || $existing !== $connectionId) {
-                throw new InvalidArgumentException(sprintf(
-                    'Параметр connection=%s в URL конфликтует с --connection=%s.',
-                    is_string($existing) ? $existing : '',
-                    $connectionId,
-                ));
+        $existing = AgentHubWebhookController::queryConnection(is_string($rawQuery) ? $rawQuery : '');
+        if ($existing !== null) {
+            if ($existing !== $connectionId) {
+                throw new InvalidArgumentException('Параметр connection в URL конфликтует с --connection.');
             }
 
             return $url;
@@ -221,7 +223,7 @@ final class RegisterAgentHubWebhookCommand extends Command
                 continue;
             }
 
-            if ($itemConnectionId !== null && $itemConnectionId !== $connectionId) {
+            if (array_key_exists('connection_id', $item) && $itemConnectionId !== $connectionId) {
                 continue;
             }
 
@@ -235,7 +237,7 @@ final class RegisterAgentHubWebhookCommand extends Command
 
     private function normalizeUrl(string $url): string
     {
-        return rtrim(trim($url), '/');
+        return str_contains($url, '?') ? $url : rtrim(trim($url), '/');
     }
 
     private function resolveWebhookSecretKey(string $connectionId): ?string

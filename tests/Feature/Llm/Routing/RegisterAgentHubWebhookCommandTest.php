@@ -82,7 +82,7 @@ test('llm:agenthub:register-webhook регистрирует endpoint, сохр�
         ]);
 });
 
-test('llm:agenthub:register-webhook идемпотентен при уже зарегистрированном URL', function (): void {
+test('llm:agenthub:register-webhook идемпотентен при уже зарегистрированном URL', function (array $binding): void {
     config([
         'llm.agenthub.enabled' => true,
         'llm.agenthub.connections.default.origin' => 'http://agenthub:8080',
@@ -103,10 +103,10 @@ test('llm:agenthub:register-webhook идемпотентен при уже за�
     $existingId = 'bbbbbbbb-cccc-4ddd-8eee-222222222222';
     $listCalls = 0;
     $registerCalls = 0;
-    app()->bind(AgentHubWebhookTransport::class, static function () use ($existingId, &$listCalls, &$registerCalls): AgentHubWebhookTransport {
-        return new class($existingId, $listCalls, $registerCalls) implements AgentHubWebhookTransport
+    app()->bind(AgentHubWebhookTransport::class, static function () use ($existingId, &$listCalls, &$registerCalls, $binding): AgentHubWebhookTransport {
+        return new class($existingId, $listCalls, $registerCalls, $binding) implements AgentHubWebhookTransport
         {
-            public function __construct(private string $existingId, private int &$listCalls, private int &$registerCalls) {}
+            public function __construct(private string $existingId, private int &$listCalls, private int &$registerCalls, private array $binding) {}
 
             public function listWebhooks(AgeltoAgentHubConnection $connection): Response
             {
@@ -115,6 +115,12 @@ test('llm:agenthub:register-webhook идемпотентен при уже за�
                 return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode([
                     'data' => [
                         [
+                            'id' => 'another-endpoint',
+                            'url' => 'http://agelto-app:8080/api/agenthub/v1/webhook',
+                            'connection_id' => 'other',
+                        ],
+                        [
+                            ...$this->binding,
                             'id' => $this->existingId,
                             'url' => 'http://agelto-app:8080/api/agenthub/v1/webhook',
                             'enabled' => true,
@@ -142,7 +148,10 @@ test('llm:agenthub:register-webhook идемпотентен при уже за�
     expect($listCalls)->toBe(1)->and($registerCalls)->toBe(0);
     $provider = Provider::query()->where('code', 'agenthub')->sole();
     expect($provider->connection_config->get('webhook_endpoint_id'))->toBe($existingId);
-});
+})->with([
+    'legacy' => [[]],
+    'bound' => [['connection_id' => 'default']],
+]);
 
 test('llm:agenthub:register-webhook завершается ошибкой при отключённом AgentHub', function (): void {
     config(['llm.agenthub.enabled' => false]);
@@ -435,6 +444,13 @@ test('llm:agenthub:register-webhook применяет ?connection= к --url, о
             }
         };
     });
+
+    foreach (['connection=other&connection=secondary', 'connection[]=secondary', 'connection=secondary%0A'] as $query) {
+        $this->artisan('llm:agenthub:register-webhook', [
+            '--connection' => 'secondary',
+            '--url' => 'http://agelto/api/agenthub/v1/webhook?'.$query,
+        ])->assertExitCode(2);
+    }
 
     // Конфликтующий query-параметр connection=... в --url должен отклоняться до HTTP-вызовов.
     $this->artisan('llm:agenthub:register-webhook', [

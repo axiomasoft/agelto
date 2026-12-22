@@ -872,6 +872,13 @@ test('вебхук различает неявный/явный default и от�
     'implicit default without field' => ['', null, 200],
     'implicit default with matching field' => ['', 'default', 200],
     'explicit default with matching field' => ['?connection=default', 'default', 200],
+    'duplicate' => ['?connection=other&connection=default', 'default', 401],
+    'duplicate encoded key' => ['?connection=default&%63onnection=default', 'default', 401],
+    'array then scalar' => ['?connection[]=other&connection=default', 'default', 401],
+    'surrounding spaces' => ['?connection=%20default+', 'default', 401],
+    'uppercase' => ['?connection=DEFAULT', 'default', 401],
+    'long' => ['?connection='.str_repeat('d', 65), 'default', 401],
+    'newline' => ['?connection=default%0A', 'default', 401],
     'empty query connection' => ['?connection=', 'default', 401],
     'composite query connection' => ['?connection=default,other', 'default', 401],
     'array query connection' => ['?connection[]=default', 'default', 401],
@@ -879,3 +886,17 @@ test('вебхук различает неявный/явный default и от�
     'mismatched payload connection_id' => ['?connection=default', 'other', 401],
     'unknown query connection' => ['?connection=unknown_conn', 'unknown_conn', 401],
 ]);
+
+test('вебхук проверяет подписанное подключение до статуса и не допускает подмену тела', function (): void {
+    $secret = 'test-order-secret';
+    config(['llm.credentials.agenthub_webhook_secret' => $secret]);
+    $body = '{"connection_id":"other","status":"INVALID"}';
+    $headers = ['HTTP_X_AGENTHUB_SIGNATURE_256' => signedWebhookHeaders($body, $secret)['X-AgentHub-Signature-256']];
+    $this->call('POST', '/api/agenthub/v1/webhook', [], [], [], $headers, $body)
+        ->assertStatus(401)->assertJson(['error' => 'Webhook connection mismatch.']);
+    $this->call('POST', '/api/agenthub/v1/webhook', [], [], [], $headers, str_replace('other', 'default', $body))
+        ->assertStatus(401)->assertJson(['error' => 'Invalid webhook signature.']);
+    expect(AgentHubWebhookController::requireSignedConnection('unknown'))->toBeTrue()
+        ->and(AgentHubWebhookController::isValidConnectionId(str_repeat('a', 64)))->toBeTrue()
+        ->and(AgentHubWebhookController::isValidConnectionId(str_repeat('a', 65)))->toBeFalse();
+});
