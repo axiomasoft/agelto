@@ -16,9 +16,9 @@ use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tests\Support\Postgres\FixtureTables;
 
 final class DocumentStorageFixtures
 {
@@ -73,7 +73,7 @@ final class DocumentStorageFixtures
 
     public static function reset(): void
     {
-        DB::statement('TRUNCATE prc_documents,prc_document_versions,prc_document_representations,prc_document_blobs,prc_storage_domains,prc_storage_reservations CASCADE');
+        FixtureTables::truncateCascade(['prc_documents', 'prc_document_versions', 'prc_document_representations', 'prc_document_blobs', 'prc_storage_domains', 'prc_storage_reservations']);
         Storage::fake('local');
         Storage::fake('s3');
         Storage::fake('p31_tmp');
