@@ -71,15 +71,17 @@ final class TestDatabaseBaseline
     }
 
     /**
-     * True when the database still holds exactly the captured migrated rows. A test whose child
+     * True only when both the schema and the migrated rows match the captured state. A test whose child
      * processes or autocommit statements wrote rows while the wrapping transaction stayed open is
      * never flagged by Laravel, so the next test of the worker would inherit those rows.
      */
     public static function isPristine(Connection $connection): bool
     {
         $baseline = self::$baselines[self::key($connection)] ?? null;
-        if ($baseline === null) {
-            return true;
+        // Unwrapped tests can commit DDL without changing any rows. Verify the schema
+        // before probing tables, which may themselves have been dropped or renamed.
+        if ($baseline === null || self::fingerprint($connection) !== $baseline->fingerprint) {
+            return false;
         }
 
         return array_diff(self::nonEmpty($connection, $baseline->tables), array_keys($baseline->seeded)) === []
