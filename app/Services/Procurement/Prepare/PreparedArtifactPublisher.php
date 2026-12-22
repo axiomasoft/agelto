@@ -64,6 +64,10 @@ final readonly class PreparedArtifactPublisher
         array $expandedChildDocumentIds = [],
         array $pages = [],
     ): StageOutcome {
+        if (trim($content) === '' || ($meta['truncated'] ?? false) !== false) {
+            return new StageBlocked(BlockedReason::DocumentQuality);
+        }
+
         $isPagedText = $kind === RepresentationKind::Text && $coverageUnit === CoverageUnit::Page;
         if ($isPagedText) {
             if ($pages === [] || count($pages) !== $coverageTotal || ($pageCount !== null && $pageCount !== $coverageTotal)) {

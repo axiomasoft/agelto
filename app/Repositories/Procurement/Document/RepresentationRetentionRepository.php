@@ -8,7 +8,9 @@ use App\Dto\Procurement\Document\Storage\RepresentationRetentionCandidate;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Repositories\Procurement\Document\Storage\RetentionStorageSnapshot;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 
 /** Освобождает ссылку только после замены. Физические объекты обрабатывает DocumentStorageReconciler. */
@@ -31,6 +33,11 @@ final readonly class RepresentationRetentionRepository
     /** Проверку байтов замены до начала транзакции выполняет DocumentRepresentationEviction. */
     public function retireVerified(RepresentationRetentionCandidate $candidate, int $days): bool
     {
+        if (Config::boolean('intel.ir.enabled')
+            && app(DocumentIrProof::class)->recover($candidate->versionId, $candidate->sourceHash, $candidate->replacement->hash->hex) === null) {
+            return false;
+        }
+
         return $this->transactions->run(function () use ($candidate, $days): bool {
             $id = $candidate->id;
             $this->capacity->lockDomains([$candidate->domainId, $candidate->replacement->domainId]);
@@ -58,6 +65,7 @@ final readonly class RepresentationRetentionRepository
             id: $row->int('expired_id'),
             documentId: $row->int('document_id'),
             versionId: $row->int('version_id'),
+            sourceHash: $row->string('source_hash'),
             blobId: new ProcessUuid($row->string('expired_blob_id')),
             domainId: new ProcessUuid($row->string('domain_id')),
             runId: new ProcessUuid($row->string('run_id')),
@@ -70,13 +78,14 @@ final readonly class RepresentationRetentionRepository
 
     private static function selection(): string
     {
+        $strict = Config::boolean('intel.ir.enabled') ? 'TRUE' : 'FALSE';
         $storageRevision = RetentionStorageSnapshot::REVISION_SQL;
         $noAnalysisReferences = ArtifactGcRepository::NO_ANALYSIS_REFERENCES_SQL;
 
         return <<<SQL
-            SELECT x.id AS expired_id, x.document_id, x.version_id, x.blob_id AS expired_blob_id, x.domain_id,
+            SELECT encode(v.content_hash,'hex') AS source_hash, x.id AS expired_id, x.document_id, x.version_id, x.blob_id AS expired_blob_id, x.domain_id,
                    a.id AS run_id, r.id AS replacement_id, rb.*, encode(rb.content_hash,'hex') AS hash,
-                   {$storageRevision}::text AS storage_revision
+                   jsonb_build_array({$storageRevision}, proof.payload)::text AS storage_revision
             FROM prc_expirable_representations(?) x
             JOIN prc_documents d ON d.id=x.document_id
             JOIN prc_document_versions v ON v.id=x.version_id
@@ -90,7 +99,10 @@ final readonly class RepresentationRetentionRepository
             LEFT JOIN prc_storage_reservations rs ON rs.id=rb.id
             JOIN prc_document_blobs b ON b.id=x.blob_id
             JOIN prc_storage_reservations s ON s.id=b.id
-            WHERE (rs.id IS NULL OR (rs.status='transferred' AND rs.repair_attempt_id IS NULL
+            LEFT JOIN prc_document_version_runtime_states proof ON proof.document_version_id=v.id AND proof.namespace='document_ir_receipt'
+            WHERE ((NOT {$strict} AND proof.id IS NULL) OR ({$strict} AND proof.expires_at IS NULL AND proof.payload->'exact'='true'::jsonb
+                AND proof.payload->>'source'=encode(v.content_hash,'hex') AND proof.payload->>'prepared'=encode(r.content_hash,'hex')))
+              AND (rs.id IS NULL OR (rs.status='transferred' AND rs.repair_attempt_id IS NULL
                 AND rs.disk=rb.disk AND rs.object_key=rb.object_key AND rs.domain_id=rb.storage_domain_id))
               AND {$noAnalysisReferences}
             SQL;

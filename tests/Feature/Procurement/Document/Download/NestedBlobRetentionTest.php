@@ -138,6 +138,11 @@ final readonly class NestedRetentionFixture
             DocumentStorageFixtures::upload($this->original, $domain),
             new SourceDocumentMetadata('protocol.pdf', 'application/pdf', parentVersionId: $this->archive->id,
                 normalizedEntryPath: 'docs/protocol.pdf', childOrdinal: 0));
+        DB::table('prc_document_version_runtime_states')->insert([
+            'document_version_id' => $this->archive->id, 'namespace' => 'archive_inventory',
+            'payload' => json_encode(['children' => [$id], 'skipped' => 0, 'complete' => true], JSON_THROW_ON_ERROR),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
         $text = DocumentStorageFixtures::upload("[page:1]\nПротокол {$id}", $domain);
         $representationId = DB::transaction(function () use ($domain, $text): int {
             app(StorageCapacityRepository::class)->lockDomains([$domain]);
@@ -334,6 +339,11 @@ test('GC сначала освобождает вложение и только 
         DB::table('prc_documents')->where('id', $f->document->id)->update([
             'status' => $status, 'updated_at' => now()->subHours(2),
         ]);
+        $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('eligible=0')->assertSuccessful();
+        $f->assertRetained();
+        Storage::disk($f->archive->blob->disk)->assertExists($f->archive->blob->objectKey);
+
+        return;
     }
     $archive = $f->archive->blob;
     $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=1')->assertSuccessful();
@@ -374,9 +384,16 @@ test('после отбора архив защищают закрепление
     expect($candidate->blob)->toEqual($f->archive->blob);
     match ($change) {
         'pinned' => DB::table('prc_documents')->where('id', $f->parent->id)->update(['retention_pinned_at' => now()]),
+        'no_inventory' => DB::table('prc_document_version_runtime_states')->where('document_version_id', $f->archive->id)
+            ->where('namespace', 'archive_inventory')->delete(),
+        'skipped', 'missing_child' => DB::table('prc_document_version_runtime_states')->where('document_version_id', $f->archive->id)
+            ->where('namespace', 'archive_inventory')->update(['payload' => json_encode([
+                'complete' => true, 'children' => $change === 'missing_child' ? [] : [$f->document->id],
+                'skipped' => $change === 'skipped' ? 1 : 0,
+            ], JSON_THROW_ON_ERROR)]),
         'child_pin' => DB::table('prc_documents')->where('id', $f->document->id)->update(['retention_pinned_at' => now()]),
         'ready' => DB::transaction(fn () => LedgerFixtures::storeWork(new PrepareInput($f->archive->id, LedgerFixtures::hash('prepare')))),
     };
     expect($repo->claim($candidate, $policy))->toBeNull();
     Storage::disk($f->archive->blob->disk)->assertExists($f->archive->blob->objectKey);
-})->with(['pinned', 'child_pin', 'ready']);
+})->with(['pinned', 'child_pin', 'ready', 'no_inventory', 'missing_child', 'skipped']);

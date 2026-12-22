@@ -2,21 +2,14 @@
 
 declare(strict_types=1);
 
-use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Screening\ScreeningDecision;
 use App\Dto\Procurement\Ai\Screening\StoredScreeningResult;
 use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Download\DocumentRange;
 use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
-use App\Dto\Procurement\Document\Storage\DocumentRevision;
-use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
-use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
-use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
-use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
-use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\WorkId;
@@ -43,18 +36,16 @@ use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Document\EvictedDocumentRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use App\Services\PartitionCoverage;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
 use App\Services\Procurement\Document\Retention\DocumentBlobEviction;
-use App\Services\Procurement\Network\SourceCatalogSync;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\ProcessCore\AiFixtures;
+use Tests\Support\ProcessCore\BlobRetentionFixture;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
-use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
 use Tests\Support\ProcessCore\StoredDocumentFixtures;
@@ -65,120 +56,6 @@ beforeEach(function (): void {
     StoredDocumentFixtures::reset();
     config()->set(['documents.disk' => 'local', 'documents.download.disk' => 'local']);
 });
-
-final readonly class BlobRetentionFixture
-{
-    public Document $document;
-
-    public DocumentRevision $version;
-
-    public AnalysisRunSnapshot $run;
-
-    public string $original;
-
-    public function __construct(string $scenario = 'ignore', ?string $body = null, ?Carbon $finished = null, string $summary = 'Протокол')
-    {
-        $procurement = Procurement::factory()->create();
-        expect(DB::table('prc_platforms')->where('id', $procurement->platform_id)->value('code'))->toBe('eis');
-        $profile = TransportFixtures::profile(['response_kind' => 'binary', 'max_text_bytes' => null, 'charset_default' => null]);
-        app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions('eis', [
-            new SourceTargetDefinition('card', 'download', CanonicalOrigin::fromUrl('https://zakupki.gov.ru/'), [$profile], new OriginBudgetPolicy(600, 1, 2)),
-        ]));
-        $this->document = Document::factory()->create([
-            'procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id,
-            'source_url' => null, 'source_document_key' => 'eis:document:'.$procurement->id,
-            'source_key_version' => 1, 'access_schema_version' => 1, 'access_descriptor_version' => 1,
-            'reference_observed_at' => now(), 'acquisition_cycle_seq' => 1,
-            'access_descriptor' => json_encode([
-                'url' => 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid='.$procurement->id,
-                'expires_at' => null,
-            ], JSON_THROW_ON_ERROR),
-        ]);
-        $id = $this->document->id;
-        DB::table('prc_procurement_documents')->insert(['procurement_id' => $procurement->id, 'document_id' => $id, 'observed_at' => now()]);
-        $key = ContentHash::of("document-acquisition:{$id}:1");
-        DB::transaction(fn () => app(WorkStoreRepository::class)->storeIntent(
-            ProcessUuid::derived('document-intent:'.$key->hex), $key, StageCode::Download,
-            new SubjectKey(SubjectKind::Document, $id), ContentHash::of('document-reference:v1'), LedgerFixtures::hash('access'),
-            1, 1, IntentState::Terminal,
-        ));
-
-        $domain = DocumentStorageFixtures::domain();
-        $this->original = '%PDF-retention-'.$id;
-        $this->version = DocumentStorageFixtures::observe(new DocumentHead($id, 1, null), DocumentStorageFixtures::upload($this->original, $domain));
-        if (in_array($scenario, ['unprocessable', 'expanded'], true)) {
-            DB::table('prc_documents')->where('id', $id)->update([
-                'status' => $scenario, 'updated_at' => $finished ?? now(),
-            ]);
-
-            return;
-        }
-        $text = DocumentStorageFixtures::upload($body ?? "[page:1]\nПротокол {$id}", $domain);
-        $representationId = DB::transaction(function () use ($domain, $text): int {
-            app(StorageCapacityRepository::class)->lockDomains([$domain]);
-
-            return app(DocumentRepresentationRepository::class)->storeLocked(
-                $this->version->head, $text, LedgerFixtures::hash('prepare'), RepresentationKind::Text,
-                'complete', 'fixture/1', 'text/plain', new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], []),
-            );
-        });
-        DB::table('prc_documents')->where('id', $id)->update(['status' => 'prepared']);
-        $this->run = AiFixtures::pinScreening($representationId);
-        $disposition = $scenario === 'published' ? 'extract' : (in_array($scenario, ['review', 'extract', 'retain'], true) ? $scenario : 'ignore');
-        $decision = new ScreeningDecision(ScreeningDisposition::from($disposition), match ($disposition) {
-            'retain' => ScreeningDecisionReason::KnownTypeNoAnalyzer,
-            'extract' => ScreeningDecisionReason::AnalyzerAvailable,
-            'review' => ScreeningDecisionReason::LowConfidence,
-            default => ScreeningDecisionReason::IgnoreRule,
-        }, $disposition === 'extract');
-        $result = (new StoredScreeningResult(1.0, $summary, EstimateCardinality::None, [], null, 1, $decision))->toArray();
-        DB::table('prc_analysis_runs')->where('id', $this->run->id->value)->update([
-            'screening_result' => json_encode(match ($scenario) {
-                'published' => ['document_type' => 'estimate', 'estimate_cardinality' => 'single', 'is_estimate_candidate' => true],
-                'v1' => ['document_type' => 'protocol', 'estimate_cardinality' => 'none'],
-                'candidate', 'canonical', 'conflict' => [
-                    'document_type' => $scenario === 'conflict' ? 'tech_spec' : 'protocol',
-                    'estimate_cardinality' => 'none', 'is_estimate_candidate' => $scenario === 'candidate',
-                ],
-                default => $result,
-            }, JSON_THROW_ON_ERROR),
-            'screening_result_schema_version' => $scenario === 'v1' ? 1 : 2, 'screening_disposition' => $disposition,
-        ]);
-        Analysis::factory()->create([
-            'document_version_id' => $this->version->id, 'analysis_run_id' => $this->run->id->value,
-            'document_type' => match ($scenario) {
-                'estimate_type', 'published' => 'estimate',
-                'unknown' => 'unknown',
-                'null_type' => null,
-                default => 'protocol',
-            },
-            'result' => $result, 'finished_at' => $scenario === 'unfinished' ? null : ($finished ?? now()),
-            'superseded_at' => $scenario === 'superseded' ? now() : null,
-        ]);
-    }
-
-    public function durable(): int
-    {
-        return (int) DB::table('prc_storage_domains')->where('id', $this->version->blob->domainId->value)->value('accounted_durable_bytes');
-    }
-
-    public function assertRetained(): void
-    {
-        $blob = $this->version->blob;
-        expect(Storage::disk($blob->disk)->get($blob->objectKey))->toBe($this->original);
-        $row = DB::table('prc_document_blobs')->where('id', $blob->id->value)->sole();
-        expect($row->deletion_marked_at)->toBeNull()->and($row->evicted_at)->toBeNull();
-    }
-
-    public function event(string $status, Carbon $at, string $field = 'status'): void
-    {
-        app(PartitionCoverage::class)->ensureMonths('prc_events', [$at]);
-        DB::table('prc_events')->insert([
-            'procurement_id' => $this->document->procurement_id, 'event_type' => 'status_changed',
-            'field' => $field, 'new_value' => $status, 'occurred_at' => $at->toIso8601String(),
-        ]);
-    }
-}
 
 test('исходники по умолчанию защищены, просмотр разрешён, переопределение политики при удалении запрещено', function (): void {
     expect(config('documents.retention.enabled'))->toBeFalse();
@@ -721,7 +598,7 @@ test('after_analysis сохраняет опубликованную смету 
     $fresh->assertRetained();
 });
 
-test('GC применяет возраст unprocessable без анализа и не трогает пустой архив или закреплённый файл', function (): void {
+test('GC сохраняет unprocessable любого возраста и не трогает пустой архив или закреплённый файл', function (): void {
     config(['documents.retention.enabled' => true, 'documents.retention.policy' => 'combined',
         'documents.retention.after_analysis_hours' => 6]);
     $then = Carbon::parse(DB::scalar('SELECT statement_timestamp()'))->subHours(7);
@@ -730,11 +607,11 @@ test('GC применяет возраст unprocessable без анализа �
     $pinned = new BlobRetentionFixture('unprocessable', finished: $then);
     $empty = new BlobRetentionFixture('expanded', finished: $then);
     DB::table('prc_documents')->where('id', $pinned->document->id)->update(['retention_pinned_at' => now()]);
-    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=1')->assertSuccessful();
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=0')->assertSuccessful();
     $expired->assertRetained();
-    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
     $blob = $expired->version->blob;
-    Storage::disk($blob->disk)->assertMissing($blob->objectKey);
+    $expired->assertRetained();
     $this->assertDatabaseHas('prc_document_versions', ['id' => $expired->version->id, 'blob_id' => $blob->id->value]);
     $fresh->assertRetained();
     $empty->assertRetained();
@@ -845,3 +722,12 @@ test('повторная проверка перед удалением пред
     expect($repo->claimRepresentation($row))->toBeNull();
     Storage::disk($row->string('disk'))->assertExists($row->string('object_key'));
 })->with([true, false]);
+
+test('IR обязателен для очистки пилота, старая классификация не даёт разрешения', function (): void {
+    config(['documents.retention.enabled' => true, 'documents.retention.policy' => 'combined']);
+    $f = new BlobRetentionFixture;
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=1')->assertSuccessful();
+    config(['intel.ir.enabled' => true]);
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('eligible=0')->assertSuccessful();
+    $f->assertRetained();
+});

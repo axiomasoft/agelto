@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Intelligence\Ir;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Intelligence\Contract\PiiState;
 use App\Services\Procurement\Intelligence\Contract\PiiRedactor;
 use DOMDocument;
 use DOMElement;
@@ -52,7 +53,8 @@ final readonly class DocumentIrBuilder
             [$gridParts, $gridOutline] = $this->buildGridParts($this->sanitizeUtf8($content), $meta);
             $parts = $gridParts;
             $outline = $gridOutline;
-            $sheetCount = count($gridParts);
+            // The format marker before the first named sheet is a separate text fragment.
+            $sheetCount = count(array_filter($gridParts, static fn (array $part): bool => $part['explicit_sheet'] === true)) ?: count($gridParts);
         } elseif ($kind === RepresentationKind::StructuredXml) {
             [$xmlPart, $xmlOutline] = $this->buildXmlPart($this->sanitizeUtf8($content), 0);
             $parts[] = $xmlPart;
@@ -126,6 +128,30 @@ final readonly class DocumentIrBuilder
             'pii_state' => $redaction->piiState->value,
         ];
 
+        $workbook = $meta['workbook_manifest'] ?? null;
+        if ($kind === RepresentationKind::TextGrid && is_array($workbook) && isset($workbook['grid_merges'])) {
+            // Copy only the integer coordinates, never the unredacted workbook preview.
+            $maps = $workbook['grid_merges'];
+            if (! is_array($maps) || ! array_is_list($maps) || count($maps) !== $sheetCount) {
+                throw new \UnexpectedValueException('IR merge metadata does not match sheets.');
+            }
+            foreach ($maps as $ranges) {
+                if (! is_array($ranges) || ! array_is_list($ranges)) {
+                    throw new \UnexpectedValueException('Invalid IR merge coordinates.');
+                }
+                foreach ($ranges as $span) {
+                    if (! is_array($span) || ! array_is_list($span) || count($span) !== 4
+                        || ! array_all($span, static fn (mixed $n): bool => is_int($n) && $n > 0 && $n <= 1_048_576)) {
+                        throw new \UnexpectedValueException('Invalid IR merge range.');
+                    }
+                }
+            }
+            $envelopeMeta['grid_merges'] = $maps;
+        }
+        if ($redaction->piiState === PiiState::Clean) {
+            $envelopeMeta['separators'] = PreparedIrBytes::separators($content, $cleanParts);
+        }
+
         return new DocumentIrEnvelope(
             schema: DocumentIrEnvelope::SCHEMA,
             meta: $envelopeMeta,
@@ -153,7 +179,7 @@ final readonly class DocumentIrBuilder
             $first = $this->firstNonEmptyLine($pageLines);
             $last = $this->lastNonEmptyLine($pageLines);
             foreach (array_unique(array_filter([$first, $last], static fn (?string $line): bool => $line !== null && mb_strlen($line) <= 160)) as $edgeLine) {
-                $norm = $this->normalizeNoiseLine($edgeLine);
+                $norm = $this->headerIdentity($edgeLine);
                 $lineFrequency[$norm] = ($lineFrequency[$norm] ?? 0) + 1;
             }
         }
@@ -178,11 +204,11 @@ final readonly class DocumentIrBuilder
             $title = null;
 
             foreach ($lines as $rawLine) {
-                $line = $this->normalizeWhitespace($rawLine);
+                $line = trim($rawLine);
                 if ($line === '') {
                     continue;
                 }
-                if (isset($boilerplate[$this->normalizeNoiseLine($line)])) {
+                if (isset($boilerplate[$this->headerIdentity($line)])) {
                     continue;
                 }
 
@@ -298,6 +324,8 @@ final readonly class DocumentIrBuilder
             $parts[] = [
                 'kind' => 'grid',
                 'sheet' => $name,
+                'explicit_sheet' => $sheet['explicit'],
+                'row_numbers' => array_keys(array_filter($parsedRows, static fn (array $r): bool => $r !== [])),
                 'cols' => $isBlank ? 0 : ($maxCol + 1),
                 'merged_ranges' => $mergedRanges,
                 'rows' => $isBlank ? [] : $nonEmptyRows,
@@ -451,7 +479,7 @@ final readonly class DocumentIrBuilder
     }
 
     /**
-     * @return list<array{name: string, lines: list<string>}>
+     * @return list<array{name: string, lines: list<string>, explicit: bool}>
      */
     private function splitGridSheets(string $content): array
     {
@@ -462,14 +490,14 @@ final readonly class DocumentIrBuilder
         $currentLines = [];
 
         foreach ($lines as $line) {
-            if (preg_match('/^(?:===\s*(?:Лист|Sheet)\s*:\s*(.+?)\s*===|\[sheet:\s*(.+?)\s*\])$/iu', trim($line), $match) === 1) {
+            if (preg_match('/^(?:## SHEET:\s*(.+?)|===\s*(?:Лист|Sheet)\s*:\s*(.+?)\s*===|\[sheet:(?!\d+:row:)\s*(.+?)\s*\])$/iu', trim($line), $match) === 1) {
                 if ($currentName !== null || $currentLines !== []) {
                     $sheets[] = [
                         'name' => $currentName ?? 'Лист 1',
-                        'lines' => $currentLines,
+                        'lines' => $currentLines, 'explicit' => $currentName !== null,
                     ];
                 }
-                $currentName = trim($match[1] !== '' ? $match[1] : $match[2]);
+                $currentName = trim(end($match));
                 $currentLines = [];
 
                 continue;
@@ -479,7 +507,7 @@ final readonly class DocumentIrBuilder
 
         $sheets[] = [
             'name' => $currentName ?? 'Лист 1',
-            'lines' => $currentLines,
+            'lines' => $currentLines, 'explicit' => $currentName !== null,
         ];
 
         return $sheets;
@@ -770,10 +798,15 @@ final readonly class DocumentIrBuilder
 
     private function normalizeNoiseLine(string $value): string
     {
-        $lower = mb_strtolower($this->normalizeWhitespace($value));
-        $digitsNormalized = preg_replace('/\d+/u', '#', $lower);
+        $lower = $this->headerIdentity($value);
 
-        return $digitsNormalized ?? $lower;
+        return preg_replace('/\d+/u', '#', $lower) ?? $lower;
+    }
+
+    private function headerIdentity(string $value): string
+    {
+        // Numbered line items on different pages are not repeated headers.
+        return mb_strtolower($this->normalizeWhitespace($value));
     }
 
     private function sanitizeUtf8(string $value): string

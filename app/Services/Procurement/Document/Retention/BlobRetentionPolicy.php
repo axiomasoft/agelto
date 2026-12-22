@@ -137,7 +137,7 @@ final readonly class BlobRetentionPolicy
 
     /**
      * A missing, conflicting or unfinished decision is never an instruction to delete.
-     * BlobRetentionRepository excludes versions with estimates both at selection and under lock.
+     * Published estimates have a separate proof checked under lock.
      */
     public function classification(string $names, string $screenings): ?RetentionMode
     {
@@ -189,8 +189,7 @@ final readonly class BlobRetentionPolicy
     /** Удаление по сроку закрытия само по себе не подтверждает несметный характер вложения. */
     public function releasesArchiveMember(string $status, bool $evicted, string $names, ?string $screenings): bool
     {
-        return $evicted && ($status === 'unprocessable'
-            || ($status === 'prepared' && $screenings !== null && $this->confirmedNonEstimate($names, $screenings)));
+        return $evicted && $status === 'prepared' && $screenings !== null && $this->confirmedNonEstimate($names, $screenings);
     }
 
     public function due(
@@ -208,17 +207,14 @@ final readonly class BlobRetentionPolicy
 
         $processed = match ($status) {
             'prepared' => $classification === RetentionMode::AfterProcessing,
-            'expanded', 'unprocessable' => true,
+            'expanded' => true,
             default => false,
         };
         if (! $processed || ($this->mode === RetentionMode::AfterClosure && ! $this->afterClosure($procurementStatus, $closedAt, $now))) {
             return false;
         }
 
-        if ($status === 'unprocessable') {
-            // Отсутствие результата анализа сохраняет защитную задержку из documents.php.
-            $delay = max($hours, $this->ttlHours ?? 0);
-        } elseif ($status === 'prepared' && $this->mode === RetentionMode::AfterAnalysis) {
+        if ($status === 'prepared' && $this->mode === RetentionMode::AfterAnalysis) {
             $delay = $this->ttlHours ?? $hours;
         } else {
             $delay = $this->ttlHours ?? 0;

@@ -16,6 +16,7 @@ use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\Document\PreparePolicy;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
 use App\Services\Procurement\Prepare\Tools\PositionManifestBuilder;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
@@ -40,8 +41,16 @@ final class AnalysisRepresentation
         $maxBytes = $this->maxArtifactBytes();
         $r = $this->inputs->textSource($run->representationId)
             ?? throw new OperationDenied('representation_missing');
-        if ($r->int('size_bytes') > $maxBytes || $r->string('hash') !== $run->representationHash->hex) {
+        if ($r->int('version_id') !== $run->documentVersionId || $r->int('size_bytes') > $maxBytes || $r->string('hash') !== $run->representationHash->hex) {
             throw new OperationDenied('representation_bounds');
+        }
+        if ($r->bool('evicted')) {
+            $restored = app(DocumentIrProof::class)->recover($run->documentVersionId, $r->string('source_hash'), $run->representationHash->hex);
+            if ($restored === null || strlen($restored) !== $r->int('size_bytes')) {
+                throw new DependencyUnavailable(Dependency::Storage);
+            }
+
+            return $restored;
         }
         try {
             $stream = Storage::disk($r->string('disk'))->readStream($r->string('storage_path'));

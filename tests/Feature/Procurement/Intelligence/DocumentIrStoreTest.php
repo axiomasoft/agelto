@@ -19,9 +19,11 @@ use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\PrepareHandler;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrPublisher;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
 use App\Services\Procurement\Intelligence\Ir\LayoutBlockInput;
+use App\Services\Procurement\Intelligence\Ir\PreparedIrBytes;
 use App\Services\Procurement\Intelligence\Storage\PayloadIntegrityException;
 use App\Services\Procurement\Prepare\RepresentationWriter;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
@@ -660,4 +662,61 @@ test('AC-3: PrepareHandler публикует IR на StageSucceeded и обно
 
     $afterReuse = $repo->findBySha256($sourceSha);
     expect($afterReuse['last_seen_month'])->not->toBe('2026-01-01');
+    $hash = $reusedOutcome->result->representationHash->hex;
+    $proof = app(DocumentIrProof::class);
+    $firstBytes = $proof->recover($version1->id, $sourceSha, $hash);
+    expect($firstBytes)->not->toBeNull()->and($proof->recover($rev2->id, $sourceSha, $hash))->toBe($firstBytes);
+});
+
+test('IR восстанавливает байты и координаты TextGrid, отзыв и расхождение блокируют повтор', function (): void {
+    config(['intel.ir.enabled' => true]);
+    PermitFixtures::clean();
+    ExecutionFixtures::truncateLedger();
+    DocumentStorageFixtures::reset();
+    $f = new PrepareFixtures;
+    $version = DocumentVersion::query()->findOrFail($f->input->documentVersionId);
+    $proof = app(DocumentIrProof::class);
+    $text = "## SHEET: Лист 1\n[sheet:1:row:4]\n4\tСтена\t\t3\n\n[sheet:1:row:6]\n6\tПроём\t\t2\n## SHEET: Лист 2\n[sheet:2:row:1]\n1\tБалка\t\t1\n";
+    $hash = hash('sha256', $text);
+    $sha = $version->content_hash;
+    $builder = app(DocumentIrBuilder::class);
+    $ir = $builder->build(RepresentationKind::TextGrid, $text);
+    expect($ir->parts)->toHaveCount(2)
+        ->and($ir->parts[0]['row_numbers'])->toBe([0, 1, 3, 4])
+        ->and($proof->recover($version->id, $sha, $hash))->toBeNull()
+        ->and($proof->publish($version->id, $sha, $hash, $ir))->toBeTrue()
+        ->and($proof->recover($version->id, $sha, $hash))->toBe($text)
+        ->and($proof->recover($version->id, $sha, hash('sha256', $text.'.')))->toBeNull();
+    expect(fn () => $proof->publish($version->id, $sha, $hash, $builder->build(RepresentationKind::Text, 'other')))->toThrow(RuntimeException::class);
+    app(DocumentIrStore::class)->redact($sha);
+    expect($proof->recover($version->id, $sha, $hash))->toBeNull();
+    expect(fn () => $proof->publish($version->id, $sha, $hash, $ir))->toThrow(RuntimeException::class);
+});
+
+test('IR сохраняет только обратимые входы анализа', function (): void {
+    $builder = app(DocumentIrBuilder::class);
+    foreach (["[page:1]\n Протокол    закупки\n", '{"items":[{"name":"Труба"}]}'] as $i => $text) {
+        $ir = $builder->build($i ? RepresentationKind::StructuredXml : RepresentationKind::Text, $text);
+        expect(PreparedIrBytes::restore($ir, hash('sha256', $text)))->toBe($text);
+    }
+    foreach (['', 'Текст test@example.ru', 'Сбой OCR'] as $text) {
+        $ir = $builder->build(RepresentationKind::Text, $text, meta: $text === 'Сбой OCR' ? ['ocr_quality' => 'low'] : []);
+        expect(PreparedIrBytes::restore($ir, hash('sha256', $text)))->toBeNull();
+    }
+});
+
+test('IR хранит координаты объединений отдельно от текста и не переносит предпросмотр', function (): void {
+    $text = "## TEXT_GRID_FORMAT: escaped_v1\n## SHEET: Лист 1\n[sheet:1:row:4]\n4\t123\t123";
+    $builder = app(DocumentIrBuilder::class);
+    $maps = [[[4, 1, 4, 2]]];
+    $ir = $builder->build(RepresentationKind::TextGrid, $text, meta: [
+        'workbook_manifest' => ['grid_merges' => $maps, 'previews' => [['head' => 'private sample']]],
+    ]);
+    expect($ir->meta['sheet_count'])->toBe(1)
+        ->and($ir->meta['grid_merges'])->toBe($maps)
+        ->and($ir->toCanonicalJson())->not->toContain('private sample')
+        ->and(PreparedIrBytes::restore($ir, hash('sha256', $text)))->toBe($text);
+    expect(fn () => $builder->build(RepresentationKind::TextGrid, $text, meta: [
+        'workbook_manifest' => ['grid_merges' => [[[4, 1, 4, 'private sample']]]],
+    ]))->toThrow(UnexpectedValueException::class);
 });

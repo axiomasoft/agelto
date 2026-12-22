@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Document;
 use App\Dto\Procurement\Acquisition\Fetch\FetchBlocked;
 use App\Dto\Procurement\Document\Download\DocumentFetchPlan;
 use App\Dto\Procurement\Document\Download\DownloadProgress;
+use App\Dto\Procurement\Document\Download\DownloadResult;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\BinaryBodyArtifact;
 use App\Dto\Procurement\Network\Http\HttpRequestPayload;
@@ -18,6 +19,7 @@ use App\Dto\Procurement\Process\Inputs\DownloadInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
+use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\DownloadTransportMode;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
@@ -28,6 +30,7 @@ use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\DownloadStorageRepository;
+use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Services\Procurement\Document\Download\DesktopDownload;
 use App\Services\Procurement\Document\Download\DownloadContext;
 use App\Services\Procurement\Document\Download\DownloadFallback;
@@ -35,6 +38,7 @@ use App\Services\Procurement\Document\Download\DownloadResponse;
 use App\Services\Procurement\Document\Download\DownloadStreams;
 use App\Services\Procurement\Document\Download\DownloadTransportRecovery;
 use App\Services\Procurement\Document\Download\RangeDownload;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Platform\FetchOutcomeBridge;
@@ -68,7 +72,7 @@ final readonly class DownloadHandler implements StageHandler
 
     public function __construct(private DocumentAccessResolver $access, private PlatformOutbound $outbound,
         private DownloadStorageRepository $storage, private DocumentVersionRepository $versions,
-        BlobStore $blobs, private ArtifactGarbageCollector $gc, private FetchOutcomeBridge $bridge,
+        private BlobStore $blobs, private ArtifactGarbageCollector $gc, private FetchOutcomeBridge $bridge,
         private DownloadPolicy $policy, ProcessClock $clock,
         ?PlatformChallengeResolver $challenges = null)
     {
@@ -104,8 +108,19 @@ final readonly class DownloadHandler implements StageHandler
             throw new \InvalidArgumentException('Download input required.');
         }
         $execution->tick();
-        ArtifactRepairRepository::restoreAuthorization($execution->lease()->workId->value, $execution->lease()->generation);
+        $restore = ArtifactRepairRepository::restoreAuthorization($execution->lease()->workId->value, $execution->lease()->generation);
         $head = $this->versions->head($input->documentId);
+        $localBytes = null;
+        $metadata = null;
+        if ($restore !== null && $execution->lease()->checkpoint === null && config('intel.ir.enabled') === true
+            && $head->versionId !== null && $restore->blob->sizeBytes <= $this->policy->maxBytes
+            && ($metadata = $this->versions->reversibleSource($head, $restore->blob)) !== null) {
+            $sha = $restore->blob->hash->hex;
+            $localBytes = app(DocumentIrProof::class)->recover($head->versionId, $sha, $sha);
+            if ($localBytes === null) {
+                return $this->context->defer(DeferralReason::StorageUnavailable);
+            }
+        }
         $plan = $this->access->resolve($input, $execution);
         if (! $plan instanceof DocumentFetchPlan) {
             return $this->bridge->failure($plan);
@@ -114,6 +129,11 @@ final readonly class DownloadHandler implements StageHandler
             throw new \LogicException('Document profile exceeds the reserved stream ceiling.');
         }
 
+        if ($localBytes !== null && (($plan->expectedHash !== null && $plan->expectedHash != $restore->blob->hash)
+            || ($plan->expectedBytes !== null && $plan->expectedBytes !== $restore->blob->sizeBytes)
+            || $restore->blob->sizeBytes > $plan->request->profile->maxEntityBytes)) {
+            $localBytes = null;
+        }
         $rawProgress = $execution->lease()->checkpoint?->stageProgress;
         $progress = $rawProgress instanceof DownloadProgress ? $rawProgress : new DownloadProgress;
         $settings = $this->context->acquisitionSettings();
@@ -123,7 +143,7 @@ final readonly class DownloadHandler implements StageHandler
             return $desktopOutcome;
         }
 
-        if ($settings['transportMode'] === DownloadTransportMode::BrowserOnly) {
+        if ($localBytes === null && $settings['transportMode'] === DownloadTransportMode::BrowserOnly) {
             return $this->desktop->escalateToBrowser($input, $plan, $progress, $execution, $settings['routeProfileKey']);
         }
 
@@ -164,6 +184,21 @@ final readonly class DownloadHandler implements StageHandler
         $usedRequestIds = [];
 
         try {
+            if ($localBytes !== null) {
+                $stream = fopen('php://memory', 'w+b');
+                if (! is_resource($stream) || fwrite($stream, $localBytes) !== $restore->blob->sizeBytes || ! rewind($stream)) {
+                    throw new ArtifactUnavailable('IR source staging failed.');
+                }
+                $artifact = $this->blobs->put($reservations->durable, $stream, $reservations->temporary, $execution, cleanupTemporary: false);
+                if ($artifact->hash != $restore->blob->hash || $artifact->sizeBytes !== $restore->blob->sizeBytes) {
+                    throw new ArtifactUnavailable('IR source identity mismatch.');
+                }
+                $this->blobs->verifyExisting($artifact, $execution, restore: $restore);
+                $published = true;
+
+                return new StageSucceeded(new DownloadResult(
+                    $head, $artifact, $metadata, accessDescriptorVersion: $plan->accessDescriptorVersion));
+            }
             $initialSends = $this->storage->sends($execution->lease());
             $sendCeiling = $plan->request->sendLimit ?? $plan->request->maxAttempts() * ($plan->request->profile->redirects + 1);
             while (true) {
@@ -180,6 +215,9 @@ final readonly class DownloadHandler implements StageHandler
                     $request->profile, $request->trafficClass, $request->idempotency, $request->bodyHash,
                     min($remaining, $request->sendLimit ?? $remaining), $request->adapterClaim, $progress->excludedEgressIds);
                 $payload = $this->buildRequestPayload($plan, $rangeOffset, $rangeEtag, $sessionCookies);
+                if (! app(DocumentBackpressure::class)->transferReady()) {
+                    return $this->context->defer(DeferralReason::DependencyUnavailable);
+                }
                 $outcome = $this->outbound->execute($bounded, $execution, $payload);
                 if ($outcome instanceof TransportDeferred) {
                     $deferredStep = $this->transport->handleTransportDeferred(

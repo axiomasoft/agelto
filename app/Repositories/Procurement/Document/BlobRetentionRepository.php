@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Document;
 
+use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Document\Download\DocumentFetchPlan;
 use App\Dto\Procurement\Document\Storage\BlobDeletion;
 use App\Dto\Procurement\Document\Storage\BlobReference;
@@ -19,6 +20,7 @@ use App\Repositories\Procurement\Document\Storage\RetentionStorageSnapshot;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\CatalogDocumentAccess;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Prepare\Archive\ArchiveEntryPath;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -49,7 +51,7 @@ final readonly class BlobRetentionRepository
         $sql = <<<SQL
             SELECT candidate.* FROM prc_documents page
             CROSS JOIN LATERAL ({$selection} AND d.id=page.id OFFSET 0) candidate
-            WHERE page.id>? AND page.id<=? AND page.status IN ('prepared','expanded','unprocessable')
+            WHERE page.id>? AND page.id<=? AND page.status IN ('prepared','expanded')
               AND page.retention_pinned_at IS NULL AND page.removed_at IS NULL
             ORDER BY page.id LIMIT ?
             SQL;
@@ -85,6 +87,11 @@ final readonly class BlobRetentionRepository
     /** Выдаём разрешение на один DELETE. Повторное получение помеченного объекта запрещено. */
     public function claim(BlobRetentionCandidate $candidate, BlobRetentionPolicy $policy): ?BlobDeletion
     {
+        if (Config::boolean('intel.ir.enabled') && ($candidate->representation === null
+            || app(DocumentIrProof::class)->recover($candidate->versionId, $candidate->blob->hash->hex, $candidate->representation->hash->hex) === null)) {
+            return null;
+        }
+
         return $this->transactions->run(function () use ($candidate, $policy): ?BlobDeletion {
             $blob = $candidate->blob;
             $domains = [$blob->domainId];
@@ -244,8 +251,16 @@ final readonly class BlobRetentionRepository
             : null;
         $finished = $row->nullableString('processed_at');
         $procurementStatus = $row->string('procurement_status');
-        if (! $policy->due($status, $classification, $procurementStatus, $closed,
-            $finished === null ? null : CarbonImmutable::parse($finished), Config::integer('documents.retention.after_analysis_hours'), $now)
+        $published = $row->bool('verified_publication');
+        $strict = Config::boolean('intel.ir.enabled');
+        if ($published && ! $this->completeAnchors($row)) {
+            return null;
+        }
+        if ($strict && ! $published && $classification !== RetentionMode::AfterProcessing) {
+            return null;
+        }
+        if ((! $published && ! $policy->due($status, $classification, $procurementStatus, $closed,
+            $finished === null ? null : CarbonImmutable::parse($finished), Config::integer('documents.retention.after_analysis_hours'), $now))
             || $url->origin->scheme !== 'https' || $url->origin->port !== 443
             || ! in_array($url->origin->host, Config::array('documents.allowed_hosts'), true)) {
             return null;
@@ -297,11 +312,45 @@ final readonly class BlobRetentionRepository
             $row->int('source_document_id'), $row->int('source_version_id'), $archive,
             $archive === null ? null : $row->string('source_format'),
             $archive === null ? null : $row->string('normalized_entry_path'),
-            $policy->mode !== RetentionMode::AfterAnalysis && $policy->afterClosure($procurementStatus, $closed, $now));
+            $published || (! $strict && $policy->mode !== RetentionMode::AfterAnalysis && $policy->afterClosure($procurementStatus, $closed, $now)));
+    }
+
+    private function completeAnchors(LedgerRow $row): bool
+    {
+        $raw = json_decode($row->nullableString('positions') ?? 'null', true);
+        $manifest = PositionManifest::fromMeta(['position_manifest' => $raw], $row->string('repr_hash'));
+        $anchors = json_decode($row->nullableString('anchors') ?? 'null', true);
+        if ($manifest === null || $manifest->confidence !== 'exact' || ! is_array($anchors) || ! array_is_list($anchors)
+            || count($anchors) !== count($manifest->entries)) {
+            return false;
+        }
+
+        $strings = array_values(array_filter($anchors, 'is_string'));
+
+        return count(array_unique($strings)) === count($anchors)
+            && $manifest->missing($strings, windowed: true) === [];
     }
 
     private function selection(BlobRetentionPolicy $policy): string
     {
+        $strict = Config::boolean('intel.ir.enabled') ? 'TRUE' : 'FALSE';
+        $estimateDays = max(30, (int) ceil(($policy->ttlHours ?? 0) / 24));
+        $published = $policy->mode === RetentionMode::Combined ? <<<SQL
+            ({$strict} AND a.id=v.published_analysis_run_id AND a.publication_status='published'
+            AND a.publication_digest IS NOT NULL AND a.screening_disposition='extract'
+            AND rep.meta->'position_manifest'->>'confidence'='exact'
+            AND EXISTS (SELECT FROM prc_estimates e WHERE e.document_version_id=v.id AND e.analysis_run_id=a.id)
+            AND NOT EXISTS (SELECT FROM prc_estimates e WHERE e.document_version_id=v.id AND (
+                e.analysis_run_id IS DISTINCT FROM a.id OR e.validation_status IS DISTINCT FROM 'valid' OR e.duplicate_of_estimate_id IS NOT NULL
+                OR e.verified_at IS NULL OR e.verified_by IS NULL OR e.created_at IS NULL OR e.verified_at<e.created_at
+                OR e.verified_at>statement_timestamp()-make_interval(days => {$estimateDays})
+                OR e.rows_expected IS NULL OR e.rows_expected<=0 OR e.rows_expected IS DISTINCT FROM e.rows_extracted
+                OR e.rows_expected<>(SELECT count(*) FROM prc_estimate_items item WHERE item.estimate_id=e.id)))
+            AND EXISTS (SELECT FROM prc_process_work w WHERE w.analysis_run_id=a.id AND w.stage='publication'
+                AND w.state='succeeded' AND w.updated_at<=statement_timestamp()-make_interval(days => {$estimateDays}))
+            AND NOT EXISTS (SELECT FROM prc_process_work w WHERE w.analysis_run_id=a.id
+                AND (w.state<>'succeeded' OR w.updated_at>statement_timestamp()-make_interval(days => {$estimateDays}))))
+            SQL : 'FALSE';
         $noBrowseHubReferences = ArtifactGcRepository::noBrowseHubReferencesSql();
         $noAnalysisReferences = ArtifactGcRepository::NO_ANALYSIS_REFERENCES_SQL;
         $screenings = EvictedDocumentRepository::SCREENINGS_SQL;
@@ -317,7 +366,11 @@ final readonly class BlobRetentionRepository
             : 'NULL::timestamptz';
 
         return <<<SQL
-            SELECT d.status AS document_status, CASE WHEN d.status IN ('unprocessable','expanded') THEN d.updated_at ELSE {$finished} END AS processed_at,
+            SELECT d.status AS document_status, COALESCE({$published},false) AS verified_publication, CASE WHEN d.status='expanded' THEN d.updated_at ELSE {$finished} END AS processed_at,
+                   CASE WHEN a.publication_status='published' THEN (rep.meta->'position_manifest')::text END AS positions,
+                   CASE WHEN a.publication_status='published' THEN (SELECT jsonb_agg(item.analysis_provenance->>'source_anchor' ORDER BY e.id,item.row_index)::text
+                       FROM prc_estimates e JOIN prc_estimate_items item ON item.estimate_id=e.id
+                       WHERE e.document_version_id=v.id AND e.analysis_run_id=a.id) END AS anchors,
                    b.*, encode(b.content_hash,'hex') AS hash, d.id AS document_id, p.id AS procurement_id,
                    v.id AS version_id, a.id AS run_id, src.access_descriptor->>'url' AS source,
                    v.normalized_entry_path, v.child_ordinal, src.id AS source_document_id, sv.id AS source_version_id, lower(sv.extension) AS source_format,
@@ -331,7 +384,7 @@ final readonly class BlobRetentionRepository
                    rb.id AS repr_id, rb.storage_domain_id AS repr_domain, rb.disk AS repr_disk,
                    rb.object_key AS repr_key, rb.size_bytes AS repr_size, encode(rb.content_hash,'hex') AS repr_hash,
                    concat_ws(' ', d.title, d.kind, v.filename, d.extension, v.extension, v.normalized_entry_path, src.title, sv.filename) AS names,
-                   jsonb_build_array(d.head_generation,v.analysis_generation,d.acquisition_cycle_seq,
+                   jsonb_build_array(proof.payload,d.head_generation,v.analysis_generation,d.acquisition_cycle_seq,
                        src.head_generation,src.acquisition_cycle_seq,src.source_document_key,src.source_key_version,
                        prior.id,prior.expected_head_generation,prior.access_policy_hash,src.access_descriptor,
                        src.access_descriptor_version,sb.deletion_generation,v.normalized_entry_path,a.representation_id,rb.deletion_generation,
@@ -356,6 +409,7 @@ final readonly class BlobRetentionRepository
             JOIN prc_procurements p ON p.id=d.procurement_id AND p.platform_id=d.platform_id
             JOIN prc_procurement_documents pd ON pd.document_id=d.id AND pd.procurement_id=p.id AND pd.removed_at IS NULL
             JOIN prc_document_versions v ON v.id=d.current_version_id AND v.document_id=d.id
+            LEFT JOIN prc_document_version_runtime_states proof ON proof.document_version_id=v.id AND proof.namespace='document_ir_receipt'
             LEFT JOIN prc_analysis_runs a ON d.status='prepared' AND a.id=v.current_analysis_run_id AND a.document_version_id=v.id AND a.run_role='default'
                 AND a.expected_document_head_generation=d.head_generation AND a.expected_analysis_generation=v.analysis_generation
             LEFT JOIN prc_document_representations rep ON rep.id=a.representation_id AND rep.document_version_id=v.id
@@ -372,14 +426,17 @@ final readonly class BlobRetentionRepository
             JOIN prc_storage_reservations s ON s.id=b.id AND s.status='transferred' AND s.domain_id=b.storage_domain_id
                 AND s.disk=b.disk AND s.object_key=b.object_key AND s.repair_attempt_id IS NULL
             WHERE b.deletion_marked_at IS NULL AND b.evicted_at IS NULL AND b.object_key='documents/uploads/'||b.id||'/object'
+              AND ((NOT {$strict} AND proof.id IS NULL) OR ({$strict} AND d.status='prepared' AND proof.expires_at IS NULL AND proof.payload->'exact'='true'::jsonb
+                   AND proof.payload->>'source'=encode(v.content_hash,'hex')
+                   AND proof.payload->>'prepared'=encode(rep.content_hash,'hex')
+                   AND (v.content_hash=rep.content_hash OR (a.publication_status<>'published' AND lower(v.extension) IN ('txt','csv','tsv','json')))))
               AND (rs.id IS NULL OR (rs.status='transferred' AND rs.repair_attempt_id IS NULL
                   AND rs.disk=rb.disk AND rs.object_key=rb.object_key AND rs.domain_id=rb.storage_domain_id))
               AND (
-                  (d.status='prepared' AND rb.id IS NOT NULL AND a.screening_disposition IN ('ignore','retain','review')
-                      AND a.publication_status<>'published'
+                  (d.status='prepared' AND rb.id IS NOT NULL AND ((a.screening_disposition IN ('ignore','retain','review')
+                      AND a.publication_status<>'published') OR {$published})
                       AND lower(v.extension) NOT IN ('zip','rar','7z')
                       AND lower(COALESCE(d.extension,'')) NOT IN ('zip','rar','7z'))
-                  OR d.status='unprocessable'
                   OR (d.status='expanded'
                       AND EXISTS (SELECT FROM prc_document_versions cv JOIN prc_documents child ON child.id=cv.document_id
                           WHERE cv.parent_version_id=v.id AND child.parent_document_id=d.id
@@ -387,7 +444,7 @@ final readonly class BlobRetentionRepository
                       AND NOT EXISTS (SELECT FROM prc_document_versions cv JOIN prc_document_blobs cb ON cb.id=cv.blob_id
                           WHERE cv.parent_version_id=v.id AND cb.evicted_at IS NULL))
               )
-              AND d.status IN ('prepared','expanded','unprocessable') AND d.retention_pinned_at IS NULL AND d.removed_at IS NULL
+              AND d.status IN ('prepared','expanded') AND d.retention_pinned_at IS NULL AND d.removed_at IS NULL
               AND src.access_schema_version=1 AND src.source_document_key IS NOT NULL AND btrim(src.source_document_key) <> ''
               AND src.access_descriptor->>'url' LIKE 'https://%/%' AND src.access_descriptor=jsonb_build_object('url',src.access_descriptor->>'url','expires_at',null)
               AND d.deduplicated_by_document_id IS NULL
@@ -402,7 +459,7 @@ final readonly class BlobRetentionRepository
                       AND NOT EXISTS (SELECT FROM prc_operation_intents i WHERE i.subject_kind='prc_document_versions'
                           AND i.subject_id=sv.id::text AND i.stage='prepare' AND i.state<>'terminal')))
               -- Скалярный подзапрос удерживает проверки ссылок у текущей версии.
-              AND (SELECT NOT EXISTS (SELECT FROM prc_estimates e WHERE e.document_version_id=v.id)
+              AND (SELECT ({$published} OR NOT EXISTS (SELECT FROM prc_estimates e WHERE e.document_version_id=v.id))
                   AND {$noAnalysisReferences}
                   AND NOT EXISTS (SELECT FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
                       AND i.subject_id=src.id::text AND i.stage='download' AND i.id<>prior.id AND i.cycle_seq>=prior.cycle_seq)
@@ -441,10 +498,10 @@ final readonly class BlobRetentionRepository
                   AND NOT EXISTS (SELECT FROM prc_document_representations r WHERE r.blob_id=b.id)
                   AND NOT EXISTS (SELECT FROM prc_ai_fixtures f WHERE f.document_id=d.id OR f.sha256=encode(b.content_hash,'hex'))
                   AND NOT EXISTS (SELECT FROM prc_ai_analyses x WHERE x.document_version_id=v.id AND (
-                      x.step<>'screening' OR x.status<>'succeeded' OR x.finished_at IS NULL OR x.review_status='rejected'
+                      (x.step<>'screening' AND (a.publication_status<>'published' OR x.analysis_run_id IS DISTINCT FROM a.id)) OR x.status<>'succeeded' OR x.finished_at IS NULL OR x.review_status='rejected'
                       OR NOT EXISTS (SELECT FROM prc_analysis_runs h WHERE h.id=x.analysis_run_id AND h.document_version_id=v.id)))
                   AND NOT EXISTS (SELECT FROM prc_analysis_runs r WHERE r.document_version_id=v.id AND (
-                      r.run_role<>'default' OR r.reused_from_run_id IS NOT NULL OR r.publication_status='published'
+                      r.run_role<>'default' OR r.reused_from_run_id IS NOT NULL OR (r.publication_status='published' AND r.id IS DISTINCT FROM a.id)
                       OR EXISTS (SELECT FROM prc_analysis_runs reused WHERE reused.reused_from_run_id=r.id)))
                   AND NOT EXISTS (SELECT FROM prc_document_representations r WHERE r.document_version_id=v.id AND (
                       r.meta->>'reused_from_representation_id' IS NOT NULL OR EXISTS (

@@ -228,3 +228,14 @@ test('физическая очистка повторно проверяет с
     Storage::disk($f->blob->disk)->assertExists($f->blob->objectKey);
     $this->assertDatabaseHas('prc_document_blobs', ['id' => $f->blob->id->value]);
 })->with(['fixture', 'estimate']);
+
+test('при обязательном IR прежнее представление защищено без подтверждения замены', function (): void {
+    $f = new RepresentationRetentionFixture;
+    $f->publish();
+    $repo = app(RepresentationRetentionRepository::class);
+    $candidate = $repo->candidates(7, 1)[0];
+    config(['intel.ir.enabled' => true]);
+    expect($repo->candidates(7, 1))->toBe([])
+        ->and($repo->retireVerified($candidate, 7))->toBeFalse();
+    $this->assertDatabaseHas('prc_document_representations', ['id' => $f->old]);
+});
