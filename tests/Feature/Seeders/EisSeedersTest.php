@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Dto\Platforms\Eis\EisSearchFilter;
 use App\Enums\Procurement\Crawler\ListingSortField;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Models\Procurement\Crawler\Crawler;
@@ -213,4 +214,29 @@ test('сидовый архивный профиль не передаёт ок�
         ->and($query['updateDateTo'])->toBe('08.08.2026')
         ->and($query)->not->toHaveKey('publishDateFrom')
         ->and($query)->not->toHaveKey('publishDateTo');
+});
+
+test('повторный сид сохраняет версии, фильтры, маршруты, расписание и активность профилей оператора', function (): void {
+    $this->seed(EisPlatformSeeder::class);
+    $this->seed(EisCrawlerProfileSeeder::class);
+
+    $profiles = Crawler::query()->with('registry')->orderBy('id')->get();
+    expect($profiles)->toHaveCount(3);
+    $before = [];
+    foreach ($profiles as $profile) {
+        $profile->update([
+            'filter' => new EisSearchFilter(okpd2Codes: ['42'], priceFrom: 250_000),
+            'schedule' => '15 2 * * *',
+            'route_profile_id' => '9bf85740-e758-4606-8a83-3ca4e0accf9a',
+            'is_active' => ! $profile->is_active,
+        ]);
+        $before[$profile->id] = $profile->refresh()->getRawOriginal();
+    }
+
+    $this->seed(EisCrawlerProfileSeeder::class);
+
+    expect(Crawler::query()->count())->toBe(3);
+    foreach ($profiles as $profile) {
+        expect($profile->refresh()->getRawOriginal())->toBe($before[$profile->id]);
+    }
 });
