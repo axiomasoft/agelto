@@ -48,7 +48,7 @@ test('полный enum стадий не активирует будущую с
     expect($inventory['current_item'])->toBe('P3.17')
         ->and(array_column($inventory['staging'], null, 'at')['P3.13']['active'])->toBe(array_column(StageCode::cases(), 'value'));
     foreach ($inventory['carriers'] as $table => $carrier) {
-        expect(array_key_exists($table, $inventory['baseline']['tables']))->toBe(in_array($carrier['create_at'], ['P1.6', 'P1.15', 'P2.1', 'P2.16', 'P2.18', 'P3.1', 'P3.8', 'P3.9', 'P3.12'], true), $table);
+        expect(array_key_exists($table, $inventory['baseline']['tables']))->toBe(in_array($carrier['create_at'], ['P1.6', 'P1.15', 'P2.1', 'P2.16', 'P2.18', 'P3.1', 'P3.8', 'P3.9', 'P3.12', 'P3.17'], true), $table);
     }
 })->group('ledger-authority');
 
