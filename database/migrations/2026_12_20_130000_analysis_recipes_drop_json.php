@@ -14,12 +14,7 @@ return new class extends Migration
     public function up(): void
     {
         DB::statement("SET LOCAL lock_timeout = '5s'");
-        // The ADD ... NOT VALID transaction has committed. New writes already enforce the FK.
-        DB::statement(<<<'SQL'
-            ALTER TABLE prc_analysis_runs
-                VALIDATE CONSTRAINT prc_analysis_runs_recipe_hash_fkey
-            SQL);
-
+        // A missing recipe must be reported even if the referencing constraint is missing too.
         DB::unprepared(<<<'SQL'
             DO $$
             DECLARE
@@ -38,6 +33,12 @@ return new class extends Migration
                         USING ERRCODE = '23514';
                 END IF;
             END $$;
+            SQL);
+
+        // The ADD ... NOT VALID transaction has committed. New writes already enforce the FK.
+        DB::statement(<<<'SQL'
+            ALTER TABLE prc_analysis_runs
+                VALIDATE CONSTRAINT prc_analysis_runs_recipe_hash_fkey
             SQL);
 
         // Only remove the insert bridge and redundant JSON after verifying every immutable recipe.

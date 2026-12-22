@@ -421,7 +421,7 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "057ba70bb5aceadcc7451980e84de7b0c2a824b2ee752f0e9ba114b1eded61d0",
+            "migration_sha256": "5839caf40cd86e07831aabf0e2711e9056d749f014ecf32d67be041c28f32f20",
             "ddl_sha256": "24f984bc315af4b7e91c9b8eea5ddc8d85e44e00334ad80d7ee971cd0ae7d7db",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
@@ -1232,7 +1232,7 @@
         },
         {
             "path": "database/migrations/2026_12_20_130000_analysis_recipes_drop_json.php",
-            "sha256": "5e5959cbe89cc925677b138b12d16b948c784b16ee25f1254861b6fe9b18f29c",
+            "sha256": "1dd70bcffc2ffe74c33a051ad38d181f42b057e474636618e5ba1aadcdbc34ed",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Удаление дублирующей колонки prc_analysis_runs.recipe_json и переходного sync-триггера после fail-closed проверки 100% соответствия prc_analysis_recipes."
