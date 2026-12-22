@@ -117,8 +117,16 @@ final class TestDatabaseBaseline
                     throw new LogicException("Test database baseline could not restore {$table}.");
                 }
             }
-            foreach ($baseline->sequences as $sequence => $position) {
-                $connection->select('SELECT setval(?::regclass, ?, ?)', [self::quote($sequence), $position['value'], $position['called']]);
+            // One round trip for all sequence positions, including uncalled sequences.
+            if ($baseline->sequences !== []) {
+                $values = [];
+                $bindings = [];
+                foreach ($baseline->sequences as $sequence => $position) {
+                    $values[] = '(?::regclass, ?::bigint, ?::boolean)';
+                    array_push($bindings, self::quote($sequence), $position['value'], $position['called']);
+                }
+                $connection->select('SELECT setval(seq, position_value, called) FROM (VALUES '
+                    .implode(', ', $values).') AS positions(seq, position_value, called)', $bindings);
             }
         });
 
@@ -131,12 +139,23 @@ final class TestDatabaseBaseline
      */
     private static function digests(Connection $connection, array $tables): array
     {
-        $digests = [];
-        foreach ($tables as $table) {
-            $digests[$table] = (string) $connection->scalar(
-                'SELECT md5(coalesce(string_agg(t::text, \'\' ORDER BY t::text), \'\')) FROM '.self::quote($table).' t'
-            );
+        if ($tables === []) {
+            return [];
         }
+
+        // Use the same row ordering and digest as the per-table queries, in one snapshot.
+        $queries = array_map(
+            static fn (string $table): string => 'SELECT ?::text AS relname, md5(coalesce(string_agg(t::text, \'\' ORDER BY t::text), \'\')) AS digest FROM '.self::quote($table).' t',
+            $tables,
+        );
+        $digests = [];
+        foreach ($connection->select(implode(' UNION ALL ', $queries), $tables) as $row) {
+            if (! is_object($row) || ! is_string($row->relname ?? null) || ! is_string($row->digest ?? null)) {
+                throw new LogicException('Invalid seed digest returned by PostgreSQL.');
+            }
+            $digests[$row->relname] = $row->digest;
+        }
+        ksort($digests);
 
         return $digests;
     }

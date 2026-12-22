@@ -18,8 +18,15 @@ test('baseline возвращает committed данные, seeded строки 
     // Earlier tests can advance a sequence without leaving rows (rolled-back inserts), so the
     // reference state is the baseline itself, not whatever this worker happened to have.
     expect(TestDatabaseBaseline::restore(DB::connection()))->toBeTrue();
+    $positions = static fn (): array => DB::table('pg_sequences')->where('schemaname', 'public')
+        ->orderBy('sequencename')->pluck('last_value', 'sequencename')->all();
+    $before = $positions();
+    expect(count($before))->toBeGreaterThan(1);
+    DB::select("SELECT nextval(format('%I.%I', schemaname, sequencename)::regclass) FROM pg_sequences WHERE schemaname = 'public'");
+    expect($positions())->not->toBe($before);
+
     $settings = DB::table('prc_settings')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all();
-    $sequence = DB::table('pg_sequences')->where('schemaname', 'public')->where('sequencename', 'prc_settings_id_seq')->value('last_value');
+    $sequence = $before['prc_settings_id_seq'];
 
     DB::table('cache')->insert(['key' => 'baseline-probe', 'value' => 'committed', 'expiration' => 1]);
     DB::table('prc_settings')->where('id', $settings[0]['id'])->delete();
@@ -27,6 +34,7 @@ test('baseline возвращает committed данные, seeded строки 
     DB::table('prc_settings')->insert(['group' => 'baseline', 'name' => 'probe', 'locked' => false, 'payload' => '1']);
 
     expect(TestDatabaseBaseline::restore(DB::connection()))->toBeTrue()
+        ->and($positions())->toBe($before)
         ->and(DB::table('cache')->count())->toBe(0)
         ->and(DB::table('prc_settings')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all())->toBe($settings)
         ->and(DB::table('pg_sequences')->where('schemaname', 'public')->where('sequencename', 'prc_settings_id_seq')->value('last_value'))->toBe($sequence);
