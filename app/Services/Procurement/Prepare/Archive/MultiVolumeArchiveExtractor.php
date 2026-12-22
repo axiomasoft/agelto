@@ -632,7 +632,7 @@ final readonly class MultiVolumeArchiveExtractor
         } catch (MissingSettings) {
             return null;
         } catch (QueryException $failure) {
-            throw new \App\Exceptions\Procurement\Process\PolicyUnavailableException('Unable to read archive acquisition policy from database.', previous: $failure);
+            throw new PolicyUnavailableException('Unable to read archive acquisition policy from database.', previous: $failure);
         }
     }
 }

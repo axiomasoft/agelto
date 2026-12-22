@@ -2,22 +2,29 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Screening\ScreeningDecision;
+use App\Dto\Procurement\Ai\Screening\StoredScreeningResult;
 use App\Dto\Procurement\Document\Download\DocumentHead;
+use App\Dto\Procurement\Document\Download\DocumentRange;
 use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Prepare\ExpandedArchiveResult;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
 use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
-use App\Dto\Procurement\Document\Download\DocumentRange;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
+use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Dto\Procurement\Process\Execution\StoreWorkData;
+use App\Dto\Procurement\Process\Execution\WorkIdentity;
 use App\Dto\Procurement\Process\Inputs\PrepareInput;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
+use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
@@ -43,18 +50,20 @@ use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\PrepareHandler;
 use App\Services\Procurement\Document\PreparePolicy;
+use App\Services\Procurement\Document\PrepareStageCodec;
 use App\Services\Procurement\Document\Retention\ArchiveMemberVerification;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Prepare\Archive\MultiVolumeArchiveGroup;
 use App\Services\Procurement\Prepare\Archive\MultiVolumeCompanionResult;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
+use App\Services\Procurement\Process\Contracts\ProcessClock;
+use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Support\Files\PipelineTemporaryFile;
-use App\Support\Time\Monotonic;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Facades\Storage;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
@@ -63,14 +72,6 @@ use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\StoredDocumentFixtures;
-use App\Dto\Procurement\Process\Execution\ExecutionContext;
-use App\Dto\Procurement\Process\Execution\StoreWorkData;
-use App\Dto\Procurement\Process\Execution\WorkIdentity;
-use App\Dto\Procurement\Process\Primitives\Duration;
-use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Services\Procurement\Document\PrepareStageCodec;
-use App\Services\Procurement\Process\Contracts\ProcessClock;
-use App\Services\Procurement\Process\Execution\StageRegistry;
 
 pest()->group('document-processing', 'document-storage-and-references');
 
@@ -418,7 +419,7 @@ test('Негатив: неполный многотомный архив отк�
         ->and($outcome->reason)->toBe(DeferralReason::WaitingReference);
 
     // Simulate 24h timeout elapsed by backdating wait deadline
-    $expired = (new \DateTimeImmutable)->modify('-1 hour')->format(\DateTimeInterface::ATOM);
+    $expired = (new DateTimeImmutable)->modify('-1 hour')->format(DateTimeInterface::ATOM);
     DB::table('prc_document_version_runtime_states')
         ->where('document_version_id', $primary['version']->id)
         ->where('namespace', MultiVolumeArchiveGroup::WAIT_NAMESPACE)
@@ -493,8 +494,8 @@ test('Негатив и GC: companion защищён от удаления и Ar
     });
     DB::table('prc_documents')->where('id', $child->id)->update(['status' => 'prepared']);
     $run = AiFixtures::pinScreening($reprId);
-    $decision = new App\Dto\Procurement\Ai\Screening\ScreeningDecision(ScreeningDisposition::Ignore, ScreeningDecisionReason::IgnoreRule, false);
-    $result = (new App\Dto\Procurement\Ai\Screening\StoredScreeningResult(1.0, 'Протокол', EstimateCardinality::None, [], null, 1, $decision))->toArray();
+    $decision = new ScreeningDecision(ScreeningDisposition::Ignore, ScreeningDecisionReason::IgnoreRule, false);
+    $result = (new StoredScreeningResult(1.0, 'Протокол', EstimateCardinality::None, [], null, 1, $decision))->toArray();
     DB::table('prc_analysis_runs')->where('id', $run->id->value)->update([
         'screening_result' => json_encode($result, JSON_THROW_ON_ERROR),
         'screening_result_schema_version' => 2,

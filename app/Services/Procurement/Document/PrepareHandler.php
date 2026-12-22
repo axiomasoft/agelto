@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Document;
 
+use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Prepare\ExpandedArchiveResult;
 use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
@@ -592,7 +593,7 @@ final readonly class PrepareHandler implements StageHandler
     }
 
     private function deferOrIncompleteMultiVolume(
-        \App\Dto\Procurement\Document\Download\DocumentHead $head,
+        DocumentHead $head,
         int $versionId,
         string $groupKey,
         string $reason,

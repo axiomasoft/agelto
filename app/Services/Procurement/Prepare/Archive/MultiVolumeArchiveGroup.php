@@ -266,7 +266,7 @@ final readonly class MultiVolumeArchiveGroup
                 if ($companion['volume_index'] !== $expectedIndex) {
                     return [
                         'status' => 'incomplete',
-                        'missing_reason' => "missing_zip_volume_z".str_pad((string) $expectedIndex, 2, '0', STR_PAD_LEFT),
+                        'missing_reason' => 'missing_zip_volume_z'.str_pad((string) $expectedIndex, 2, '0', STR_PAD_LEFT),
                         'primary' => $primary,
                         'ordered' => [],
                         'total_bytes' => 0,

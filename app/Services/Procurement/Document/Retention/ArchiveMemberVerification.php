@@ -6,11 +6,14 @@ namespace App\Services\Procurement\Document\Retention;
 
 use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\BlobRetentionCandidate;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
+use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\DocumentActionRepository;
 use App\Repositories\Procurement\Document\PrepareSourceRepository;
 use App\Services\Procurement\Document\BlobStore;
@@ -116,7 +119,7 @@ final readonly class ArchiveMemberVerification
      */
     private function verifyMultiVolume(
         BlobRetentionCandidate $candidate,
-        \App\Models\Procurement\Document\DocumentVersion $version,
+        DocumentVersion $version,
         BlobReference $archive,
         string $member,
         string $format,
@@ -155,9 +158,9 @@ final readonly class ArchiveMemberVerification
             $primaryFilename = null;
             foreach ($manifest['volumes'] as $vol) {
                 $ref = new BlobReference(
-                    id: new \App\Dto\Procurement\Process\Primitives\ProcessUuid($vol['blob_id']),
-                    domainId: new \App\Dto\Procurement\Process\Primitives\ProcessUuid($vol['storage_domain_id']),
-                    hash: new \App\Dto\Procurement\Process\Primitives\ContentHash($vol['content_hash']),
+                    id: new ProcessUuid($vol['blob_id']),
+                    domainId: new ProcessUuid($vol['storage_domain_id']),
+                    hash: new ContentHash($vol['content_hash']),
                     disk: $vol['disk'],
                     objectKey: $vol['object_key'],
                     sizeBytes: $vol['size_bytes'],
