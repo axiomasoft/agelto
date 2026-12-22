@@ -1,12 +1,14 @@
 # ЕИС за 2025 год · передача стенда 22.12.2026
 
+**[Актуальная проверка и перенос в main](eis-readiness.md)** · Рабочая папка `~/projects/agelto/agelto`. Годовой запуск закрыт. Ниже сохранена история до переноса.
+
 **[Следующей сессии — порядок работ, приёмка и перенос в основную папку](../../backlog/p0-eis-handoff.md).** Код первого этапа сохранён в `3480c3887`.
 
 ## Готовность после реализации первого этапа разбора
 
 **Допуска нет.** [Изменения и проверки](document-synthesis.md) в рабочем дереве поверх `eb14d0329`. [На 41 исходнике](synthesis-corpus.md) обнаружены локальные признаки у всех 28 известных положительных, также 8 ложных срабатываний из 13 отрицательных. Два отрицательных случая остались неопределёнными. По gold совпали 559/859 названий с номерами и 1 192/1 746 числовых полей позиций. На сканах не доказана полнота таблиц. [Повтор из intel](preflight-ir.md) проверен отдельно. Масштабирование по этому замеру преждевременно. Стоимость AgentHub, годовой объём и устойчивость при заполнении диска не проверены. Платный ИИ, годовой запуск, production CD и массовая очистка не выполнялись.
 
-**Годовой запуск заблокирован.** Чистая БД и архив для чтения проверены. В первом обследовании сетевого обхода не было. Ниже добавлена ограниченная сетевая проверка на копии. Испытана ветка `preflight/eis-20261222`, исходный SHA `c919254fc5f2462e3102934a9312171d960f1279`, код до `b6b8aa3b88ac70116c08d3f21591c60734bb4be8` включительно. Рабочее дерево `~/agelto-preflight-xwlJvLa0/review`. Перед интеграцией сверить ветку с актуальной main. [Все 32 пункта](../../backlog/p0-eis-prelaunch.md).
+**Годовой запуск заблокирован.** Чистая БД и архив для чтения проверены. В первом обследовании сетевого обхода не было. Ниже добавлена ограниченная сетевая проверка на копии. Испытана ветка `preflight/eis-20261222`, исходный SHA `c919254fc5f2462e3102934a9312171d960f1279`, код до `b6b8aa3b88ac70116c08d3f21591c60734bb4be8` включительно. Рабочее дерево `~/projects/agelto/agelto`. Результаты интеграции приведены в обновлении выше. [Все 32 пункта](../../backlog/p0-eis-prelaunch.md).
 
 ## Повторная проверка перед стартом · код cfc7690d8
 
@@ -100,6 +102,6 @@
 
 ### Развёртывание с нуля в изоляции
 
-Создать базы с разными именами, установить pg_partman, pg_stat_statements и pgstattuple с правами роли миграций. Применить `php artisan migrate --force`, `php artisan migrate --database=intel --path=database/migrations/intel --force` и `php artisan intel:partitions:ensure`. Затем `php artisan db:seed --class=BaseSeeder --force`. [Перенести закрытый каталог Proxyma](preflight-proxyma.md), выполнить `platform:sync-catalog`, `ops:budget audit` и `process:sync-documents`. Для уже развёрнутого тестового контура из review использовать `bash ../eis2025/check.sh -e CHECK='php artisan ops:budget audit'`. Старый agelto-check-app использует другой снимок и agelto_clean.
+Создать базы с разными именами, установить pg_partman, pg_stat_statements и pgstattuple с правами роли миграций. Применить `php artisan migrate --force`, `php artisan migrate --database=intel --path=database/migrations/intel --force` и `php artisan intel:partitions:ensure`. Затем `php artisan db:seed --class=BaseSeeder --force`. [Перенести закрытый каталог Proxyma](preflight-proxyma.md), выполнить `platform:sync-catalog`, `ops:budget audit` и `process:sync-documents`. Для уже развёрнутого тестового контура из основной папки использовать `bash "$HOME/agelto-preflight-xwlJvLa0/eis2025/check.sh" -e CHECK='php artisan ops:budget audit'`.
 
 Файл станции создаётся через `psql -XqAt -v ON_ERROR_STOP=1 -f scripts/ops/export-browsehub-catalog.sql` в закрытый файл при umask 077. Не выводить результат в журнал. Смонтировать его только на чтение в `/run/secrets/browsehub.json` и выполнить `php artisan db:seed --class=BrowseHubCatalogSeeder --force`. Передаётся хеш токена. Сам токен должен оставаться у работника. Повторный запуск проверен. Восстанавливаются одна станция и семь привязок pending_sync с desired_running=false. Далее [загрузить справочники](preflight-analytics.md). Зафиксировать отдельный дамп новых баз до выдачи заданий.

@@ -1,20 +1,22 @@
 # Независимая проверка корпуса смет, 22.12.2026
 
+**[Актуальная проверка и перенос в main](eis-readiness.md)** · Рабочая папка `~/projects/agelto/agelto`. Годовой запуск закрыт. Ниже сохранена история до переноса.
+
 **Приёмка не пройдена.** В [пофайловой таблице](synthesis-corpus.csv) приведены результаты запуска [скрипта проверки](../../scripts/ops/verify-document-synthesis.php). Пустые поля означают отсутствие измерения. Успех воспроизведения означает, что получены те же подготовленные байты. Точность чтения и полнота извлечения проверяются отдельно. Ни одна строка отчёта не разрешает удаление исходника или публикацию.
 
 ## Как повторить
 
-Из дерева review с изолированным комплектом предыдущего пилота. Для записи требуется отдельная пустая БД с именем `intel_synthesis_*` и схемой таблицы `intel_document_ir`. В этом опыте схему скопировали через `pg_dump -s -t public.intel_document_ir` с проверочной копии. После проверки снимок этой БД восстановили через `pg_dump -Fc` и `pg_restore` во вторую пустую БД. Ниже имена двух новых проверочных БД для повторения опыта.
+Из основной папки с изолированным комплектом предыдущего пилота. Для записи требуется отдельная пустая БД с именем `intel_synthesis_*` и схемой таблицы `intel_document_ir`. В этом опыте схему скопировали через `pg_dump -s -t public.intel_document_ir` с проверочной копии. После проверки снимок этой БД восстановили через `pg_dump -Fc` и `pg_restore` во вторую пустую БД. Ниже имена двух новых проверочных БД для повторения опыта.
 
 ```bash
-bash ../eis2025/check.sh --tmpfs /var/www/html/storage/app/private:rw,size=640m \
+bash "$HOME/agelto-preflight-xwlJvLa0/eis2025/check.sh" --tmpfs /var/www/html/storage/app/private:rw,size=640m \
   -e INTEL_DB_DATABASE=intel_synthesis_new \
-  -e CHECK='php -d memory_limit=768M scripts/ops/verify-document-synthesis.php --isolated-intel' > ../synthesis-final.jsonl
+  -e CHECK='php -d memory_limit=768M scripts/ops/verify-document-synthesis.php --isolated-intel' > "$HOME/agelto-preflight-xwlJvLa0"/synthesis-final.jsonl
 
 # После восстановления дампа во вторую проверочную БД
-bash ../eis2025/check.sh --tmpfs /var/www/html/resources/corpus/estimates/sources:ro,size=1m \
+bash "$HOME/agelto-preflight-xwlJvLa0/eis2025/check.sh" --tmpfs /var/www/html/resources/corpus/estimates/sources:ro,size=1m \
   -e INTEL_DB_DATABASE=intel_synthesis_restored \
-  -e CHECK='test -z "$(ls -A resources/corpus/estimates/sources)" && php -d memory_limit=768M scripts/ops/verify-document-synthesis.php --read-only-intel' > ../synthesis-restored.jsonl
+  -e CHECK='test -z "$(ls -A resources/corpus/estimates/sources)" && php -d memory_limit=768M scripts/ops/verify-document-synthesis.php --read-only-intel' > "$HOME/agelto-preflight-xwlJvLa0"/synthesis-restored.jsonl
 ```
 
 Код выхода 1 означает незакрытые расхождения. Последняя строка JSONL содержит сводку. В каждой из предыдущих строк один код документа. Реальные конвертеры и OCR запускаются с ограничениями `BoundedToolProcess`. Только аренда и heartbeat в `ToolContext` имитированы. Использованы настройки изолированного приложения, включая чтение локальных справочников. Модель и AgentHub не вызывались. Без флагов проверка сжатия и чтения выполняется в памяти. В замере с `--isolated-intel` каждый конверт дополнительно записан дважды через DocumentIrStore. Проверены дедупликация, чтение из БД и SHA канонического JSON. Внешний S3 не использовался. Пиковая память относится к PHP-процессу проверки без RSS дочерних инструментов. Пик временного диска не измерялся.
