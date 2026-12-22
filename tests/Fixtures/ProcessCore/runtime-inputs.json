@@ -532,11 +532,11 @@
             }
         },
         "browsehub": {
-            "commit": "7ec1c2cfb75c5e952735fd60501197e0ffff9cc9",
+            "commit": "3ba5fe9797d7b30d8babf58315451f33f53f9a5e",
             "packages": {
-                "packages/core": "0057eb0ffc824d1595e6911e1309c9eb91b7036c85a3593a2de610b0eb4a3025",
-                "packages/filament": "b8970a3106df568b3630f9a0077f53e3fcae9cb27a211b6b476d058a882f87d2",
-                "packages/proxyma-bridge": "0dd80458be2dec35aa66024d8c41d4c397898732793e4902555fc4da12d4cfc7"
+                "packages/core": "cf28ea9f3d46986a926d16c359b042d1ec3fa2fdaf55c2e117bd716fe2654026",
+                "packages/filament": "a4950e7080b914c8ded972b48e21b9cb587993f2eb9346042399a0941eb93105",
+                "packages/proxyma-bridge": "3f0812e0aa488615ddaa539f2962017c96a6be5165143325eee47b864a1f08b2"
             }
         },
         "controllm": {
@@ -551,17 +551,17 @@
             "commit": "909b7472e57af20eb65e85bbc7434a2c912655bb",
             "packages": {
                 "packages/core": "3f2dccf37974ecee915c959cfca46fbdd26af9e92f728c81a1c03d7c04d32798",
-                "packages/schema": "b09b9c8a96b71cc3fccc2c2d3506b4663cdd06454f75312c799408022fd97081",
-                "packages/plugins": "9731cb6434fbf351d289d312584be335348caa22dfa412c8be7a4e1467771be7",
+                "packages/filament": "945e3d5087ad2f3bd06a7c088bc18f0c0e209df691fbde8318033c49e0403c5c",
                 "packages/panels": "6a51d6866fe1a8755fc726b883d6d57e962247bfd33e90a6b2c5ccc9f6d9f385",
-                "packages/filament": "945e3d5087ad2f3bd06a7c088bc18f0c0e209df691fbde8318033c49e0403c5c"
+                "packages/plugins": "9731cb6434fbf351d289d312584be335348caa22dfa412c8be7a4e1467771be7",
+                "packages/schema": "b09b9c8a96b71cc3fccc2c2d3506b4663cdd06454f75312c799408022fd97081"
             }
         },
         "proxyma": {
-            "commit": "6436f04bd931025fb207ee492ecee09c98496a7c",
+            "commit": "cf4f402ffba3e081e8fa7eb5add8b4c65754276b",
             "packages": {
-                "packages/core": "8de643be13455ae9b46d8a4f99f2161130f72614913016e4064b28c9229e6362",
-                "packages/filament": "cd1e36d93bcd15b38b619288f3acd8b77084e929f06ccd483d654f47bc19c3bc"
+                "packages/core": "66a7ce59aea3c8db811f3e8c3d664f9494eda6f394561a9de7360668ca6a5889",
+                "packages/filament": "50621239b940bea00f7af0e958594a0fde4e6fc2d66f90166c3b2f3b1f60f085"
             }
         }
     }
