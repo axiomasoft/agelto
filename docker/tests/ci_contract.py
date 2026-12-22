@@ -585,6 +585,10 @@ fi
             total = rig.SHARDED_SUITES[suite]["total"]
             self.assertEqual(list(map(int, jobs[job]["strategy"]["matrix"]["shard"])), list(range(1, total + 1)))
 
+    def test_memory_database_only_for_disposable_matrix_jobs(self):
+        enabled = {job for job, spec in jobs.items() if spec.get("env", {}).get("CORE_TEST_PG_TMPFS") == "1"}
+        self.assertEqual(enabled, {"tests", "release-samples", "coverage-shards"})
+
     def test_evidence_and_manual_checks(self):
         samples = set(jobs["release-samples"]["strategy"]["matrix"]["sample"])
         self.assertEqual(samples, {group for group in rig.RELEASE_SAMPLE_GROUPS if not group.startswith("coverage")})

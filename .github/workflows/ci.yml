@@ -475,6 +475,8 @@ jobs:
           retention-days: 14
 
   tests:
+    env:
+      CORE_TEST_PG_TMPFS: '1'
     needs: [changes, fast-gate]
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
@@ -638,6 +640,8 @@ jobs:
           retention-days: 14
 
   release-samples:
+    env:
+      CORE_TEST_PG_TMPFS: '1'
     needs: [changes, fast-gate]
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
@@ -662,6 +666,8 @@ jobs:
           label: ${{ matrix.sample }}
 
   coverage-shards:
+    env:
+      CORE_TEST_PG_TMPFS: '1'
     needs: [changes, fast-gate]
     if: >-
       !cancelled() && needs.changes.result == 'success' &&

@@ -233,6 +233,31 @@ class RigGuardsTest(unittest.TestCase):
     def test_positive_resolved_compose_identity(self):
         self.assertEqual(rig.validate_config(self.config)["name"], "agelto_core_test")
 
+    def test_tmpfs_is_opt_in_and_confined_to_the_disposable_postgres_volume(self):
+        with patch.dict(os.environ, {"CORE_TEST_PG_TMPFS": "0"}):
+            disk = rig.config_identity()
+            self.assertFalse(disk["volumes"]["core-postgres"].get("driver_opts"))
+        with patch.dict(os.environ, {"CORE_TEST_PG_TMPFS": "1"}):
+            memory = rig.config_identity()
+            options = memory["volumes"]["core-postgres"]["driver_opts"]
+            self.assertEqual(options, {"type": "tmpfs", "device": "tmpfs", "o": "size=4g"})
+            self.assertEqual(memory["services"], disk["services"])
+            with self.assertRaises(rig.GuardError):
+                rig.validate_config(disk)
+            for name, driver, opts in (
+                ("core-storage", "local", options),
+                ("core-postgres", "remote", options),
+                ("core-postgres", "local", {**options, "device": "/var/lib/postgresql"}),
+                ("core-postgres", "local", {**options, "o": "bind"}),
+                ("core-postgres", "local", {**options, "o": "size=8g"}),
+            ):
+                with self.subTest(name=name, opts=opts), self.assertRaises(rig.GuardError):
+                    rig.check_volume_driver(name, driver, opts)
+        with patch.dict(os.environ, {"CORE_TEST_PG_TMPFS": "0"}), self.assertRaises(rig.GuardError):
+            rig.validate_config(memory)
+        with patch.dict(os.environ, {"CORE_TEST_PG_TMPFS": "/tmp"}), self.assertRaises(rig.GuardError):
+            rig.config_identity()
+
     def test_kit_mount_and_runner_path_cannot_diverge(self):
         config = copy.deepcopy(self.config)
         config["services"]["app"]["environment"]["AGELTO_DOC_KIT_BINARY"] = "/wrong"

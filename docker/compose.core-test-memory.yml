@@ -1,0 +1,8 @@
+# Only for disposable jobs. Keep the normal volume name, ownership checks and PGDATA.
+volumes:
+  core-postgres:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=4g
