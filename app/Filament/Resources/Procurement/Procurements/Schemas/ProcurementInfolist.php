@@ -512,7 +512,7 @@ class ProcurementInfolist
             ->columns(3)
             ->columnSpanFull()
             ->visible(fn (Procurement $record, mixed $livewire): bool => $record->exists
-                && $record->id !== null
+                && is_int($record->getKey())
                 && self::canViewDocuments()
                 && self::packageSnapshot($record, $livewire) !== null)
             ->headerActions([
@@ -557,7 +557,7 @@ class ProcurementInfolist
                     ->state(function (Procurement $record, mixed $livewire): ?string {
                         $snapshot = self::packageSnapshot($record, $livewire);
 
-                        return $snapshot?->observedAt->format('d.m.Y H:i').($snapshot !== null ? ' UTC' : '');
+                        return $snapshot?->observedAt->format('d.m.Y H:i \U\T\C');
                     })
                     ->helperText(function (Procurement $record, mixed $livewire): ?string {
                         $snapshot = self::packageSnapshot($record, $livewire);
@@ -684,7 +684,7 @@ class ProcurementInfolist
 
     private static function packageSnapshot(Procurement $record, mixed $livewire = null): ?PackageSnapshot
     {
-        if (! $record->exists || $record->id === null) {
+        if (! $record->exists || ! is_int($record->getKey())) {
             return null;
         }
 
@@ -712,7 +712,7 @@ class ProcurementInfolist
 
         try {
             return $cache[$record] = app(PackageReadRepository::class)
-                ->forProcurement($scope, (int) $record->getKey());
+                ->forProcurement($scope, $record->id);
         } catch (AuthorizationException) {
             return $cache[$record] = null;
         }

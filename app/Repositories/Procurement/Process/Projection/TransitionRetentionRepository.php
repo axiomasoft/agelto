@@ -153,6 +153,9 @@ final readonly class TransitionRetentionRepository
                 }
 
                 foreach ($rows as $row) {
+                    if (! $row instanceof \stdClass || ! is_string($row->occurred_at) || ! is_string($row->event_id)) {
+                        throw new RuntimeException('Invalid transition archive cursor.');
+                    }
                     $fields = [];
                     foreach (self::ARCHIVE_COLUMNS as $column) {
                         $value = $row->{$column} ?? null;
@@ -160,8 +163,8 @@ final readonly class TransitionRetentionRepository
                     }
                     $writeLine(implode(',', $fields)."\n");
                     $rowCount++;
-                    $lastOccurredAt = (string) ($row->occurred_at ?? '');
-                    $lastEventId = (string) ($row->event_id ?? '');
+                    $lastOccurredAt = $row->occurred_at;
+                    $lastEventId = $row->event_id;
                 }
             } while (count($rows) === self::EXPORT_CHUNK_SIZE);
         } finally {
@@ -216,6 +219,9 @@ final readonly class TransitionRetentionRepository
     {
         if ($value === null) {
             return '';
+        }
+        if (! is_scalar($value)) {
+            throw new RuntimeException('Invalid transition archive field.');
         }
         $string = is_bool($value) ? ($value ? 't' : 'f') : (string) $value;
         if ($string === '') {

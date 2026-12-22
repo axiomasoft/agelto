@@ -55,7 +55,7 @@ class ViewProcurement extends ViewRecord
         $this->packageSnapshotLoaded = true;
         $record = $this->getRecord();
 
-        if (! $record->exists || $record->id === null || ! ProcurementResource::canView($record) || ! self::canViewDocuments()) {
+        if (! $record->exists || ! is_int($record->getKey()) || ! ProcurementResource::canView($record) || ! self::canViewDocuments()) {
             return $this->memoizedPackageSnapshot = null;
         }
 
@@ -68,7 +68,7 @@ class ViewProcurement extends ViewRecord
 
         try {
             return $this->memoizedPackageSnapshot = app(PackageReadRepository::class)
-                ->forProcurement($scope, (int) $record->getKey());
+                ->forProcurement($scope, $record->id);
         } catch (AuthorizationException) {
             return $this->memoizedPackageSnapshot = null;
         }

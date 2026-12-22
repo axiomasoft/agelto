@@ -16,10 +16,10 @@ use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Procurement;
+use App\Support\Time\Monotonic;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
-use Illuminate\Database\Query\Expression;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -46,7 +46,7 @@ final readonly class BaselineSearchRepository
      */
     public function search(PackageReadScope $scope, BaselineSearchQuery $query): BaselineSearchResult
     {
-        $startedAt = hrtime(true);
+        $startedAt = Monotonic::nanoseconds();
 
         if ($scope->tenantId !== null) {
             throw new InvalidArgumentException('v1 baseline search invariant violated: tenant_id must be NULL.');
@@ -385,7 +385,43 @@ final readonly class BaselineSearchRepository
             ->toBase();
 
         $scopedSql = $scopedDocs->toSql();
-        $scopedBindings = $scopedDocs->getBindings();
+        $validIds = $scopedDocs->newQuery()
+            ->fromSub(<<<SQL
+                WITH RECURSIVE scoped_docs AS ({$scopedSql}),
+                valid_chain AS (
+                    SELECT
+                        d.id,
+                        d.procurement_id,
+                        d.platform_id,
+                        d.current_version_id,
+                        0 AS depth,
+                        ARRAY[d.id] AS path
+                    FROM scoped_docs d
+                    WHERE d.parent_document_id IS NULL
+                    UNION ALL
+                    SELECT
+                        c.id,
+                        c.procurement_id,
+                        c.platform_id,
+                        c.current_version_id,
+                        vc.depth + 1 AS depth,
+                        vc.path || c.id AS path
+                    FROM scoped_docs c
+                    JOIN valid_chain vc
+                      ON vc.id = c.parent_document_id
+                     AND vc.procurement_id = c.procurement_id
+                     AND vc.platform_id = c.platform_id
+                    JOIN prc_document_versions cv
+                      ON cv.id = c.current_version_id
+                     AND cv.document_id = c.id
+                    WHERE vc.depth < 10
+                      AND NOT (c.id = ANY(vc.path))
+                      AND (cv.parent_version_id IS NULL OR cv.parent_version_id = vc.current_version_id)
+                )
+                SELECT id FROM valid_chain
+                SQL, 'valid_docs')
+            ->addBinding($scopedDocs->getBindings(), 'from')
+            ->select('valid_docs.id');
 
         $query = (clone $documentsScope)
             ->publicPlatform()
@@ -404,52 +440,10 @@ final readonly class BaselineSearchRepository
                     ->whereColumn('pd.document_id', 'prc_documents.id')
                     ->whereNotNull('pd.removed_at');
             })
-            ->whereRaw(
-                new Expression(
-                    <<<SQL
-                    (
-                        prc_documents.parent_document_id IS NULL
-                        OR EXISTS (
-                            WITH RECURSIVE scoped_docs AS ({$scopedSql}),
-                            valid_chain AS (
-                                SELECT
-                                    d.id,
-                                    d.procurement_id,
-                                    d.platform_id,
-                                    d.current_version_id,
-                                    0 AS depth,
-                                    ARRAY[d.id] AS path
-                                FROM scoped_docs d
-                                WHERE d.parent_document_id IS NULL
-                                UNION ALL
-                                SELECT
-                                    c.id,
-                                    c.procurement_id,
-                                    c.platform_id,
-                                    c.current_version_id,
-                                    vc.depth + 1 AS depth,
-                                    vc.path || c.id AS path
-                                FROM scoped_docs c
-                                JOIN valid_chain vc
-                                  ON vc.id = c.parent_document_id
-                                 AND vc.procurement_id = c.procurement_id
-                                 AND vc.platform_id = c.platform_id
-                                JOIN prc_document_versions cv
-                                  ON cv.id = c.current_version_id
-                                 AND cv.document_id = c.id
-                                WHERE vc.depth < 10
-                                  AND NOT (c.id = ANY(vc.path))
-                                  AND (cv.parent_version_id IS NULL OR cv.parent_version_id = vc.current_version_id)
-                            )
-                            SELECT 1
-                            FROM valid_chain vc
-                            WHERE vc.id = prc_documents.id
-                        )
-                    )
-                    SQL
-                ),
-                $scopedBindings,
-            )
+            ->where(static function (Builder $docs) use ($validIds): void {
+                $docs->whereNull('prc_documents.parent_document_id')
+                    ->orWhereIn('prc_documents.id', $validIds);
+            })
             ->select([
                 'prc_documents.id as document_id',
                 'prc_documents.procurement_id',
@@ -475,7 +469,7 @@ final readonly class BaselineSearchRepository
 
         $titles = [];
         foreach ($rows as $row) {
-            $titles[$this->requireInt($row->getAttribute('id'), 'prc_procurements.id')] = (string) ($row->getAttribute('title') ?? '');
+            $titles[$this->requireInt($row->getAttribute('id'), 'prc_procurements.id')] = $this->nullableString($row->getAttribute('title')) ?? '';
         }
 
         return $titles;
@@ -762,7 +756,7 @@ final readonly class BaselineSearchRepository
 
     private function elapsedMs(int $startedAt): float
     {
-        return round((hrtime(true) - $startedAt) / 1_000_000, 3);
+        return round((Monotonic::nanoseconds() - $startedAt) / 1_000_000, 3);
     }
 
     private function requireInt(mixed $value, string $column): int

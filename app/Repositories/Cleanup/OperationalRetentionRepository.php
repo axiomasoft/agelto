@@ -10,6 +10,7 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\CleanupResult;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
+use App\Support\Database\SqlRow;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
@@ -772,8 +773,7 @@ final readonly class OperationalRetentionRepository
                     return CleanupResult::counted(0, false);
                 }
 
-                /** @var list<string> $ids */
-                $ids = array_map(static fn (object $row): string => (string) $row->id, $lockedRows);
+                $ids = array_map(static fn (mixed $row): string => SqlRow::from($row)->string('id'), $lockedRows);
                 $placeholders = implode(', ', array_fill(0, count($ids), '?::uuid'));
                 $deletedRows = DB::select(
                     $deleteSqlBuilder($placeholders),
