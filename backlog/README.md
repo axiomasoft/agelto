@@ -10,6 +10,7 @@
 - [x] **Довести новый CI до 100% зелёного** — в прогоне `50285178233` (`2139b12b`) **100% `success`** по всем джобам (`tests 1..4`, `faults 1..2`, `unit`, `kit-contract`, `quality`, `build-security`, `lint`, `phpstan`, `dependencies`, `docs`, `Workflow contracts`) за **~15 минут**.
 
 ## P0 — Критическая надёжность конвейера
+- [ ] [Предстартовая проверка полного обхода ЕИС](p0-eis-prelaunch.md) — чистый стенд, полнота смет, загрузка под анализ, лимит диска, жизненный цикл данных и восстановление. Запуск отложен.
 - [x] [Liveness & Anti-Starvation тесты в CI и стабильность `process-feeder`](p0-liveness-and-anti-starvation.md) — выпилен `auto_download_enabled`, починен `Seq Scan` в `pendingManualDownloadDocumentIds()` (`39.1s → 77ms`), добавлены 15+ Liveness/Anti-Starvation тестов.
 
 ## P1 — Продакшен-готовность, документация и контрактное покрытие
