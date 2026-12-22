@@ -760,7 +760,11 @@ test('терминальный вебхук на blocked(provider_result_unknown
 
 test('подписанный connection_id привязывает доставку к одному подключению даже при совпадающих секретах', function (): void {
     $period = FinancialFixtures::reset();
-    $sharedSecret = 'shared-synthetic-webhook-secret';
+    $vector = json_decode(file_get_contents(base_path('tests/Fixtures/agenthub-webhook.json')), true, flags: JSON_THROW_ON_ERROR);
+    $sharedSecret = $vector['secret'];
+    $body = $vector['body'];
+    $payload = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
+    expect(signedWebhookHeaders($body, $sharedSecret, $vector['timestamp'])['X-AgentHub-Signature-256'])->toBe($vector['signature']);
     config([
         'llm.agenthub.connections.alpha' => [
             'origin' => 'http://agenthub-alpha:8080',
@@ -781,8 +785,8 @@ test('подписанный connection_id привязывает доставк
 
     [$work, $lease, , , $authorized] = FinancialFixtures::authorized($period);
     $physical = $authorized->physicalCallId;
-    $jobId = ProcessUuid::random()->value;
-    $eventId = ProcessUuid::random()->value;
+    $jobId = $payload['job_id'];
+    $eventId = $payload['event_id'];
 
     app(AsyncOperationRepository::class)->create($physical, 'alpha', hash('sha256', 'req-conn-bind'), null, 540);
     DB::table('llm_async_operations')->where('physical_call_id', $physical)->update([
@@ -795,12 +799,6 @@ test('подписанный connection_id привязывает доставк
         new StageDeferred(DeferralReason::WaitingRemoteJob, new RetryAt(new DateTimeImmutable('+45 seconds'))),
     );
 
-    $body = json_encode([
-        'event_id' => $eventId,
-        'job_id' => $jobId,
-        'status' => 'COMPLETED',
-        'connection_id' => 'alpha',
-    ], JSON_THROW_ON_ERROR);
     $sig = signedWebhookHeaders($body, $sharedSecret)['X-AgentHub-Signature-256'];
 
     // Доставка события alpha на beta с тем же секретом отклоняется до любых записей и пробуждений.
