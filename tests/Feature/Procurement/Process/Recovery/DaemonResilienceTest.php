@@ -203,7 +203,7 @@ test('при сбое producer и одной lane feeder одним обновл
         ->and(DB::table('prc_process_outbox')->whereIn('message_id', [$parent->value, $child->value])->whereNotNull('published_at')->whereNull('claim_token')->whereNull('last_error_code')->count())->toBe(2)
         ->and([$waiting->published_at, $waiting->claim_token, $waiting->claim_until, $waiting->last_error_code])->toBe([null, null, null, 'feed_tick_failed'])
         ->and($publishUpdates)->toHaveCount(1)
-        ->and($publishUpdates[0])->toContain('message_id = ANY(?::uuid[])');
+        ->and(substr_count($publishUpdates[0], 'created_at = ?::timestamptz AND message_id = ? AND kind = ? AND claim_token = ?'))->toBe(2);
 });
 
 test('массовое освобождение выполняет один запрос и сохраняет чужой захват и опубликованную запись', function (): void {
@@ -247,7 +247,7 @@ test('массовое освобождение выполняет один за
         ->and($rows[$published->value]->published_at)->not->toBeNull()
         ->and($rows[$published->value]->last_error_code)->toBeNull()
         ->and($releaseUpdates)->toHaveCount(1)
-        ->and($releaseUpdates[0])->toContain('message_id = ANY(?::uuid[])');
+        ->and(substr_count($releaseUpdates[0], 'created_at = ?::timestamptz AND message_id = ? AND kind = ? AND claim_token = ?'))->toBe(count($claims));
 });
 
 test('четыре отсрочки проекции не расходуют бюджет ошибок и старый токен не может записать ошибку', function (): void {

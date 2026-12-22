@@ -12,13 +12,23 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 test('fresh schema has a continuous rolling historical and premake window for every configured partitioned table', function () {
-    $start = now('UTC')->startOfMonth()->subMonthsNoOverflow(12);
-    $end = now('UTC')->startOfMonth()->addMonthsNoOverflow(config('partitioning.premake'));
-
-    foreach (array_keys(config('partitioning.tables')) as $table) {
-        $coverage = app(PartitionCoverage::class);
-        for ($month = $start->copy(); $month->lte($end); $month->addMonthNoOverflow()) {
-            expect($coverage->hasCoverageFor($table, $month))->toBeTrue();
+    $coverage = app(PartitionCoverage::class);
+    $history = [
+        'prc_events' => 12,
+        'prc_revisions' => 12,
+        'prc_process_outbox' => 1,
+        'prc_process_transitions' => 3,
+        'prc_process_projection_receipts' => 7,
+    ];
+    $today = now('UTC')->startOfDay();
+    foreach (config('partitioning.tables') as $table => $settings) {
+        $daily = is_array($settings) && $settings['interval'] === 'daily';
+        $premake = is_array($settings) ? $settings['premake'] : config('partitioning.premake');
+        for ($offset = -$history[$table]; $offset <= $premake; $offset++) {
+            $at = $daily
+                ? $today->copy()->addDays($offset)
+                : $today->copy()->startOfMonth()->addMonthsNoOverflow($offset);
+            expect($coverage->hasCoverageFor($table, $at))->toBeTrue($table.' '.$at->toDateString());
         }
     }
 });

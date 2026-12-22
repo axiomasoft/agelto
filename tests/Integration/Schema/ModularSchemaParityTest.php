@@ -47,8 +47,9 @@ test('adopted llm_* and bh_* tables match fresh package migrations with zero sch
             }
         }
 
-        // Индексы Agelto поверх схем пакетов (миграции 2026_12_17_110000 и 2026_12_19_100000).
+        // Индексы Agelto поверх схем пакетов (миграции 2026_12_17_110000, 2026_12_19_100000 и 2026_12_20_110000).
         DB::unprepared('CREATE INDEX prc_bh_artifact_gc_idx ON bh_tasks (artifact_ref) WHERE artifact_ref IS NOT NULL');
+        DB::unprepared("CREATE INDEX bh_tasks_retention_terminal_idx ON bh_tasks (status, updated_at, id) WHERE status IN ('consumed', 'failed')");
         DB::unprepared('CREATE INDEX llm_calls_failure_call_idx ON llm_provider_calls (failure_code, physical_call_id) WHERE failure_code IS NOT NULL');
         DB::unprepared(<<<'SQL'
             CREATE INDEX llm_async_ingest_invalid_idx ON llm_async_operations (physical_call_id)
