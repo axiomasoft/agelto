@@ -137,3 +137,21 @@ test('baseline восстанавливает точное значение и i
         DB::beginTransaction();
     }
 });
+
+test('параметры запроса изолированного стенда передаются серверу без эмуляции', function () {
+    $pdo = DB::connection()->getPdo();
+    expect((bool) $pdo->getAttribute(PDO::ATTR_EMULATE_PREPARES))->toBeFalse();
+
+    $statement = $pdo->prepare('SELECT ?::text AS payload, ?::boolean AS flag, ?::int AS optional /* rig_params_probe */');
+    $payload = "кавычка ' и ?::text";
+    $statement->bindValue(1, $payload);
+    $statement->bindValue(2, false, PDO::PARAM_BOOL);
+    $statement->bindValue(3, null, PDO::PARAM_NULL);
+    $statement->execute();
+    expect($statement->fetch(PDO::FETCH_ASSOC))->toBe(['payload' => $payload, 'flag' => false, 'optional' => null]);
+
+    if (getenv('PROCESS_CORE_TEST') === '1') {
+        expect(DB::scalar("SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE 'SELECT %/* rig_params_probe */'"))
+            ->toBe(0);
+    }
+});

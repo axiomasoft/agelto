@@ -5,8 +5,14 @@ declare(strict_types=1);
 use App\Support\SecretValue;
 use Illuminate\Support\Str;
 use Pdo\Mysql;
+use Pdo\Pgsql;
 
 $secret = [SecretValue::class, 'resolve'];
+
+// The isolated rig executes each statement once. Keep native PostgreSQL parameters
+// but send them with the query, without a separate named PREPARE and DEALLOCATE.
+$testOptions = extension_loaded('pdo_pgsql') && env('APP_ENV') === 'testing'
+    && env('PROCESS_CORE_TEST') === '1' ? [Pgsql::ATTR_DISABLE_PREPARES => true] : [];
 
 return [
 
@@ -107,7 +113,7 @@ return [
             'migration_statement_timeout' => env('DB_MIGRATION_STATEMENT_TIMEOUT', '60s'),
             'options' => extension_loaded('pdo_pgsql') ? [
                 PDO::ATTR_TIMEOUT => (int) env('DB_CONNECT_TIMEOUT', 5),
-            ] : [],
+            ] + (env('DB_HOST') === 'core-postgres' ? $testOptions : []) : [],
         ],
 
         'intel' => [
@@ -127,7 +133,7 @@ return [
             'migration_statement_timeout' => env('DB_MIGRATION_STATEMENT_TIMEOUT', '60s'),
             'options' => extension_loaded('pdo_pgsql') ? [
                 PDO::ATTR_TIMEOUT => (int) env('INTEL_DB_CONNECT_TIMEOUT', 5),
-            ] : [],
+            ] + (env('INTEL_DB_HOST') === 'core-postgres' ? $testOptions : []) : [],
         ],
 
         'pulse' => [
