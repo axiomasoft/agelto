@@ -36,6 +36,8 @@ jobs:
       migrations: ${{ steps.plan.outputs.migrations }}
       compare: ${{ steps.plan.outputs.compare }}
       build_docs: ${{ steps.plan.outputs.build_docs }}
+      new_php_files: ${{ steps.plan.outputs.new_php_files }}
+      new_php_files_base_available: ${{ steps.plan.outputs.new_php_files_base_available }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -700,6 +702,8 @@ jobs:
       - name: Verify provenance, merge coverage and enforce floors
         env:
           COMPARE: ${{ needs.changes.outputs.compare }}
+          NEW_PHP_FILES: ${{ needs.changes.outputs.new_php_files }}
+          NEW_PHP_FILES_BASE_AVAILABLE: ${{ needs.changes.outputs.new_php_files_base_available }}
         run: |
           sudo mkdir -p /var/www/html
           sudo mount --bind "$GITHUB_WORKSPACE" /var/www/html
@@ -710,6 +714,15 @@ jobs:
           python3 docker/scripts/merge-coverage-shards.py ci-artifacts/groups
           python3 docker/scripts/check-coverage-floor.py tests/performance-budget.json "$report/coverage-clover.xml"
           python3 docker/scripts/check-sample-budget.py coverage tests/performance-budget.json "$report"
+          base_args=()
+          if [[ "$NEW_PHP_FILES_BASE_AVAILABLE" == false ]]; then base_args=(--base-missing); fi
+          python3 docker/scripts/check-new-file-coverage.py \
+            --clover "$report/coverage-clover.xml" \
+            --files-json "${NEW_PHP_FILES:-[]}" \
+            --expected-sha "$GITHUB_SHA" \
+            --provenance "$report/provenance-coverage.json" \
+            --summary "$GITHUB_STEP_SUMMARY" \
+            "${base_args[@]}"
           if [[ "$COMPARE" == true ]]; then
             python3 docker/scripts/compare-coverage-shards.py ci-artifacts/reference "$report"
           fi
@@ -927,6 +940,7 @@ jobs:
       - env:
           SCOPE: ${{ inputs.scope }}
           REQUIRED: ${{ needs.changes.outputs.jobs }}
+          NEW_PHP_FILES: ${{ needs.changes.outputs.new_php_files }}
           RESULTS: ${{ toJSON(needs) }}
         run: python3 -B docker/scripts/ci/plan.py gate
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

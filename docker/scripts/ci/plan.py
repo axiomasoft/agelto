@@ -12,6 +12,7 @@ COVERAGE = {".github/actions/release-sample/action.yml",
             "docker/tests/process-core/rig.py", "phpunit.xml", "docker/scripts/collect-release-quality-evidence.sh",
             "docker/scripts/release-quality-groups.py", "docker/scripts/merge-coverage-shards.py",
             "docker/scripts/compare-coverage-shards.py", "docker/scripts/merge-subprocess-coverage.php",
+            "docker/scripts/check-new-file-coverage.py",
             "app/Services/Procurement/Prepare/Tools/SubprocessCoverageBridge.php"}
 FRONTEND = {"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "vite.config.js"}
 COMPOSER = {"composer.json", "composer.lock", "docker/private-vendors.lock.json"}
@@ -20,11 +21,12 @@ COMPOSER = {"composer.json", "composer.lock", "docker/private-vendors.lock.json"
 SQUAWK_BASE = "6e60b80c78d94845954205849dea9bd5e8f77380"
 
 
-def route(event, scope, paths):
+def route(event, scope, paths, new_php_files=None):
     if event not in {"pull_request", "merge_group", "push", "workflow_dispatch", "release"}:
         raise ValueError(f"Unknown event: {event}")
     release = event == "release" or event == "workflow_dispatch" and scope != "routine"
     paths = set(paths or ())
+    new_files = list(new_php_files or ())
     known = FRONTEND | COMPOSER | {"Makefile", "artisan", "pint.json", ".squawk.toml",
                                   "phpunit.xml", "tools/deny.toml"}
     prefixes = ("docs/", "scripts/", "app/", "bootstrap/", "config/", "database/", "lang/",
@@ -53,7 +55,8 @@ def route(event, scope, paths):
     crates = [name for name, enabled in (("estimates-kit", kit), ("agelto-supervisor", supervisor)) if enabled]
     coverage = event == "pull_request" and (bool(paths & COVERAGE) or touches("docker/tests/process-core/test_merge_coverage",
                                  "docker/tests/process-core/test_compare_coverage", ".github/actions/release-sample/"))
-    php |= coverage
+    new_file_coverage = event in {"pull_request", "merge_group"} and bool(new_files)
+    php |= coverage or new_file_coverage
     browser = ci or touches("docker-compose", "docker/compose", "docker/php/entrypoint", "docker/scheduler",
                              "e2e/", "playwright.config.", "docker/tests/clean-install-e2e.sh",
                              "app/Filament/", "app/Guards/", "app/Policies/", "resources/views/", "routes/web.php",
@@ -85,7 +88,7 @@ def route(event, scope, paths):
         jobs.add("build-security")
     if browser:
         jobs.add("e2e")
-    if coverage:
+    if coverage or new_file_coverage:
         jobs.update({"coverage-shards", "coverage-merge"})
     if release:
         jobs.update(RELEASE)
@@ -104,10 +107,51 @@ def changed(base):
     return set(raw.decode().split("\0")) - {""}
 
 
+def new_app_php_files(base, cwd=None):
+    """Return new/copied/modified-rename PHP files under app/; pure renames (R100) are excluded."""
+    if not base or base == "0" * 40:
+        return None
+    if not re.fullmatch("[a-f0-9]{40}", base):
+        raise ValueError("Invalid base SHA")
+    if subprocess.run(["git", "cat-file", "-e", base + "^{commit}"], capture_output=True, cwd=cwd).returncode:
+        return None
+    raw = subprocess.check_output(
+        ["git", "diff", "--name-status", "-M", "-C", "-z", base, "HEAD", "--", "app/"],
+        cwd=cwd,
+    )
+    tokens = [tok for tok in raw.decode().split("\0") if tok != ""]
+    selected = set()
+    i = 0
+    while i < len(tokens):
+        status = tokens[i]
+        code = status[0]
+        if code in {"R", "C"}:
+            if i + 2 >= len(tokens):
+                raise ValueError(f"Malformed git diff --name-status output near {status!r}")
+            new_path = tokens[i + 2]
+            i += 3
+            if code == "C" and new_path.endswith(".php"):
+                selected.add(new_path)
+            elif code == "R" and status != "R100" and new_path.endswith(".php"):
+                selected.add(new_path)
+        else:
+            if i + 1 >= len(tokens):
+                raise ValueError(f"Malformed git diff --name-status output near {status!r}")
+            path = tokens[i + 1]
+            i += 2
+            if code == "A" and path.endswith(".php"):
+                selected.add(path)
+    return sorted(selected)
+
+
 def plan():
     event = os.environ["GITHUB_EVENT_NAME"]
-    paths = changed(os.environ.get("BASE_SHA"))
-    result = route(event, os.environ.get("SCOPE"), paths)
+    base = os.environ.get("BASE_SHA")
+    paths = changed(base)
+    new_files = new_app_php_files(base)
+    result = route(event, os.environ.get("SCOPE"), paths, new_php_files=new_files)
+    result["new_php_files"] = new_files if new_files is not None else []
+    result["new_php_files_base_available"] = new_files is not None
     migrations = set()
     if "schema" in result["jobs"]:
         if paths is None or any(p == ".squawk.toml" or p.startswith(("database/migrations/support/",
@@ -170,7 +214,8 @@ if __name__ == "__main__":
                           f"{outputs.get('digest', '')} |", file=summary)
         bad = failed(required, statuses, fast)
         event = os.getenv("GITHUB_EVENT_NAME")
-        if event and event != "pull_request" and required != route(event, os.getenv("SCOPE"), None)["jobs"]:
+        gate_new_files = json.loads(os.getenv("NEW_PHP_FILES") or "[]")
+        if event and event != "pull_request" and required != route(event, os.getenv("SCOPE"), None, new_php_files=gate_new_files)["jobs"]:
             sys.exit("Incomplete full CI plan")
         if not fast and not bad:
             for consumer, producer in (("e2e", "build-security"), ("timings", "timings")):
