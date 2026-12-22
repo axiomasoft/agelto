@@ -14,6 +14,13 @@ use Tests\Support\ProcessCore\PromptWorkspace;
 use Tests\Support\TestEnvironmentGuard;
 use Tests\Support\TestFilesystemIsolation;
 use Tests\Support\TestIdentity;
+use Tests\TestCase;
+
+test('обычный Unit получает приложение Laravel с изолированной файловой системой', function (): void {
+    expect($this)->toBeInstanceOf(TestCase::class)
+        ->and(app()->environment())->toBe('testing');
+    TestEnvironmentGuard::assertIsolatedTestFilesystem(app());
+});
 
 test('install clock фиксирует mutable и immutable время только для isolated install', function (): void {
     $rig = getenv('PROCESS_CORE_TEST');
