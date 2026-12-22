@@ -18,22 +18,26 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Repositories\Procurement\BrowseHub\BrowseHubTaskReadRepository;
 use App\Repositories\Procurement\Document\ArtifactGcRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\DownloadHandler;
 use App\Services\Procurement\Document\DownloadPolicy;
+use App\Services\Procurement\Network\BrowserProfileCapacity;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use BrowseHub\Application\Sync\WorkstationSyncService;
+use BrowseHub\Application\Tasks\UploadLockGuard;
 use BrowseHub\Configuration\BrowseHubOptions;
 use BrowseHub\Configuration\LocksOptions;
 use BrowseHub\Configuration\MultipartOptions;
 use BrowseHub\Configuration\TasksOptions;
 use BrowseHub\Database\SchemaTables;
 use GuzzleHttp\Client;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -44,6 +48,7 @@ use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Catalog\EgressIdentity;
 use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Domain\Catalog\RouteKind;
+use Proxyma\Domain\Catalog\SetRouteEnabledCommand;
 use Proxyma\Domain\Catalog\UpsertEndpointCommand;
 use Proxyma\Domain\Catalog\UpsertRouteCommand;
 use Proxyma\Domain\Catalog\UpsertRouteProfileCommand;
@@ -218,6 +223,41 @@ function seedPendingDesktopTask(
 
     return $task->id;
 }
+
+test('один снимок пула на расчёт и пустой опрос без повторного чтения, отзыв действует сразу', function (): void {
+    new DownloadFixtures($this->wire);
+    $one = provisionAppliedWorkstation('ws-one', 'one');
+    provisionAppliedWorkstation('ws-two', 'two');
+    $sync = app(WorkstationSyncService::class);
+    $capacity = fn () => BrowserProfileCapacity::forRoute(app(BrowseHubTaskReadRepository::class), $sync, 'default', 'eis-download', false);
+    $reads = 0;
+    DB::listen(static function (QueryExecuted $query) use (&$reads): void {
+        if (str_contains($query->sql, 'from "pxm_route_profiles" where "tenant_key" = ? and "id"')) {
+            $reads++;
+        }
+    });
+    expect($capacity()->profiles)->toBe(2)->and($reads)->toBe(1);
+    $reads = 0;
+    $poll = fn () => $this->withToken($one['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => 'one', 'route_profile_key' => 'eis-download',
+    ]);
+    $poll()->assertNoContent();
+    expect($reads)->toBe(1);
+
+    $disable = new SetRouteEnabledCommand(new Uuid($one['route_id']), TenantKey::system(), false,
+        new CatalogMutationActor(new ActorRef('worker', 'fixture-caller'), 'disable route', 1, 'disable-'.Str::uuid()));
+    $commands = app(CatalogCommands::class);
+    $commands->setRouteEnabled($disable);
+    $commands->setRouteEnabled($disable);
+    expect($capacity()->profiles)->toBe(1);
+    $poll()->assertStatus(409);
+    expect(DB::table('pxm_audit_events')->where('event_kind', 'read')->count())->toBe(0)
+        ->and(DB::table('pxm_audit_events as a')
+            ->join('pxm_catalog_command_receipts as r', function ($join): void {
+                $join->on('a.tenant_key', '=', 'r.tenant_key')->on('a.id', '=', 'r.audit_event_id');
+            })->where('a.event_kind', 'mutation')->where('a.entity_id', $one['route_id'])
+            ->where('a.revision', 2)->count())->toBe(1);
+});
 
 test('RPC получает реальную аренду и сохраняет ограничение на одну задачу на профиль', function (): void {
     $fixtures = new DownloadFixtures($this->wire);
@@ -999,11 +1039,8 @@ test('перекрывающийся upload сериализуется в Postgr
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
 
-    $pgCfg = config('database.connections.pgsql');
-    $dsn = sprintf('pgsql:host=%s;port=%d;dbname=%s', $pgCfg['host'], $pgCfg['port'], $pgCfg['database']);
-    $peerPdo = new PDO($dsn, $pgCfg['username'], $pgCfg['password'], [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-    ]);
+    config(['database.connections.upload_peer' => config('database.connections.pgsql')]);
+    $peer = new UploadLockGuard(DB::connection('upload_peer'), app(LocksOptions::class));
 
     [$input, $work, $context] = $f->running();
     $taskId = seedPendingDesktopTask($f, $work);
@@ -1024,26 +1061,21 @@ test('перекрывающийся upload сериализуется в Postgr
     $sha256 = hash('sha256', $binaryPayload);
 
     $s3PutCalls = 0;
-    $lockKey = app(LocksOptions::class)->uploadPrefix.$taskId;
     $peerSawLockHeldDuringPut = false;
-    instrumentFakeS3PutCounter($s3PutCalls, function () use ($peerPdo, $lockKey, &$peerSawLockHeldDuringPut): void {
-        $stmt = $peerPdo->prepare('SELECT pg_try_advisory_lock(hashtextextended(?, 0))');
-        $stmt->execute([$lockKey]);
-        $acquiredByPeer = (bool) $stmt->fetchColumn();
-        $peerSawLockHeldDuringPut = ! $acquiredByPeer;
-        if ($acquiredByPeer) {
-            $unlock = $peerPdo->prepare('SELECT pg_advisory_unlock(hashtextextended(?, 0))');
-            $unlock->execute([$lockKey]);
+    instrumentFakeS3PutCounter($s3PutCalls, function () use ($peer, $taskId, &$peerSawLockHeldDuringPut): void {
+        $other = $peer->acquire($taskId);
+        $peerSawLockHeldDuringPut = $other === null;
+        if ($other !== null) {
+            $peer->releaseClaim($other);
         }
     });
 
+    $claimByPeer = $peer->acquire($taskId, $ws['workstation_id'], $ws['profile_name'], (int) $attempt);
+    expect($claimByPeer)->not->toBeNull();
     try {
-        // 1. Второе соединение удерживает advisory lock (перекрывающаяся загрузка в полёте, включая смешанный регистр UUID) -> текущий запрос получает 409 и 0 S3 PUT.
+        // 1. Атомарный владелец bh_task_upload_locks уже назначен на другом соединении.
         $upperTaskId = strtoupper($taskId);
         $mixedCaseTaskId = substr($upperTaskId, 0, 8).substr($taskId, 8);
-        $lockStmt = $peerPdo->prepare('SELECT pg_try_advisory_lock(hashtextextended(?, 0))');
-        $lockStmt->execute([$lockKey]);
-        expect((bool) $lockStmt->fetchColumn())->toBeTrue();
 
         $this->call(
             method: 'POST',
@@ -1061,10 +1093,10 @@ test('перекрывающийся upload сериализуется в Postgr
         )->assertStatus(409)->assertJsonPath('code', 'upload_in_progress');
         expect($s3PutCalls)->toBe(0);
 
-        $unlockStmt = $peerPdo->prepare('SELECT pg_advisory_unlock(hashtextextended(?, 0))');
-        $unlockStmt->execute([$lockKey]);
+        expect($peer->isOwnedBy($claimByPeer))->toBeTrue()
+            ->and($peer->releaseClaim($claimByPeer))->toBeTrue();
 
-        // 2. Победивший запрос (в верхнем регистре UUID) выполняет ровно 1 S3 PUT, удерживая тот же канонический advisory lock на время S3 PUT.
+        // 2. Пока победитель пишет в S3, конкурент не может получить владение.
         $this->call(
             method: 'POST',
             uri: "/api/desktop/v1/downloads/{$upperTaskId}/upload",
@@ -1121,7 +1153,8 @@ test('перекрывающийся upload сериализуется в Postgr
 
         expect($s3PutCalls)->toBe(1);
     } finally {
-        $peerPdo = null;
+        $peer->releaseClaim($claimByPeer);
+        DB::purge('upload_peer');
     }
 });
 

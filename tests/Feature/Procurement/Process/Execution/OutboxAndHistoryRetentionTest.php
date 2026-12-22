@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Projection\PruneResult;
+use App\Repositories\Procurement\Process\Projection\TransitionStorage;
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\Handlers\PublishedOutbox;
 use App\Services\PartitionCoverage;
@@ -93,6 +94,8 @@ test('пакетная очистка использует четыре SQL-за
 });
 
 test('команда истории соблюдает предел пакетов и времени, а с настройками по умолчанию обрабатывает несколько пакетов', function (): void {
+    // Сохраняем контракт CLI для прежней непартиционированной схемы.
+    $this->mock(TransitionStorage::class)->shouldReceive('allowsLegacyPrune')->andReturnTrue();
     config()->set('process.projection.prune_batch', 2);
     ['work' => $work] = ProjectionFixtures::workInRun();
     DB::table('prc_process_work')->where('id', $work->value->value)->update(['state' => 'cancelled', 'reason_code' => 'cancelled']);
@@ -156,6 +159,8 @@ test('диагностика определяет возраст outbox по ч�
 });
 
 test('очистка проходит полную страницу неподтверждённых событий и перепроверяет их в следующем проходе', function (): void {
+    // Сохраняем контракт CLI для прежней непартиционированной схемы.
+    $this->mock(TransitionStorage::class)->shouldReceive('allowsLegacyPrune')->andReturnTrue();
     config()->set('process.projection.prune_batch', 2);
     ['work' => $work] = ProjectionFixtures::workInRun();
     DB::table('prc_process_work')->where('id', $work->value->value)->update(['state' => 'cancelled', 'reason_code' => 'cancelled']);

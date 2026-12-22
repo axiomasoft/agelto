@@ -33,7 +33,7 @@ return [
         CleanupHandlerKey::ProcessRaw->value => $handler(Handlers\RawArtifacts::class, 'Устаревшие raw-объекты', 720, 60, 100, 'Без исходных доказательств. Минимум 30 дней.'),
         CleanupHandlerKey::ProcessStaged->value => $handler(Handlers\StagedOutbound::class, 'Временные файлы исходящих запросов', 2, hint: 'Минимум 2 часа.'),
         CleanupHandlerKey::AnalysisDiagnostics->value => $handler(Handlers\Diagnostics::class, 'Диагностические каталоги', 720, hint: 'Минимум сутки.'),
-        CleanupHandlerKey::ProxymaRetention->value => $handler(Handlers\ProxymaRetention::class, 'История до авторизации Proxyma', 720, 60, 32, 'Максимум 64 операции. Предпросмотр недоступен.'),
+        CleanupHandlerKey::ProxymaRetention->value => $handler(Handlers\ProxymaRetention::class, 'История до авторизации Proxyma', 720, 5, 64, 'Максимум 64 операции. Предпросмотр недоступен.'),
         CleanupHandlerKey::LlmCaches->value => $handler(Handlers\LlmCaches::class, 'Истёкшие кеши и состояния вызовов', 0, 15, 1000, 'Срок и размер порции относятся к состояниям вызовов. Ассеты обслуживает ControLlm по expires_at. Предпросмотр недоступен.'),
         CleanupHandlerKey::OperationalAdmissionGroups->value => $handler(Handlers\Operational\AdmissionGroupsRetention::class, 'Освобождённые группы допуска', 72, 15, 5000, 'Только освобождённые группы (released_at). Каскадно очищает prc_process_reservations.'),
         CleanupHandlerKey::OperationalStorageReservations->value => $handler(Handlers\Operational\StorageReservationsRetention::class, 'Завершённые резервы хранилища', 24, 15, 5000, 'Активные резервы (reserved, writing, staged, cleaning) и неподтверждённые tool-маркеры не удаляются.'),
