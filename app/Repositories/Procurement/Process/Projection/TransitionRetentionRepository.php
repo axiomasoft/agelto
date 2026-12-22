@@ -205,13 +205,8 @@ final readonly class TransitionRetentionRepository
             throw new RuntimeException('Invalid partition identifier: '.$partitionName);
         }
 
-        if (str_contains($partitionName, '.')) {
-            [$schema, $table] = explode('.', $partitionName, 2);
-
-            return '"'.str_replace('"', '""', $schema).'"."'.str_replace('"', '""', $table).'"';
-        }
-
-        return '"'.str_replace('"', '""', $partitionName).'"';
+        // Валидатор допускает только простые имена и одну необязательную схему.
+        return '"'.str_replace('.', '"."', $partitionName).'"';
     }
 
     /** Форматирует поле по правилам PostgreSQL COPY CSV: NULL -> пусто без кавычек, "" -> '""'. */

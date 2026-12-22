@@ -743,3 +743,22 @@ test('Идемпотентность: повторный CommonInfoProcessor и 
     expect($rows)->toHaveCount(1)
         ->and($rows[0]->characteristics)->toBe($firstSaved);
 });
+
+test('КТРУ пропускает неполный заголовок и продолжение без ключа, читает последнюю строку', function (): void {
+    $body = <<<'HTML'
+    <tr class="tableBlock__row">
+      <td>1</td><td>26.20.11.110-00000001</td><td>Ноутбук</td><td>Штука</td><td>1</td><td>900000</td><td>900000</td>
+    </tr>
+    <tr class="truInfo_1"><th>Характеристика</th></tr>
+    <tr class="truInfo_1"><td>Лишняя</td><td>Нет</td></tr>
+    <tr class="truInfo_1"><th>Характеристика</th><th>Значение</th></tr>
+    <tr class="truInfo_1"><td></td><td>Чужое</td></tr>
+    <tr class="truInfo_1"><td>Цвет</td></tr>
+    <tr class="truInfo_1"><td></td><td>Серый</td></tr>
+    HTML;
+    $snapshot = app(CommonInfoParser::class)->parse(htmlWithKtruCharacteristics($body, 'Итого (1 запись):'), strict: true);
+    expect($snapshot->commonInfo->items)->toHaveCount(1);
+    $parsed = json_decode($snapshot->commonInfo->items[0]->characteristics, true, flags: JSON_THROW_ON_ERROR);
+    expect(array_column($parsed['items'], 'name'))->toBe(['Цвет'])
+        ->and($parsed['items'][0]['values'])->toBe(['Серый']);
+});

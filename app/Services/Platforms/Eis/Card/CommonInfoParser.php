@@ -781,16 +781,15 @@ final readonly class CommonInfoParser
                 }
             }
 
-            $totalBodyRows = count($allBodyRows);
-            for ($i = 0; $i < $totalBodyRows; $i++) {
-                $trCrawler = new Crawler($allBodyRows[$i]);
+            foreach ($allBodyRows as $i => $bodyRow) {
+                $trCrawler = new Crawler($bodyRow);
                 if (! CardDomHelper::isItemRow($trCrawler)) {
                     continue;
                 }
 
                 $detailRows = [];
                 $j = $i + 1;
-                while ($j < $totalBodyRows && ! CardDomHelper::isItemRow(new Crawler($allBodyRows[$j]))) {
+                while (isset($allBodyRows[$j]) && ! CardDomHelper::isItemRow(new Crawler($allBodyRows[$j]))) {
                     $detailRows[] = $allBodyRows[$j];
                     $j++;
                 }
