@@ -51,6 +51,7 @@ $hasTable = (static function (): Closure {
             $unavailableConnections[$connection] = true;
             LogChannel::Alerts->warning('Планировщик: БД недоступна, задачи, зависящие от таблиц, пропущены.', [
                 'error_code' => 'scheduler_schema_unavailable',
+                'connection' => $connection,
                 'exception_class' => $exception::class,
             ]);
 
