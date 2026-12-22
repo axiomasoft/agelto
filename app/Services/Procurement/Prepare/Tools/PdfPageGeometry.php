@@ -107,11 +107,15 @@ final class PdfPageGeometry
         $tokens = [];
         $offsets = [];
         $offset = 0;
+        $lineStarts = [0];
         while (preg_match('/\S+/', $text, $match, PREG_OFFSET_CAPTURE, $offset) === 1) {
             if (count($tokens) >= self::MAX_WORDS) {
                 $page['unmapped'] += count($boxes) + 1;
 
                 return $page;
+            }
+            if ($tokens !== [] && str_contains(substr($text, $offset, $match[0][1] - $offset), "\n")) {
+                $lineStarts[] = count($tokens);
             }
             [$value, $offset] = $match[0];
             $tokens[] = $value;
@@ -123,11 +127,17 @@ final class PdfPageGeometry
         $index = $aligned ? [] : array_flip($tokens);
         $inputCounts = $aligned ? [] : array_count_values($tokens);
         $boxCounts = $aligned ? [] : array_count_values($values);
+        $rows = $aligned || $page['unmapped'] > 0 ? [] : self::rowMatches($tokens, $lineStarts, $boxes);
         foreach ($boxes as $i => [$value,$x1,$y1,$x2,$y2]) {
-            if (! $aligned && (($inputCounts[$value] ?? 0) !== 1 || $boxCounts[$value] !== 1)) {
+            if ($aligned) {
+                $n = $i;
+            } elseif (($inputCounts[$value] ?? 0) === 1 && $boxCounts[$value] === 1) {
+                $n = $index[$value];
+            } elseif (isset($rows[$i]) && ($inputCounts[$value] ?? 0) === $boxCounts[$value]) {
+                $n = $rows[$i];
+            } else {
                 continue;
             }
-            $n = $aligned ? $i : $index[$value];
             $page['words'][] = [$offsets[$n], strlen($value), $x1, $y1, $x2, $y2];
         }
         if (! $aligned) {
@@ -136,5 +146,73 @@ final class PdfPageGeometry
         }
 
         return $page;
+    }
+
+    /**
+     * Repeated prices can be located when an entire visually separate line
+     * matches a unique layout line, in order, including all neighbouring words.
+     * Duplicate rows, overlapping layers and partial matches give no new links.
+     *
+     * @param  list<string>  $tokens
+     * @param  list<int>  $starts
+     * @param  list<array{string,int,int,int,int}>  $boxes
+     * @return array<int,int> TSV index to layout token index
+     */
+    private static function rowMatches(array $tokens, array $starts, array $boxes): array
+    {
+        $layout = [];
+        foreach ($starts as $line => $first) {
+            $length = ($starts[$line + 1] ?? count($tokens)) - $first;
+            if ($length > 1) {
+                $key = serialize(array_slice($tokens, $first, $length));
+                $layout[$key] = isset($layout[$key]) ? -1 : $first;
+            }
+        }
+
+        $order = array_keys($boxes);
+        usort($order, static fn (int $a, int $b): int => $boxes[$a][2] <=> $boxes[$b][2]);
+        $bottom = 0;
+        $line = -1;
+        $groups = [];
+        foreach ($order as $index) {
+            if ($boxes[$index][2] >= $bottom) {
+                $line++;
+            }
+            $groups[$line][] = $index;
+            $bottom = max($bottom, $boxes[$index][4]);
+        }
+
+        $visual = [];
+        foreach ($groups as $indices) {
+            if (count($indices) < 2) {
+                continue;
+            }
+            usort($indices, static fn (int $a, int $b): int => $boxes[$a][1] <=> $boxes[$b][1]);
+            $right = $top = 0;
+            $bottom = PHP_INT_MAX;
+            $values = [];
+            foreach ($indices as $index) {
+                [$value,$x1,$y1,$x2,$y2] = $boxes[$index];
+                $top = max($top, $y1);
+                $bottom = min($bottom, $y2);
+                if ($right > $x1 || $top >= $bottom) {
+                    continue 2;
+                }
+                $right = $x2;
+                $values[] = $value;
+            }
+            $key = serialize($values);
+            if (($layout[$key] ?? -1) >= 0) {
+                $visual[$key] = isset($visual[$key]) ? [] : $indices;
+            }
+        }
+        $matches = [];
+        foreach ($visual as $key => $indices) {
+            foreach ($indices as $n => $index) {
+                $matches[$index] = $layout[$key] + $n;
+            }
+        }
+
+        return $matches;
     }
 }

@@ -12,6 +12,8 @@ use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Enums\Procurement\DetailSnapshotStatus;
 use App\Models\Procurement\Procurement;
 use App\Models\Procurement\PurchaseItem;
+use App\Models\Reference\Ktru;
+use App\Models\Reference\Okpd2;
 use App\Services\Platforms\Eis\Card\CardDomHelper;
 use App\Services\Platforms\Eis\Card\CommonInfoParser;
 use App\Services\Platforms\Eis\Card\EisXmlNoticeParser;
@@ -742,4 +744,90 @@ test('Идемпотентность: повторный CommonInfoProcessor и 
 
     expect($rows)->toHaveCount(1)
         ->and($rows[0]->characteristics)->toBe($firstSaved);
+});
+
+test('полный код КТРУ переживает checkpoint без справочника, обе связи достраиваются без повторного чтения ЕИС', function (): void {
+    $html = file_get_contents(base_path('tests/Fixtures/Platforms/Eis/Card/common-info.html'));
+    $code = '18.11.10.000-00000009';
+    $snapshot = app(CommonInfoParser::class)->parse(str_replace('18.11.10.000', $code, $html));
+    $codec = new DetailValueCodec;
+    $row = $snapshot->commonInfo->items[0];
+    expect($codec->decode($codec->encode($row))->classifierFields)->toBe(['common-info.positionKTRU.code' => [$code]]);
+
+    $procurement = Procurement::factory()->create();
+    app(CommonInfoProcessor::class)->process($procurement, $snapshot);
+    $item = PurchaseItem::query()->where('procurement_id', $procurement->id)->sole();
+    $original = $item->classifier_evidence;
+    expect($item->okpd2_ref_id)->toBeNull()
+        ->and($item->ktru_ref_id)->toBeNull()
+        ->and($item->classifier_code)->toBe('18.11.10.000')
+        ->and($original['fields']['common-info.positionKTRU.code'])->toBe([$code])
+        ->and($original['ktru'])->toBe($code);
+
+    $okpd = Okpd2::factory()->create(['code' => '18.11.10.000']);
+    $ktru = Ktru::factory()->create(['code' => $code, 'okpd2_code' => $okpd->code]);
+    $args = ['--after' => $item->id - 1, '--limit' => 1];
+    $this->artisan('ref:link-item-classifiers', $args)->expectsOutputToContain('"matched":2')->assertSuccessful();
+    expect($item->refresh()->ktru_ref_id)->toBeNull()->and($item->okpd2_ref_id)->toBeNull();
+    $args['--apply'] = true;
+    $this->artisan('ref:link-item-classifiers', $args)->expectsOutputToContain('"matched":2')->assertSuccessful();
+    $this->artisan('ref:link-item-classifiers', $args)->expectsOutputToContain('"matched":0')->assertSuccessful();
+    expect($item->refresh()->ktru_ref_id)->toBe($ktru->id)
+        ->and($item->okpd2_ref_id)->toBe($okpd->id)
+        ->and($item->classifier_evidence)->toBe($original);
+});
+
+test('пустая ячейка и составное поле HTML не теряют позицию и не получают ложный ОКПД2', function (string $cell, array $lines, ?string $projection): void {
+    $html = file_get_contents(base_path('tests/Fixtures/Platforms/Eis/Card/common-info.html'));
+    $snapshot = app(CommonInfoParser::class)->parse(str_replace('18.11.10.000', $cell, $html));
+    Okpd2::factory()->create(['code' => '18.11.10.000']);
+    $procurement = Procurement::factory()->create();
+    app(CommonInfoProcessor::class)->process($procurement, $snapshot);
+    $item = PurchaseItem::query()->where('procurement_id', $procurement->id)->sole();
+    expect($item->okpd2_ref_id)->toBeNull()
+        ->and($item->ktru_ref_id)->toBeNull()
+        ->and($item->classifier_code)->toBe($projection)
+        ->and($item->classifier_evidence['fields']['common-info.positionKTRU.code'])->toBe($lines);
+})->with([
+    'пустое поле' => ['', [], null],
+    'два кода' => ['18.11.10.000-00000001<br>99.88.77.555', ['18.11.10.000-00000001', '99.88.77.555'], '18.11.10.000-00000001 99.88.77.555'],
+    'неизвестный суффикс' => ['18.11.10.000-ABC', ['18.11.10.000-ABC'], '18.11.10.000-ABC'],
+    'длинное значение' => [str_repeat('12.34.56.789 ', 200), [trim(str_repeat('12.34.56.789 ', 200))], null],
+]);
+
+test('XML сохраняет все коды позиции и источник каждого поля без выбора первого из нескольких ОКПД2', function (): void {
+    $xml = <<<'XML'
+    <epNotificationEF2020>
+      <commonInfo>
+        <purchaseNumber>0338200009125000044</purchaseNumber>
+        <purchaseObjectInfo>Комплект</purchaseObjectInfo>
+      </commonInfo>
+      <notificationInfo><purchaseObjectsInfo><purchaseObject>
+        <name>Поставка комплекта</name>
+        <OKPD2><code>18.11.10.000</code></OKPD2>
+        <OKPD2><code>43.21.10.110</code></OKPD2>
+        <KTRU><code>18.11.10.000-00000011</code></KTRU>
+        <OKEI><code>796</code><nationalCode>шт</nationalCode><name>Штука</name></OKEI>
+      </purchaseObject></purchaseObjectsInfo></notificationInfo>
+    </epNotificationEF2020>
+    XML;
+    $parsed = (new EisXmlNoticeParser)->parse($xml, ktruTestIdentity());
+    expect($parsed['itemsComplete'])->toBeTrue();
+    $procurement = Procurement::factory()->create();
+    Okpd2::factory()->create(['code' => '18.11.10.000']);
+    app(CommonInfoProcessor::class)->process($procurement, new CommonInfoSnapshot(
+        status: DetailSnapshotStatus::Complete,
+        commonInfo: $parsed['commonInfo'],
+        itemsComplete: $parsed['itemsComplete'],
+        financingComplete: false,
+    ));
+    $item = PurchaseItem::query()->where('procurement_id', $procurement->id)->sole();
+    $fields = $item->classifier_evidence['fields'];
+    expect($fields['xml.OKPD2.code'])->toBe(['18.11.10.000', '43.21.10.110'])
+        ->and($fields['xml.KTRU.code'])->toBe(['18.11.10.000-00000011'])
+        ->and($fields['xml.OKEI.code'])->toBe(['796'])
+        ->and($fields['xml.OKEI.nationalCode'])->toBe(['шт'])
+        ->and($item->unit)->toBe('Штука')
+        ->and($item->okpd2_ref_id)->toBeNull()
+        ->and($item->ktru_ref_id)->toBeNull();
 });

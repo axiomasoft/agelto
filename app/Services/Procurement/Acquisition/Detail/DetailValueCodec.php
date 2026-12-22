@@ -127,6 +127,9 @@ final readonly class DetailValueCodec
                     unset($fields['lots']);
                 }
             }
+            if ($value instanceof PurchaseItemRowData && $value->classifierFields === null) {
+                unset($fields['classifierFields']);
+            }
             if ($value instanceof PurchaseItemRowData || $value instanceof BidData || $value instanceof AwardData) {
                 if ($value->lotNumber === null) {
                     unset($fields['lotNumber']);
@@ -234,7 +237,7 @@ final readonly class DetailValueCodec
             $data += ['regionCode' => null];
         }
         if ($type === PurchaseItemRowData::class) {
-            $data += ['characteristics' => null, 'lotNumber' => null, 'lotGuid' => null];
+            $data += ['characteristics' => null, 'classifierFields' => null, 'lotNumber' => null, 'lotGuid' => null];
         }
         if ($type === BidData::class || $type === AwardData::class) {
             $data += ['lotNumber' => null, 'lotGuid' => null];

@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "09a4109f22859fa633ce237577a01071bb6697de2405911b9ffe9ca6942cd002",
-            "ddl_sha256": "554061cf397165ae905eb705c0c9eabe39270e7b5b774d81f393f9b5cf19888f",
+            "migration_sha256": "1fe43da325ad3bf58c7e3be53aa589fe6c69c14757a4dffa5c6c367cf4f4eb30",
+            "ddl_sha256": "5e60ef2752a4f8d7e5c3c590248d7e51373365ecca93608b5ce14de44a009f9d",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -1306,6 +1306,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Срезы справочников ЕИС сохраняют происхождение, длинные наименования и отсутствие даты действия или национального обозначения."
+        },
+        {
+            "path": "database/migrations/2026_12_22_110000_preserve_item_classifier_evidence.php",
+            "sha256": "131c9021ff49ea69d8ccf8b9f53c59966fa4ac94a02e5ccfd45364754a0b117c",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Сохранение исходных полей классификации и источника позиции независимо от полноты справочника."
         }
     ],
     "baseline": {
@@ -19623,7 +19630,7 @@
             "prc_items": {
                 "owner": "Procurement",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_items (\n    id bigint NOT NULL,\n    procurement_id bigint NOT NULL,\n    lot_id bigint,\n    position_number integer,\n    name text NOT NULL,\n    characteristics text,\n    classifier_scheme text NOT NULL,\n    classifier_code text NOT NULL,\n    okpd2_ref_id bigint,\n    ktru_ref_id bigint,\n    quantity numeric(18,6),\n    unit text,\n    unit_price numeric(18,2),\n    total_cost numeric(18,2),\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone\n);",
+                "definition": "CREATE TABLE public.prc_items (\n    id bigint NOT NULL,\n    procurement_id bigint NOT NULL,\n    lot_id bigint,\n    position_number integer,\n    name text NOT NULL,\n    characteristics text,\n    classifier_scheme text NOT NULL,\n    classifier_code text,\n    okpd2_ref_id bigint,\n    ktru_ref_id bigint,\n    quantity numeric(18,6),\n    unit text,\n    unit_price numeric(18,2),\n    total_cost numeric(18,2),\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    classifier_evidence jsonb\n);",
                 "columns": [
                     {
                         "column_default": "nextval('prc_items_id_seq'::regclass)",
@@ -19699,7 +19706,7 @@
                         "column_default": null,
                         "column_name": "classifier_code",
                         "data_type": "text",
-                        "is_nullable": "NO",
+                        "is_nullable": "YES",
                         "ordinal_position": 8,
                         "table_name": "prc_items",
                         "table_schema": "public",
@@ -19784,6 +19791,16 @@
                         "table_name": "prc_items",
                         "table_schema": "public",
                         "udt_name": "timestamp"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "classifier_evidence",
+                        "data_type": "jsonb",
+                        "is_nullable": "YES",
+                        "ordinal_position": 17,
+                        "table_name": "prc_items",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
                     }
                 ],
                 "constraints": [

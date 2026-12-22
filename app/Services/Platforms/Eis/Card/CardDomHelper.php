@@ -485,13 +485,12 @@ final readonly class CardDomHelper
             return [null, null];
         }
 
-        if (! str_contains($rawCode, '-')) {
-            return [$rawCode, null];
+        // A dash inside a list or an unknown identifier cannot establish an OKPD2 parent.
+        if (preg_match('/^([0-9]{2}(?:\.[0-9]{1,3}){1,3})-[0-9]{8}$/D', $rawCode, $match) === 1) {
+            return [$match[1], $rawCode];
         }
 
-        $okpd2Prefix = strstr($rawCode, '-', before_needle: true);
-
-        return [$okpd2Prefix !== false && $okpd2Prefix !== '' ? $okpd2Prefix : null, $rawCode];
+        return [$rawCode, null];
     }
 
     public static function normalizeCharacteristicNumber(?string $raw): ?string
@@ -1261,7 +1260,7 @@ final readonly class CardDomHelper
     /**
      * @return list<string>
      */
-    private static function extractCellLines(\DOMElement $cell): array
+    public static function extractCellLines(\DOMElement $cell): array
     {
         $lines = [];
         $buffer = '';

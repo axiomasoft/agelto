@@ -46,42 +46,52 @@ final class EstimateCandidateScanner
         return ['version' => self::VERSION, 'regions' => $count, 'examples' => $examples];
     }
 
-    /** Второе мнение получает следующую группу, если первая не вместила весь список. */
-    public function preview(string $content, bool $secondOpinion): string
+    /**
+     * Порядковые номера с единицы в пределах версии сканера и одного SHA входа.
+     *
+     * @return Generator<int,array{first:int,last:int,text:string}>
+     */
+    public function batches(string $content): Generator
     {
-        $groups = ['', ''];
-        $counts = [0, 0];
-        $group = $total = 0;
-        $used = 0;
+        $first = 1;
+        $used = $total = 0;
+        $text = '';
         foreach ($this->scan($content) as $candidate) {
-            $total++;
-            if ($group > 1) {
-                continue;
-            }
             $anchor = str_replace(':line:', '][line:', $candidate['address']);
             $sample = "[{$anchor}] {$candidate['reason']}\n{$candidate['sample']}\n";
             $length = mb_strlen($sample);
             if ($used + $length > self::SAMPLE_BUDGET) {
-                $group++;
+                yield ['first' => $first, 'last' => $total, 'text' => $text];
+                $first = $total + 1;
                 $used = 0;
-                if ($group > 1) {
-                    continue;
-                }
+                $text = '';
             }
-            $groups[$group] .= $sample;
+            $text .= $sample;
             $used += $length;
-            $counts[$group]++;
+            $total++;
         }
+        if ($text !== '') {
+            yield ['first' => $first, 'last' => $total, 'text' => $text];
+        }
+    }
 
-        if ($total === 0) {
+    /** Второе мнение получает следующую группу, если первая не вместила весь список. */
+    public function preview(string $content, bool $secondOpinion): string
+    {
+        $total = 0;
+        $selected = null;
+        foreach ($this->batches($content) as $index => $batch) {
+            $total = $batch['last'];
+            if ($index === 0 || ($secondOpinion && $index === 1)) {
+                $selected = $batch;
+            }
+        }
+        if ($selected === null) {
             return '';
         }
-        $which = $secondOpinion && $counts[1] > 0 ? 1 : 0;
-        $first = $which === 1 ? $counts[0] + 1 : 1;
-        $last = $first + $counts[$which] - 1;
 
-        return '### LOCAL_SIGNALS '.self::VERSION." {$first}-{$last}/{$total} (фрагменты для проверки, возможны повторы в превью)\n"
-            .$groups[$which]."\n";
+        return '### LOCAL_SIGNALS '.self::VERSION." {$selected['first']}-{$selected['last']}/{$total} (фрагменты для проверки, возможны повторы в превью)\n"
+            .$selected['text']."\n";
     }
 
     /** @return Generator<int,string> */

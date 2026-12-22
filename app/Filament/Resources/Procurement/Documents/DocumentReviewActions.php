@@ -29,11 +29,11 @@ final class DocumentReviewActions
         return Action::make('reviewUpload')
             ->label('Проверить файл на смету')
             ->authorize(static fn (): bool => self::allowed() && self::localUploads())
-            ->modalDescription('Локальная проверка без платного ИИ и публикации. До 60 секунд. Файл не добавляется в закупки или эталоны. После проверки временная копия удаляется. Для PDF, TXT и CSV доступны признаки сметы без разбора позиций.')
+            ->modalDescription('Локальная проверка без платного ИИ и публикации. До 60 секунд. Файл не добавляется в закупки или эталоны. После проверки временная копия удаляется. Позиции из PDF, RTF, TXT и CSV требуют ручной проверки.')
             ->modalSubmitActionLabel('Проверить')
             ->schema([
                 FileUpload::make('source')->label('Документ')
-                    ->helperText('XLS, XLSX, GSFX, GGE, ARPS, TXT, CSV или PDF до 12 страниц. Размер до 8 МиБ.')
+                    ->helperText('XLS, XLSX, GSFX, GGE, ARPS, TXT, CSV. Для PDF и RTF до 12 страниц. Размер до 8 МиБ.')
                     ->disk('local')->visibility('private')->previewable(false)->fetchFileInformation(false)
                     ->mutateStateForValidationUsing(static fn (mixed $state): array => is_array($state)
                         && count($state) === 1 && reset($state) instanceof TemporaryUploadedFile ? $state : [])

@@ -12,6 +12,7 @@ use App\Services\Procurement\Fixture\CorpusSource;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
+use App\Services\Procurement\Intelligence\Ir\FlowEstimateParser;
 use App\Services\Procurement\Intelligence\Ir\IrFrames;
 use App\Services\Procurement\Intelligence\Ir\PreparedIrBytes;
 use App\Services\Procurement\Prepare\NativeEstimateParser;
@@ -19,6 +20,7 @@ use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimat
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\LibreOfficeConverter;
 use App\Services\Procurement\Prepare\Tools\OcrConverter;
+use App\Services\Procurement\Prepare\Tools\OfficeObjects;
 use App\Services\Procurement\Prepare\Tools\PageBatchOcr;
 use App\Services\Procurement\Prepare\Tools\PdfBatchArtifact;
 use App\Services\Procurement\Prepare\Tools\PdfPageGeometry;
@@ -82,7 +84,13 @@ function extractCorpusDocument(string $path, string $format, string $dir, array 
         $result['entries'] = count($parsed['entries']);
         $result['native_positions'] = $parsed['positions'];
 
-        return [$parsed['kind'], $parsed['json'], $parsed['meta']];
+        $meta = $parsed['meta'];
+        $meta['has_attachments'] = array_any($parsed['entries'], static fn ($entry): bool => str_starts_with($entry->path, 'Attachments/'));
+        if ($meta['has_attachments']) {
+            $result['gaps'][] = 'attachments';
+        }
+
+        return [$parsed['kind'], $parsed['json'], $meta];
     }
 
     $geometry = [];
@@ -142,7 +150,7 @@ function extractCorpusDocument(string $path, string $format, string $dir, array 
     return [RepresentationKind::Text, $text, ['page_geometry' => $geometry, 'page_count' => count($pages), 'ocr_quality' => $quality]];
 }
 
-function analyseCorpusInput(RepresentationKind $kind, string $text, array $merges): array
+function analyseCorpusInput(RepresentationKind $kind, string $text, array $merges, DocumentIrEnvelope $ir): array
 {
     if ($kind === RepresentationKind::StructuredXml) {
         $estimate = (new GsfxEstimateMapper)->map(json_decode($text, true, flags: JSON_THROW_ON_ERROR), null);
@@ -155,7 +163,25 @@ function analyseCorpusInput(RepresentationKind $kind, string $text, array $merge
         return ['rows' => $parsed['items'], 'estimates' => null, 'fallback' => $parsed['requires_header_fallback'], 'digest' => hash('sha256', serialize($parsed))];
     }
 
-    return ['rows' => [], 'estimates' => null];
+    $analysis = (new FlowEstimateParser)->parse($ir);
+
+    return ['rows' => $analysis['items'], 'estimates' => null, 'digest' => hash('sha256', json_encode($analysis, JSON_THROW_ON_ERROR)), 'flow_issues' => $analysis['issues']];
+}
+
+function signalBatches(string $text): array
+{
+    $hash = hash_init('sha256');
+    $last = $count = 0;
+    foreach ((new EstimateCandidateScanner)->batches($text) as $batch) {
+        if ($batch['first'] !== $last + 1 || $batch['last'] < $batch['first'] || mb_strlen($batch['text']) > 6144) {
+            throw new UnexpectedValueException('signal_batch');
+        }
+        hash_update($hash, serialize($batch));
+        $last = $batch['last'];
+        $count++;
+    }
+
+    return ['regions' => $last, 'batches' => $count, 'digest' => hash_final($hash)];
 }
 
 function verifyCorpusSource(array $fixture, array &$result, ?DocumentIrStore $store): array
@@ -175,6 +201,35 @@ function verifyCorpusSource(array $fixture, array &$result, ?DocumentIrStore $st
         return extractCorpusDocument($source->path, $format ?? '', $dir, $result);
     });
 
+    $objects = OfficeObjects::inspect($source->path, $format);
+    if ($objects !== []) {
+        $meta['office_objects'] = $objects;
+        $result['gaps'][] = 'embedded_objects';
+        $result['office_objects'] = count($objects);
+        // Verify bounded local member bytes, never resolve external links.
+        $zip = new ZipArchive;
+        if ($zip->open($source->path, ZipArchive::CHECKCONS) === true) {
+            $budget = 8 * 1024 * 1024;
+            try {
+                foreach ($objects as [$index, $type, $size, $crc]) {
+                    if ($index < 0 || $size < 1 || $size > $budget) {
+                        continue;
+                    }
+                    $budget -= $size;
+                    $data = $zip->getFromIndex($index, $size + 1);
+                    if (is_string($data) && strlen($data) === $size && crc32($data) === $crc) {
+                        $result['office_verified'] = ($result['office_verified'] ?? 0) + 1;
+                        if ($type === 'media' && str_starts_with(MimeDetector::of($data), 'image/')) {
+                            $result['office_images'] = ($result['office_images'] ?? 0) + 1;
+                        }
+                    }
+                    unset($data);
+                }
+            } finally {
+                $zip->close();
+            }
+        }
+    }
     $result['prepared_bytes'] = strlen($text);
     $sha = hash('sha256', $text);
     $candidateCount = 0;
@@ -186,10 +241,18 @@ function verifyCorpusSource(array $fixture, array &$result, ?DocumentIrStore $st
             $result['first_signal'] ??= $candidate['address'];
         }
     }
+    if ($kind !== RepresentationKind::StructuredXml) {
+        $batches = signalBatches($text);
+        $result['signal_batches'] = $batches['batches'];
+        if ($batches['regions'] !== $candidateCount) {
+            $result['gaps'][] = 'signal_count';
+        }
+    }
     $result['signals'] = $candidateCount;
     $result['signal'] = $candidateCount > 0 || ($result['gaps'] === [] && ($result['sheets'] ?? 0) === ($result['inventory'] ?? 0)) ? $candidateCount > 0 : null;
     $ir = (new DocumentIrBuilder)->build($kind, $text, $format, meta: $meta);
-    $before = analyseCorpusInput($kind, $text, $meta['workbook_manifest']['grid_merges'] ?? []);
+    $before = analyseCorpusInput($kind, $text, $meta['workbook_manifest']['grid_merges'] ?? [], $ir);
+    $result['flow_issues'] = $before['flow_issues'] ?? null;
     if ($kind === RepresentationKind::TextGrid && $fixture['gold_path'] !== null) {
         $direct = (new DeterministicSpreadsheetEstimateParser(libreOffice: app(LibreOfficeConverter::class)))->parse($source->path, $format);
         $result['direct_items_same'] = $before['rows'] === $direct['items'];
@@ -287,7 +350,13 @@ function verifyCorpusSource(array $fixture, array &$result, ?DocumentIrStore $st
     if ($bytes === null) {
         $result['gaps'][] = $result['pii'] === 'redacted' ? 'redacted' : 'restore';
     } elseif (isset($before['digest'])) {
-        $after = analyseCorpusInput($kind, $bytes, $decoded->meta['grid_merges'] ?? []);
+        $after = analyseCorpusInput($kind, $bytes, $decoded->meta['grid_merges'] ?? [], $decoded);
+        if (isset($batches)) {
+            $result['batches_same'] = $batches === signalBatches($bytes);
+            if (! $result['batches_same']) {
+                $result['gaps'][] = 'signal_replay';
+            }
+        }
         $result['analysis_digest'] = $after['digest'];
         $result['analysis_same'] = $before === $after;
         if (! $result['analysis_same']) {
@@ -410,8 +479,9 @@ function replayCorpusSnapshot(array $fixture, array &$result, DocumentIrStore $s
         return [];
     }
     $kind = RepresentationKind::from($ir->meta['representation']);
-    $after = analyseCorpusInput($kind, $text, $ir->meta['grid_merges'] ?? []);
+    $after = analyseCorpusInput($kind, $text, $ir->meta['grid_merges'] ?? [], $ir);
     $result['analysis_digest'] = $after['digest'] ?? null;
+    $result['flow_issues'] = $after['flow_issues'] ?? null;
     $result['signal'] = $kind === RepresentationKind::StructuredXml
         ? $after['rows'] !== [] : (new EstimateCandidateScanner)->summary($text)['regions'] > 0;
     if (! $result['signal'] && $result['structure_gaps'] > 0) {

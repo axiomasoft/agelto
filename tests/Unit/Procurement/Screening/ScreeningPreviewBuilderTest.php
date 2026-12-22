@@ -312,3 +312,23 @@ test('локальный обход не ограничен длиной пре�
         ->and($second)->toContain('LOCAL_SIGNALS estimate-signals/1 '.((int) $range[1] + 1).'-')
         ->and(mb_strlen($second))->toBeLessThanOrEqual(ScreeningPreviewBuilder::MAX_PREVIEW_CHARS);
 });
+
+test('все группы сигналов помещаются в последовательные порции с сохранением позднего листа', function (): void {
+    $scanner = new EstimateCandidateScanner;
+    $text = '';
+    foreach (range(1, 1500) as $n) {
+        $text .= "## SHEET: S$n\nЛокальная смета № $n\n";
+    }
+    $last = 0;
+    $anchors = [];
+    foreach ($scanner->batches($text) as $batch) {
+        preg_match_all('/^\[sheet:(\d+)\]\[line:1\] form$/m', $batch['text'], $matches);
+        expect($batch['first'])->toBe($last + 1)
+            ->and($batch['last'])->toBe($last + count($matches[1]))
+            ->and(mb_strlen($batch['text']))->toBeLessThanOrEqual(6144);
+        array_push($anchors, ...$matches[1]);
+        $last = $batch['last'];
+    }
+    expect($anchors)->toBe(array_map('strval', range(1, 1500)))
+        ->and(iterator_to_array($scanner->batches('')))->toBe([]);
+});

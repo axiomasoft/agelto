@@ -941,6 +941,41 @@ final readonly class EisXmlNoticeParser
         return $lots;
     }
 
+    /** @return array<string, list<string>> */
+    private function classifierFields(\DOMXPath $xpath, \DOMElement $objectNode): array
+    {
+        $fields = [];
+        foreach (['OKPD2.OKPDCode', 'OKPD2.code', 'KTRU.code', 'OKEI.code', 'OKEI.nationalCode'] as $path) {
+            [$group, $element] = explode('.', $path);
+            $nodes = $xpath->query('./*[local-name()="'.$group.'"]/*[local-name()="'.$element.'"]', $objectNode);
+            $values = [];
+            if ($nodes !== false) {
+                foreach ($nodes as $node) {
+                    if ($node instanceof \DOMElement) {
+                        $values[] = $node->textContent;
+                    }
+                }
+            }
+            $fields['xml.'.$path] = $values;
+        }
+
+        return $fields;
+    }
+
+    /** @param  list<string>  ...$groups */
+    private function joinedCodes(array ...$groups): ?string
+    {
+        $codes = [];
+        foreach (array_merge(...$groups) as $raw) {
+            $code = CardDomHelper::normalizeWhitespace($raw);
+            if ($code !== '') {
+                $codes[] = $code;
+            }
+        }
+
+        return $codes === [] ? null : implode(' ', $codes);
+    }
+
     /**
      * @param  list<LotData>  $explicitLots
      * @return array{items: list<PurchaseItemRowData>, complete: bool}
@@ -1020,23 +1055,14 @@ final readonly class EisXmlNoticeParser
                 }
             }
 
-            $ktruRaw = $this->firstText($xpath, ['./*[local-name()="KTRU"]/*[local-name()="code"]'], $objectNode);
-            $okpd2Raw = $this->firstText($xpath, [
-                './*[local-name()="OKPD2"]/*[local-name()="OKPDCode"]',
-                './*[local-name()="OKPD2"]/*[local-name()="code"]',
-            ], $objectNode);
-            $okpd2Code = null;
-            $ktruCode = null;
-            if ($ktruRaw !== null) {
-                if (str_contains($ktruRaw, '-')) {
-                    [$okpd2Prefix, $ktruCode] = CardDomHelper::splitClassifierCode($ktruRaw);
-                    $okpd2Code = $okpd2Raw ?? $okpd2Prefix;
-                } else {
-                    $ktruCode = $ktruRaw;
-                    $okpd2Code = $okpd2Raw;
-                }
-            } elseif ($okpd2Raw !== null) {
-                [$okpd2Code, $ktruCode] = CardDomHelper::splitClassifierCode($okpd2Raw);
+            $fields = $this->classifierFields($xpath, $objectNode);
+            $okpd2Code = $this->joinedCodes($fields['xml.OKPD2.OKPDCode'], $fields['xml.OKPD2.code']);
+            $ktruCode = $this->joinedCodes($fields['xml.KTRU.code']);
+            if ($ktruCode === null && $okpd2Code !== null) {
+                [$okpd2Code, $ktruCode] = CardDomHelper::splitClassifierCode($okpd2Code);
+            } elseif ($okpd2Code === null && $ktruCode !== null) {
+                [$prefix, $classified] = CardDomHelper::splitClassifierCode($ktruCode);
+                $okpd2Code = $classified !== null ? $prefix : null;
             }
 
             $unit = $this->firstText($xpath, [
@@ -1062,6 +1088,7 @@ final readonly class EisXmlNoticeParser
                 'scheme' => CardDomHelper::classifierScheme(okpd2Code: $okpd2Code, ktruCode: $ktruCode),
                 'okpd2' => $okpd2Code,
                 'ktru' => $ktruCode,
+                'classifierFields' => $fields,
                 'unit' => $unit !== null ? CardDomHelper::normalizeWhitespace($unit) : null,
                 'quantity' => $quantityRaw !== null ? CardDomHelper::normalizeAmount($quantityRaw) : null,
                 'unitPrice' => $priceRaw !== null ? CardDomHelper::normalizeMoney($priceRaw) : null,
@@ -1090,6 +1117,7 @@ final readonly class EisXmlNoticeParser
                 classifierScheme: $row['scheme'],
                 classifierCodeOkpd2: $row['okpd2'],
                 classifierCodeKtru: $row['ktru'],
+                classifierFields: $row['classifierFields'],
                 unit: $row['unit'],
                 quantity: $row['quantity'],
                 unitPrice: $row['unitPrice'],

@@ -16,6 +16,7 @@ use App\Services\Procurement\Fixture\CorpusSource;
 use App\Services\Procurement\Fixture\FixtureManifestReader;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
+use App\Services\Procurement\Intelligence\Ir\LocalDocumentReview;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
@@ -129,5 +130,25 @@ test('вместо разовой загрузки нельзя подстави
         ->callAction('reviewUpload', ['source' => 'private-test.bin'])
         ->assertHasActionErrors(['source']);
     expect(Storage::disk('local')->get('private-test.bin'))->toBe('unrelated');
+    Http::assertNothingSent();
+});
+
+test('разовая загрузка RTF через LibreOffice извлекает строку и оставляет её на проверку', function (): void {
+    $audit = [];
+    Event::listen(MessageLogged::class, static function (MessageLogged $event) use (&$audit): void {
+        if ($event->message === 'document.local_review.finished') {
+            $audit = $event->context;
+        }
+    });
+    $encoded = iconv('UTF-8', 'Windows-1251', '1 Монтаж шт 17');
+    $rtf = '{\rtf1\ansi\ansicpg1251 '.preg_replace_callback('/[\x80-\xFF]/', static fn ($m) => "\\'".bin2hex($m[0]), $encoded).'}';
+    Livewire::test(ListDocuments::class)
+        ->callAction('reviewUpload', ['source' => UploadedFile::fake()->createWithContent('текст.rtf', $rtf)])
+        ->assertNotified('Нужна ручная проверка');
+    $ir = (new DocumentIrBuilder)->build(RepresentationKind::Text, "[page:1]\n1 Монтаж шт 17", 'rtf');
+    $expected = (new LocalDocumentReview)->review($ir);
+    expect($expected['positions'])->toBe(1)
+        ->and($audit['digest'])->toBe($expected['digest'])
+        ->and(Storage::disk('tmp-for-tests')->allFiles('livewire-tmp'))->toBe([]);
     Http::assertNothingSent();
 });

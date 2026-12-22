@@ -142,7 +142,9 @@ final readonly class TextGridCodec
                 continue;
             }
 
-            if (preg_match('/^##\s*SHEET:\s*(.+)$/u', $rawLine, $sheetMatch) === 1) {
+            // Рендерер добавляет один разделитель. Остальные пробелы входят в имя,
+            // иначе два разных листа могут получить одну карту столбцов.
+            if (preg_match('/^##\s*SHEET:\h?(.+)$/u', $rawLine, $sheetMatch) === 1) {
                 if ($currentName !== null) {
                     $rawSheetBuckets[] = [
                         'name' => $currentName,
@@ -153,7 +155,7 @@ final readonly class TextGridCodec
                     ];
                 }
                 $sheetNumber++;
-                $currentName = trim($sheetMatch[1]);
+                $currentName = $sheetMatch[1];
                 $currentNumber = $sheetNumber;
                 $currentEntries = [];
                 $currentLimitExceeded = false;

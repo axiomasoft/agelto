@@ -1063,3 +1063,100 @@ test('концевик ЛСР не порождает позиции или ре
         unlink($path);
     }
 });
+
+test('сопоставляет ведомость объёмов без ряда номеров по физическим столбцам и сохраняет дробные позиции', function (): void {
+    $rows = array_fill(0, 85, ['Пояснение']);
+    $rows[] = ['№ п/п', 'Наименование работ', '', 'Ед. изм.', 'Объём работ', 'Формула расчета'];
+    $rows[] = ['1', 'Провод', '', 'м', '3,0020', '3 + 0,002'];
+    $rows[] = ['1.1', 'Короб', '', 'шт', '3'];
+    $path = estimateSpreadsheet($rows, 'xlsx');
+    try {
+        $parser = new DeterministicSpreadsheetEstimateParser;
+        $result = $parser->parse($path, 'xlsx');
+        $text = (new TextGridRenderer(new XlsxResourceGuard))->render($path, 'xlsx', allowRust: false)['text'];
+        $grid = $parser->parseTextGrid($text);
+        expect($result['items'])->toHaveCount(2)->toBe($grid['items'])
+            ->and($result['sheets'][0]['estimate_type'])->toBe('vor')
+            ->and($result['items'][0])->toMatchArray([
+                'source_location' => 'sheet:1:row:87', 'quantity' => '3.0020', 'vor_formula' => '3 + 0,002',
+                'total_price_curr' => null, 'resources' => [],
+            ])
+            ->and($result['items'][1]['num'])->toBe('1.1');
+    } finally {
+        unlink($path);
+    }
+});
+
+test('распознаёт короткую таблицу с пропусками и повтором шапки, не путая одинаковые числа', function (): void {
+    $header = "№\tШифр\tНаименование работ\t\tЕд.изм.\tКол-во\tЦена, руб.\tСумма, руб.";
+    $numbers = "1\t2\t3\t\t4\t6\t7\t9";
+    $grid = implode("\n", [
+        '## SHEET: Стоимость',
+        "3\t".$header,
+        "4\t".$numbers,
+        "5\t1\tФЕР\tУкладка\t\tм\t2\t2\t4",
+        "6\t".$header,
+        "7\t".$numbers,
+        "8\t2\tФЕР\tРазборка\t\tм\t1\t2\t2",
+    ]);
+    $parsed = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid);
+    expect(array_column($parsed['items'], 'row'))->toBe([5, 8])
+        ->and($parsed['items'][0])->toMatchArray(['quantity' => '2', 'unit_price_curr' => '2', 'amount' => '4'])
+        ->and($parsed['items'][1])->toMatchArray(['quantity' => '1', 'unit_price_curr' => '2', 'amount' => '2'])
+        ->and($parsed['anomalous_ranges'])->toBe([])
+        ->and($parsed['sheets'][0]['layout_shift_detected'])->toBeFalse();
+});
+
+test('не выбирает произвольную графу из двух количеств и не принимает цену за сумму', function (string $columns): void {
+    $grid = "## SHEET: Стоимость\n1\t№\tНаименование\tЕд. изм.\tКоличество\t".$columns."\n2\t1\tГрунт\tм3\t10\t12";
+    $parsed = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid);
+    expect($parsed['requires_header_fallback'])->toBeTrue()->and($parsed['items'])->toBe([]);
+})->with(['Объём', 'Цена за единицу']);
+
+test('в акте НР и СП после прямых затрат принадлежат работе до итоговой строки', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: Акт',
+        "1\t№ п/п\tШифр\tНаименование\tЕд. изм.\tКол-во\tЦена за единицу\tКоэффициент\tВсего в текущих ценах",
+        "2\t".implode("\t", range(1, 8)),
+        "3\t1\tФЕР\tМонтаж\tшт\t2\t50",
+        "4\t\t\tИтого прямые затраты\t\t\t\t\t100",
+        "5\t\tПриказ\tНР работы\t%\t10\t\t\t10",
+        "6\t\tСП\tМонтаж\t%\t5\t\t\t5",
+        "7\t\t\tВсего по позиции\t\t\t\t\t115",
+        "8\t\t\tИтого прямые затраты по разделу\t\t\t\t\t100",
+    ]);
+    $parsed = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid);
+    expect($parsed['items'])->toHaveCount(1)
+        ->and($parsed['items'][0])->toMatchArray(['amount' => '115', 'total_anchor' => 'sheet:1:row:7', 'direct_costs_curr' => '100', 'nr_amount' => '10', 'sp_amount' => '5'])
+        ->and(array_column($parsed['items'][0]['resources'], 'row'))->toBe([5, 6])
+        ->and(array_column($parsed['items'][0]['cost_elements'], 'row'))->toBe([4, 5, 6])
+        ->and(array_column($parsed['totals'], 'row'))->toBe([8])
+        ->and($parsed['anomalous_ranges'])->toBe([]);
+});
+
+test('разрыв за десятой графой не обрезает цену и итог, а количество и деньги имеют свои подписи', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: Расчёт',
+        "1\t№\tКод ресурса\tНаименование\tЕдиница измерения\tКоличество\t\t\tСтоимость в текущих ценах",
+        "2\t\t\t\t\tна единицу\tкоэффициент\tвсего\tна единицу\tкоэффициент\t\t\tвсего",
+        "3\t".implode("\t", range(1, 10))."\t\t11",
+        "4\t1\tФЕР\tМонтаж\tшт\t2\t3\t6\t100\t1,5\t\t\t900",
+    ]);
+    $parsed = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid);
+    expect($parsed['items'])->toHaveCount(1)
+        ->and($parsed['items'][0])->toMatchArray(['quantity' => '6', 'unit_price_curr' => '100', 'cost_coefficients' => '1.5', 'total_price_curr' => '900'])
+        ->and($parsed['sheets'][0]['columns'])->toMatchArray(['qty_coefficients' => 5, 'cost_coefficients' => 8, 'total_price_curr' => 11])
+        ->and($parsed['anomalous_ranges'])->toBe([]);
+});
+
+test('сохраняет пробелы в имени листа после единственного разделителя TextGrid', function (): void {
+    $grid = implode("\r\n", [
+        '## TEXT_GRID_FORMAT: escaped_v1',
+        '## SHEET: Смета', "1\tПервая",
+        '## SHEET: Смета ', "1\tВторая",
+        '## SHEET:  Смета ', "1\tТретья",
+    ]);
+    $sheets = DeterministicSpreadsheetEstimateParser::decodeTextGridSheets($grid);
+    expect(array_column($sheets, 'name'))->toBe(['Смета', 'Смета ', ' Смета '])
+        ->and(array_column($sheets, 'sheet_number'))->toBe([1, 2, 3]);
+});

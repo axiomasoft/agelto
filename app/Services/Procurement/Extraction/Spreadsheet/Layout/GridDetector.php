@@ -66,6 +66,13 @@ final readonly class GridDetector
             }
 
             [$gridCode, $offset] = $numbering;
+            // Разрыв внутри строки номеров не превращает длинную таблицу в форму
+            // из 10–12 граф. Читать по смещениям можно только полную нумерацию.
+            $span = ColumnNumbering::numberingSpan($row['cells']);
+            if ($span !== null && array_any(array_slice($row['cells'], $offset + $span['width']),
+                static fn (string $value): bool => CellValue::number($value) !== null)) {
+                continue;
+            }
             $initialNumbering = [
                 'start' => $offset,
                 'width' => match ($gridCode) {
@@ -148,7 +155,27 @@ final readonly class GridDetector
             ];
         }
 
-        return null;
+        $labelled = LabelledHeader::detect($rows);
+        if ($labelled === null) {
+            return null;
+        }
+        $start = $labelled['start'];
+        $end = $labelled['end'];
+        $headerRows = array_column(array_slice($rows, $start, $end - $start + 1), 'cells');
+
+        return [
+            'grid' => $labelled['grid'],
+            'form_variant' => EstimateFormVariant::Other,
+            'calc_method' => null,
+            'columns' => $labelled['columns'],
+            'inspection' => null,
+            'mds_swapped' => false,
+            'data_start_position' => $end + 1,
+            'header_signatures' => HeaderBaseline::buildHeaderRepeatSignatures($headerRows),
+            'header_positional_signatures' => HeaderBaseline::buildHeaderPositionalSignatures($headerRows),
+            'header_rows' => $headerRows,
+            'initial_numbering' => ColumnNumbering::numberingSpan($rows[$end]['cells']),
+        ];
     }
 
     /**

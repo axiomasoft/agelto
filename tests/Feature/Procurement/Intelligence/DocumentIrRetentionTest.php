@@ -24,6 +24,7 @@ use App\Services\Cleanup\CleanupPipeline;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrPublisher;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
@@ -208,6 +209,31 @@ test('побайтный повтор с пробелом в структуре 
         ->and($proof->publish($f->version->id, $sha, $sha, $ir))->toBeTrue()
         ->and($proof->recover($f->version->id, $sha, $sha))->toBe($text);
     foreach ([1, 2] as $cycle) {
+        $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+        $f->assertRetained();
+    }
+});
+
+test('совместимое чтение 1.1 не подтверждает структуру 1.2 при конфликте по одному SHA', function (): void {
+    $text = "[page:1]\nПротокол с прежней разметкой";
+    $f = new BlobRetentionFixture('ignore', $text, reversible: true);
+    $sha = hash('sha256', $text);
+    $current = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text);
+    $payload = $current->toArray();
+    $payload['meta']['builder_version'] = 'ir-builder/1.1';
+    unset($payload['meta']['prepared_sha256']);
+    $legacy = DocumentIrEnvelope::fromDecoded($payload, $current->structuralFingerprint,
+        $current->piiState, $current->redactorVersion, $current->kindFlags,
+        $current->ocrQuality, 'ir-builder/1.1', $current->sourceExt);
+    $proof = app(DocumentIrProof::class);
+    $version = $f->version->id;
+    expect($proof->publish($version, $sha, $sha, $legacy))->toBeTrue()
+        ->and($proof->recover($version, $sha, $sha))->toBe($text)
+        ->and(fn () => $proof->publish($version, $sha, $sha, $current))
+        ->toThrow(RuntimeException::class, 'IR revoked or builder/content conflict.');
+    expect($proof->verifyExisting($version, $sha, $sha))->toBeTrue()
+        ->and($proof->verifiedEnvelope($version, $sha, $sha)?->builderVersion)->toBe('ir-builder/1.1');
+    foreach ([1, 2] as $attempt) {
         $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
         $f->assertRetained();
     }

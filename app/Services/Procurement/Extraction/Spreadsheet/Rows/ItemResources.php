@@ -18,7 +18,9 @@ final readonly class ItemResources
         $columns = $row->sheet->columns;
 
         // Cost element (НР / СП / ФОТ) inside item or as summary total
-        if ($row->ordinal === null && ! $row->isSubOrdinal && $this->classifier->matchesPatternGroup($row->label, 'cost_element')) {
+        if ($row->ordinal === null && ! $row->isSubOrdinal
+            && ($this->classifier->matchesPatternGroup($row->label, 'cost_element')
+                || ($row->rawPosNo === '' && $this->classifier->matchesPatternGroup($row->rawName, 'cost_element')))) {
             $amountInfo = $row->totalAmount();
             $amount = $amountInfo['amount'];
             if ($state->hasActiveItem()) {
@@ -34,6 +36,20 @@ final readonly class ItemResources
                 ];
                 $item = $state->activeItem();
                 $item['cost_elements'][] = $element;
+                if ($row->sheet->estimateType === EstimateType::Act && isset($item['direct_costs_curr'])) {
+                    $kind = match (true) {
+                        preg_match('/^(?:НР|накладные\s+расходы)\b/iu', $row->rawName) === 1 || mb_strtoupper($row->rawCode) === 'НР' => 'nr_amount',
+                        preg_match('/^(?:СП|сметная\s+прибыль)\b/iu', $row->rawName) === 1 || mb_strtoupper($row->rawCode) === 'СП' => 'sp_amount',
+                        default => null,
+                    };
+                    if ($kind !== null) {
+                        if ($amount === null || $row->hasFormulaError() || isset($item[$kind])) {
+                            $state->reportAnomaly($row, 'ambiguous_cost_element');
+                        } else {
+                            $item[$kind] = $amount;
+                        }
+                    }
+                }
 
                 $item['resources'][] = [
                     'row' => $row->excelRow,

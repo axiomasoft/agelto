@@ -120,6 +120,8 @@ final readonly class SheetParser
             $sheetGrid = $detected['grid'];
             if ($sheetGrid === 'act') {
                 $estimateType = EstimateType::Act;
+            } elseif ($sheetGrid === 'quantities') {
+                $estimateType = EstimateType::BillOfQuantities;
             }
             $formVariant = $detected['form_variant'];
             $calcMethod = $detected['calc_method'];

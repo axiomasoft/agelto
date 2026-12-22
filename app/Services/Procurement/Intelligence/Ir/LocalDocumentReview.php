@@ -16,6 +16,7 @@ use App\Services\Procurement\Extraction\Tracks\NativeEstimateTrack;
 use App\Services\Procurement\Prepare\NativeEstimateParser;
 use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
+use App\Services\Procurement\Prepare\Tools\LibreOfficeConverter;
 use App\Services\Procurement\Prepare\Tools\OfficeObjects;
 use App\Services\Procurement\Prepare\Tools\PdfPageGeometry;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
@@ -53,7 +54,7 @@ final readonly class LocalDocumentReview
                 throw new RuntimeException('Не удалось прочесть файл.');
             }
             $ext = DocumentExtensionDetector::fromContent(MimeDetector::of($head), $head, localPath: $staged);
-            if (! in_array($ext, ['xlsx', 'xls', 'pdf', 'gsfx', 'gge', 'arps', 'xml', 'txt', 'csv'], true)) {
+            if (! in_array($ext, ['xlsx', 'xls', 'pdf', 'rtf', 'gsfx', 'gge', 'arps', 'xml', 'txt', 'csv'], true)) {
                 throw new RuntimeException('Формат не поддерживается в локальной проверке.');
             }
             $input = $staged.'.'.$ext;
@@ -78,12 +79,15 @@ final readonly class LocalDocumentReview
                 $kind = RepresentationKind::Text;
                 $text = $read['text'];
                 $meta = $read['meta'];
-            } elseif ($ext === 'pdf') {
+            } elseif ($ext === 'pdf' || $ext === 'rtf') {
                 $tools = app(PdfPreparationTools::class);
-                $deadline = Monotonic::seconds() + 60;
+                $deadline = Monotonic::seconds() + max(0, $end - microtime(true));
+                if ($ext === 'rtf') {
+                    $input = app(LibreOfficeConverter::class)->toPdf($input, $dir, $end, $ctx);
+                }
                 $count = $tools->pageCount($input, $dir, $ctx, $deadline);
                 if ($count < 1 || $count > 12) {
-                    throw new RuntimeException('Локальная проверка PDF ограничена 12 страницами.');
+                    throw new RuntimeException('Локальная проверка PDF и RTF ограничена 12 страницами.');
                 }
                 $kind = RepresentationKind::Text;
                 $text = '';
@@ -164,6 +168,10 @@ final readonly class LocalDocumentReview
                 || ($analysis['anomalous_ranges'] ?? null) !== []) {
                 $summary['gaps']++;
             }
+        } elseif (in_array($kind, [RepresentationKind::Text->value, RepresentationKind::PdfOcr->value], true)) {
+            $analysis = (new FlowEstimateParser)->parse($ir);
+            $items = $analysis['items'];
+            $summary['gaps'] += $analysis['issues'];
         } elseif ($kind === RepresentationKind::StructuredXml->value && is_string($ir->meta['tool'] ?? null)) {
             $analysis = app(NativeEstimateTrack::class)->mapToAttachedResult($ir->meta['tool'], $text, $ir->meta);
             $items = array_filter($analysis['estimates'][0]['rows'], static fn (array $row): bool => $row['row_type'] === 'item');
@@ -177,7 +185,7 @@ final readonly class LocalDocumentReview
             }
         }
         $summary['digest'] = hash('sha256', json_encode($analysis, JSON_THROW_ON_ERROR));
-        if ($items !== [] && $summary['gaps'] === 0) {
+        if ($items !== [] && $summary['gaps'] === 0 && ! in_array($kind, [RepresentationKind::Text->value, RepresentationKind::PdfOcr->value], true)) {
             $summary['status'] = 'provisional';
         }
 

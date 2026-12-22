@@ -22,12 +22,18 @@ final readonly class ClassifierResolver
 
     public function resolveOkpd2(?string $code): ?int
     {
-        return $this->resolve(modelClass: Okpd2::class, code: $code);
+        return $this->resolve(modelClass: Okpd2::class, code: self::singleCode($code));
     }
 
     public function resolveKtru(?string $code): ?int
     {
-        return $this->resolve(modelClass: Ktru::class, code: $code);
+        return $this->resolve(modelClass: Ktru::class, code: self::singleCode($code));
+    }
+
+    /** Do not link an ambiguous list, even if the catalog contains the whole string. */
+    private static function singleCode(?string $value): ?string
+    {
+        return $value !== null && preg_match('/^[^\s,;]+$/uD', $value) === 1 ? $value : null;
     }
 
     public function resolveOkved2(?string $code): ?int

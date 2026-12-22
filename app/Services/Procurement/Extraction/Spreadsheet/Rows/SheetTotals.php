@@ -18,6 +18,26 @@ final readonly class SheetTotals
             return false;
         }
 
+        // В акте после прямых затрат той же позиции могут следовать НР, СП и полный итог.
+        // Длинные подписи «... по разделу» и «... по акту» закрывают позицию как обычно.
+        if ($row->sheet->estimateType === EstimateType::Act && $state->hasActiveItem()
+            && ! $row->inTotalsBlock && preg_match('/^(?:всего|итого)\s+прямые\s+затраты\s*:?$/iuD', $row->label)) {
+            $item = $state->activeItem();
+            $total = $row->number($row->sheet->columns->total_price_curr);
+            if ($total === null || $row->hasFormulaError() || isset($item['direct_costs_curr'])) {
+                $state->reportAnomaly($row, 'ambiguous_direct_costs');
+            } else {
+                $item['direct_costs_curr'] = $total;
+                $item['cost_elements'][] = [
+                    'row' => $row->excelRow, 'source_location' => $row->anchor,
+                    'name' => $row->title(), 'amount' => $total, 'rate' => null,
+                ];
+                $state->updateItem($item);
+            }
+
+            return true;
+        }
+
         // Цена самой строки и её печатный итог могут повторяться. Владелец суммы один.
         if ($row->sheet->estimateType === EstimateType::Act && $state->hasActiveItem()
             && ! $row->inTotalsBlock && preg_match('/^(?:всего|итого)\s+по\s+позиции\s*:?$/iuD', $row->label) === 1) {
