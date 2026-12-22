@@ -1,0 +1,991 @@
+{
+    "format": "core-perimeter-inventory/v1",
+    "namespaces": [
+        "App\\Services\\Procurement\\Screening",
+        "App\\Services\\Procurement\\Extraction",
+        "App\\Services\\Procurement\\Contracts",
+        "App\\Repositories\\Llm",
+        "App\\Models\\Llm",
+        "App\\Jobs\\Procurement",
+        "App\\Services\\Procurement\\Fixture",
+        "App\\Support\\Files"
+    ],
+    "classes": [
+        {
+            "class": "App\\Jobs\\Procurement\\Process\\ExecuteWorkJob",
+            "path": "app/Jobs/Procurement/Process/ExecuteWorkJob.php"
+        },
+        {
+            "class": "App\\Models\\Llm\\ParsingDictionary",
+            "path": "app/Models/Llm/ParsingDictionary.php"
+        },
+        {
+            "class": "App\\Models\\Llm\\ParsingDictionaryEntry",
+            "path": "app/Models/Llm/ParsingDictionaryEntry.php"
+        },
+        {
+            "class": "App\\Repositories\\Llm\\AgentHubProviderRepository",
+            "path": "app/Repositories/Llm/AgentHubProviderRepository.php"
+        },
+        {
+            "class": "App\\Repositories\\Llm\\CostDailyRepository",
+            "path": "app/Repositories/Llm/CostDailyRepository.php"
+        },
+        {
+            "class": "App\\Repositories\\Llm\\LlmAccountReadRepository",
+            "path": "app/Repositories/Llm/LlmAccountReadRepository.php"
+        },
+        {
+            "class": "App\\Repositories\\Llm\\ParsingDictionaryRepository",
+            "path": "app/Repositories/Llm/ParsingDictionaryRepository.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Contracts\\DocumentAnalyzer",
+            "path": "app/Services/Procurement/Contracts/DocumentAnalyzer.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Contracts\\DocumentAnalyzerRegistry",
+            "path": "app/Services/Procurement/Contracts/DocumentAnalyzerRegistry.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Contracts\\Dto\\AnalysisSummary",
+            "path": "app/Services/Procurement/Contracts/Dto/AnalysisSummary.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Contracts\\Dto\\ProgressTick",
+            "path": "app/Services/Procurement/Contracts/Dto/ProgressTick.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Contracts\\Dto\\SummaryMetric",
+            "path": "app/Services/Procurement/Contracts/Dto/SummaryMetric.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Contracts\\ProgressReporter",
+            "path": "app/Services/Procurement/Contracts/ProgressReporter.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Contracts\\SupportsAnalysisPipeline",
+            "path": "app/Services/Procurement/Contracts/SupportsAnalysisPipeline.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Contracts\\SupportsResultComparison",
+            "path": "app/Services/Procurement/Contracts/SupportsResultComparison.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Contracts\\SupportsTypeProfileValidation",
+            "path": "app/Services/Procurement/Contracts/SupportsTypeProfileValidation.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\AnalysisReuseService",
+            "path": "app/Services/Procurement/Extraction/AnalysisReuseService.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\DirectBatchBillingService",
+            "path": "app/Services/Procurement/Extraction/Batch/DirectBatchBillingService.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\DirectBatchCoordinator",
+            "path": "app/Services/Procurement/Extraction/Batch/DirectBatchCoordinator.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\DirectBatchPolicy",
+            "path": "app/Services/Procurement/Extraction/Batch/DirectBatchPolicy.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\DirectBatchProcessWake",
+            "path": "app/Services/Procurement/Extraction/Batch/DirectBatchProcessWake.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\DirectBatchProcessor",
+            "path": "app/Services/Procurement/Extraction/Batch/DirectBatchProcessor.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\DirectBatchReceiptMapper",
+            "path": "app/Services/Procurement/Extraction/Batch/DirectBatchReceiptMapper.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\DirectBatchSendGate",
+            "path": "app/Services/Procurement/Extraction/Batch/DirectBatchSendGate.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\DirectBatchTransport",
+            "path": "app/Services/Procurement/Extraction/Batch/DirectBatchTransport.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\DirectBatchWireStorage",
+            "path": "app/Services/Procurement/Extraction/Batch/DirectBatchWireStorage.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\Processing\\BatchFailureTransitions",
+            "path": "app/Services/Procurement/Extraction/Batch/Processing/BatchFailureTransitions.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\Processing\\BatchPreparation",
+            "path": "app/Services/Procurement/Extraction/Batch/Processing/BatchPreparation.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\Processing\\BatchResultRetrieval",
+            "path": "app/Services/Procurement/Extraction/Batch/Processing/BatchResultRetrieval.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\Processing\\BatchRetrySchedule",
+            "path": "app/Services/Procurement/Extraction/Batch/Processing/BatchRetrySchedule.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\Processing\\BatchSettlement",
+            "path": "app/Services/Procurement/Extraction/Batch/Processing/BatchSettlement.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\Processing\\BatchSubmission",
+            "path": "app/Services/Procurement/Extraction/Batch/Processing/BatchSubmission.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\Processing\\BatchSubmissionReconciliation",
+            "path": "app/Services/Procurement/Extraction/Batch/Processing/BatchSubmissionReconciliation.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\Processing\\BatchSubmissionResponse",
+            "path": "app/Services/Procurement/Extraction/Batch/Processing/BatchSubmissionResponse.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\Processing\\BatchUpload",
+            "path": "app/Services/Procurement/Extraction/Batch/Processing/BatchUpload.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Batch\\Processing\\BatchWireReader",
+            "path": "app/Services/Procurement/Extraction/Batch/Processing/BatchWireReader.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Contracts\\AnalysisTargetSelector",
+            "path": "app/Services/Procurement/Extraction/Contracts/AnalysisTargetSelector.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Legacy\\AttachedWorkRecovery",
+            "path": "app/Services/Procurement/Extraction/Legacy/AttachedWorkRecovery.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Legacy\\AuthorizedRepairMerger",
+            "path": "app/Services/Procurement/Extraction/Legacy/AuthorizedRepairMerger.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Legacy\\RepairSectionIndex",
+            "path": "app/Services/Procurement/Extraction/Legacy/RepairSectionIndex.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Legacy\\StoredDocumentSlices",
+            "path": "app/Services/Procurement/Extraction/Legacy/StoredDocumentSlices.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\AnalysisConfiguration",
+            "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisConfiguration.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\AnalysisFeeder",
+            "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisFeeder.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\AnalysisFeederBackoff",
+            "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisFeederBackoff.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\AnalysisGeneration",
+            "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\AnalysisRecipeFactory",
+            "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisRecipeFactory.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\AnalysisRepresentation",
+            "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisRepresentation.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\AnalysisRoutingLookup",
+            "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisRoutingLookup.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\AnalysisRuntime",
+            "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisRuntime.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\AnalysisStageRouter",
+            "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisStageRouter.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\AttachedEstimateContract",
+            "path": "app/Services/Procurement/Extraction/Orchestration/AttachedEstimateContract.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\CatalogProfileBuilder",
+            "path": "app/Services/Procurement/Extraction/Orchestration/CatalogProfileBuilder.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\EscalationTargetSelector",
+            "path": "app/Services/Procurement/Extraction/Orchestration/EscalationTargetSelector.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\EstimateExtractionHandler",
+            "path": "app/Services/Procurement/Extraction/Orchestration/EstimateExtractionHandler.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\ExtractionHandler",
+            "path": "app/Services/Procurement/Extraction/Orchestration/ExtractionHandler.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\ExtractionStageCodec",
+            "path": "app/Services/Procurement/Extraction/Orchestration/ExtractionStageCodec.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\ExtractionWindowSplitter",
+            "path": "app/Services/Procurement/Extraction/Orchestration/ExtractionWindowSplitter.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\GeminiContinuationCheckpoint",
+            "path": "app/Services/Procurement/Extraction/Orchestration/GeminiContinuationCheckpoint.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Generation\\GeminiAssetPreparation",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Generation/GeminiAssetPreparation.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Generation\\GeminiInteractions",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Generation/GeminiInteractions.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Generation\\GenerationAttachments",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Generation/GenerationAttachments.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Generation\\GenerationEvents",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Generation/GenerationEvents.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Generation\\GenerationFailureHandler",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Generation/GenerationFailureHandler.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Generation\\GenerationPlanBuilder",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Generation/GenerationPlanBuilder.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Generation\\GenerationPricing",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Generation/GenerationPricing.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Generation\\GenerationPrompt",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Generation/GenerationPrompt.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Generation\\GenerationReceiptRecovery",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Generation/GenerationReceiptRecovery.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Generation\\GenerationRouting",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Generation/GenerationRouting.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Generation\\GenerationSourceFiles",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Generation/GenerationSourceFiles.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Generation\\GenerationWireCompiler",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Generation/GenerationWireCompiler.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\LaunchCandidateAnalysisAction",
+            "path": "app/Services/Procurement/Extraction/Orchestration/LaunchCandidateAnalysisAction.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\ManualDocumentAnalysis",
+            "path": "app/Services/Procurement/Extraction/Orchestration/ManualDocumentAnalysis.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\ReferenceBundle",
+            "path": "app/Services/Procurement/Extraction/Orchestration/ReferenceBundle.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Repair\\AssembledRepairGuard",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Repair/AssembledRepairGuard.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Repair\\RepairBudget",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Repair/RepairBudget.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\Repair\\WindowRepairPlanner",
+            "path": "app/Services/Procurement/Extraction/Orchestration/Repair/WindowRepairPlanner.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\RerunAnalysisAction",
+            "path": "app/Services/Procurement/Extraction/Orchestration/RerunAnalysisAction.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\SelectPrimaryEstimateAction",
+            "path": "app/Services/Procurement/Extraction/Orchestration/SelectPrimaryEstimateAction.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\SmartAnalysisTargetSelector",
+            "path": "app/Services/Procurement/Extraction/Orchestration/SmartAnalysisTargetSelector.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Orchestration\\WireToCanonicalHydrator",
+            "path": "app/Services/Procurement/Extraction/Orchestration/WireToCanonicalHydrator.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Overlay\\EstimatePatchOverlayService",
+            "path": "app/Services/Procurement/Extraction/Overlay/EstimatePatchOverlayService.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\AnalysisRangeCodec",
+            "path": "app/Services/Procurement/Extraction/Pipeline/AnalysisRangeCodec.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\ChunkCommitter",
+            "path": "app/Services/Procurement/Extraction/Pipeline/ChunkCommitter.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\ChunkStitcher",
+            "path": "app/Services/Procurement/Extraction/Pipeline/ChunkStitcher.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\ColumnMapperSemanticValidator",
+            "path": "app/Services/Procurement/Extraction/Pipeline/ColumnMapperSemanticValidator.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\CoverageValidator",
+            "path": "app/Services/Procurement/Extraction/Pipeline/CoverageValidator.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\DiscoverySemanticValidator",
+            "path": "app/Services/Procurement/Extraction/Pipeline/DiscoverySemanticValidator.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\DiscoveryStep",
+            "path": "app/Services/Procurement/Extraction/Pipeline/DiscoveryStep.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\ExtractionSemanticValidator",
+            "path": "app/Services/Procurement/Extraction/Pipeline/ExtractionSemanticValidator.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\PositionBatch",
+            "path": "app/Services/Procurement/Extraction/Pipeline/PositionBatch.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\ScanPageReorderer",
+            "path": "app/Services/Procurement/Extraction/Pipeline/ScanPageReorderer.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\SourceLocation",
+            "path": "app/Services/Procurement/Extraction/Pipeline/SourceLocation.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\UntrustedDocumentSanitizer",
+            "path": "app/Services/Procurement/Extraction/Pipeline/UntrustedDocumentSanitizer.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\ValidatedOutputStore",
+            "path": "app/Services/Procurement/Extraction/Pipeline/ValidatedOutputStore.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\WindowExtractionTask",
+            "path": "app/Services/Procurement/Extraction/Pipeline/WindowExtractionTask.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Pipeline\\WindowPlanner",
+            "path": "app/Services/Procurement/Extraction/Pipeline/WindowPlanner.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Prompts\\SubtypePromptPack",
+            "path": "app/Services/Procurement/Extraction/Prompts/SubtypePromptPack.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\AgentHubAsyncGeneration",
+            "path": "app/Services/Procurement/Extraction/Provider/AgentHubAsyncGeneration.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\AgentHubNetwork",
+            "path": "app/Services/Procurement/Extraction/Provider/AgentHubNetwork.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\AgentHubProcessWake",
+            "path": "app/Services/Procurement/Extraction/Provider/AgentHubProcessWake.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\AnalysisAssetRecovery",
+            "path": "app/Services/Procurement/Extraction/Provider/AnalysisAssetRecovery.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\AnalysisCallCoordinator",
+            "path": "app/Services/Procurement/Extraction/Provider/AnalysisCallCoordinator.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\AnalysisProviderConnections",
+            "path": "app/Services/Procurement/Extraction/Provider/AnalysisProviderConnections.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\AnalysisProviderRecoveryResolver",
+            "path": "app/Services/Procurement/Extraction/Provider/AnalysisProviderRecoveryResolver.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\AnalysisProviderSendGate",
+            "path": "app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\AnalysisSendPolicy",
+            "path": "app/Services/Procurement/Extraction/Provider/AnalysisSendPolicy.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\Async\\AgentHubAttemptEvents",
+            "path": "app/Services/Procurement/Extraction/Provider/Async/AgentHubAttemptEvents.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\Async\\AgentHubFailover",
+            "path": "app/Services/Procurement/Extraction/Provider/Async/AgentHubFailover.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\Async\\AgentHubFailurePolicy",
+            "path": "app/Services/Procurement/Extraction/Provider/Async/AgentHubFailurePolicy.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\Async\\AgentHubPolling",
+            "path": "app/Services/Procurement/Extraction/Provider/Async/AgentHubPolling.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\Async\\AgentHubReceiptRecovery",
+            "path": "app/Services/Procurement/Extraction/Provider/Async/AgentHubReceiptRecovery.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\Async\\AgentHubRecoveryState",
+            "path": "app/Services/Procurement/Extraction/Provider/Async/AgentHubRecoveryState.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\Async\\AgentHubRetries",
+            "path": "app/Services/Procurement/Extraction/Provider/Async/AgentHubRetries.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\Async\\AgentHubTerminalReceipts",
+            "path": "app/Services/Procurement/Extraction/Provider/Async/AgentHubTerminalReceipts.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\DirectAnalysisModels",
+            "path": "app/Services/Procurement/Extraction/Provider/DirectAnalysisModels.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\LegacyAttachmentTransport",
+            "path": "app/Services/Procurement/Extraction/Provider/LegacyAttachmentTransport.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\PreparedReference",
+            "path": "app/Services/Procurement/Extraction/Provider/PreparedReference.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Provider\\ProcessLlmIncidentGateway",
+            "path": "app/Services/Procurement/Extraction/Provider/ProcessLlmIncidentGateway.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Publication\\AssembledRepairPlanner",
+            "path": "app/Services/Procurement/Extraction/Publication/AssembledRepairPlanner.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Publication\\EstimatePublicationHandler",
+            "path": "app/Services/Procurement/Extraction/Publication/EstimatePublicationHandler.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Publication\\EstimatePublisher",
+            "path": "app/Services/Procurement/Extraction/Publication/EstimatePublisher.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Publication\\PublicationHandler",
+            "path": "app/Services/Procurement/Extraction/Publication/PublicationHandler.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Publication\\PublicationStageCodec",
+            "path": "app/Services/Procurement/Extraction/Publication/PublicationStageCodec.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Publication\\ReusedEstimateFactory",
+            "path": "app/Services/Procurement/Extraction/Publication/ReusedEstimateFactory.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Publication\\ReusedEstimateLinks",
+            "path": "app/Services/Procurement/Extraction/Publication/ReusedEstimateLinks.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\CellValue",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/CellValue.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Classification\\ClassificationRules",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Classification/ClassificationRules.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Classification\\ParsingDictionaries",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Classification/ParsingDictionaries.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Classification\\RowClassifier",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Classification/RowClassifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Input\\SpreadsheetFileReader",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Input/SpreadsheetFileReader.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Input\\TextGridCodec",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Input/TextGridCodec.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Layout\\ColumnNumbering",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Layout/ColumnNumbering.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Layout\\GridDetector",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Layout/GridDetector.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Layout\\HeaderBaseline",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Layout/HeaderBaseline.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Layout\\HeaderRoles",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Layout/HeaderRoles.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Layout\\MidSheetHeader",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Layout/MidSheetHeader.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Layout\\SheetHeaders",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Layout/SheetHeaders.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\ParseLimits",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/ParseLimits.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Rows\\EstimateRow",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Rows/EstimateRow.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Rows\\EstimateRows",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Rows/EstimateRows.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Rows\\ItemArithmetic",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Rows/ItemArithmetic.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Rows\\ItemResources",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Rows/ItemResources.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Rows\\MappedCells",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Rows/MappedCells.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Rows\\PricedItem",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Rows/PricedItem.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Rows\\RimCosts",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Rows/RimCosts.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Rows\\SheetContext",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Rows/SheetContext.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Rows\\SheetState",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Rows/SheetState.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Rows\\SheetTotals",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Rows/SheetTotals.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Rows\\SpecialFormItems",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Rows/SpecialFormItems.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\SheetParser",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/SheetParser.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\WorkbookParser",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/WorkbookParser.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\HybridExcelTrack",
+            "path": "app/Services/Procurement/Extraction/Tracks/HybridExcelTrack.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\HybridPositionRows",
+            "path": "app/Services/Procurement/Extraction/Tracks/HybridPositionRows.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Hybrid\\DeclaredSheetTotals",
+            "path": "app/Services/Procurement/Extraction/Tracks/Hybrid/DeclaredSheetTotals.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Hybrid\\MapperPreview",
+            "path": "app/Services/Procurement/Extraction/Tracks/Hybrid/MapperPreview.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Hybrid\\MapperProgress",
+            "path": "app/Services/Procurement/Extraction/Tracks/Hybrid/MapperProgress.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Hybrid\\PreviewBudget",
+            "path": "app/Services/Procurement/Extraction/Tracks/Hybrid/PreviewBudget.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Hybrid\\SheetAssessment",
+            "path": "app/Services/Procurement/Extraction/Tracks/Hybrid/SheetAssessment.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Hybrid\\SheetDecimal",
+            "path": "app/Services/Procurement/Extraction/Tracks/Hybrid/SheetDecimal.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Hybrid\\SheetEstimateMapper",
+            "path": "app/Services/Procurement/Extraction/Tracks/Hybrid/SheetEstimateMapper.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Hybrid\\SheetRows",
+            "path": "app/Services/Procurement/Extraction/Tracks/Hybrid/SheetRows.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Hybrid\\SheetTaxResult",
+            "path": "app/Services/Procurement/Extraction/Tracks/Hybrid/SheetTaxResult.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Hybrid\\SheetTotalsVerifier",
+            "path": "app/Services/Procurement/Extraction/Tracks/Hybrid/SheetTotalsVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Hybrid\\WorkbookEvaluator",
+            "path": "app/Services/Procurement/Extraction/Tracks/Hybrid/WorkbookEvaluator.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\NativeEstimateTrack",
+            "path": "app/Services/Procurement/Extraction/Tracks/NativeEstimateTrack.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\ArpsEstimateMapper",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/ArpsEstimateMapper.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\ArpsTotals",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/ArpsTotals.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\GgeEstimateMapper",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/GgeEstimateMapper.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\GgeItemMapper",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/GgeItemMapper.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\GgeRowAttributes",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/GgeRowAttributes.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\GgeSummaryTree",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/GgeSummaryTree.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\GgeTotals",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/GgeTotals.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\GsfxChapterRows",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/GsfxChapterRows.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\GsfxEstimateMapper",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/GsfxEstimateMapper.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\GsfxPositionMapper",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/GsfxPositionMapper.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\GsfxTotals",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/GsfxTotals.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\NativeDecimal",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/NativeDecimal.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\NativeLayout",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/NativeLayout.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\NativeScreening",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/NativeScreening.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\NativeSectionHeaders",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/NativeSectionHeaders.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\Native\\NativeTax",
+            "path": "app/Services/Procurement/Extraction/Tracks/Native/NativeTax.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Tracks\\TrackMetadata",
+            "path": "app/Services/Procurement/Extraction/Tracks/TrackMetadata.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Arithmetic\\NrSpVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Arithmetic/NrSpVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Arithmetic\\PositionCostVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Arithmetic/PositionCostVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Arithmetic\\ResourceVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Arithmetic/ResourceVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Arithmetic\\RoundingPolicy",
+            "path": "app/Services/Procurement/Extraction/Verification/Arithmetic/RoundingPolicy.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Arithmetic\\RowEquationVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Arithmetic/RowEquationVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\AssembledRepairTargets",
+            "path": "app/Services/Procurement/Extraction/Verification/AssembledRepairTargets.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Completeness\\ChapterTotals",
+            "path": "app/Services/Procurement/Extraction/Verification/Completeness/ChapterTotals.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Completeness\\PositionGapDetector",
+            "path": "app/Services/Procurement/Extraction/Verification/Completeness/PositionGapDetector.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Completeness\\RequiredFieldsVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Completeness/RequiredFieldsVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Completeness\\SectionBalance",
+            "path": "app/Services/Procurement/Extraction/Verification/Completeness/SectionBalance.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Completeness\\SectionVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Completeness/SectionVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\EstimateArithmeticVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/EstimateArithmeticVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\EstimateRowName",
+            "path": "app/Services/Procurement/Extraction/Verification/EstimateRowName.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\LsrQuantityIndex",
+            "path": "app/Services/Procurement/Extraction/Verification/LsrQuantityIndex.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\QuantityFormulaEvaluator",
+            "path": "app/Services/Procurement/Extraction/Verification/QuantityFormulaEvaluator.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\ReaskPolicy",
+            "path": "app/Services/Procurement/Extraction/Verification/ReaskPolicy.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Regulations\\Ks2Verifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Regulations/Ks2Verifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Regulations\\Ks3Verifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Regulations/Ks3Verifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Regulations\\NmckVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Regulations/NmckVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Regulations\\RegulatoryAudit2026",
+            "path": "app/Services/Procurement/Extraction/Verification/Regulations/RegulatoryAudit2026.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Results\\RepairTargets",
+            "path": "app/Services/Procurement/Extraction/Verification/Results/RepairTargets.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Results\\VerificationAccumulator",
+            "path": "app/Services/Procurement/Extraction/Verification/Results/VerificationAccumulator.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Results\\VerificationResultFactory",
+            "path": "app/Services/Procurement/Extraction/Verification/Results/VerificationResultFactory.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\SecondOpinionExtractionReconciler",
+            "path": "app/Services/Procurement/Extraction/Verification/SecondOpinionExtractionReconciler.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Tax\\TaxRegimeResolver",
+            "path": "app/Services/Procurement/Extraction/Verification/Tax/TaxRegimeResolver.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Tax\\UsnCalculator",
+            "path": "app/Services/Procurement/Extraction/Verification/Tax/UsnCalculator.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Tax\\UsnVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Tax/UsnVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Tax\\VatVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Tax/VatVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Totals\\ClassifiedTotals",
+            "path": "app/Services/Procurement/Extraction/Verification/Totals/ClassifiedTotals.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Totals\\CostCoverageVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Totals/CostCoverageVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Totals\\GrandTotalResolver",
+            "path": "app/Services/Procurement/Extraction/Verification/Totals/GrandTotalResolver.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Totals\\ReturnableVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Totals/ReturnableVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Totals\\TotalClassifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Totals/TotalClassifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\Totals\\TotalsVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/Totals/TotalsVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\VerificationSettings",
+            "path": "app/Services/Procurement/Extraction/Verification/VerificationSettings.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Verification\\VorVerifier",
+            "path": "app/Services/Procurement/Extraction/Verification/VorVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Fixture\\CorpusSource",
+            "path": "app/Services/Procurement/Fixture/CorpusSource.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Fixture\\FixtureCaseResolver",
+            "path": "app/Services/Procurement/Fixture/FixtureCaseResolver.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Fixture\\FixtureManifestBuilder",
+            "path": "app/Services/Procurement/Fixture/FixtureManifestBuilder.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Fixture\\FixtureManifestReader",
+            "path": "app/Services/Procurement/Fixture/FixtureManifestReader.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Fixture\\FixtureManifestWriter",
+            "path": "app/Services/Procurement/Fixture/FixtureManifestWriter.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Fixture\\FixtureRegistrar",
+            "path": "app/Services/Procurement/Fixture/FixtureRegistrar.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Fixture\\FixtureUploader",
+            "path": "app/Services/Procurement/Fixture/FixtureUploader.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Fixture\\FixtureVerifier",
+            "path": "app/Services/Procurement/Fixture/FixtureVerifier.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Fixture\\GoldExampleImporter",
+            "path": "app/Services/Procurement/Fixture/GoldExampleImporter.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Fixture\\RunFixtureAnalysisAction",
+            "path": "app/Services/Procurement/Fixture/RunFixtureAnalysisAction.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Fixture\\WorkingCopyProvisioner",
+            "path": "app/Services/Procurement/Fixture/WorkingCopyProvisioner.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Screening\\ComplexityGuard",
+            "path": "app/Services/Procurement/Screening/ComplexityGuard.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Screening\\ExtractionRoutePolicy",
+            "path": "app/Services/Procurement/Screening/ExtractionRoutePolicy.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Screening\\PdfPageSlicer",
+            "path": "app/Services/Procurement/Screening/PdfPageSlicer.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Screening\\ScreeningContract",
+            "path": "app/Services/Procurement/Screening/ScreeningContract.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Screening\\ScreeningEvalMetrics",
+            "path": "app/Services/Procurement/Screening/ScreeningEvalMetrics.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Screening\\ScreeningHandler",
+            "path": "app/Services/Procurement/Screening/ScreeningHandler.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Screening\\ScreeningPolicy",
+            "path": "app/Services/Procurement/Screening/ScreeningPolicy.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Screening\\ScreeningPreviewBuilder",
+            "path": "app/Services/Procurement/Screening/ScreeningPreviewBuilder.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Screening\\ScreeningSecondOpinionReconciler",
+            "path": "app/Services/Procurement/Screening/ScreeningSecondOpinionReconciler.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Screening\\ScreeningSemanticValidator",
+            "path": "app/Services/Procurement/Screening/ScreeningSemanticValidator.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Screening\\ScreeningStageCodec",
+            "path": "app/Services/Procurement/Screening/ScreeningStageCodec.php"
+        },
+        {
+            "class": "App\\Support\\Files\\MimeDetector",
+            "path": "app/Support/Files/MimeDetector.php"
+        },
+        {
+            "class": "App\\Support\\Files\\PipelineTemporaryFile",
+            "path": "app/Support/Files/PipelineTemporaryFile.php"
+        },
+        {
+            "class": "App\\Support\\Files\\Sha256Cast",
+            "path": "app/Support/Files/Sha256Cast.php"
+        },
+        {
+            "class": "App\\Support\\Files\\ShardedBlobPath",
+            "path": "app/Support/Files/ShardedBlobPath.php"
+        }
+    ]
+}

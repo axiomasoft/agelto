@@ -239,6 +239,7 @@ Docker Compose и Rust с указанными в крейтах toolchain. Дл
 | --- | --- |
 | `make ci-contract` | Синтаксис Actions, маршруты, обязательные результаты, состав выборок и диагностику |
 | `bash docker/scripts/shellcheck-all.sh` | ShellCheck (`-S warning`) для всех отслеживаемых Git файлов `*.sh` |
+| `php tests/Support/Architecture/verify-core-perimeter.php --check` | Сверка состава классов ядра со снимком (явное обновление после ревью — `--write`) |
 | `make core-manifest-check` | Входы и контрольные суммы без запуска БД |
 | `make ci-phpstan` | Оба профиля статического анализа |
 | `make ci-fast` | Контракт, манифесты, границы SQL, Pint, тесты Python и PHPStan |
