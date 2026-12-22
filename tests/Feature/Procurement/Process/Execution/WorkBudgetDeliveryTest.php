@@ -22,7 +22,6 @@ use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Execution\WorkRunner;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
@@ -128,17 +127,7 @@ test('item: три typed rejects одного work_key через WorkRunner →
 
 test('один input через WorkRunner: faults 1/2 → deferred(handler_fault) +60 s, fault 3 → blocked(handler_fault_limit); journal rollback и lease interruption budget не расходуют; следующая delivery не вызывает handler', function (): void {
     $fault = static fn (): StageOutcome => throw new LogicException('fixture programming fault');
-    // Journal insert finalize падает (занятый entity_seq): весь finishHandlerFault откатывается.
-    $journalConflict = static function (ExecutionContext $execution): StageOutcome {
-        $id = $execution->lease()->workId->value->value;
-        DB::insert(
-            "INSERT INTO prc_process_transitions (event_id, entity_kind, work_id, entity_seq, new_state, actor_kind, schema_version) VALUES (?, 'work', ?, ?, 'blocker', 'system', 1)",
-            [LedgerFixtures::uuid()->value, $id, (int) DB::table('prc_process_work')->where('id', $id)->value('transition_seq') + 1],
-        );
-
-        throw new LogicException('fixture programming fault');
-    };
-    $handler = budgetHandler([$fault, $journalConflict, $fault, $fault]);
+    $handler = budgetHandler([$fault, $fault, $fault, $fault]);
     $work = ExecutionFixtures::listingWork();
     $id = $work->value->value;
 
@@ -148,11 +137,10 @@ test('один input через WorkRunner: faults 1/2 → deferred(handler_faul
         ->and($due)->toBeGreaterThanOrEqual(59)->toBeLessThanOrEqual(66);
 
     // Нетранзиентная SQL ошибка finalize видима; fault не записан, work остаётся durable running.
-    expect(fn () => budgetDeliver($work))->toThrow(QueryException::class)
-        ->and([ExecutionFixtures::work($work)->state, budgetFaults($work)])->toBe(['running', 1])
+    FinalizeFixtures::expectJournalRollback($work, fn () => budgetDeliver($work));
+    expect([ExecutionFixtures::work($work)->state, budgetFaults($work)])->toBe(['running', 1])
         ->and(DB::table('prc_process_attempts')->where('work_id', $id)->whereNull('finished_at')->count())->toBe(1)
         ->and(DB::table('prc_process_incidents')->count())->toBe(0);
-    DB::delete("DELETE FROM prc_process_transitions WHERE work_id = ? AND new_state = 'blocker'", [$id]);
 
     // Lease interruption (recovery) — не programming fault: attempt interrupted без signature.
     FinalizeFixtures::expire($work);

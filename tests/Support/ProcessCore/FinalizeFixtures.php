@@ -23,6 +23,7 @@ use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\Barrier;
 
@@ -35,6 +36,20 @@ use Tests\Support\Barrier;
  */
 final class FinalizeFixtures
 {
+    // После партиционирования уникальность entity_seq зависит ещё и от occurred_at.
+    // Отклоняем только новый переход этого work в deferred на уровне PostgreSQL.
+    public static function expectJournalRollback(WorkId $work, callable $finish): void
+    {
+        $id = DB::connection()->getPdo()->quote($work->value->value);
+        DB::statement("ALTER TABLE prc_process_transitions ADD CONSTRAINT fixture_reject_deferred
+            CHECK (work_id <> {$id} OR new_state <> 'deferred') NOT VALID");
+        try {
+            expect($finish)->toThrow(QueryException::class, 'fixture_reject_deferred');
+        } finally {
+            DB::statement('ALTER TABLE prc_process_transitions DROP CONSTRAINT fixture_reject_deferred');
+        }
+    }
+
     /** Ключ session advisory lock, которым holder сигнализирует «мои locks взяты». */
     public const int SIGNAL = 818_001;
 

@@ -12,13 +12,11 @@ use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\Barrier;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
-use Tests\Support\ProcessCore\LedgerFixtures;
 
 pest()->group('faults', 'claim-recovery-and-invariants', 'work-controls-and-fences', 'pause-claim-fence');
 
@@ -186,19 +184,12 @@ test('три unexpected faults одного input/version → deferred +60 s, +6
     $first = $finalizer->finishHandlerFault($lease, FinalizeFixtures::fault('a'));
     expect([$first->state, ExecutionFixtures::work($work)->reason_code, $dueIn(), $faults()])->toBe([WorkState::Deferred, 'handler_fault', 60, 1]);
 
-    // Journal insert второго fault падает (занятый entity_seq): весь finalize откатывается.
     $second = FinalizeFixtures::rerun($work);
-    $seq = ExecutionFixtures::work($work)->transition_seq + 1;
-    DB::insert(
-        "INSERT INTO prc_process_transitions (event_id, entity_kind, work_id, entity_seq, new_state, actor_kind, schema_version) VALUES (?, 'work', ?, ?, 'blocker', 'system', 1)",
-        [LedgerFixtures::uuid()->value, $id, $seq],
-    );
-    expect(fn () => $finalizer->finishHandlerFault($second, FinalizeFixtures::fault('b')))->toThrow(QueryException::class)
-        ->and([ExecutionFixtures::work($work)->state, ExecutionFixtures::work($work)->generation, $faults()])->toBe(['running', 2, 1])
+    FinalizeFixtures::expectJournalRollback($work, fn () => $finalizer->finishHandlerFault($second, FinalizeFixtures::fault('b')));
+    expect([ExecutionFixtures::work($work)->state, ExecutionFixtures::work($work)->generation, $faults()])->toBe(['running', 2, 1])
         ->and(DB::table('prc_process_attempts')->where('work_id', $id)->whereNull('finished_at')->count())->toBe(1)
         ->and(DB::table('prc_process_reservations')->count())->toBe(2)
         ->and(DB::table('prc_process_incidents')->count())->toBe(0);
-    DB::delete("DELETE FROM prc_process_transitions WHERE work_id = ? AND new_state = 'blocker'", [$id]);
 
     // Другая signature того же input/version не обнуляет budget.
     expect($finalizer->finishHandlerFault($second, FinalizeFixtures::fault('b'))->state)->toBe(WorkState::Deferred)
