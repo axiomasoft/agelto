@@ -929,7 +929,16 @@ def prepare_tia(folder):
         git --git-dir="$1/git" symbolic-ref HEAD "refs/heads/$2"
         git --git-dir="$1/git" remote add origin "$3"
         git --git-dir="$1/git" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
-        git --git-dir="$1/git" --work-tree=/var/www/html read-tree HEAD
+        export GIT_DIR="$1/git" GIT_WORK_TREE=/var/www/html
+        git read-tree HEAD
+        # The rig mounts only runtime inputs. Pest converts a missing numeric root filename
+        # (e.g. "0") to an integer array key and fails while hashing changes.
+        git ls-files --deleted | while IFS= read -r path; do
+            case "$path" in
+                *[!0-9]*|"") continue ;;
+                *) git update-index --skip-worktree -- "$path" ;;
+            esac
+        done
     ''', "tia", home, branch, "https://github.com/" + repository + ".git")
     return home
 

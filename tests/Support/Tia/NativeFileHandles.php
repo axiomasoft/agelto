@@ -81,6 +81,9 @@ final class NativeFileHandles
         }
 
         if (! self::$activeRecorderProperty instanceof ReflectionProperty) {
+            if (! property_exists(ReadCapture::class, 'activeRecorder')) {
+                throw new \LogicException('Pest ReadCapture API changed. Review the native stream shims.');
+            }
             self::$activeRecorderProperty = new ReflectionProperty(ReadCapture::class, 'activeRecorder');
         }
 

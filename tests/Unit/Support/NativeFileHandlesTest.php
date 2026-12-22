@@ -91,8 +91,30 @@ test('withNativeHandles восстанавливает ReadCapture при иск
 });
 
 test('восстановление нативных дескрипторов идемпотентно вне записи TIA', function (): void {
-    NativeFileHandles::restore();
-    NativeFileHandles::restore();
+    $active = NativeFileHandles::isReadCaptureActive();
+    NativeFileHandles::withNativeHandles(static function (): void {
+        NativeFileHandles::restore();
+        NativeFileHandles::restore();
+        expect(stream_get_wrappers())->toContain('file');
+    });
+    expect(NativeFileHandles::isReadCaptureActive())->toBe($active);
+});
 
-    expect(stream_get_wrappers())->toContain('file');
+test('обёртки потоков сохраняют параметры PHP и выходные каналы процесса', function (): void {
+    $context = stream_context_create();
+    $file = \ControLlm\Application\Execution\fopen(filename: __FILE__, mode: 'rb', use_include_path: true, context: $context);
+    expect(is_resource($file))->toBeTrue();
+    fclose($file);
+    $pipes = false;
+    $process = \App\Services\Health\proc_open(
+        command: [PHP_BINARY, '-r', 'echo getcwd().getenv("CHECK_SHIM");'],
+        descriptor_spec: [1 => ['pipe', 'w']],
+        pipes: $pipes,
+        cwd: base_path('tests'),
+        env_vars: ['CHECK_SHIM' => 'ok'],
+        options: ['bypass_shell' => true],
+    );
+    expect(stream_get_contents($pipes[1]))->toBe(base_path('tests').'ok');
+    fclose($pipes[1]);
+    expect(proc_close($process))->toBe(0);
 });

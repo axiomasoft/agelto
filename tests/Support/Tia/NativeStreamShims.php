@@ -38,7 +38,7 @@ namespace App\Services\Health {
     function proc_open(
         array|string $command,
         array $descriptor_spec,
-        ?array &$pipes,
+        &$pipes,
         ?string $cwd = null,
         ?array $env_vars = null,
         ?array $options = null,
