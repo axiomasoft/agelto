@@ -33,6 +33,7 @@ test('оператор исправляет некорректный адрес 
     await page.goto(`${providers}/create`);
 
     const main = page.getByRole('main');
+    await expect(main.getByRole('heading', { name: 'Создание провайдера', exact: true })).toBeVisible();
     const address = main.getByRole('textbox', { name: 'Адрес API', exact: true });
     const create = main.getByRole('button', { name: 'Создать', exact: true });
 
@@ -50,6 +51,7 @@ test('оператор исправляет некорректный адрес 
     await address.fill(endpoint);
     await create.click();
     await expect(page).toHaveURL(/\/providers\/[^/]+\/edit$/);
+    await expect(main.getByRole('heading', { name: 'Редактирование провайдера', exact: true })).toBeVisible();
     await expect(main.getByRole('textbox', { name: 'Код провайдера', exact: true })).toHaveValue(code);
     await expect(address).toHaveValue(endpoint);
     await expect(transport).toHaveValue('direct_api');

@@ -123,6 +123,7 @@ test('доказывает exact owner routes, Sections и mobile table actions'
         await page.goto('/admin/ai/prompts');
         await page.getByRole('link', { name: /Просмотр/i }).first().click();
         await expect(page).toHaveURL(/\/admin\/ai\/prompts\/[^/]+$/);
+        await expect(page.getByRole('heading', { name: 'Просмотр инструкции', exact: true })).toBeVisible();
         await expect(page.getByText('Настройки инструкции', { exact: true })).toBeVisible();
         await expect(page.getByText('Текст инструкции', { exact: true }).first()).toBeVisible();
         await expect(page.getByText('История версий', { exact: true })).toBeVisible();

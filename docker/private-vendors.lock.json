@@ -82,7 +82,7 @@
         "host": "github.com",
         "path": "axiomasoft/controllm"
       },
-      "commit": "21ca1faaff7c82b3bea65b9bb0dbc0f63efcc347",
+      "commit": "95691b7447489dccb8df3ddbebc611db09d9a770",
       "packages": [
         {
           "name": "axiomasoft/controllm-core",
