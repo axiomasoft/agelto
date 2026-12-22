@@ -17,7 +17,7 @@ function alignedDomainLayoutLayers(): array
                 'ProcurementStatus', 'ProtocolType', 'StatusMappingApplicability',
                 'DetailSnapshotStatus',
             ],
-            'subareas' => ['Ai', 'Analyzers', 'Crawler', 'Document', 'Errors', 'Estimate', 'Health', 'Network', 'Parsing', 'Platform', 'Prepare', 'Process', 'Proxy'],
+            'subareas' => ['Ai', 'Analyzers', 'Crawler', 'Document', 'Errors', 'Estimate', 'Health', 'Intelligence', 'Network', 'Parsing', 'Platform', 'Prepare', 'Process', 'Proxy'],
         ],
         'App\Exceptions\Procurement' => [
             'root' => ['OperationFailed', 'UnknownReportFormat', 'InvalidEvalDiffPayload'],
@@ -25,11 +25,11 @@ function alignedDomainLayoutLayers(): array
         ],
         'App\Dto\Procurement' => [
             'root' => ['ProcurementSnapshotData', 'StatusResolution'],
-            'subareas' => ['Acquisition', 'Ai', 'Analyzers', 'Bench', 'Crawler', 'Details', 'Document', 'Fixture', 'Gold', 'Health', 'History', 'Network', 'Parsing', 'Platform', 'Prepare', 'Process'],
+            'subareas' => ['Acquisition', 'Ai', 'Analyzers', 'Bench', 'Crawler', 'Details', 'Document', 'Fixture', 'Gold', 'Health', 'History', 'Intelligence', 'Network', 'Parsing', 'Platform', 'Prepare', 'Process'],
         ],
         'App\Repositories\Procurement' => [
             'root' => ['ProcurementDetailStoreRepository', 'ProcurementReadRepository', 'ProcurementStoreRepository'],
-            'subareas' => ['Ai', 'Analyzers', 'BrowseHub', 'Crawler', 'Document', 'Estimate', 'Health', 'History', 'Network', 'Parsing', 'Platform', 'Process', 'Proxy'],
+            'subareas' => ['Ai', 'Analyzers', 'BrowseHub', 'Crawler', 'Document', 'Estimate', 'Health', 'History', 'Intelligence', 'Network', 'Parsing', 'Platform', 'Process', 'Proxy'],
         ],
     ];
 }
