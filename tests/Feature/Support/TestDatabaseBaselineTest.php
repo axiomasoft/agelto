@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\DB;
+use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\Postgres\TestDatabaseBaseline;
 
 /** Leaves the RefreshDatabase wrapper like the committing process-core tests do. */
@@ -78,4 +79,61 @@ test('baseline замечает изменение ordinal_position при пе�
     DB::statement("ALTER TABLE llm_async_operations ADD COLUMN webhook_event_ids jsonb NOT NULL DEFAULT '[]'::jsonb");
 
     expect(TestDatabaseBaseline::restore(DB::connection()))->toBeFalse();
+});
+
+test('baseline замечает DDL без изменения состава таблиц и возвращается к исходной схеме после rollback', function (string $ddl) {
+    $connection = DB::connection();
+    expect(TestDatabaseBaseline::isPristine($connection))->toBeTrue();
+    $connection->beginTransaction();
+    try {
+        $connection->statement($ddl);
+        expect(TestDatabaseBaseline::isPristine($connection))->toBeFalse();
+    } finally {
+        $connection->rollBack();
+    }
+    expect(TestDatabaseBaseline::isPristine($connection))->toBeTrue();
+})->with([
+    'default' => 'ALTER TABLE cache ALTER COLUMN expiration SET DEFAULT 12345',
+    'constraint' => 'ALTER TABLE cache ADD CONSTRAINT baseline_expiration CHECK (expiration >= 0)',
+    'index predicate' => 'CREATE INDEX baseline_partial_idx ON cache (expiration) WHERE expiration > 0',
+    'sequence definition' => 'ALTER SEQUENCE prc_settings_id_seq INCREMENT BY 7',
+    'function' => 'CREATE FUNCTION baseline_probe() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$',
+]);
+
+test('повторная проверка на том же соединении видит commit дочернего процесса', function () {
+    $connection = DB::connection();
+    expect(TestDatabaseBaseline::isPristine($connection))->toBeTrue();
+
+    $child = ConcurrentTransactions::execute(<<<'WORKER'
+        \Illuminate\Support\Facades\DB::table('cache')->insert(['key' => 'child-probe', 'value' => 'committed', 'expiration' => 1]);
+
+        return ['database' => \Illuminate\Support\Facades\DB::connection()->getDatabaseName()];
+        WORKER);
+    expect($child['database'])->toBe($connection->getDatabaseName())
+        ->and(TestDatabaseBaseline::isPristine($connection))->toBeFalse();
+
+    commitOutsideTestTransaction();
+    expect(TestDatabaseBaseline::restore($connection))->toBeTrue()
+        ->and($connection->table('cache')->where('key', 'child-probe')->exists())->toBeFalse()
+        ->and(TestDatabaseBaseline::isPristine($connection))->toBeTrue();
+    DB::beginTransaction();
+});
+
+test('baseline восстанавливает точное значение и is_called у ещё не вызванной последовательности', function () {
+    commitOutsideTestTransaction();
+    $connection = DB::connection();
+    $initial = $connection->selectOne('SELECT last_value, is_called FROM prc_settings_id_seq');
+    try {
+        $connection->select("SELECT setval('prc_settings_id_seq', 987654, false)");
+        TestDatabaseBaseline::capture($connection);
+        $connection->select("SELECT nextval('prc_settings_id_seq')");
+
+        expect(TestDatabaseBaseline::restore($connection))->toBeTrue()
+            ->and((array) $connection->selectOne('SELECT last_value, is_called FROM prc_settings_id_seq'))
+            ->toBe(['last_value' => 987654, 'is_called' => false]);
+    } finally {
+        $connection->select("SELECT setval('prc_settings_id_seq', ?, ?)", [$initial->last_value, $initial->is_called]);
+        TestDatabaseBaseline::capture($connection);
+        DB::beginTransaction();
+    }
 });
