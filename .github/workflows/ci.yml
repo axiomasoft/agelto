@@ -104,6 +104,7 @@ jobs:
           APP_ENV: testing
           APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
           DB_DATABASE: agelto_test
+          INTEL_DB_DATABASE: agelto_intel_test
           CACHE_STORE: array
           SESSION_DRIVER: array
           QUEUE_CONNECTION: sync

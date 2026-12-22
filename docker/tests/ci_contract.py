@@ -327,6 +327,13 @@ class WorkflowContract(unittest.TestCase):
             outcome = subprocess.run(["bash", "-ec", canary["steps"][-1]["run"]], env=env, capture_output=True)
             self.assertEqual(outcome.returncode == 0, status == "skipped", outcome.stderr)
 
+    def test_admin_registration_caches_only_test_databases(self):
+        smoke, = (step for step in jobs["dependencies"]["steps"]
+                  if "AdminPanelRegistrationTest.php" in step.get("run", ""))
+        self.assertIn("php artisan config:cache", smoke["run"])
+        self.assertEqual(smoke["env"]["DB_DATABASE"], "agelto_test")
+        self.assertEqual(smoke["env"]["INTEL_DB_DATABASE"], "agelto_intel_test")
+
     def test_scans_isolate_databases_and_collect_every_status(self):
         script = Path("docker/scripts/ci-images-check.sh").resolve()
         with tempfile.TemporaryDirectory() as folder:
