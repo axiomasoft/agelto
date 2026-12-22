@@ -9,6 +9,7 @@ use App\Services\Procurement\Prepare\Strategies\ArchiveStrategy;
 use App\Services\Procurement\Prepare\Strategies\GsfxStrategy;
 use App\Services\Procurement\Prepare\Strategies\ImageStrategy;
 use App\Services\Procurement\Prepare\Strategies\NativeEstimateStrategy;
+use App\Services\Procurement\Prepare\Strategies\PassthroughStrategy;
 use App\Services\Procurement\Prepare\Strategies\PreparationStrategy;
 use App\Services\Procurement\Prepare\Strategies\ScanStrategy;
 use App\Services\Procurement\Prepare\Strategies\SpreadsheetStrategy;
@@ -20,6 +21,7 @@ final class DocumentFormatRegistry
     public function forExtension(string $extension): ?array
     {
         return match ($extension) {
+            'txt','csv','tsv' => $this->entry(DocumentFormat::Text, ['text/plain', 'text/csv', 'application/csv', 'text/tab-separated-values'], PassthroughStrategy::class),
             'pdf' => $this->entry(DocumentFormat::Pdf, ['application/pdf'], ScanStrategy::class),
             'xls' => $this->entry(DocumentFormat::Xls, ['application/vnd.ms-excel', 'application/CDFV2', 'application/x-ole-storage', 'application/octet-stream'], SpreadsheetStrategy::class),
             'xlsx' => $this->entry(DocumentFormat::Xlsx, ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'], SpreadsheetStrategy::class),

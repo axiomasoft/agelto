@@ -94,7 +94,10 @@ final readonly class ItemResources
             && (
                 ($isChildOrdinal && ! preg_match('/^(?:ГЭСН|ФЕР|ТЕР)/iu', $row->rawCode))
                 || (trim($row->rawPosNo) === '' && (
-                    $this->classifier->matchesPatternGroup($row->label, 'resource')
+                    // В актах печатают и пустые статьи затрат. Они не продолжают название работы.
+                    ($row->sheet->estimateType === EstimateType::Act
+                        && preg_match('/^(?:в\s+т\.?\s*ч\.?\s*)?(?:ЗП|ОЗП|ЗПМ|ЭМ|МР|ОТ|ОТМ)$/iuD', trim($row->rawName)) === 1)
+                    || $this->classifier->matchesPatternGroup($row->label, 'resource')
                     || $this->classifier->matchesPatternGroup($row->label, 'equipment_row')
                     || $this->classifier->matchesPatternGroup($row->label, 'deductible_row')
                     || ($row->rawCode !== '' && $row->displayName !== '')

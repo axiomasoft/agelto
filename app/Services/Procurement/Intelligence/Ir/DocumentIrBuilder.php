@@ -17,7 +17,7 @@ use DOMElement;
  *
  * Особенности:
  * - поддерживает все 4 вида частей: `flow`, `grid`, `xml_tree`, `layout`;
- * - очищает структурный шум (повторяющиеся колонтитулы/водяные знаки, пустые хвостовые строки/столбцы, пустые листы);
+ * - помечает повторы и сохраняет их адреса;
  * - маркирует шумовые части в `outline` через `noise_hint` (`null|blank|stamp_only|eds_signature|drawing_raster|duplicate_page`);
  * - вычисляет детерминированный `structural_fingerprint`;
  * - обязательно прогоняет `PiiRedactor::redactPayload()` ДО сохранения (`pii_state IN (1, 2)`).
@@ -41,7 +41,7 @@ final readonly class DocumentIrBuilder
         ?PrepareOcrCheckpoint $manifest = null,
         array $layoutBlocks = [],
     ): DocumentIrEnvelope {
-        $ext = $this->normalizeExtension($sourceExt);
+        $ext = $this->normalizeExtension(is_string($meta['detected_format'] ?? null) ? $meta['detected_format'] : $sourceExt);
         $parts = [];
         $outline = [];
         $sheetCount = 0;
@@ -103,10 +103,16 @@ final readonly class DocumentIrBuilder
         $ocrQuality = $this->resolveOcrQuality($kind, $meta, $manifest, $layoutBlocks);
         $orientationFixed = (bool) ($meta['orientation_fixed'] ?? false);
 
+        $workbook = $meta['workbook_manifest'] ?? null;
+        $inventory = [];
+        if ($kind === RepresentationKind::TextGrid && is_array($workbook) && isset($workbook['source_sheets'])) {
+            $inventory = WorkbookInventory::normalize($workbook['source_sheets'], $sheetCount);
+        }
         // Обязательная очистка ПДн (152-ФЗ) ДО расчёта отпечатка/сохранения слепка.
         $redaction = $this->redactor->redactPayload([
             'outline' => $outline,
             'parts' => $parts,
+            'source_sheets' => $inventory,
         ]);
 
         /** @var list<array<string, mixed>> $cleanOutline */
@@ -114,21 +120,98 @@ final readonly class DocumentIrBuilder
         /** @var list<array<string, mixed>> $cleanParts */
         $cleanParts = array_values(is_array($redaction->payload['parts'] ?? null) ? $redaction->payload['parts'] : []);
 
+        $delimiter = $meta['delimiter'] ?? null;
+        $links = (new FlowStructure)->annotate($cleanParts, $meta['page_geometry'] ?? null, $parts,
+            in_array($delimiter, ["\t", ';', ','], true) ? $delimiter : null);
+        $blanks = $meta['proved_blank_pages'] ?? [];
+        if ($manifest !== null) {
+            $blanks = [];
+            foreach ($manifest->pages() as $page) {
+                if ($page->status === PageTextStatus::ProvedBlank && str_starts_with((string) $page->evidence, 'raster_blank:')) {
+                    $blanks[] = $page->page;
+                }
+            }
+        }
+        foreach ($cleanParts as $index => $part) {
+            if (($part['kind'] ?? null) === 'flow' && $part['blocks'] === [] && is_array($blanks)
+                && in_array($index + 1, $blanks, true) && is_array($part['geometry'] ?? null)
+                && ($part['geometry']['source'] ?? null) === 'blank' && ($part['geometry']['words'] ?? null) === []
+                && ($part['geometry']['unmapped'] ?? null) === 0) {
+                $cleanParts[$index]['proved_blank'] = true;
+            }
+        }
         $structuralFingerprint = $this->computeStructuralFingerprint($cleanOutline, $cleanParts);
         $kindFlags = DocumentIrEnvelope::computeKindFlags($cleanParts);
 
+        $piiState = ($meta['inventory_redacted'] ?? false) === true ? PiiState::Redacted : $redaction->piiState;
         $envelopeMeta = [
             'source_ext' => $ext,
             'mime' => $mime !== '' ? $mime : 'application/octet-stream',
             'builder_version' => DocumentIrEnvelope::BUILDER_VERSION,
+            'prepared_sha256' => hash('sha256', $content),
+            'representation' => $kind->value,
+            'flow' => $links,
             'page_count' => $pageCount,
             'sheet_count' => $sheetCount,
             'ocr_quality' => DocumentIrEnvelope::ocrQualityLabel($ocrQuality),
             'orientation_fixed' => $orientationFixed,
-            'pii_state' => $redaction->piiState->value,
+            'pii_state' => $piiState->value,
         ];
 
-        $workbook = $meta['workbook_manifest'] ?? null;
+        $envelopeMeta['source_sheets'] = $redaction->payload['source_sheets'];
+        $gaps = $links['gaps'];
+        if (($parts[0]['kind'] ?? null) === 'flow' && preg_match_all('/^\[page:(\d+)\]\h*(?:\n|$)/m', str_replace(["\r\n", "\r"], "\n", $content), $anchors)) {
+            if (count($anchors[1]) !== count($flowParts ?? []) || array_map('intval', $anchors[1]) !== range(1, count($anchors[1]))) {
+                $gaps[] = 'ambiguous_page_anchors';
+            }
+        }
+        if (($meta['geometry_incomplete'] ?? false) === true
+            || ($kind === RepresentationKind::Text && $ext === 'pdf' && ! is_array($meta['page_geometry'] ?? null))) {
+            $gaps[] = 'geometry_incomplete';
+        }
+        if ($kind === RepresentationKind::TextGrid) {
+            if ($inventory === []) {
+                $gaps[] = 'missing_sheet_inventory';
+            }
+            foreach ($inventory as $number => $sheet) {
+                if ($sheet['truncated'] || $sheet['grid'] === null) {
+                    $gaps[] = 'supplemental_sheet:'.($number + 1);
+                }
+            }
+        }
+        if (isset($meta['office_objects']) && is_array($meta['office_objects']) && $meta['office_objects'] !== []) {
+            $gaps[] = 'embedded_objects';
+            foreach ($meta['office_objects'] as $object) {
+                if (! is_array($object) || ! array_is_list($object) || count($object) !== 4 || ! is_int($object[0])
+                    || ! is_string($object[1]) || ! preg_match('/^(?:media|pictures|embeddings|externallinks|vbaproject\.bin|object [0-9]+|limit|unavailable)$/D', $object[1])
+                    || ! is_int($object[2]) || ! is_int($object[3])) {
+                    throw new \UnexpectedValueException('Invalid Office object.');
+                }
+            }
+            $envelopeMeta['office_objects'] = $meta['office_objects'];
+        }
+        if (is_string($meta['tool'] ?? null) && preg_match('/^[a-z0-9+._-]{1,64}$/D', $meta['tool'])) {
+            $envelopeMeta['tool'] = $meta['tool'];
+        }
+        if (is_string($meta['detected_format'] ?? null) && preg_match('/^[a-z0-9]{1,12}$/D', $meta['detected_format'])) {
+            $envelopeMeta['detected_format'] = $meta['detected_format'];
+        }
+        if (is_string($meta['prepare_recipe'] ?? null) && preg_match('/^[a-f0-9]{64}$/D', $meta['prepare_recipe'])) {
+            $envelopeMeta['prepare_recipe'] = $meta['prepare_recipe'];
+        }
+        if (($meta['has_attachments'] ?? false) === true) {
+            $gaps[] = 'attachments';
+        }
+        if (($meta['encoding_inferred'] ?? false) === true) {
+            $gaps[] = 'encoding_inferred';
+        }
+        if (isset($meta['fallback_from'])) {
+            $gaps[] = 'office_fallback';
+        }
+        if ($ocrQuality === DocumentIrEnvelope::OCR_HIGH) {
+            $gaps[] = 'ocr_unverified';
+        }
+        $envelopeMeta['gaps'] = $gaps;
         if ($kind === RepresentationKind::TextGrid && is_array($workbook) && isset($workbook['grid_merges'])) {
             // Copy only the integer coordinates, never the unredacted workbook preview.
             $maps = $workbook['grid_merges'];
@@ -148,7 +231,7 @@ final readonly class DocumentIrBuilder
             }
             $envelopeMeta['grid_merges'] = $maps;
         }
-        if ($redaction->piiState === PiiState::Clean) {
+        if ($piiState === PiiState::Clean) {
             $envelopeMeta['separators'] = PreparedIrBytes::separators($content, $cleanParts);
         }
 
@@ -159,7 +242,7 @@ final readonly class DocumentIrBuilder
             parts: $cleanParts,
             kindFlags: $kindFlags,
             ocrQuality: $ocrQuality,
-            piiState: $redaction->piiState,
+            piiState: $piiState,
             redactorVersion: $redaction->redactorVersion,
             structuralFingerprint: $structuralFingerprint,
             builderVersion: DocumentIrEnvelope::BUILDER_VERSION,
@@ -184,7 +267,7 @@ final readonly class DocumentIrBuilder
             }
         }
 
-        // Повторяющиеся колонтитулы/водяные знаки (на >=3 страницах при наличии >=3 страниц) схлопываем.
+        // Повторяющиеся колонтитулы/водяные знаки (на >=3 страницах при наличии >=3 страниц) помечаем без удаления.
         $boilerplate = [];
         if (count($rawPages) >= 3) {
             foreach ($lineFrequency as $norm => $freq) {
@@ -198,19 +281,21 @@ final readonly class DocumentIrBuilder
         $outline = [];
         $seenNormalizedPages = [];
 
-        foreach ($rawPages as $pageNumber => $lines) {
+        foreach ($rawPages as $index => $lines) {
+            $pageNumber = $index + 1;
             $blocks = [];
             $textLines = [];
             $title = null;
 
-            foreach ($lines as $rawLine) {
+            $offset = 0;
+            foreach ($lines as $lineIndex => $rawLine) {
+                $start = $offset + strlen($rawLine) - strlen(ltrim($rawLine));
+                $offset += strlen($rawLine) + 1;
                 $line = trim($rawLine);
                 if ($line === '') {
                     continue;
                 }
-                if (isset($boilerplate[$this->headerIdentity($line)])) {
-                    continue;
-                }
+                $repeat = isset($boilerplate[$this->headerIdentity($line)]);
 
                 $type = $this->classifyFlowLine($line);
                 if ($title === null && $type === 'heading') {
@@ -220,8 +305,13 @@ final readonly class DocumentIrBuilder
                 $blocks[] = [
                     'type' => $type,
                     'text' => $line,
+                    'line' => $lineIndex + 1,
+                    'offset' => $start,
+                    'repeated' => $repeat,
                 ];
-                $textLines[] = $line;
+                if (! $repeat) {
+                    $textLines[] = $line;
+                }
             }
 
             $pageText = implode("\n", $textLines);
@@ -236,7 +326,7 @@ final readonly class DocumentIrBuilder
             $parts[] = [
                 'kind' => 'flow',
                 'page' => $pageNumber,
-                'blocks' => $noiseHint === 'blank' ? [] : $blocks,
+                'blocks' => $blocks,
             ];
 
             $outline[] = [
@@ -245,7 +335,7 @@ final readonly class DocumentIrBuilder
                 'kind' => 'flow',
                 'kind_hint' => $this->detectKindHint($pageText),
                 'noise_hint' => $noiseHint,
-                'blocks' => $noiseHint === 'blank' ? 0 : count($blocks),
+                'blocks' => count($blocks),
             ];
         }
 
@@ -447,35 +537,16 @@ final readonly class DocumentIrBuilder
     private function splitFlowPages(string $content): array
     {
         $normalized = str_replace(["\r\n", "\r"], "\n", $content);
-        if (preg_match('/^\[page:(\d+)\]\s*$/m', $normalized) === 1) {
-            $matches = preg_split('/^\[page:(\d+)\]\s*$/m', $normalized, -1, PREG_SPLIT_DELIM_CAPTURE);
-            if (is_array($matches) && count($matches) >= 3) {
-                $pages = [];
-                $leading = trim($matches[0]);
-                if ($leading !== '') {
-                    $pages[1] = explode("\n", $leading);
-                }
-                for ($i = 1; $i + 1 < count($matches); $i += 2) {
-                    $pageNum = max(1, (int) $matches[$i]);
-                    $pages[$pageNum] = explode("\n", $matches[$i + 1]);
-                }
-                ksort($pages);
-
-                return $pages;
+        $pages = preg_split('/^\[page:\d+\]\h*(?:\n|$)/m', $normalized);
+        if (is_array($pages) && count($pages) > 1) {
+            if (trim($pages[0]) === '') {
+                array_shift($pages);
             }
+        } else {
+            $pages = explode("\f", $normalized);
         }
 
-        if (str_contains($normalized, "\f")) {
-            $chunks = explode("\f", $normalized);
-            $pages = [];
-            foreach ($chunks as $idx => $chunk) {
-                $pages[$idx + 1] = explode("\n", $chunk);
-            }
-
-            return $pages;
-        }
-
-        return [1 => explode("\n", $normalized)];
+        return array_map(static fn (string $page): array => explode("\n", $page), $pages);
     }
 
     /**

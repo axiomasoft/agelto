@@ -19,7 +19,7 @@ final readonly class GridDetector
      * @return array{
      *     grid: string,
      *     form_variant: EstimateFormVariant,
-     *     calc_method: CalcMethod,
+     *     calc_method: ?CalcMethod,
      *     columns: ColumnMapperColumns,
      *     inspection: ?Column10InspectionResult,
      *     mds_swapped: bool,
@@ -27,7 +27,7 @@ final readonly class GridDetector
      *     header_signatures: array<string, true>,
      *     header_positional_signatures: array<string, true>,
      *     header_rows: list<list<string>>,
-     *     initial_numbering: array{start: int, width: int}
+     *     initial_numbering: array{start: int, width: int}|null
      * }|null
      */
     public function detectStandaloneGrid(array $rows, Column10SwapInspector $inspector): ?array
@@ -36,7 +36,31 @@ final readonly class GridDetector
 
         for ($i = 0; $i < $limit; $i++) {
             $row = $rows[$i] ?? throw new \LogicException("Missing grid row at index {$i}.");
+            $act = $i > 0 ? ActHeader::columns($row['cells'], $rows[$i - 2]['cells'] ?? [], $rows[$i - 1]['cells']) : null;
+            if ($act !== null) {
+                $count = $act->estimate_position_no === null ? 1 : 2;
+                $headerRows = array_column(array_slice($rows, $i - $count, $count + 1), 'cells');
+
+                return [
+                    'grid' => 'act',
+                    'form_variant' => EstimateFormVariant::Other,
+                    'calc_method' => null,
+                    'columns' => $act,
+                    'inspection' => null,
+                    'mds_swapped' => false,
+                    'data_start_position' => $i + 1,
+                    'header_signatures' => HeaderBaseline::buildHeaderRepeatSignatures($headerRows),
+                    'header_positional_signatures' => HeaderBaseline::buildHeaderPositionalSignatures($headerRows),
+                    'header_rows' => $headerRows,
+                    'initial_numbering' => ColumnNumbering::numberingSpan($row['cells']),
+                ];
+            }
+
             $numbering = ColumnNumbering::numbering($row['cells']);
+            // Неполная форма акта 1..12 не становится 12-графкой ЛСР.
+            if ($numbering !== null && $i > 0 && ActHeader::hasDualNumbers($rows[$i - 1]['cells'])) {
+                return null;
+            }
             if ($numbering === null) {
                 continue;
             }

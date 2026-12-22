@@ -48,6 +48,13 @@ final readonly class DocumentIrProof
 
     public function recover(int $version, string $sha, string $preparedHash): ?string
     {
+        $ir = $this->verifiedEnvelope($version, $sha, $preparedHash);
+
+        return $ir === null ? null : PreparedIrBytes::restore($ir, $preparedHash);
+    }
+
+    public function verifiedEnvelope(int $version, string $sha, ?string $preparedHash = null): ?DocumentIrEnvelope
+    {
         if (! $this->store->isEnabled()) {
             return null;
         }
@@ -62,6 +69,10 @@ final readonly class DocumentIrProof
             if ($ir === null || ! is_array($proof)) {
                 return null;
             }
+            $preparedHash ??= $ir->meta['prepared_sha256'] ?? null;
+            if (! is_string($preparedHash)) {
+                return null;
+            }
             $expected = $this->receipt($ir, $sha, $preparedHash, true);
             ksort($expected);
             ksort($proof);
@@ -69,7 +80,7 @@ final readonly class DocumentIrProof
                 return null;
             }
 
-            return PreparedIrBytes::restore($ir, $preparedHash);
+            return $ir;
         } catch (Throwable $failure) {
             ProcessLog::sinkFailed('document_ir_recovery', $failure);
 
@@ -84,6 +95,9 @@ final readonly class DocumentIrProof
             'source' => $sha, 'prepared' => $preparedHash, 'builder' => $ir->builderVersion,
             'digest' => hash('sha256', $ir->toCanonicalJson()), 'parts' => count($ir->parts),
             'quality' => $ir->ocrQuality, 'exact' => $exact,
+            ...($ir->builderVersion === DocumentIrEnvelope::BUILDER_VERSION
+                ? ['structure_checked' => $exact && ($ir->meta['gaps'] ?? null) === []]
+                : []),
         ];
     }
 }

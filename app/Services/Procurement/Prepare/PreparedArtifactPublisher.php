@@ -25,6 +25,7 @@ use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
+use App\Services\Procurement\Screening\EstimateCandidateScanner;
 use App\Settings\DocumentAcquisitionSettings;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -122,6 +123,9 @@ final readonly class PreparedArtifactPublisher
             nextBatchSize: 1,
         );
 
+        if ($kind === RepresentationKind::Text || $kind === RepresentationKind::TextGrid) {
+            $meta['estimate_signals'] = (new EstimateCandidateScanner)->summary($content);
+        }
         if (! array_key_exists('mixed_tax_or_method', $meta)) {
             $meta['mixed_tax_or_method'] = PrepareRoutingMetrics::detectMixedTaxOrMethod($content);
         }

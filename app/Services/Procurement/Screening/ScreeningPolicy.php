@@ -120,6 +120,23 @@ final readonly class ScreeningPolicy
         ?AnalysisCatalogRepository $catalog = null,
         ?bool $routeAvailableOverride = null,
     ): array {
+        // Отрицательный ответ по компактному срезу не опровергает признаки
+        // в полном представлении. Сохраняем ответ модели без подмены confidence.
+        $review = match (true) {
+            $metrics->hasLocalEstimateSignals => ['local_estimate_signal', 'Проверить найденные при подготовке признаки сметы.'],
+            $metrics->hasScreeningGaps => ['screening_coverage_gap', 'Проверить неполное покрытие документа.'],
+            $metrics->hasUnverifiedOcr => ['screening_unverified_ocr', 'Проверить страницы, прочитанные через OCR.'],
+            default => null,
+        };
+        if ($result->document_type !== AiDocumentType::Estimate && $review !== null) {
+            return [
+                'decision' => new ScreeningDecision(ScreeningDisposition::Review, ScreeningDecisionReason::BorderlineConfidence, false),
+                'reason_code' => $review[0],
+                'note_suffix' => $review[1],
+                'resolved_target' => null,
+                'deferred_exhausted' => null,
+            ];
+        }
         if ($result->document_type !== AiDocumentType::TechSpec) {
             return [
                 'decision' => $this->decideForRun($result, $run->recipe->screening),

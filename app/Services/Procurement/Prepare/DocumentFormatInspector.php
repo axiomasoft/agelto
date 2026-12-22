@@ -41,7 +41,7 @@ final readonly class DocumentFormatInspector
         private FileLocationResolver $locations,
     ) {}
 
-    public function inspectMetadata(DocumentVersion $version): ?DocumentFormatEvidence
+    public function inspectMetadata(DocumentVersion $version, bool $staging = false): ?DocumentFormatEvidence
     {
         $filenameExtension = strtolower(pathinfo(basename($version->filename), PATHINFO_EXTENSION));
         $settings = $this->settings();
@@ -50,7 +50,7 @@ final readonly class DocumentFormatInspector
             static fn (string $ext): string => ltrim(strtolower(trim($ext)), '.'),
             $settings !== null ? $settings->skip_extensions : self::DEFAULT_SKIP_EXTENSIONS,
         );
-        if ($filenameExtension !== '' && in_array($filenameExtension, $skipExtensions, true)) {
+        if (! $staging && $filenameExtension !== '' && in_array($filenameExtension, $skipExtensions, true)) {
             $reason = in_array($filenameExtension, self::SIGNATURE_EXTENSIONS, true)
                 ? UnprocessableReason::SignatureFile
                 : UnprocessableReason::UnsupportedFormat;
@@ -70,7 +70,7 @@ final readonly class DocumentFormatInspector
 
     public function inspect(DocumentVersion $version, ?string $localPath = null): DocumentFormatEvidence
     {
-        $metadataEvidence = $this->inspectMetadata($version);
+        $metadataEvidence = $this->inspectMetadata($version, $localPath !== null);
         if ($metadataEvidence !== null) {
             return $metadataEvidence;
         }
@@ -190,6 +190,14 @@ final readonly class DocumentFormatInspector
             localPath: $localPath,
         );
 
+        $skip = $this->inspectMetadata($version);
+        if ($skip !== null && ($detectedExtension === $filenameExtension || in_array($detectedExtension, [null, 'txt', 'sig', 'p7s'], true))) {
+            return $skip;
+        }
+        if ($detectedExtension === 'txt' && $filenameEntry !== null && $filenameEntry['format'] !== DocumentFormat::Text
+            && ! str_contains($content, "\n") && ! str_contains($content, "\t")) {
+            $detectedExtension = null;
+        }
         $detectedEntry = $detectedExtension !== null ? $this->registry->forExtension($detectedExtension) : null;
         if ($detectedEntry !== null
             && $this->mimeMatchesDetectedExtension($mime, $detectedExtension, $detectedEntry['mimes'])
@@ -204,6 +212,9 @@ final readonly class DocumentFormatInspector
             );
         }
 
+        if ($skip !== null) {
+            return $skip;
+        }
         if ($filenameEntry !== null) {
             return new DocumentFormatEvidence(
                 $filenameEntry['format'],
@@ -246,6 +257,7 @@ final readonly class DocumentFormatInspector
     private function probe(string $extension, string $content): bool
     {
         return match ($extension) {
+            'txt','csv','tsv' => ! str_contains($content, "\0") && trim($content) !== '' && ! str_starts_with(ltrim($content), '<'),
             'pdf' => str_starts_with($content, '%PDF-'),
             'png' => str_starts_with($content, "\x89PNG\r\n\x1a\n"),
             'jpg', 'jpeg' => str_starts_with($content, "\xff\xd8\xff"),

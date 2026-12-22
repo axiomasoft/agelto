@@ -52,8 +52,8 @@ final readonly class EvictedDocumentRepository
         $owners = self::OWNER_SQL;
         $rows = LedgerRow::all(<<<SQL
             SELECT d.status, v.id AS version_id, encode(v.content_hash,'hex') AS source_hash,
-                original.evicted_at IS NOT NULL AS evicted, proof.payload IS NOT NULL AS has_proof,
-                COALESCE(proof.expires_at IS NULL AND proof.payload->'exact'='true'::jsonb
+                original.evicted_at IS NOT NULL AS evicted, (proof.payload IS NOT NULL OR rep.meta->'ir_required' IS NOT DISTINCT FROM 'true'::jsonb) AS has_proof,
+                COALESCE(proof.expires_at IS NULL AND proof.payload @> '{"exact":true,"structure_checked":true}'::jsonb
                     AND proof.payload->>'prepared'=encode(rep.content_hash,'hex')
                     AND proof.payload->>'source'=encode(v.content_hash,'hex'),false) AS exact,
                 {$decision}
@@ -215,7 +215,7 @@ final readonly class EvictedDocumentRepository
             JOIN prc_storage_reservations s ON s.id=b.id AND s.status='transferred' AND s.repair_attempt_id IS NULL
                 AND s.domain_id=b.storage_domain_id AND s.disk=b.disk AND s.object_key=b.object_key
             LEFT JOIN prc_document_version_runtime_states proof ON proof.document_version_id=v.id AND proof.namespace='document_ir_receipt'
-            WHERE ((NOT {$strict} AND proof.id IS NULL) OR ({$strict} AND proof.expires_at IS NULL AND proof.payload->'exact'='true'::jsonb
+            WHERE ((NOT {$strict} AND proof.id IS NULL AND r.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb) OR ({$strict} AND proof.expires_at IS NULL AND proof.payload @> '{"exact":true,"structure_checked":true}'::jsonb
                 AND proof.payload->>'source'=encode(v.content_hash,'hex') AND proof.payload->>'prepared'=encode(r.content_hash,'hex')))
               AND original.evicted_at <= clock_timestamp() - make_interval(hours => {$hours}) AND d.status='prepared'
               AND (a.screening_disposition IN ('ignore','retain') OR (a.publication_status='published' AND r.id=rep.id))

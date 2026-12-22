@@ -103,12 +103,21 @@ final class ReconcileDocumentIrCommand extends Command
                     if (! is_array($meta) || array_filter(array_keys($meta), 'is_int') !== [] || $row->kind === RepresentationKind::PdfOcr->value) {
                         throw new RuntimeException('Text representation required');
                     }
+                    $coverage = json_decode($row->coverage, true, flags: JSON_THROW_ON_ERROR);
+                    $meta['proved_blank_pages'] = [];
+                    if (is_array($coverage) && is_array($coverage['pages'] ?? null)) {
+                        foreach ($coverage['pages'] as $page) {
+                            if (is_array($page) && ($page['status'] ?? null) === 'proved_blank'
+                                && is_string($page['evidence'] ?? null) && str_starts_with($page['evidence'], 'raster_blank:')) {
+                                $meta['proved_blank_pages'][] = $page['page'] ?? null;
+                            }
+                        }
+                    }
                     // PreparedArtifactPublisher uses a one-unit checkpoint for unpaginated grids and XML.
                     if (in_array($row->kind, [RepresentationKind::TextGrid->value, RepresentationKind::StructuredXml->value], true)) {
                         $meta['page_count'] = 1;
                     }
                     if ($row->ocr || ($meta['tool'] ?? null) === 'ocrmypdf' || ($meta['ocr_page_ratio'] ?? 0) > 0) {
-                        $coverage = json_decode($row->coverage, true, flags: JSON_THROW_ON_ERROR);
                         if (! $row->ocr || ! is_array($coverage) || ! is_array($coverage['pages'] ?? null)
                             || count($coverage['pages']) !== ($coverage['source_units'] ?? null)) {
                             throw new RuntimeException('OCR checkpoint required');

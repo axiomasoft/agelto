@@ -944,3 +944,122 @@ test('выбирает самый длинный синоним итога и у
     expect($classifier->classifyTotalLabel('ИТОГО ПО ЗАТРАТАМ')['total_kind'])->toBe(TotalKind::DirectCosts)
         ->and($classifier->classifyTotalLabel('Итого')['total_kind'])->toBe(TotalKind::GrandTotal);
 });
+
+test('карта двухстрочной шапки акта использует физические адреса, включая разрыв нумерации и итог в отдельной строке', function (): void {
+    $rows = [
+        ['Номер', '', 'Обоснование', 'Наименование работ и затрат', '', 'Единица измерения', 'Количество'],
+        ['по порядку', 'позиции по смете', '', '', '', '', 'на единицу', 'всего в текущем уровне цен'],
+        [1, 2, 3, 4, '', 5, 6, 13],
+        ['Раздел 1. Прокладка'],
+        ['Монтажные работы'],
+        [1, '2.1', 'ФЕР', 'Провод', '', 'м', '17,50'],
+        ['', '', '', 'Всего по позиции', '', '', '', '1250,00'],
+        [2, '2.2', 'ФЕР', 'Розетка', '', 'шт', 1, 99],
+        ['', '', '', 'Всего по позиции', '', '', '', 100],
+    ];
+    $path = estimateSpreadsheet($rows, 'xlsx');
+    try {
+        $result = (new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx');
+        expect($result['requires_header_fallback'])->toBeFalse()
+            ->and($result['sheets'][0]['estimate_type'])->toBe('act')
+            ->and($result['items'])->toHaveCount(2)
+            ->and($result['items'][0])->toMatchArray([
+                'source_location' => 'sheet:1:row:6', 'num' => '1', 'estimate_position_no' => '2.1',
+                'name' => 'Провод', 'quantity' => '17.50', 'unit' => 'м', 'total_price_curr' => '1250.00',
+                'total_anchor' => 'sheet:1:row:7', 'subsection_index' => 0,
+            ])
+            ->and($result['items'][1]['total_price_curr'])->toBe('99')
+            ->and($result['anomalous_ranges'])->toBe([9])
+            ->and($result['totals'])->toBe([])
+            ->and($result['sheets'][0]['row_diagnostics'][0]['reason'])->toBe('ambiguous_item_total');
+    } finally {
+        unlink($path);
+    }
+    $rows[1][7] = 'Цена за единицу в текущем уровне цен';
+    $path = estimateSpreadsheet($rows, 'xlsx');
+    try {
+        $result = (new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx');
+        expect($result['requires_header_fallback'])->toBeTrue()->and($result['items'])->toBe([]);
+    } finally {
+        unlink($path);
+    }
+});
+
+test('акт с 13 графами отличает количество с коэффициентом, индекс и цену от итогов', function (): void {
+    $path = estimateSpreadsheet([
+        ['Номер', '', 'Обоснование', 'Наименование работ и затрат', '', 'Единица измерения', 'Количество', '', '', 'Сметная стоимость, руб.'],
+        ['по порядку', 'позиции по смете', '', '', '', '', 'на единицу', 'коэффициенты', 'всего с учетом коэффициентов',
+            'на единицу в базисном уровне цен', 'индекс', 'на единицу в текущем уровне цен', 'коэффициенты', 'всего в текущем уровне цен'],
+        [1, 2, 3, 4, '', 5, 6, 7, 8, 9, 10, 11, 12, 13],
+        [1, 2, 'ФЕР', 'Окно', '', 'шт', 2, 3, 6, 7, 2, 14, '', 84],
+        ['', '', '', 'Итоги по акту:'],
+        ['', '', '', 'Оплата труда рабочих', '', '', '', '', '', '', '', '', '', 30],
+        ['', '', '', 'Затраты труда рабочих', '', '', '', '', 12],
+        ['Раздел 2. Двери'],
+        [2, 3, 'ФЕР', 'Дверь', '', 'шт', 1, 1, 1, 10, 2, 20, '', 20],
+    ], 'xlsx');
+    try {
+        $result = (new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx');
+        expect($result['items'])->toHaveCount(2)
+            ->and($result['items'][0])->toMatchArray(['quantity' => '6', 'unit_price_base' => '7', 'index_value' => '2', 'unit_price_curr' => '14', 'amount' => '84'])
+            ->and($result['items'][1]['name'])->toBe('Дверь')
+            ->and($result['totals'][0])->toMatchArray(['row' => 6, 'name' => 'Оплата труда рабочих', 'amount' => '30'])
+            ->and($result['unparsed_row_indexes'])->toBe([7]);
+    } finally {
+        unlink($path);
+    }
+});
+
+test('восьмиграфный акт сохраняет номер, цену и сигнал об отсутствующей сумме', function (): void {
+    $path = estimateSpreadsheet([
+        ['№ п/п', 'Шифр расценки и коды ресурсов', 'Наименование работ и затрат', 'Единица измерения', 'Кол-во единиц', 'Цена на ед. изм., руб.', 'Коэф. поправочные к позиции', 'Всего в текущих ценах, руб.'],
+        range(1, 8),
+        [6, 'ФЕР', 'Стяжка', 'м2', 3, 100],
+        ['', '', 'ЭМ', '', '', 20, '1.1', 66],
+        ['', '', 'МР'],
+    ], 'xlsx');
+    try {
+        $result = (new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx');
+        expect($result['items'][0])->toMatchArray(['num' => '6', 'name' => 'Стяжка', 'unit_price_curr' => '100', 'total_price_curr' => null])
+            ->and($result['items'][0]['resources'][1])->toMatchArray(['name' => 'МР', 'amount' => null])
+            ->and($result['items'][0]['resources'][0]['amount'])->toBe('66')
+            ->and($result['anomalous_ranges'])->toBe([3]);
+    } finally {
+        unlink($path);
+    }
+});
+
+test('не интерпретирует усечённый акт как двенадцатиграфный ЛСР', function (): void {
+    $path = estimateSpreadsheet([
+        ['Номер', '', 'Обоснование', 'Наименование работ и затрат', 'Единица измерения', 'Количество'],
+        ['по порядку', 'позиции по смете', '', '', '', 'на единицу'],
+        range(1, 12),
+        [1, 2, 'ФЕР', 'Окно', 'шт', 3],
+    ], 'xlsx');
+    try {
+        $result = (new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx');
+        expect($result['requires_header_fallback'])->toBeTrue()->and($result['items'])->toBe([]);
+    } finally {
+        unlink($path);
+    }
+});
+
+test('концевик ЛСР не порождает позиции или ресурсы предыдущей расценки', function (): void {
+    $path = estimateSpreadsheet([
+        ['№ п/п', 'Обоснование', 'Наименование работ', 'Ед. изм.', 'На ед.', 'Коэфф.', 'Всего', 'На ед. в баз. ценах', 'Индекс (ГОСР)', 'На ед. в текущем уровне цен', 'Коэффициенты', 'Всего в текущем уровне цен'],
+        range(1, 12),
+        [1, 'ГЭСН01', 'Монтаж', 'шт', 1, 1, 1, '', '', 100, '', 100],
+        ['', '', 'Итоги по смете:'],
+        ['', '', 'Оплата труда рабочих', '', '', '', '', '', '', '', '', 50],
+        ['', '', 'Эксплуатация машин', '', '', '', '', '', '', '', '', 50],
+    ], 'xlsx');
+    try {
+        $result = (new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx');
+        expect($result['items'])->toHaveCount(1)
+            ->and($result['items'][0]['resources'])->toBe([])
+            ->and($result['totals'])->toHaveCount(2)
+            ->and(array_column($result['totals'], 'amount'))->toBe(['50', '50']);
+    } finally {
+        unlink($path);
+    }
+});

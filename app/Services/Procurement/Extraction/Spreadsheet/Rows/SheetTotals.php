@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Spreadsheet\Rows;
 
+use App\Enums\Procurement\Estimate\EstimateType;
 use App\Enums\Procurement\Estimate\TotalKind;
 use App\Services\Procurement\Extraction\Spreadsheet\Classification\RowClassifier;
 
@@ -15,6 +16,26 @@ final readonly class SheetTotals
     {
         if ($row->ordinal !== null) {
             return false;
+        }
+
+        // Цена самой строки и её печатный итог могут повторяться. Владелец суммы один.
+        if ($row->sheet->estimateType === EstimateType::Act && $state->hasActiveItem()
+            && ! $row->inTotalsBlock && preg_match('/^(?:всего|итого)\s+по\s+позиции\s*:?$/iuD', $row->label) === 1) {
+            $item = $state->activeItem();
+            $total = $row->number($row->sheet->columns->total_price_curr);
+            if ($total === null || $row->hasFormulaError() ||
+                ($item['total_price_curr'] !== null && bccomp($item['total_price_curr'], $total, max(strlen($item['total_price_curr']), strlen($total))) !== 0)) {
+                $state->reportAnomaly($row, 'ambiguous_item_total');
+            } else {
+                $item['total_anchor'] = $row->anchor;
+                $item['total_price_curr'] ??= $total;
+                $item['amount'] = $item['total_price_curr'];
+                $item['is_deductible'] = $item['is_deductible'] || bccomp($total, '0', 2) < 0;
+                $state->updateItem($item);
+            }
+            $state->closeItem();
+
+            return true;
         }
 
         // Возвратные суммы справочные и не закрывают текущую позицию.
@@ -82,7 +103,9 @@ final readonly class SheetTotals
     public function section(EstimateRow $row, SheetState $state): bool
     {
         // Subsection header
-        if ($row->ordinal === null && ! $row->isSubOrdinal && $this->classifier->matchesPatternGroup($row->label, 'subsection')) {
+        if ($row->ordinal === null && ! $row->isSubOrdinal && ($this->classifier->matchesPatternGroup($row->label, 'subsection')
+            || ($row->sheet->estimateType === EstimateType::Act && $state->currentSection !== null
+                && ! $row->hasNumericData() && preg_match('/^(?:демонтажные|монтажные|строительные)\s+работы$/iuD', $row->rawPosNo) === 1))) {
             $state->currentSubsection = count($state->subsections);
             $state->closeItem();
             $state->subsections[] = [

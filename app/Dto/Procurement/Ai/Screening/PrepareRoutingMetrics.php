@@ -8,6 +8,7 @@ use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Screening\ComplexityGuard;
+use App\Services\Procurement\Screening\EstimateCandidateScanner;
 use App\Support\Json\StringKeyMap;
 
 /**
@@ -31,6 +32,9 @@ final readonly class PrepareRoutingMetrics
         public bool $mixedTaxOrMethodSignals = false,
         public int $estimatedInputTokens = 0,
         public bool $hasCompletePageText = false,
+        public bool $hasLocalEstimateSignals = false,
+        public bool $hasScreeningGaps = false,
+        public bool $hasUnverifiedOcr = false,
     ) {}
 
     public static function fromRepresentationRow(?LedgerRow $row, ?string $filename = null, ?string $contentSample = null): self
@@ -161,6 +165,20 @@ final readonly class PrepareRoutingMetrics
             $tokenEstimate = (int) ceil($sizeBytes / 4);
         }
 
+        $signals = $meta['estimate_signals'] ?? null;
+        $regions = is_array($signals) ? ($signals['regions'] ?? null) : null;
+        $invalidSignals = array_key_exists('estimate_signals', $meta) && (
+            ! is_array($signals) || ($signals['version'] ?? null) !== EstimateCandidateScanner::VERSION || ! is_int($regions) || $regions < 0
+        );
+        $pageTextComplete = $hasCompletePageText && $ocrPages + $nativePages > 0;
+        $gaps = $invalidSignals || ($meta['encoding_inferred'] ?? false) !== false || ($meta['inventory_redacted'] ?? false) !== false || $lowConfidencePages > 0 || $lowConfFromCoverage > 0
+            || ($coverage['complete'] ?? true) !== true || ($coverage['missing'] ?? []) !== []
+            || ($coverage['quality_label'] ?? 'complete') !== 'complete'
+            || ($signals !== null && ($coverage['complete'] ?? null) !== true)
+            || ($signals !== null && $coverageUnit === 'page' && ! $pageTextComplete)
+            || ($meta['truncated'] ?? false) !== false || ($meta['geometry_incomplete'] ?? false) !== false
+            || self::hasOfficeGap($meta, $workbookManifest, $kind === RepresentationKind::TextGrid->value && $signals !== null);
+
         return new self(
             representationKind: $kind,
             extension: $extension,
@@ -175,8 +193,37 @@ final readonly class PrepareRoutingMetrics
             sectionCount: $sectionCount,
             mixedTaxOrMethodSignals: $mixedSignals,
             estimatedInputTokens: max(0, $tokenEstimate),
-            hasCompletePageText: $hasCompletePageText && $ocrPages + $nativePages > 0,
+            hasCompletePageText: $pageTextComplete,
+            hasLocalEstimateSignals: is_int($regions) && $regions > 0,
+            hasScreeningGaps: $gaps,
+            // Даже полная постраничная опись не гарантирует, что OCR прочёл таблицу.
+            hasUnverifiedOcr: $ocrPages > 0 || $ocrPageRatio > 0 || ($meta['tool'] ?? null) === 'ocrmypdf',
         );
+    }
+
+    /**
+     * Вложенные объекты и исключённые листы не входят в основной текст превью.
+     *
+     * @param  array<string,mixed>  $meta
+     * @param  array<array-key,mixed>  $workbook
+     */
+    private static function hasOfficeGap(array $meta, array $workbook, bool $requireInventory): bool
+    {
+        if (($meta['office_objects'] ?? []) !== []
+            || ($workbook['filtered_service_sheets'] ?? []) !== []
+            || ($workbook['hidden_structured_sheets'] ?? []) !== []
+            || ($meta['hidden_structured_sheets'] ?? []) !== []
+            || in_array($meta['fallback_from'] ?? null, ['xls', 'xlsx', 'xlsb', 'ods'], true)) {
+            return true;
+        }
+
+        $sheets = $workbook['source_sheets'] ?? [];
+        if (! is_array($sheets) || $sheets === []) {
+            return $requireInventory;
+        }
+
+        return array_any($sheets, static fn (mixed $sheet): bool => ! is_array($sheet)
+            || ($sheet['truncated'] ?? true) !== false || ! is_int($sheet['grid'] ?? null));
     }
 
     /**
@@ -295,6 +342,9 @@ final readonly class PrepareRoutingMetrics
      */
     private static function resolveExtension(?string $filename, array $meta, string $kind): string
     {
+        if (is_string($meta['detected_format'] ?? null) && preg_match('/^[a-z0-9]{1,12}$/D', $meta['detected_format'])) {
+            return $meta['detected_format'];
+        }
         if ($filename !== null && $filename !== '') {
             $ext = strtolower((string) pathinfo($filename, PATHINFO_EXTENSION));
             if ($ext !== '') {

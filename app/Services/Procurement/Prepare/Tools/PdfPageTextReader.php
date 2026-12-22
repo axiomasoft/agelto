@@ -65,11 +65,101 @@ final readonly class PdfPageTextReader
 
     public static function preservesLayer(string $native, string $ocr): bool
     {
-        $layer = preg_replace('/\s+/u', '', $native);
-        $recognized = preg_replace('/\s+/u', '', $ocr);
+        return self::mixedText($native, $ocr) !== null;
+    }
 
-        return is_string($layer) && is_string($recognized) && str_contains($recognized, $layer)
-            && mb_strlen($recognized) >= mb_strlen($layer) + 3;
+    /**
+     * OCR may insert one or more tables between native lines. Keep the exact
+     * native line (including column spacing), and reject changed or missing
+     * lines instead of accepting a numeric prefix or joining different digits.
+     */
+    public static function mixedText(string $native, string $ocr): ?string
+    {
+        if (trim($native) === '') {
+            return mb_strlen((string) preg_replace('/\s+/u', '', $ocr)) >= 3 ? $ocr : null;
+        }
+        if (substr_count($native, "\n") > 100000 || substr_count($ocr, "\n") > 100000) {
+            return null;
+        }
+        $keys = [];
+        $original = [];
+        foreach (explode("\n", $native) as $line) {
+            $key = preg_replace('/\h+/u', ' ', trim($line));
+            if ($key !== null && $key !== '') {
+                $keys[] = $key;
+                $original[] = $line;
+            }
+        }
+        $seen = 0;
+        $extra = 0;
+        $lines = explode("\n", $ocr);
+        $index = array_flip($keys);
+        foreach ($lines as $i => $line) {
+            $key = preg_replace('/\h+/u', ' ', trim($line));
+            if ($key === null) {
+                return null;
+            }
+            if (($keys[$seen] ?? null) === $key) {
+                $lines[$i] = $original[$seen++];
+            } elseif (isset($index[$key])) {
+                return null;
+            } else {
+                $extra += mb_strlen(str_replace(' ', '', $key));
+            }
+        }
+
+        return $extra >= 3 && $seen === count($keys) ? implode("\n", $lines) : null;
+    }
+
+    /** @return array<int,int> */
+    public function rotations(string $pdf, int $count): array
+    {
+        $pdf = $this->process->inputPath($pdf);
+        $info = $this->run([TypedConfig::nonEmptyString('ai.tools.pdfinfo_bin', 'pdfinfo'), '-f', '1', '-l', (string) $count, $pdf],
+            $pdf, $this->maxOutputBytes);
+        $rotations = [];
+        preg_match_all('/^Page\s+(\d+)\s+rot:\s+(0|90|180|270)\s*$/m', $info, $matches, PREG_SET_ORDER);
+        foreach ($matches as $match) {
+            $rotations[(int) $match[1]] = (int) $match[2];
+        }
+
+        return $rotations;
+    }
+
+    /**
+     * @param  list<string>  $texts
+     * @param  list<string>  $sources
+     * @return list<array<string,mixed>>
+     */
+    public function geometry(string $pdf, array $texts, array $sources, int $start = 0): array
+    {
+        try {
+            $rotations = $this->rotations($pdf, count($texts));
+            if (count($rotations) !== count($texts)) {
+                return [];
+            }
+            $pages = [];
+            $pdf = $this->process->inputPath($pdf);
+            $bin = TypedConfig::nonEmptyString('ai.tools.pdftotext_bin', 'pdftotext');
+            $this->run([$bin, '-layout', '-tsv', '-enc', 'UTF-8', $pdf, '-'], $pdf, $this->maxOutputBytes,
+                function ($stream) use (&$pages, $texts, $sources, $rotations, $start): void {
+                    $pages = PdfPageGeometry::decode($stream, $texts, $sources, $rotations, $start, function (): void {
+                        $this->execution?->tick();
+                        if (Monotonic::seconds() >= $this->deadline) {
+                            throw new ToolFailed('page_timeout', reason: 'page_timeout');
+                        }
+                    });
+                });
+
+            return $pages;
+        } catch (ToolFailed $failure) {
+            if ($failure->reason !== null || in_array($failure->exitCode, [-9, 137], true)) {
+                throw $failure;
+            }
+
+            // Coordinate extraction can fail on a readable text layer. No fabricated boxes.
+            return [];
+        }
     }
 
     /** @return non-empty-list<string> */

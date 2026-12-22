@@ -397,7 +397,7 @@ final readonly class BlobRetentionRepository
             JOIN prc_storage_reservations s ON s.id=b.id AND s.status='transferred' AND s.domain_id=b.storage_domain_id
                 AND s.disk=b.disk AND s.object_key=b.object_key AND s.repair_attempt_id IS NULL
             WHERE b.deletion_marked_at IS NULL AND b.evicted_at IS NULL AND b.object_key='documents/uploads/'||b.id||'/object'
-              AND ((NOT {$strict} AND proof.id IS NULL) OR ({$strict} AND d.status='expanded' AND proof.id IS NULL) OR ({$strict} AND d.status='prepared' AND proof.expires_at IS NULL AND proof.payload->'exact'='true'::jsonb
+              AND ((NOT {$strict} AND proof.id IS NULL AND rep.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb) OR ({$strict} AND d.status='expanded' AND proof.id IS NULL) OR ({$strict} AND d.status='prepared' AND proof.expires_at IS NULL AND proof.payload @> '{"exact":true,"structure_checked":true}'::jsonb
                    AND proof.payload->>'source'=encode(v.content_hash,'hex')
                    AND proof.payload->>'prepared'=encode(rep.content_hash,'hex')))
               AND (rs.id IS NULL OR (rs.status='transferred' AND rs.repair_attempt_id IS NULL

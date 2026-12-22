@@ -63,6 +63,7 @@ final class ReplayFromIrCommand extends Command
         $skippedUnmatched = 0;
         $errors = 0;
         $reasons = [];
+        $reviews = [];
 
         /** @var array<string, int> $scopeProcessed */
         $scopeProcessed = [];
@@ -169,6 +170,10 @@ final class ReplayFromIrCommand extends Command
                 }
 
                 if ($outcome->processed) {
+                    if (isset($outcome->metrics['review']) && count($reviews) < 100) {
+                        $reviews[] = ['version_id' => $candidate->versionId, 'review' => $outcome->metrics['review'],
+                            'pending_regions' => $outcome->metrics['pending_regions'] ?? 0];
+                    }
                     $matchedAny = true;
                     $scopeProcessed[$adapterScope] = ($scopeProcessed[$adapterScope] ?? 0) + 1;
                 } elseif ($outcome->reason !== null) {
@@ -209,7 +214,7 @@ final class ReplayFromIrCommand extends Command
         );
 
         if ((bool) $this->option('json')) {
-            $this->line(json_encode($report->toArray(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            $this->line(json_encode($report->toArray() + ['estimate_reviews' => $reviews], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         } else {
             $this->info(sprintf(
                 'scope=%s dry_run=%s candidates=%d processed=%d skipped_ocr_low=%d skipped_redacted=%d skipped_missing_ir=%d skipped_filtered=%d skipped_unmatched=%d errors=%d',

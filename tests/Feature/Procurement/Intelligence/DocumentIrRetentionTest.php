@@ -197,3 +197,18 @@ test('пропуск или пустая страница скана запре�
     $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
     $f->assertRetained();
 })->with(["[page:1]\nАкт\n[page:3]\nПодписи", "[page:1]\nАкт\n[page:2]\n\n[page:3]\nПодписи"]);
+
+test('побайтный повтор с пробелом в структуре не открывает очистку', function (): void {
+    $text = "[page:1]\nЛист 1 из 2\n1 | Плитка | 12";
+    $f = new BlobRetentionFixture('ignore', $text, reversible: true);
+    $sha = hash('sha256', $text);
+    $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text);
+    $proof = app(DocumentIrProof::class);
+    expect($ir->meta['gaps'])->toContain('incomplete_folios')
+        ->and($proof->publish($f->version->id, $sha, $sha, $ir))->toBeTrue()
+        ->and($proof->recover($f->version->id, $sha, $sha))->toBe($text);
+    foreach ([1, 2] as $cycle) {
+        $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+        $f->assertRetained();
+    }
+});

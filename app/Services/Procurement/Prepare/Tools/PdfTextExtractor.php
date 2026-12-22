@@ -23,7 +23,7 @@ final readonly class PdfTextExtractor
     ) {}
 
     /**
-     * @return array{text: string, page_count: int, pages: list<PreparePage>}
+     * @return array{text: string, page_count: int, pages: list<PreparePage>,page_geometry:list<array<string,mixed>>}
      */
     public function extractAnchoredPages(
         string $pdfPath,
@@ -67,18 +67,28 @@ final readonly class PdfTextExtractor
             }
         }
 
+        $sources = [];
+        foreach ($pageStatuses as $index => $status) {
+            $sources[] = match ($status->status) {
+                PageTextStatus::ProvedBlank => 'blank',
+                PageTextStatus::OcrText => 'ocr',
+                default => isset($needsOcrFallback[$index]) ? (trim($pages[$index]) === '' ? 'ocr' : 'mixed') : 'native',
+            };
+        }
         if ($needsOcrFallback !== [] && $allowOcrFallback) {
             $selected = array_slice($needsOcrFallback, 0, $this->policy->maxPages, true);
-            $ocrPages = $this->ocrFallbackPages($pdfPath, implode(',', $selected), $pageCount, $reader, $workspaceDir, $execution, $deadline);
+            [$ocrPages, $geometry] = $this->ocrFallbackPages($pdfPath, implode(',', $selected), $pageCount, $reader, $workspaceDir, $execution, $deadline, $sources, $pages);
             foreach ($selected as $index => $pageNumber) {
-                $ocrText = $ocrPages[$index] ?? '';
-                if (PdfPageTextReader::preservesLayer($pages[$index], $ocrText)) {
-                    $pages[$index] = $ocrText;
+                $merged = $ocrPages[$index] ?? null;
+                if ($merged !== null) {
+                    $pages[$index] = $merged;
                     $pageStatuses[$index] = new PreparePage($pageNumber, PageTextStatus::OcrText);
                 } else {
                     $pageStatuses[$index] = new PreparePage($pageNumber, PageTextStatus::Unrecognized);
                 }
             }
+        } else {
+            $geometry = $reader->geometry($pdfPath, $pages, $sources);
         }
 
         $anchored = '';
@@ -90,11 +100,16 @@ final readonly class PdfTextExtractor
         return [
             'text' => $anchored,
             'page_count' => $pageCount,
+            'page_geometry' => $geometry,
             'pages' => array_values($pageStatuses),
         ];
     }
 
-    /** @return list<string> */
+    /**
+     * @param  list<string>  $sources
+     * @param  list<string>  $native
+     * @return array{array<int,string>, list<array<string,mixed>>}
+     */
     private function ocrFallbackPages(
         string $pdfPath,
         string $selectedPages,
@@ -103,13 +118,15 @@ final readonly class PdfTextExtractor
         string $workspaceDir,
         ?ExecutionContext $execution,
         float $deadline,
+        array $sources,
+        array $native,
     ): array {
         $ocrPdf = rtrim($workspaceDir, '/').'/extract-ocr-'.bin2hex(random_bytes(4)).'.pdf';
         try {
             $this->process->run(
                 [
                     TypedConfig::nonEmptyString('ai.tools.ocrmypdf_bin', 'ocrmypdf'),
-                    '--force-ocr', '--pages', $selectedPages,
+                    '--force-ocr', '--rotate-pages', '--pages', $selectedPages,
                     '--jobs', '1',
                     '--max-image-mpixels', '250',
                     '--output-type', 'pdf',
@@ -126,16 +143,28 @@ final readonly class PdfTextExtractor
             );
 
             if (! is_file($ocrPdf)) {
-                return [];
+                return [[], []];
             }
 
-            return $reader->read($ocrPdf, $pageCount);
+            $pages = $reader->read($ocrPdf, $pageCount);
+            $chosen = $native;
+            $recognized = [];
+            foreach ($pages as $index => $text) {
+                if (in_array($sources[$index], ['mixed', 'ocr'], true)) {
+                    $merged = PdfPageTextReader::mixedText($native[$index], $text);
+                    if ($merged !== null) {
+                        $chosen[$index] = $recognized[$index] = $merged;
+                    }
+                }
+            }
+
+            return [$recognized, $reader->geometry($ocrPdf, array_values($chosen), $sources)];
         } catch (ToolFailed $failure) {
             if ($failure->reason !== null || in_array($failure->exitCode, [-9, 137], true)) {
                 throw $failure;
             }
 
-            return [];
+            return [[], []];
         } finally {
             if (is_file($ocrPdf)) {
                 @unlink($ocrPdf);

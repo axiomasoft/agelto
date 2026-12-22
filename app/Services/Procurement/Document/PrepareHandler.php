@@ -31,6 +31,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
+use App\Enums\Procurement\Intelligence\Contract\PiiState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
@@ -51,6 +52,7 @@ use App\Repositories\Procurement\Document\PrepareSourceRepository;
 use App\Repositories\Procurement\Document\PrepareStorageRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Diagnostics\AttemptFailureRepository;
+use App\Services\Procurement\Intelligence\Contract\PiiRedactor;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrPublisher;
 use App\Services\Procurement\Prepare\Archive\ArchiveDepthExceededException;
 use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
@@ -67,6 +69,7 @@ use App\Services\Procurement\Prepare\PrepareReuseService;
 use App\Services\Procurement\Prepare\PrepareStageDispatcher;
 use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
 use App\Services\Procurement\Prepare\Strategies\ArchiveStrategy;
+use App\Services\Procurement\Prepare\Tools\OfficeObjects;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
@@ -326,13 +329,23 @@ final readonly class PrepareHandler implements StageHandler
             if ($outcome instanceof StageSucceeded && $outcome->result instanceof PreparedDocument) {
                 $keepOutput = true;
                 $prepared = $outcome->result;
+                $meta = $prepared->meta;
+                if (is_array($meta['workbook_manifest'] ?? null) && is_array($meta['workbook_manifest']['source_sheets'] ?? null)) {
+                    $inventory = (new PiiRedactor)->redactPayload(['sheets' => $meta['workbook_manifest']['source_sheets']]);
+                    $meta['workbook_manifest']['source_sheets'] = $inventory->payload['sheets'];
+                    $meta['inventory_redacted'] = $inventory->piiState === PiiState::Redacted;
+                }
                 $preparedWithRules = new PreparedDocument(
                     head: $prepared->head,
                     manifest: $prepared->manifest,
                     text: $prepared->text,
                     kind: $prepared->kind,
                     mime: $prepared->mime,
-                    meta: [...$prepared->meta, 'rules_hash' => $rulesHash],
+                    meta: [...$meta, 'rules_hash' => $rulesHash,
+                        'detected_format' => $extension,
+                        'ir_required' => true,
+                        'office_objects' => OfficeObjects::inspect($localSource, $extension),
+                        'prepare_recipe' => $input->preparationRecipeHash->hex],
                     coverageUnit: $prepared->coverageUnit,
                     expandedChildDocumentIds: $prepared->expandedChildDocumentIds,
                     coverageTotal: $prepared->coverageTotal,

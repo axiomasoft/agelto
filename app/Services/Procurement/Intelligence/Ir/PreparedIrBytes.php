@@ -42,9 +42,11 @@ final class PreparedIrBytes
     {
         $gaps = $ir->meta['separators'] ?? null;
         if ($ir->piiState !== PiiState::Clean || $ir->redactorVersion !== PiiRedactor::REDACTOR_VERSION
-            || $ir->builderVersion !== DocumentIrEnvelope::BUILDER_VERSION
+            || ! in_array($ir->builderVersion, [DocumentIrEnvelope::BUILDER_VERSION, 'ir-builder/1.1'], true)
+            || ($ir->meta['prepared_sha256'] ?? $preparedHash) !== $preparedHash
             || ($ir->meta['builder_version'] ?? null) !== $ir->builderVersion
             || ($ir->meta['pii_state'] ?? null) !== $ir->piiState->value
+            || (is_array($ir->meta['gaps'] ?? null) && in_array('ambiguous_page_anchors', $ir->meta['gaps'], true))
             || $ir->ocrQuality === DocumentIrEnvelope::OCR_LOW
             || ($ir->meta['ocr_quality'] ?? null) !== DocumentIrEnvelope::ocrQualityLabel($ir->ocrQuality)
             || ! is_array($gaps) || ! array_is_list($gaps)
@@ -52,19 +54,26 @@ final class PreparedIrBytes
             || count($ir->outline) !== count($ir->parts)) {
             return null;
         }
-        if ($ir->ocrQuality === DocumentIrEnvelope::OCR_HIGH && count($ir->parts) !== ($ir->meta['page_count'] ?? null)) {
-            return null;
-        }
+        $flows = 0;
+        $layouts = [];
         foreach ($ir->parts as $index => $part) {
-            // A digest of the surviving text alone cannot establish that all scan pages survived.
-            if ($ir->ocrQuality === DocumentIrEnvelope::OCR_HIGH && ($part['kind'] !== 'flow'
-                || ($part['page'] ?? null) !== $index + 1 || empty($part['blocks']))) {
-                return null;
+            if (($part['kind'] ?? null) === 'flow') {
+                $flows++;
+                if (($part['page'] ?? null) !== $flows || ($ir->ocrQuality === DocumentIrEnvelope::OCR_HIGH && empty($part['blocks']) && ($part['proved_blank'] ?? false) !== true)) {
+                    return null;
+                }
+            } elseif (($part['kind'] ?? null) === 'layout') {
+                $layouts[] = $part['page'] ?? null;
             }
             if (($ir->outline[$index]['part_index'] ?? null) !== $index
                 || ($ir->outline[$index]['kind'] ?? null) !== ($part['kind'] ?? null)) {
                 return null;
             }
+        }
+        if (($flows > 0 && $flows !== ($ir->meta['page_count'] ?? null))
+            || ($ir->ocrQuality === DocumentIrEnvelope::OCR_HIGH && $flows === 0)
+            || array_any($layouts, static fn (mixed $p): bool => ! is_int($p) || $p < 1 || $p > $flows)) {
+            return null;
         }
         $bytes = '';
         $i = 0;
@@ -93,6 +102,9 @@ final class PreparedIrBytes
                 foreach ($part['blocks'] as $block) {
                     yield is_array($block) && is_string($block['text'] ?? null) ? $block['text'] : '';
                 }
+            } elseif ($part['kind'] === 'layout') {
+                // Supplemental observations are covered by the envelope digest, never appended to the source.
+                continue;
             } elseif ($part['kind'] === 'grid' && is_array($part['rows'] ?? null)) {
                 if (($part['explicit_sheet'] ?? false) === true) {
                     yield is_string($part['sheet']) ? $part['sheet'] : '';

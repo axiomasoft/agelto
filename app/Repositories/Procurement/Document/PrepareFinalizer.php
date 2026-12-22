@@ -38,6 +38,7 @@ use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Prepare\Archive\MultiVolumeArchiveGroup;
 use App\Services\Procurement\Prepare\Archive\MultiVolumeCompanionResult;
 use App\Services\Procurement\Prepare\Dispatcher\StalledOcrCheckpoint;
+use App\Services\Procurement\Prepare\Tools\PdfBatchArtifact;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\PublicationLocks;
 use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
@@ -140,6 +141,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
 
         $representationRecipe = PreparePolicy::representationRecipe($input->preparationRecipeHash, $result->kind, $meta);
         if ($result->coverageTotal === null && $result->kind === RepresentationKind::Text && $result->coverageUnit === CoverageUnit::Page) {
+            $packedPages = is_array($meta['page_geometry'] ?? null) ? array_column($meta['page_geometry'], 'page', 'page') : [];
             foreach ($result->manifest->batches as $batch) {
                 if ($batch->artifact->reservation->workId != $owner->workId) {
                     throw new \LogicException('Batch belongs to another work.');
@@ -157,7 +159,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
                     $missing[] = new DocumentRange($end, $result->manifest->originalPages);
                 }
                 $this->representations->storeLocked($result->head, $batch->artifact, $input->preparationRecipeHash, RepresentationKind::Text,
-                    'pages:'.$start.':'.$end, $toolVersion, 'text/plain', new RepresentationCoverage(CoverageUnit::Page, $result->manifest->originalPages, [new DocumentRange($start, $end)], $missing));
+                    'pages:'.$start.':'.$end, $toolVersion, isset($packedPages[$start + 1]) ? PdfBatchArtifact::MIME : 'text/plain', new RepresentationCoverage(CoverageUnit::Page, $result->manifest->originalPages, [new DocumentRange($start, $end)], $missing));
             }
             $this->representations->storeLocked(
                 head: $result->head,

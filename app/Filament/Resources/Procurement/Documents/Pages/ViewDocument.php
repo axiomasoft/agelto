@@ -7,6 +7,7 @@ namespace App\Filament\Resources\Procurement\Documents\Pages;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
+use App\Filament\Resources\Procurement\Documents\DocumentReviewActions;
 use App\Filament\Support\AnalysisTargetFields;
 use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
 use App\Models\Procurement\Document\Document;
@@ -26,6 +27,8 @@ use InvalidArgumentException;
 /** @extends ViewRecord<Document> */
 final class ViewDocument extends ViewRecord
 {
+    use GuardsDocumentReview;
+
     protected static string $resource = DocumentResource::class;
 
     public function hasCombinedRelationManagerTabsWithContent(): bool
@@ -61,6 +64,7 @@ final class ViewDocument extends ViewRecord
                 ->visible(fn (): bool => DocumentResource::bestDownloadUrl($document) !== null)
                 ->url(fn (): ?string => DocumentResource::bestDownloadUrl($document))
                 ->openUrlInNewTab(fn (): bool => DocumentResource::sourceDownloadUrl($document) !== null),
+            DocumentReviewActions::replay($document),
             Action::make('launchAnalysis')
                 ->label('Найти сметы в документе')
                 ->authorize(fn (): bool => auth()->user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false)

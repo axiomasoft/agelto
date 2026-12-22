@@ -283,6 +283,29 @@ final readonly class DocumentIrRepository
         ];
     }
 
+    /** @return array{codec:int,length:int,digest:string,data:string}|null */
+    public function slice(string $sha, int $offset, int $length): ?array
+    {
+        $record = DB::connection($this->connection)->selectOne(<<<'SQL'
+            SELECT ir_codec, ir_bytes_compressed, ir_sha256,
+                   substring(ir_zstd_inline FROM ?::integer FOR ?::integer) AS fragment
+            FROM intel_document_ir
+            WHERE content_sha256=? AND redacted_at IS NULL AND pii_state IN (1,2)
+                AND ir_storage=1 AND octet_length(ir_zstd_inline)=ir_bytes_compressed
+            SQL, [$offset + 1, $length, self::normalizeSha256($sha, 'content_sha256')], false);
+        if (! is_object($record)) {
+            return null;
+        }
+        $fields = get_object_vars($record);
+
+        return [
+            'codec' => self::asInt($fields['ir_codec']),
+            'length' => self::asInt($fields['ir_bytes_compressed']),
+            'digest' => self::asString($fields['ir_sha256']),
+            'data' => self::decodeBytea($fields['fragment']) ?? '',
+        ];
+    }
+
     public function touchLastSeen(string $contentSha256, string $monthDate): bool
     {
         $normalized = self::normalizeSha256($contentSha256, 'content_sha256');

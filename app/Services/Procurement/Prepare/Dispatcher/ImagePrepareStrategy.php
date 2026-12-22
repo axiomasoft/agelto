@@ -153,6 +153,9 @@ final readonly class ImagePrepareStrategy implements StagePrepareStrategy
                 'tool' => 'ocrmypdf',
                 'source_format' => $evidence->extension,
                 'page_count' => $extracted['page_count'],
+                'page_geometry' => $extracted['page_geometry'],
+                'geometry_incomplete' => count($extracted['page_geometry']) !== $extracted['page_count']
+                    || array_any($extracted['page_geometry'], static fn (array $page): bool => $page['unmapped'] !== 0),
             ],
             pageCount: $extracted['page_count'],
             toolVersion: 'ocrmypdf',

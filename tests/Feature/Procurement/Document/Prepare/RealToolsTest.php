@@ -1,12 +1,15 @@
 <?php
 
 declare(strict_types=1);
+use App\Dto\Procurement\Document\Prepare\PdfBatchText;
+use App\Dto\Procurement\Document\Prepare\PreparePage;
 use App\Dto\Procurement\Document\Prepare\PrepareRange;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\PageBatchOcr;
+use App\Services\Procurement\Prepare\Tools\PdfBatchArtifact;
 use App\Services\Procurement\Prepare\Tools\PdfPageTextReader;
 use App\Services\Procurement\Prepare\Tools\PdfTextExtractor;
 use Illuminate\Support\Facades\File;
@@ -125,13 +128,17 @@ test('PdfTextExtractor проверяет пустые страницы чере
         ->and($extracted['text'])->toContain('[page:1]', 'NATIVE ANCHOR ONE', '[page:2]', 'SCANNED ANCHOR TWO', '[page:3]');
 });
 
-test('длинный текстовый слой не скрывает скриншот на той же странице', function (): void {
+test('длинный текстовый слой не скрывает скриншот на той же странице', function (int $scans): void {
     // Add a native text header to the scanned second page via an incremental PDF revision.
     $pdf = file_get_contents(resource_path('corpus/estimates/samples/EST-PDF-MIXED-001.pdf'));
     expect(preg_match('/startxref\s+(\d+)\s+%%EOF\s*$/', $pdf, $previous))->toBe(1);
     $header = 'BT /F1 14 Tf 40 390 Td (NATIVE HEADER ONE) Tj 0 -18 Td (SECOND LINE) Tj 0 -18 Td (THIRD LINE) Tj 0 -18 Td (FOURTH LINE) Tj ET';
+    if ($scans === 2) {
+        $header .= ' q 550 0 0 184 30 460 cm /I1 Do Q';
+    }
+    $height = $scans === 1 ? 420 : 680;
     $pageOffset = strlen($pdf);
-    $pdf .= "5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 420] /Resources << /Font << /F1 7 0 R >> /XObject << /I1 6 0 R >> >> /Contents [11 0 R 9 0 R] >>\nendobj\n";
+    $pdf .= "5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 {$height}] /Resources << /Font << /F1 7 0 R >> /XObject << /I1 6 0 R >> >> /Contents [11 0 R 9 0 R] >>\nendobj\n";
     $streamOffset = strlen($pdf);
     $pdf .= "11 0 obj\n<< /Length ".strlen($header)." >>\nstream\n".$header."\nendstream\nendobj\n";
     $xref = strlen($pdf);
@@ -146,13 +153,86 @@ test('длинный текстовый слой не скрывает скри�
         ->and($limited->anchoredText)->toContain('NATIVE HEADER ONE')->not->toContain('SCANNED ANCHOR TWO');
     $full = $tools->batch($path, $this->dir, new PrepareRange(1, 2), ToolContext::make(), $deadline);
     expect($full->anchoredText)->toContain('[page:2]', 'NATIVE HEADER ONE', 'SCANNED ANCHOR TWO')
-        ->and($full->pages[0]->status)->toBe(PageTextStatus::OcrText);
+        ->and($full->pages[0]->status)->toBe(PageTextStatus::OcrText)
+        ->and(substr_count($full->anchoredText, 'SCANNED ANCHOR TWO'))->toBe($scans)
+        ->and($full->pageGeometry[0]['source'])->toBe('mixed');
+    if ($scans === 2) {
+        $coords = $full->pageGeometry[0]['words'];
+        expect($coords[0][3])->toBeLessThan($coords[count($coords) - 1][3]);
+    }
     $converted = app(PdfTextExtractor::class)->extractAnchoredPages($path, $this->dir, ToolContext::make(), $deadline);
     expect($converted['pages'][1]->status)->toBe(PageTextStatus::OcrText)
         ->and($converted['text'])->toContain('NATIVE HEADER ONE', 'SCANNED ANCHOR TWO');
-});
+})->with([1, 2]);
 
 test('распознавание со сменой цифры в исходном слое не доказывает покрытие', function (): void {
     expect(PdfPageTextReader::preservesLayer('Цена 150', 'Цена 180 Текст из картинки'))->toBeFalse();
     expect(PdfPageTextReader::preservesLayer('Цена 150', 'Цена 150'))->toBeFalse();
+});
+
+test('поворот короткого скана проверяется локально в четырёх ориентациях с сохранением координат', function (int $degrees): void {
+    $path = $this->dir.'/rotated.pdf';
+    (new Process(['qpdf', resource_path('corpus/estimates/samples/EST-PDF-MIXED-001.pdf'), '--rotate=+'.$degrees.':2', $path]))->mustRun();
+    $batch = app(PageBatchOcr::class)->batch($path, $this->dir, new PrepareRange(1, 2), ToolContext::make(), hrtime(true) / 1e9 + 60);
+    expect($batch->anchoredText)->toContain('SCANNED ANCHOR TWO')
+        ->and($batch->pages[0]->evidence)->toBe('pdf_rotation:'.$degrees.':correction:'.(360 - $degrees))
+        ->and($batch->pageGeometry[0]['page'])->toBe(2)
+        ->and($batch->pageGeometry[0]['words'])->toHaveCount(3)
+        ->and($batch->pageGeometry[0]['unmapped'])->toBe(0)
+        ->and(glob($this->dir.'/orientation-*'))->toBe([]);
+})->with([90, 180, 270]);
+
+test('таблица между строками PDF не заменяет число и пробелы исходного слоя', function (): void {
+    $source = "NATIVE     150\nTOTAL  1 250,00\n";
+    expect(PdfPageTextReader::mixedText($source, "NATIVE 150\nSCANNED TABLE\nTOTAL 1 250,00\n"))
+        ->toBe("NATIVE     150\nSCANNED TABLE\nTOTAL  1 250,00\n")
+        ->and(PdfPageTextReader::mixedText('Цена 150', "Цена 1500\nТаблица"))->toBeNull()
+        ->and(PdfPageTextReader::mixedText('Цена 150', "Цена 150\nЦена 150"))->toBeNull();
+});
+
+test('сборка нескольких диапазонов ограничивает суммарную геометрию без усечения текста', function (): void {
+    $stream = fopen('php://memory', 'w+b');
+    $geometry = [];
+    $remaining = 3;
+    $expected = '';
+    try {
+        foreach ([1, 2] as $page) {
+            $text = "[page:{$page}]\n12 34\n";
+            $expected .= $text;
+            $payload = PdfBatchArtifact::encode(new PdfBatchText($text, [new PreparePage($page, PageTextStatus::NativeText)], 1, [
+                ['page' => $page, 'width' => 120, 'height' => 80, 'rotation' => 0, 'source' => 'native', 'words' => [[0, 2, 0, 0, 20, 10], [3, 2, 40, 0, 60, 10]], 'unmapped' => 0],
+            ]));
+            fwrite($stream, $payload);
+            expect(PdfBatchArtifact::extract($stream, strlen($payload), $geometry, $remaining))->toBe(strlen($expected));
+        }
+        rewind($stream);
+        expect(stream_get_contents($stream))->toBe($expected)
+            ->and(array_column($geometry, 'page'))->toBe([1, 2])
+            ->and(array_column($geometry, 'unmapped'))->toBe([0, 1])
+            ->and(array_map('count', array_column($geometry, 'words')))->toBe([2, 1]);
+    } finally {
+        fclose($stream);
+    }
+});
+
+test('восстановление таблицы xref после предупреждения qpdf не доказывает покрытие', function (): void {
+    $source = resource_path('corpus/estimates/samples/EST-PDF-MIXED-001.pdf');
+    $path = $this->dir.'/broken.pdf';
+    $bytes = preg_replace('/startxref\s+\d+\s+%%EOF\s*$/', "startxref\n1\n%%EOF\n", file_get_contents($source));
+    file_put_contents($path, $bytes);
+    $result = app(PageBatchOcr::class)->batch($path, $this->dir, new PrepareRange(0, 1), ToolContext::make(), hrtime(true) / 1e9 + 30);
+    expect($result->anchoredText)->toContain('NATIVE ANCHOR ONE')
+        ->and($result->pages[0]->status)->toBe(PageTextStatus::Unrecognized)
+        ->and($result->pages[0]->evidence)->toBe('qpdf_warning');
+});
+
+test('двузначная подпись сохраняется при пустом бюджете OCR после проверки растра', function (): void {
+    $pdf = file_get_contents(resource_path('corpus/estimates/samples/EST-PDF-MIXED-001.pdf'));
+    $path = $this->dir.'/short.pdf';
+    $anchor = 'NATIVE ANCHOR ONE';
+    file_put_contents($path, str_replace($anchor, str_pad('12', strlen($anchor)), $pdf));
+    $batch = app(PageBatchOcr::class)->batch($path, $this->dir, new PrepareRange(0, 1, ocrBudget: 0), ToolContext::make(), hrtime(true) / 1e9 + 30);
+    expect($batch->pages[0]->status)->toBe(PageTextStatus::NativeText)
+        ->and($batch->anchoredText)->toContain('12')
+        ->and($batch->pageGeometry[0]['words'])->toHaveCount(1);
 });

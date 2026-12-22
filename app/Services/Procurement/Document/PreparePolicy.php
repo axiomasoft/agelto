@@ -184,7 +184,7 @@ final class PreparePolicy
             || preg_match('/^[a-zA-Z0-9_.:+ -]{1,200}$/D', $languages) !== 1) {
             throw new \InvalidArgumentException('Invalid effective OCR settings.');
         }
-        $hash = ContentHash::of(json_encode(['v' => 5, 'positions' => PositionManifest::ALGORITHM, 'tools' => $this->toolsVersion, 'languages' => $languages, 'tesseract_timeout' => $this->tesseractTimeout,
+        $hash = ContentHash::of(json_encode(['v' => 6, 'positions' => PositionManifest::ALGORITHM, 'tools' => $this->toolsVersion, 'languages' => $languages, 'tesseract_timeout' => $this->tesseractTimeout,
             'max_pages' => $maxPages, 'setup' => $this->setupSeconds, 'batch' => $this->batchSeconds, 'persistence' => $this->persistenceSeconds, 'chain' => $this->chainSeconds, 'quality_threshold' => $threshold,
             'allow_degraded' => false, 'split' => 'whole_pages_singleton_two_failures', 'target_seconds' => 150, 'max_batch' => 20,
             ...($this->paddleBundle === null ? [] : ['paddle_vl_1_8' => $this->paddleBundle])], JSON_THROW_ON_ERROR));

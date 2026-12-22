@@ -330,3 +330,26 @@ test('повтор суммы из объединённой ячейки иск�
         }
     }
 });
+
+test('лимит дополнительных данных большой книги оставляет место для последнего скрытого листа', function (): void {
+    $path = buildXlsx(function (Spreadsheet $book): void {
+        $book->getActiveSheet()->setTitle('Смета')->setCellValue('A1', 'Работы');
+        $large = $book->createSheet()->setTitle('Приложение');
+        $large->setSheetState('hidden');
+        for ($i = 1; $i <= 40; $i++) {
+            $large->setCellValue("A$i", str_repeat('X', 16000).$i);
+        }
+        $last = $book->createSheet()->setTitle('Окончание');
+        $last->setSheetState('hidden');
+        $last->setCellValue('D7', 'Объём');
+    });
+    try {
+        $grid = app(TextGridRenderer::class)->render($path, 'xlsx', allowRust: false);
+        $sheets = $grid['workbook_manifest']['source_sheets'];
+        expect($sheets[1]['truncated'])->toBeTrue()
+            ->and($sheets[2]['extra'])->toBe([[7, 4, 'Объём']])
+            ->and($sheets[2]['truncated'])->toBeFalse();
+    } finally {
+        unlink($path);
+    }
+});
