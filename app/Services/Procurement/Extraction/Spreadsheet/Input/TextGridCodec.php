@@ -39,6 +39,66 @@ final readonly class TextGridCodec
     }
 
     /**
+     * Keep the merged anchor only for arithmetic. Never infer merges from equal values.
+     * Each range is [first row, first grid column, last row, last grid column], 1-based.
+     *
+     * @param  list<array{excel_row:int,cells:list<string>}>  $rows
+     * @return list<array{excel_row:int,cells:list<string>}>
+     */
+    public static function withoutMergeCopies(array $rows, mixed $ranges): array
+    {
+        if (! is_array($ranges) || ! array_is_list($ranges)) {
+            throw new \UnexpectedValueException('Invalid spreadsheet merge metadata.');
+        }
+        if ($ranges === []) {
+            return $rows;
+        }
+        $byRow = array_flip(array_column($rows, 'excel_row'));
+        if (count($byRow) !== count($rows)) {
+            throw new \UnexpectedValueException('Ambiguous merged row.');
+        }
+        foreach ($ranges as $range) {
+            if (! is_array($range) || ! array_is_list($range) || count($range) !== 4) {
+                throw new \UnexpectedValueException('Invalid spreadsheet merge range.');
+            }
+            [$top, $left, $bottom, $right] = $range;
+            if (! is_int($top) || ! is_int($left) || ! is_int($bottom) || ! is_int($right)
+                || $top < 1 || $left < 1 || $top > $bottom || $left > $right || $bottom > 1_048_576 || $right > 16_384 || ! isset($byRow[$top])) {
+                throw new \UnexpectedValueException('Spreadsheet merge outside grid.');
+            }
+            $anchor = $rows[$byRow[$top]]['cells'][$left - 1] ?? '';
+            if ($anchor === '') {
+                throw new \UnexpectedValueException('Missing spreadsheet merge anchor.');
+            }
+            for ($row = $top; $row <= $bottom; $row++) {
+                $index = $byRow[$row] ?? null;
+                if ($index === null || $right > count($rows[$index]['cells'])) {
+                    throw new \UnexpectedValueException('Incomplete spreadsheet merge.');
+                }
+                for ($column = $left; $column <= $right; $column++) {
+                    if ($row === $top && $column === $left) {
+                        continue;
+                    }
+                    if ($rows[$index]['cells'][$column - 1] !== $anchor) {
+                        throw new \UnexpectedValueException('Conflicting spreadsheet merge value.');
+                    }
+                    $rows[$index]['cells'][$column - 1] = '';
+                }
+            }
+        }
+
+        $result = [];
+        foreach ($rows as $entry) {
+            $cells = $entry['cells'];
+            if (! CellValue::isEmpty($cells)) {
+                $result[] = ['excel_row' => $entry['excel_row'], 'cells' => $cells];
+            }
+        }
+
+        return $result;
+    }
+
+    /**
      * Decodes a `text_grid` string (`## SHEET: ...`, `[sheet:N:row:R]`, `<row>\t<c0>\t<c1>...`)
      * into structured sheet/row arrays with 1-based Excel row numbers preserved and embedded cell
      * newlines/tabs preserved without splitting rows or shifting columns.
@@ -82,7 +142,9 @@ final readonly class TextGridCodec
                 continue;
             }
 
-            if (preg_match('/^##\s*SHEET:\s*(.+)$/u', $rawLine, $sheetMatch) === 1) {
+            // Рендерер добавляет один разделитель. Остальные пробелы входят в имя,
+            // иначе два разных листа могут получить одну карту столбцов.
+            if (preg_match('/^##\s*SHEET:\h?(.+)$/u', $rawLine, $sheetMatch) === 1) {
                 if ($currentName !== null) {
                     $rawSheetBuckets[] = [
                         'name' => $currentName,
@@ -93,7 +155,7 @@ final readonly class TextGridCodec
                     ];
                 }
                 $sheetNumber++;
-                $currentName = trim($sheetMatch[1]);
+                $currentName = $sheetMatch[1];
                 $currentNumber = $sheetNumber;
                 $currentEntries = [];
                 $currentLimitExceeded = false;

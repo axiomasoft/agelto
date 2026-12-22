@@ -89,7 +89,32 @@ XML);
     $estimate = $track->mapToAttachedResult('gsfx-reader', json_encode($doc->toArray(), JSON_THROW_ON_ERROR))['estimates'][0];
 
     expect($estimate['total_amount'])->toBe('5025.01')
+        ->and(array_column($estimate['rows'][2]['resources'], 'price_curr'))->toBe(['2500.123456', '2499.876544'])
         ->and($estimate['rows'][2]['source_location'])->toBe('gsfx:chapter:0.0:pos:0');
+});
+
+test('GSFX сохраняет точность объёма, ставок машины и вложенного труда', function (): void {
+    $doc = (new GsfxReader)->parse('DocType=sdtLocal', <<<'XML'
+<Document><Chapters><Chapter Caption="Работы">
+<Position Caption="Демонтаж" Number="1" Units="шт"><Quantity Result="-0,0000001"/><Resources>
+<Mch Caption="Кран" Quantity="1,0000001"><PriceBase Value="2,345678"/>
+<PriceCurr Value="3,123456"/><Tzm2022 Quantity="0,1234567" Price="7,8521"/></Mch>
+<Tzr Caption="А" Quantity="0,0000004"/><Tzr Caption="Б" Quantity="0,0000004"/>
+</Resources></Position></Chapter></Chapters></Document>
+XML);
+    $track = new NativeEstimateTrack(new AnalysisRepresentation);
+    $estimate = $track->mapToAttachedResult('gsfx-reader', json_encode($doc->toArray(), JSON_THROW_ON_ERROR))['estimates'][0];
+    $row = $estimate['rows'][1];
+
+    expect($estimate['passport']['labor_hours_workers'])->toBe('0.000001')
+        ->and($row['quantity'])->toBe('-0.0000001')
+        ->and($row['is_deductible'])->toBeTrue()
+        ->and($row['total_price_curr'])->toBe('3.12')
+        ->and($row['resources'][0]['quantity'])->toBe('1.0000001')
+        ->and($row['resources'][0]['price_base'])->toBe('2.345678')
+        ->and($row['resources'][0]['price_curr'])->toBe('3.123456')
+        ->and($row['resources'][1]['quantity'])->toBe('0.1234567')
+        ->and($row['resources'][1]['price_curr'])->toBe('7.8521');
 });
 
 test('нативный трек сохраняет причины отказа', function (string $tool, string $json, string $reason): void {

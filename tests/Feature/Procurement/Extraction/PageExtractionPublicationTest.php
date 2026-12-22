@@ -11,19 +11,29 @@ use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Document\RepresentationKind;
+use App\Models\Procurement\Document\DocumentRepresentation;
+use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Screening\ScreeningHandler;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\ExtractionRuntimeFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\PageRuntimeFixtures;
 use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
+use Tests\Support\RefreshesIntelDatabase;
+
+uses(RefreshesIntelDatabase::class);
 
 pest()->group('structured-extraction-contract', 'analysis-execution');
 
@@ -44,8 +54,26 @@ function pageExtractionFixtureRaw(int $ordinal, PageRange $range, array $positio
     return json_encode(['rows' => $rows, 'totals' => [], 'covered_pages' => range($range->start, $range->end - 1)], JSON_THROW_ON_ERROR);
 }
 
-test('page split сохраняет переменное число строк и публикует две сметы одним current commit', function (): void {
+test('page split сохраняет переменное число строк и публикует две сметы одним current commit', function (bool $fromIr): void {
     [$screeningWork, $lease, $run, $period] = PageRuntimeFixtures::work();
+    if ($fromIr) {
+        config(['intel.ir.enabled' => true]);
+        $text = app(AnalysisRepresentation::class)->text($run);
+        $source = DocumentVersion::query()->findOrFail($run->documentVersionId);
+        $representation = DocumentRepresentation::query()->findOrFail($run->representationId);
+        $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text);
+        expect(app(DocumentIrProof::class)->publish($source->id, $source->content_hash, $run->representationHash->hex, $ir))->toBeTrue();
+        // Simulate an inaccessible original and a confirmed eviction of the prepared input.
+        // The source reference must remain valid to publish under the database trigger.
+        Storage::disk($source->disk)->delete($source->storage_path);
+        Storage::disk($source->disk)->assertMissing($source->storage_path);
+        Storage::disk($representation->disk)->delete($representation->storage_path);
+        Storage::disk($representation->disk)->assertMissing($representation->storage_path);
+        DB::table('prc_document_blobs')->where('id', $representation->blob_id)->update([
+            'deletion_generation' => 1, 'deletion_marked_at' => now()->subMinute(), 'evicted_at' => now(),
+        ]);
+        expect(app(AnalysisRepresentation::class)->text($run))->toBe($text);
+    }
     $screeningInput = new ScreeningInput($run->documentVersionId, $run->representationHash, $run->recipe->hash);
     $screen = static fn ($lease) => app(WorkFinalizer::class)->finish($lease,
         app(ScreeningHandler::class)->execute($screeningInput, app(ExecutionContextFactory::class)->open($lease)));
@@ -96,7 +124,7 @@ test('page split сохраняет переменное число строк �
     expect(app(WorkFinalizer::class)->finish($lease, $outcome)->status->value)->toBe('lost_ownership')
         ->and(DB::table('prc_estimates')->count())->toBe(2);
     Http::assertNothingSent();
-});
+})->with(['обычное чтение' => false, 'оригинал недоступен, восстановление представления из IR' => true]);
 
 test('одна квитанция сохраняет два чанка, после перезапуска добирается только пропуск без изменения плана v3', function (): void {
     [$screeningWork,$lease,$run,$period] = PageRuntimeFixtures::work(

@@ -157,6 +157,9 @@ final class AdminPresentation
         }
 
         return match (trim($reason)) {
+            'local_estimate_signal' => 'При подготовке найдены признаки сметы, которые не подтвердила модель',
+            'screening_unverified_ocr' => 'Требуется проверка страниц после OCR',
+            'screening_coverage_gap' => 'Часть документа требует проверки',
             'second_opinion_unavailable' => 'Нет доступной альтернативной модели для сверки',
             'second_opinion_failed' => 'Дополнительная сверка завершилась ошибкой',
             'second_opinion_conflict' => 'Расхождение между основной и проверяющей моделями',

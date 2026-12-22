@@ -43,8 +43,7 @@ use Spatie\LaravelSettings\Exceptions\MissingSettings;
  *   (модель не видит merge, а пустоты ломают выравнивание шапки);
  * - полностью пустые строки и колонки ОПУСКАЮТСЯ, но `row_index` при этом НЕ пересчитывается —
  *   якорь обязан совпадать с реальным номером строки листа, иначе сравнение с gold несопоставимо;
- * - числа — вычисленное значение БЕЗ форматирования Excel (`getCalculatedValue`, не
- *   `getFormattedValue` — формат ячейки не несёт данных, а токены тратит).
+ * - числа сохраняются без форматирования, у формул читается кэш книги без выполнения выражений.
  *
  * Нормализация заголовков/словари синонимов сюда НЕ переносятся — рендер отдаёт всё, что есть на
  * листе, дело промта/извлечения решать, где заголовок.
@@ -668,6 +667,7 @@ final readonly class TextGridRenderer
             $effectiveMaxTextBytes = max(1, $maxTextBytes);
             $remainingGridPositions = max(1, $maxCells);
             $totalRows = 0;
+            $gridMerges = [];
             $visibleSheetsMeta = [];
             $previews = [];
 
@@ -697,6 +697,16 @@ final readonly class TextGridRenderer
                     return false;
                 }
 
+                // Coordinates refer to the compact grid, not the original sparse columns.
+                $offsets = array_flip($cached['columns']);
+                $ranges = [];
+                foreach ($sheet->getMergeCells() as $range) {
+                    [[$left, $top], [$right, $bottom]] = Coordinate::rangeBoundaries($range);
+                    if (isset($cached['values'][$top][$left], $offsets[$left], $offsets[$right])) {
+                        $ranges[] = [$top, $offsets[$left] + 1, $bottom, $offsets[$right] + 1];
+                    }
+                }
+                $gridMerges[] = $ranges;
                 $visibleSheetsMeta[] = [
                     'name' => $sheet->getTitle(),
                     'rows' => $rowCount,
@@ -717,8 +727,49 @@ final readonly class TextGridRenderer
                 }
             }
 
+            // Preserve filtered sheets outside the estimate grid. Never evaluate a formula for the inventory.
+            $sourceSheets = [];
+            $remaining = 524288;
+            $remainingCells = 8192;
+            foreach ($allSheets as $sheet) {
+                // Reserve space for the tail, including hidden sheets, even if the first sheet has thousands of formulas.
+                $later = count($allSheets) - count($sourceSheets) - 1;
+                $reserveCells = min(256 * $later, intdiv($remainingCells * $later, $later + 1));
+                $reserveBytes = min(16384 * $later, intdiv($remaining * $later, $later + 1));
+                $gridIndex = array_search($sheet, $filtered['sheets'], true);
+                $cached = $extractSheet($sheet);
+                $inventory = [
+                    'name' => $sheet->getTitle(), 'state' => $sheet->getSheetState(),
+                    'grid' => $gridIndex === false ? null : $gridIndex + 1,
+                    'columns' => $cached['columns'], 'extra' => [], 'formulas' => [], 'truncated' => false,
+                ];
+                foreach ($sheet->getCellCollection()->getCoordinates() as $address) {
+                    $cell = $sheet->getCell($address);
+                    [$column, $row] = Coordinate::indexesFromString($address);
+                    $observed = [];
+                    if ($gridIndex === false && isset($cached['values'][$row][$column])) {
+                        $observed['extra'] = $cached['values'][$row][$column];
+                    }
+                    if ($cell->isFormula() && is_string($formula = $cell->getValue())) {
+                        $observed['formulas'] = $formula;
+                    }
+                    foreach ($observed as $key => $value) {
+                        if ($remainingCells <= $reserveCells || strlen($value) + 32 > $remaining - $reserveBytes) {
+                            $inventory['truncated'] = true;
+                            break 2;
+                        }
+                        $remainingCells--;
+                        $remaining -= strlen($value) + 32;
+                        $inventory[$key][] = [$row, $column, $value];
+                    }
+                }
+                $sourceSheets[] = $inventory;
+            }
+
             $workbookManifest = [
+                'source_sheets' => $sourceSheets,
                 'visible_sheets' => $visibleSheetsMeta,
+                'grid_merges' => $gridMerges,
                 'hidden_structured_sheets' => $filtered['hidden_structured_sheets'],
                 'filtered_service_sheets' => $filtered['filtered_service_sheets'],
                 'has_smeta_ru_source_sheets' => $filtered['has_smeta_ru_source_sheets'],
@@ -896,11 +947,7 @@ final readonly class TextGridRenderer
                 continue;
             }
 
-            try {
-                $rawValue = $cell->getCalculatedValue();
-            } catch (\Throwable) {
-                $rawValue = $cell->getOldCalculatedValue() ?? $cell->getValue();
-            }
+            $rawValue = $cell->isFormula() ? ($cell->getOldCalculatedValue() ?? $cell->getValue()) : $cell->getValue();
 
             $value = WorksheetCellReader::stringify($rawValue);
 

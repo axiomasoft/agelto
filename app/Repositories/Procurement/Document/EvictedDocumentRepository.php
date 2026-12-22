@@ -7,8 +7,10 @@ namespace App\Repositories\Procurement\Document;
 use App\Dto\Procurement\Document\Storage\BlobDeletion;
 use App\Enums\Procurement\Document\RetentionMode;
 use App\Repositories\Procurement\Document\Storage\RetentionStorageSnapshot;
+use App\Repositories\Procurement\Document\Storage\VerifiedPublication;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
@@ -28,17 +30,48 @@ final readonly class EvictedDocumentRepository
 
     public function __construct(private StorageCapacityRepository $capacity, private ProcessTransaction $transactions) {}
 
-    public function archiveReleased(int $versionId, BlobRetentionPolicy $policy): bool
+    public function archiveReleased(int $versionId, BlobRetentionPolicy $policy, bool $verifyBytes = false): bool
     {
-        $rows = LedgerRow::all('SELECT d.status, original.evicted_at IS NOT NULL AS evicted, '.self::DECISION_SQL.' FROM prc_document_versions v '
-            .self::OWNER_SQL.' WHERE v.parent_version_id=?', [$versionId]);
+        // Legacy expansions and skipped files lack evidence for releasing the parent.
+        if (LedgerRow::one(<<<'SQL'
+            SELECT i.document_version_id
+            FROM prc_document_version_runtime_states i
+            WHERE i.document_version_id=? AND i.namespace='archive_inventory'
+              AND i.payload->'complete'='true'::jsonb AND i.payload->'skipped'='0'::jsonb AND i.expires_at IS NULL
+              AND i.payload->'exclusions'='[]'::jsonb
+              AND i.payload->'expected'=to_jsonb((SELECT count(*) FROM prc_document_versions v WHERE v.parent_version_id=i.document_version_id))
+              AND NOT EXISTS (SELECT FROM prc_document_version_runtime_states mv WHERE mv.document_version_id=i.document_version_id
+                  AND mv.namespace IN ('multivolume_archive_manifest','multivolume_archive_companion'))
+              AND i.payload->'children'=(SELECT jsonb_agg(v.document_id ORDER BY v.document_id)
+                  FROM prc_document_versions v WHERE v.parent_version_id=i.document_version_id)
+            SQL, [$versionId]) === null) {
+            return false;
+        }
+        $strict = Config::boolean('intel.ir.enabled');
+        $decision = $this->decision($policy);
+        $owners = self::OWNER_SQL;
+        $rows = LedgerRow::all(<<<SQL
+            SELECT d.status, v.id AS version_id, encode(v.content_hash,'hex') AS source_hash,
+                original.evicted_at IS NOT NULL AS evicted, (proof.payload IS NOT NULL OR rep.meta->'ir_required' IS NOT DISTINCT FROM 'true'::jsonb) AS has_proof,
+                COALESCE(proof.expires_at IS NULL AND proof.payload @> '{"exact":true,"structure_checked":true}'::jsonb
+                    AND proof.payload->>'prepared'=encode(rep.content_hash,'hex')
+                    AND proof.payload->>'source'=encode(v.content_hash,'hex'),false) AS exact,
+                {$decision}
+            FROM prc_document_versions v
+            {$owners}
+            LEFT JOIN prc_document_version_runtime_states proof ON proof.document_version_id=v.id AND proof.namespace='document_ir_receipt'
+            WHERE v.parent_version_id=?
+            SQL, [$versionId]);
         if ($rows === []) {
             return false;
         }
         foreach ($rows as $row) {
-            if (! $row->bool('safe') || ! $policy->releasesArchiveMember(
-                $row->string('status'), $row->bool('evicted'), $row->string('names'), $row->nullableString('screenings'),
-            )) {
+            if (! $row->bool('evicted') || ! self::eligible($row) || ($strict ? ! $row->bool('exact') : $row->bool('has_proof'))) {
+                return false;
+            }
+            if ($strict && $verifyBytes && app(DocumentIrProof::class)->recover(
+                $row->int('version_id'), $row->string('source_hash'), $row->string('repr_hash'),
+            ) === null) {
                 return false;
             }
         }
@@ -51,25 +84,33 @@ final readonly class EvictedDocumentRepository
         JOIN prc_document_blobs original ON original.id=v.blob_id
         LEFT JOIN prc_analysis_runs a ON a.id=v.current_analysis_run_id AND a.document_version_id=v.id
             AND a.expected_document_head_generation=d.head_generation AND a.expected_analysis_generation=v.analysis_generation
+        LEFT JOIN prc_document_representations rep ON rep.id=a.representation_id AND rep.document_version_id=v.id AND rep.content_hash=a.representation_hash
         LEFT JOIN prc_documents parent ON parent.id=d.parent_document_id
         LEFT JOIN prc_document_versions pv ON pv.id=v.parent_version_id
         SQL;
 
-    private const string DECISION_SQL = self::SCREENINGS_SQL.<<<'SQL'
-         AS screenings,
+    private function decision(BlobRetentionPolicy $policy): string
+    {
+        $published = VerifiedPublication::predicate($policy);
+        $fields = VerifiedPublication::FIELDS;
+        $screenings = self::SCREENINGS_SQL;
+
+        return <<<SQL
+        {$screenings} AS screenings, encode(rep.content_hash,'hex') AS repr_hash,
+        COALESCE({$published},false) AS verified_publication, {$fields},
         concat_ws(' ',d.title,d.kind,v.filename,d.extension,v.extension,v.normalized_entry_path,parent.title,pv.filename) AS names,
         COALESCE((d.current_version_id=v.id AND d.removed_at IS NULL
           AND d.retention_pinned_at IS NULL AND parent.retention_pinned_at IS NULL
           AND (v.parent_version_id IS NULL OR (parent.id=pv.document_id AND parent.current_version_id=pv.id))
           AND NOT EXISTS (SELECT FROM prc_storage_reservations os WHERE os.id=original.id
               AND (os.status<>'transferred' OR os.repair_attempt_id IS NOT NULL))
-          AND NOT EXISTS (SELECT FROM prc_estimates e WHERE e.document_version_id=v.id)
+          AND ({$published} OR NOT EXISTS (SELECT FROM prc_estimates e WHERE e.document_version_id=v.id))
           AND NOT EXISTS (SELECT FROM prc_ai_fixtures f WHERE f.document_id=d.id)
           AND NOT EXISTS (SELECT FROM prc_analysis_runs h WHERE h.document_version_id=v.id AND (
-              h.publication_status='published' OR h.run_role<>'default' OR h.reused_from_run_id IS NOT NULL
+              (h.publication_status='published' AND h.id IS DISTINCT FROM a.id) OR h.run_role<>'default' OR h.reused_from_run_id IS NOT NULL
               OR EXISTS (SELECT FROM prc_analysis_runs reused WHERE reused.reused_from_run_id=h.id)))
           AND NOT EXISTS (SELECT FROM prc_ai_analyses x WHERE x.document_version_id=v.id AND (
-              x.step<>'screening' OR x.status<>'succeeded' OR x.finished_at IS NULL OR x.review_status='rejected'))
+              (x.step<>'screening' AND (a.publication_status IS DISTINCT FROM 'published' OR x.analysis_run_id IS DISTINCT FROM a.id)) OR x.status<>'succeeded' OR x.finished_at IS NULL OR x.review_status='rejected'))
           AND NOT EXISTS (SELECT FROM prc_operation_intents i WHERE i.state<>'terminal' AND (
               (i.subject_kind='prc_documents' AND i.subject_id=d.id::text)
               OR (i.subject_kind='prc_document_versions' AND i.subject_id=v.id::text)))
@@ -83,8 +124,10 @@ final readonly class EvictedDocumentRepository
           AND NOT EXISTS (SELECT FROM prc_process_work w JOIN prc_analysis_windows win ON win.id=w.analysis_window_id
               JOIN prc_analysis_runs h ON h.id=win.run_id WHERE h.document_version_id=v.id
               AND w.state NOT IN ('succeeded','failed_item','cancelled','superseded'))
+          AND (a.publication_status IS DISTINCT FROM 'published' OR {$published})
         ),false) AS safe
         SQL;
+    }
 
     private static function confirmed(LedgerRow $row, BlobRetentionPolicy $policy): bool
     {
@@ -116,11 +159,18 @@ final readonly class EvictedDocumentRepository
 
     private static function eligible(LedgerRow $row): bool
     {
-        return $row->bool('safe') && self::confirmed($row, new BlobRetentionPolicy(RetentionMode::AfterProcessing));
+        return $row->bool('safe') && ($row->bool('verified_publication')
+            ? VerifiedPublication::completeAnchors($row)
+            : self::confirmed($row, new BlobRetentionPolicy(RetentionMode::AfterProcessing)));
     }
 
     public function claimRepresentation(LedgerRow $candidate, int $hours = 0): ?BlobDeletion
     {
+        if (Config::boolean('intel.ir.enabled')
+            && app(DocumentIrProof::class)->recover($candidate->int('version_id'), $candidate->string('source_hash'), $candidate->string('hash')) === null) {
+            return null;
+        }
+
         return $this->transactions->run(function () use ($candidate, $hours): ?BlobDeletion {
             $blob = ArtifactRepository::reference($candidate);
             $this->capacity->lockDomains([$blob->domainId]);
@@ -144,15 +194,17 @@ final readonly class EvictedDocumentRepository
 
     private function selection(int $hours): string
     {
-        $decision = self::DECISION_SQL;
+        $strict = Config::boolean('intel.ir.enabled') ? 'TRUE' : 'FALSE';
+        $policy = new BlobRetentionPolicy(RetentionMode::from(Config::string('documents.retention.policy')), $hours);
+        $decision = $this->decision($policy);
         $owners = self::OWNER_SQL;
         $noAnalysis = ArtifactGcRepository::NO_ANALYSIS_REFERENCES_SQL;
         $noBrowser = ArtifactGcRepository::noBrowseHubReferencesSql();
 
         return <<<SQL
-            SELECT b.id,b.disk,b.object_key,b.storage_domain_id,b.size_bytes,encode(b.content_hash,'hex') AS hash,
+            SELECT encode(v.content_hash,'hex') AS source_hash,b.id,b.disk,b.object_key,b.storage_domain_id,b.size_bytes,encode(b.content_hash,'hex') AS hash,
                    b.deletion_generation,r.id AS representation_id,v.id AS version_id,d.id AS document_id,d.status,d.parent_document_id,
-                   jsonb_build_array(b.xmin::text,b.ctid::text,s.xmin::text,s.ctid::text,original.deletion_generation,a.id)::text AS revision,
+                   jsonb_build_array(b.xmin::text,b.ctid::text,s.xmin::text,s.ctid::text,original.deletion_generation,a.id,proof.payload)::text AS revision,
                    {$decision}
             FROM prc_document_representations r
             JOIN prc_document_versions v ON v.id=r.document_version_id
@@ -162,7 +214,11 @@ final readonly class EvictedDocumentRepository
                 AND b.disk=r.disk AND b.object_key=r.storage_path
             JOIN prc_storage_reservations s ON s.id=b.id AND s.status='transferred' AND s.repair_attempt_id IS NULL
                 AND s.domain_id=b.storage_domain_id AND s.disk=b.disk AND s.object_key=b.object_key
-            WHERE original.evicted_at <= clock_timestamp() - make_interval(hours => {$hours}) AND d.status='prepared' AND a.screening_disposition IN ('ignore','retain')
+            LEFT JOIN prc_document_version_runtime_states proof ON proof.document_version_id=v.id AND proof.namespace='document_ir_receipt'
+            WHERE ((NOT {$strict} AND proof.id IS NULL AND r.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb) OR ({$strict} AND proof.expires_at IS NULL AND proof.payload @> '{"exact":true,"structure_checked":true}'::jsonb
+                AND proof.payload->>'source'=encode(v.content_hash,'hex') AND proof.payload->>'prepared'=encode(r.content_hash,'hex')))
+              AND original.evicted_at <= clock_timestamp() - make_interval(hours => {$hours}) AND d.status='prepared'
+              AND (a.screening_disposition IN ('ignore','retain') OR (a.publication_status='published' AND r.id=rep.id))
               AND b.deletion_marked_at IS NULL AND b.verified_at IS NOT NULL AND b.object_key='documents/uploads/'||b.id||'/object'
               AND r.meta->>'reused_from_representation_id' IS NULL
               AND NOT EXISTS (SELECT FROM prc_document_representations earlier WHERE earlier.blob_id=b.id AND earlier.id<r.id)

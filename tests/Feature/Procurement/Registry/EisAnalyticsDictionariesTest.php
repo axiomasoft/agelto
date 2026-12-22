@@ -31,7 +31,7 @@ test('создаёт все 8 справочников с ожидаемой с�
     $expectedColumns = [
         'ref_okei' => [
             'code' => ['character varying', 10, 'NO'],
-            'national_code' => ['text', null, 'NO'],
+            'national_code' => ['text', null, 'YES'],
             'name' => ['text', null, 'NO'],
             'base_unit_code' => ['character varying', 10, 'YES'],
             'si_factor' => ['numeric', null, 'YES'],
@@ -253,4 +253,12 @@ test('миграция обратима: down() удаляет все 8 табл
     $repo = new EisAnalyticsDictionaryRepository;
     $repo->upsertPp615WorkTypes([['code' => 'facade', 'name' => 'Ремонт фасада']]);
     expect(DB::table('ref_pp615_work_types')->where('code', 'facade')->value('name'))->toBe('Ремонт фасада');
+});
+
+test('ОКЕИ допускает отсутствующее национальное обозначение без подстановки международного', function (): void {
+    (new EisAnalyticsDictionaryRepository)->upsertOkei([
+        ['code' => '017', 'national_code' => null, 'name' => 'Гектометр'],
+    ]);
+
+    expect(DB::table('ref_okei')->where('code', '017')->sole()->national_code)->toBeNull();
 });

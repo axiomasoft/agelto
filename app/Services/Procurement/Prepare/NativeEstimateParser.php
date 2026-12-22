@@ -175,6 +175,10 @@ final readonly class NativeEstimateParser
         $maxBytes = TypedConfig::positiveInt('ai.prepare.gsfx_max_core_xml_mb', 16) * 1024 * 1024;
         $extracted = $this->genericXmlExtractor->extract($localPath, maxBytes: $maxBytes);
 
+        if ($extracted['truncated'] || trim($extracted['text']) === '') {
+            throw new RuntimeException('Общее XML-представление пусто или усечено.');
+        }
+
         return [
             'tool' => 'generic-xml-text-extractor',
             'kind' => RepresentationKind::Text,

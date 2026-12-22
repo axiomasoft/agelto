@@ -17,7 +17,9 @@ final readonly class BrowseHubTaskReadRepository
         $workstations = SchemaTables::table('workstations');
 
         return LedgerRow::all(
-            "SELECT b.workstation_id, b.profile_name, w.route_pool_key
+            "SELECT b.workstation_id, b.profile_name, w.route_pool_key,
+                    b.route_ref, b.binding_revision, b.desired_generation, b.applied_generation,
+                    COALESCE(b.metadata->'allow_direct' = 'true'::jsonb, false) AS allows_direct
              FROM {$bindings} b
              JOIN {$workstations} w ON w.id = b.workstation_id
              WHERE w.enabled AND b.apply_status = 'applied'
@@ -25,6 +27,18 @@ final readonly class BrowseHubTaskReadRepository
              ORDER BY b.workstation_id, b.profile_name",
             [$platformCode],
         );
+    }
+
+    /** Учитываем все пулы и возврат просроченной аренды внутри claimNext. */
+    public function mayHaveWork(): bool
+    {
+        $tasks = SchemaTables::table('tasks');
+
+        return DB::table($tasks)->useWritePdo()
+            ->whereRaw("(status = 'pending' AND updated_at > clock_timestamp() - make_interval(secs => ?))
+                        OR (status = 'leased' AND lease_until < clock_timestamp())",
+                [AgeltoProcessCoreTaskGate::PENDING_TIMEOUT_SECONDS])
+            ->exists();
     }
 
     public function documentPlatform(int $documentId): ?string

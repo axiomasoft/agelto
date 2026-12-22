@@ -6,6 +6,7 @@ namespace App\Console\Commands\Process;
 
 use App\Repositories\Procurement\Process\Projection\ProjectionCheckpointRepository;
 use App\Repositories\Procurement\Process\Projection\ProjectionRepository;
+use App\Repositories\Procurement\Process\Projection\TransitionStorage;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Projection\ProjectionRegistry;
 use App\Services\Procurement\Process\Projection\RetentionService;
@@ -47,6 +48,12 @@ final class PruneHistoryCommand extends Command
             $this->reportCompleteness($registry, $projections, $checkpoints);
 
             return self::SUCCESS;
+        }
+
+        if (! app(TransitionStorage::class)->allowsLegacyPrune()) {
+            $this->error('Построчная очистка запрещена. Используйте partitions:maintain с проверкой checkpoint и холодного архива.');
+
+            return self::FAILURE;
         }
 
         $deadline = $clock->monotonicNs() + self::TIME_BUDGET_NS;

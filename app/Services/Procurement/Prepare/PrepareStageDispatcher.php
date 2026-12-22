@@ -17,6 +17,7 @@ use App\Services\Procurement\Prepare\Dispatcher\ArchivePrepareStrategy;
 use App\Services\Procurement\Prepare\Dispatcher\ImagePrepareStrategy;
 use App\Services\Procurement\Prepare\Dispatcher\NativeEstimatePrepareStrategy;
 use App\Services\Procurement\Prepare\Dispatcher\PdfPrepareStrategy;
+use App\Services\Procurement\Prepare\Dispatcher\PlainTextPrepareStrategy;
 use App\Services\Procurement\Prepare\Dispatcher\SpreadsheetPrepareStrategy;
 use App\Services\Procurement\Prepare\Dispatcher\UnsupportedFormatStrategy;
 use App\Services\Procurement\Prepare\Dispatcher\WordPrepareStrategy;
@@ -41,6 +42,7 @@ final readonly class PrepareStageDispatcher
         private WordPrepareStrategy $wordStrategy,
         private ImagePrepareStrategy $imageStrategy,
         private UnsupportedFormatStrategy $unsupportedStrategy,
+        private PlainTextPrepareStrategy $plainText,
     ) {
         $this->strategies = [
             $this->archiveStrategy,
@@ -49,13 +51,14 @@ final readonly class PrepareStageDispatcher
             $this->pdfStrategy,
             $this->wordStrategy,
             $this->imageStrategy,
+            $this->plainText,
             $this->unsupportedStrategy,
         ];
     }
 
     public function inspectMetadata(DocumentVersion $version): ?DocumentFormatEvidence
     {
-        return $this->inspector->inspectMetadata($version);
+        return $this->inspector->inspectMetadata($version, staging: true);
     }
 
     public function inspect(DocumentVersion $version, ?string $localPath = null): DocumentFormatEvidence

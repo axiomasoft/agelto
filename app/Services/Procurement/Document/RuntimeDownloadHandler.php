@@ -22,7 +22,9 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
+use App\Repositories\Procurement\BrowseHub\BrowseHubWorkRepository;
 use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
+use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
 use App\Services\Procurement\Platform\ExecutorPlatformOutbound;
@@ -46,8 +48,11 @@ final readonly class RuntimeDownloadHandler implements StageHandler
         if (! $input instanceof DownloadInput) {
             throw new \InvalidArgumentException('Download input required.');
         }
-        if (! $this->reads->permitsDownload($execution->lease()->workId->value->value,
-            $input->documentId, app(AutomaticDownloadPolicy::class)->enabled())) {
+        $lease = $execution->lease();
+        $uploaded = BrowseHubWorkRepository::uploadedForLease($lease, null);
+        if ((! $uploaded && app(DocumentBackpressure::class)->paused('download'))
+            || ! $this->reads->permitsDownload($lease->workId->value->value, $input->documentId,
+                $uploaded || app(AutomaticDownloadPolicy::class)->enabled(), $uploaded)) {
             return new StageDeferred(DeferralReason::DependencyUnavailable, new RetryAt($execution->dbNow()->value->modify('+60 seconds')));
         }
         $platform = $this->reads->platform($input->documentId);

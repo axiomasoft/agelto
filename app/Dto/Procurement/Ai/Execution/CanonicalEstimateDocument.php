@@ -64,11 +64,7 @@ final readonly class CanonicalEstimateDocument
         // cost_coverage_unverified: суммы позиций в другом уровне цен, денежная сверка полноты невозможна.
         $lossSignal = ! $exact && ($this->verification?->hasCode('numbering_gap') || $this->verification?->hasCode('completeness_mismatch')
             || $this->verification?->hasCode('missing_prices') || $this->verification?->hasCode('cost_coverage_unverified'));
-        // Сохраняем статус старых документов без манифеста, если нет признаков потерь.
-        if ($confidence === null && ! $lossSignal) {
-            return $this;
-        }
-
+        // A new publication from a legacy representation still lacks coverage evidence.
         $confidence ??= 'unknown';
         $header = $this->header;
         $raw = $header['validation_notes'] ?? null;

@@ -19,6 +19,7 @@ return [
     'disk' => $documentsDisk,
     'backpressure' => [
         // Enable only after shadow comparison. Keep disk protection on during depth rollback.
+        'require_consumers' => true,
         'shadow' => env('DOCUMENTS_SHADOW_ADMISSION', false),
         'classified' => env('DOCUMENTS_CLASSIFIED_DEPTH', false),
         'guard_disk' => env('DOCUMENTS_GUARD_DISK', false),

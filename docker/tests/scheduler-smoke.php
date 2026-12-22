@@ -17,7 +17,7 @@ if (posix_geteuid() === 0 || posix_geteuid() !== posix_getpwnam('www-data')['uid
     throw new RuntimeException('Unexpected scheduler user');
 }
 (new Process(['python3', '-c', 'import ctypes,fcntl,resource,subprocess']))->mustRun();
-foreach (['7z', 'lsar', 'unar'] as $tool) {
+foreach (['7z', 'lsar', 'unar', 'bsdtar'] as $tool) {
     (new Process(['which', $tool]))->mustRun();
 }
 $dir = PipelineTemporaryFile::createDirectory('scheduler_');

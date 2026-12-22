@@ -23,6 +23,7 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Services\Procurement\Document\DocumentExtensionDetector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Fixture\CorpusSource;
 use App\Services\Procurement\Fixture\FixtureManifestReader;
@@ -32,6 +33,7 @@ use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Process\Contracts\LeaseKeeper;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Storage\FileLocationResolver;
+use App\Support\Files\MimeDetector;
 use App\Support\Time\Monotonic;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -61,7 +63,10 @@ final readonly class LocalEstimateSourcePreparer
             if ($realPath === false) {
                 return null;
             }
-            $ext = strtolower(pathinfo($realPath, PATHINFO_EXTENSION));
+            $head = file_get_contents($realPath, length: 65536);
+            $ext = is_string($head) ? DocumentExtensionDetector::fromContent(
+                MimeDetector::of($head), $head, localPath: $realPath,
+            ) : null;
             if (! in_array($ext, ['pdf', 'xlsx', 'xls', 'gsfx'], true)) {
                 return null;
             }

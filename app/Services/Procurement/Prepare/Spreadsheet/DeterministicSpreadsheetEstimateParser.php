@@ -105,6 +105,7 @@ final class DeterministicSpreadsheetEstimateParser
         ?ColumnMapperOutput $columnMap = null,
         ?float $deadlineAt = null,
         int $maxRowsPerSheet = self::MAX_ROWS_PER_SHEET,
+        mixed $gridMerges = null,
     ): array {
         $filter = $this->sheetFilter ?? new SpreadsheetSheetFilter;
         $decodedSheets = self::decodeTextGridSheets($textGrid, $maxRowsPerSheet, $deadlineAt);
@@ -113,7 +114,13 @@ final class DeterministicSpreadsheetEstimateParser
         $filteredServiceSheets = [];
         $hiddenStructuredSheets = [];
 
-        foreach ($decodedSheets as $sheet) {
+        if ($gridMerges !== null && (! is_array($gridMerges) || ! array_is_list($gridMerges) || count($gridMerges) !== count($decodedSheets))) {
+            throw new \UnexpectedValueException('Spreadsheet merge metadata does not match sheets.');
+        }
+        foreach ($decodedSheets as $index => $sheet) {
+            if ($gridMerges !== null) {
+                $sheet['rows'] = TextGridCodec::withoutMergeCopies($sheet['rows'], $gridMerges[$index]);
+            }
             $name = $sheet['name'];
             $explicitlyMapped = $columnMap?->sheetByName($name);
 

@@ -187,6 +187,11 @@ final readonly class EstimatePublisher
             if ($missing !== []) {
                 self::incomplete('missing_exact_positions='.count($missing).' ids='.implode(',', array_slice($missing, 0, 30)));
             }
+            // The interval walk consumes at most one anchor per logical position.
+            // Full coverage alone would still allow a duplicate or an invented extra item.
+            if (count($anchors) !== count($manifest->entries) || count(array_unique($anchors)) !== count($anchors)) {
+                self::incomplete('unexpected_exact_positions');
+            }
         }
     }
 

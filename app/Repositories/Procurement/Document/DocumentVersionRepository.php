@@ -33,6 +33,20 @@ final readonly class DocumentVersionRepository
         private ?PackageMembershipEventRepository $membershipEvents = null,
     ) {}
 
+    /** Return metadata only if the IR receipt reproduces the original object itself. */
+    public function reversibleSource(DocumentHead $head, BlobReference $blob): ?SourceDocumentMetadata
+    {
+        $row = LedgerRow::one("SELECT v.filename,v.mime FROM prc_document_versions v
+            JOIN prc_document_version_runtime_states proof ON proof.document_version_id=v.id AND proof.namespace='document_ir_receipt'
+            WHERE v.id=? AND v.document_id=? AND v.blob_id=? AND v.parent_version_id IS NULL
+              AND v.content_hash=decode(?, 'hex') AND v.size_bytes=?
+              AND proof.expires_at IS NULL AND proof.payload->'exact'='true'::jsonb AND proof.payload->>'prepared'=encode(v.content_hash,'hex')
+              AND proof.payload->>'source'=encode(v.content_hash,'hex')",
+            [$head->versionId, $head->documentId, $blob->id->value, $blob->hash->hex, $blob->sizeBytes]);
+
+        return $row === null ? null : new SourceDocumentMetadata($row->string('filename'), $row->string('mime'));
+    }
+
     public function head(int $documentId): DocumentHead
     {
         $row = LedgerRow::one('SELECT id,head_generation,current_version_id FROM prc_documents WHERE id=?', [$documentId]) ?? throw new \LogicException('Missing document.');

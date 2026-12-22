@@ -125,7 +125,7 @@ final readonly class GenerationPrompt
             return $document."\n\n".CanonicalJson::encode([...$metaFields, 'semantic_reask_ordinal' => $ordinal]);
         }
         if ($purpose === TaskPurpose::Screening) {
-            $text = ($this->previewBuilder ?? new ScreeningPreviewBuilder($this->representation))->buildForRun($run, $context);
+            $text = ($this->previewBuilder ?? new ScreeningPreviewBuilder($this->representation))->buildForRun($run, $context, secondOpinion: ($fields['second_opinion'] ?? false) === true);
         } elseif ($purpose === TaskPurpose::ColumnMapper) {
             $text = (new HybridExcelTrack($this->representation))->buildMapperPreviewForRun($run, $context);
         } else {

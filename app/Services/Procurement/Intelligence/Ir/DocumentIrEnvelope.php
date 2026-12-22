@@ -16,7 +16,7 @@ final readonly class DocumentIrEnvelope
 {
     public const string SCHEMA = 'document-ir/1';
 
-    public const string BUILDER_VERSION = 'ir-builder/1.0';
+    public const string BUILDER_VERSION = 'ir-builder/1.2';
 
     public const int KIND_FLOW = 1;
 

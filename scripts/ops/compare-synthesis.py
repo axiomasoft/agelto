@@ -1,0 +1,77 @@
+"""Compare two complete verification runs and a separate restore, without scoring empty replays as extra matches."""
+import argparse
+import csv
+import json
+from pathlib import Path
+
+
+def load(path, replay):
+    rows = list(map(json.loads, path.read_text().splitlines()))
+    end = rows.pop()
+    indexed = {row['code']: row for row in rows}
+    if end['replay'] != replay or len(indexed) != len(rows) or len(rows) != end['summary']['all']['files']:
+        raise ValueError(f'Incomplete or duplicate records in {path}')
+    return indexed
+
+
+def compare(old, new, restored):
+    if old.keys() != new.keys() or new.keys() != restored.keys():
+        raise ValueError('Input sets differ')
+    metrics = ['positions', 'resources', 'matched_names', 'matched_resources', 'numbers', 'units', 'mapped', 'unmapped']
+    groups = {}
+    for code, row in new.items():
+        previous = old[code]
+        replay = restored[code]
+        for field in ('detected', 'source_bytes', 'gold_positions', 'gold_numbers', 'gold_resources', 'gold_units'):
+            if str(row.get(field, '')) != previous[field]:
+                raise ValueError(f'{code} changed {field}')
+        if not (row['verified'] and row['db_read'] and replay['db_read']) or row['restored'] != replay['restored']:
+            raise ValueError(f'{code} failed verification')
+        if row['restored']:
+            if not row['analysis_same'] or row['analysis_digest'] != replay['analysis_digest']:
+                raise ValueError(f'{code} digest mismatch')
+            for field in metrics[:-2]:
+                if row.get(field) != replay.get(field):
+                    raise ValueError(f'{code} replay mismatch for {field}')
+        row['split'] = previous['split']
+        row['restore_digest_same'] = True if row['restored'] else None
+        row.update(row.pop('page_status', {}))
+        row['gaps'] = '|'.join(row['gaps'])
+        for field in metrics:
+            if field in row:
+                row['delta_' + field] = row[field] - int(previous[field])
+        for group in ['all', row['detected'], *filter(None, row['split'].split('/'))]:
+            groups.setdefault(group, []).append(row)
+    for group, rows in groups.items():
+        gold = [r for r in rows if 'gold_positions' in r]
+        if not gold:
+            continue
+        def score(field, expected):
+            total = sum(r[field] for r in gold)
+            delta = sum(r['delta_' + field] for r in gold)
+            return f"{total}/{sum(r[expected] for r in gold)} ({delta:+})"
+        print(group, len(gold), sum(r['positions'] == 0 for r in gold), score('matched_names', 'gold_positions'),
+              score('numbers', 'gold_numbers'), score('matched_resources', 'gold_resources'), score('units', 'gold_units'))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ('baseline', 'measurement', 'restore', 'output'):
+        parser.add_argument(arg, type=Path)
+    args = parser.parse_args()
+    with args.baseline.open() as source:
+        reader = csv.DictReader(source)
+        fields = reader.fieldnames
+        originals = list(reader)
+    baseline = {row['code']: row for row in originals}
+    if len(originals) != len(baseline) or args.output.resolve() in {
+        path.resolve() for path in (args.baseline, args.measurement, args.restore)
+    }:
+        parser.error('Duplicate baseline or output would overwrite an input')
+    results = load(args.measurement, False)
+    compare(baseline, results, load(args.restore, True))
+    fields.extend(sorted(set().union(*results.values()) - set(fields) - {'analysis_digest'}))
+    with args.output.open('w', newline='') as output:
+        writer = csv.DictWriter(output, fieldnames=fields, lineterminator='\n', extrasaction='ignore')
+        writer.writeheader()
+        writer.writerows(results.values())

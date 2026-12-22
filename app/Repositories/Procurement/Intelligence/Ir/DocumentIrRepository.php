@@ -25,6 +25,21 @@ final readonly class DocumentIrRepository
         private string $connection = 'intel',
     ) {}
 
+    /** Probe the writer connection. A SELECT on a replica cannot confirm admission. */
+    public function acceptsWrites(): bool
+    {
+        try {
+            return DB::connection($this->connection)->scalar(<<<'SQL'
+                SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off'
+                    AND has_table_privilege('intel_document_ir', 'SELECT')
+                    AND has_table_privilege('intel_document_ir', 'INSERT')
+                    AND has_table_privilege('intel_document_ir', 'UPDATE')
+                SQL, [], false) === true;
+        } catch (\Exception) {
+            return false;
+        }
+    }
+
     /**
      * @param  array{
      *     content_sha256: string,
@@ -265,6 +280,29 @@ final readonly class DocumentIrRepository
             'ir_storage' => self::asInt($vars['ir_storage'] ?? null, 1),
             'ir_disk' => is_string($vars['ir_disk'] ?? null) ? $vars['ir_disk'] : null,
             'ir_ref' => is_string($vars['ir_ref'] ?? null) ? $vars['ir_ref'] : null,
+        ];
+    }
+
+    /** @return array{codec:int,length:int,digest:string,data:string}|null */
+    public function slice(string $sha, int $offset, int $length): ?array
+    {
+        $record = DB::connection($this->connection)->selectOne(<<<'SQL'
+            SELECT ir_codec, ir_bytes_compressed, ir_sha256,
+                   substring(ir_zstd_inline FROM ?::integer FOR ?::integer) AS fragment
+            FROM intel_document_ir
+            WHERE content_sha256=? AND redacted_at IS NULL AND pii_state IN (1,2)
+                AND ir_storage=1 AND octet_length(ir_zstd_inline)=ir_bytes_compressed
+            SQL, [$offset + 1, $length, self::normalizeSha256($sha, 'content_sha256')], false);
+        if (! is_object($record)) {
+            return null;
+        }
+        $fields = get_object_vars($record);
+
+        return [
+            'codec' => self::asInt($fields['ir_codec']),
+            'length' => self::asInt($fields['ir_bytes_compressed']),
+            'digest' => self::asString($fields['ir_sha256']),
+            'data' => self::decodeBytea($fields['fragment']) ?? '',
         ];
     }
 

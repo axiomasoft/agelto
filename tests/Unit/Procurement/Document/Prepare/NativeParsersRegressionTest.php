@@ -1156,3 +1156,26 @@ test('PaddleOCR отличает сбой установки от ошибки �
             ->toThrow($exception);
     });
 })->with([[78, PreparationRecipeMismatch::class], [69, ToolUnavailable::class], [1, ToolFailed::class]]);
+
+test('GrandSmeta узнаётся по генератору до позднего раздела в XML Windows-1251', function (): void {
+    $xml = '<?xml version="1.0" encoding="windows-1251"?><Document ProgramVersion="14.2.5.49208" Generator="GrandSmeta">'
+        .'<Properties LocNum="02-02-01" Object="Водопровод"/>'.str_repeat(' ', 5000)
+        .'<Chapters><Chapter Caption="Сети"><Position Number="1" Caption="Монтаж"/></Chapter></Chapters></Document>';
+    $bytes = mb_convert_encoding($xml, 'Windows-1251', 'UTF-8');
+    $path = tempRegressionFile($bytes, 'xml');
+    try {
+        expect((new NativeEstimateFormatDetector)->detect($path))->toBe('grand_smeta_xml');
+        $doc = (new GsfxReader)->parse('', $bytes);
+        expect($doc->passport->loc_num)->toBe('02-02-01')
+            ->and($doc->passport->object_name)->toBe('Водопровод')
+            ->and($doc->chapters[0]->positions)->toHaveCount(1);
+    } finally {
+        unlink($path);
+    }
+});
+
+test('пропуск позиции вне известного раздела блокирует результат разбора', function (): void {
+    $xml = '<Document><Chapters><Chapter><Position Number="1"/></Chapter></Chapters>'
+        .'<Other><Position Number="2"/></Other></Document>';
+    expect(fn () => (new GsfxReader)->parse('', $xml))->toThrow(GsfxUnreadableException::class, 'Не все позиции');
+});

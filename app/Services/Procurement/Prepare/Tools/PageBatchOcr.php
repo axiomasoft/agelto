@@ -102,24 +102,48 @@ final class PageBatchOcr implements PdfPreparationTools
         $ocr = $prefix.'-ocr.pdf';
         $sidecar = $prefix.'.sidecar';
         $subset = $prefix.'-layout.pdf';
+        $upright = $prefix.'-upright.pdf';
         $cleanupConfirmed = true;
 
         try {
-            $this->run([$this->toolBin('qpdf_bin', 'qpdf'), $source, '--pages', '.', ($range->start + 1).'-'.$range->end, '--', $pdf], $directory, $execution, $deadline, inputPath: $source);
             $reader = new PdfPageTextReader($this->process, $this->policy, $directory, $execution, $deadline);
+            $warning = false;
+            try {
+                $this->run([$this->toolBin('qpdf_bin', 'qpdf'), $source, '--pages', '.', ($range->start + 1).'-'.$range->end, '--', $pdf], $directory, $execution, $deadline, inputPath: $source);
+            } catch (ToolFailed $failure) {
+                // qpdf can recover a damaged cross-reference table. Read what remains,
+                // but never attest coverage after any warning.
+                if ($failure->exitCode !== 3 || $failure->reason !== null || ! is_file($pdf) || is_link($pdf)
+                    || $reader->pageCount($pdf) !== $range->length()) {
+                    throw $failure;
+                }
+                $warning = true;
+            }
             $native = $reader->read($pdf, $range->length());
 
+            // A long text layer can coexist with a scanned table on the very same page.
+            $images = array_any($native, static fn (string $text): bool => trim($text) !== '')
+                ? $reader->imagePages($pdf, $range->length())
+                : [];
             $selected = [];
             $blanks = [];
             $mixed = [];
             $budget = min($range->ocrBudget, $this->policy->maxPages);
             foreach ($native as $i => $nativePageText) {
                 $length = $this->nonWhitespaceLength($nativePageText);
+                if (isset($images[$i + 1]) && $length > 0) {
+                    $mixed[$i] = true;
+                    if (count($selected) < $budget) {
+                        $selected[$i] = $i + 1;
+                    }
+
+                    continue;
+                }
                 if ($length >= 3 && ($length > 96 || substr_count(trim($nativePageText), "\n") > 2)) {
                     continue;
                 }
-                $raster = $this->pageRaster($pdf, $i + 1, $directory, $execution, $deadline, checkBody: $length >= 3);
-                if ($length >= 3) {
+                $raster = $this->pageRaster($pdf, $i + 1, $directory, $execution, $deadline, checkBody: $length > 0);
+                if ($length > 0) {
                     // Одной подписи достаточно только после проверки растра на пропущенную таблицу.
                     if ($raster !== null && ! $raster->hasBodyInk) {
                         continue;
@@ -135,10 +159,31 @@ final class PageBatchOcr implements PdfPreparationTools
             }
 
             $all = $native;
+            $rotationEvidence = [];
             if ($selected !== []) {
-                $this->run([$this->toolBin('ocrmypdf_bin', 'ocrmypdf'), '--force-ocr', '--pages', implode(',', $selected),
+                $ocrInput = $pdf;
+                $corrections = [];
+                if ($this->policy->tesseractTimeout > 0 && ! $warning && array_diff_key($selected, $mixed) !== []) {
+                    $rotations = $reader->rotations($pdf, $range->length());
+                    foreach (array_diff_key($selected, $mixed) as $i => $number) {
+                        $angle = $rotations[$number] ?? 0;
+                        if ($angle === 0) {
+                            continue;
+                        }
+                        $delta = (new PdfScanRotation($this->process, $this->policy))->correction($pdf, $number, $directory, $execution, $deadline);
+                        $rotationEvidence[$i] = 'pdf_rotation:'.$angle.':correction:'.($delta ?? 'unknown');
+                        if ($delta !== null && $delta !== 0) {
+                            $corrections[] = '--rotate=+'.$delta.':'.$number;
+                        }
+                    }
+                }
+                if ($corrections !== []) {
+                    $this->run([$this->toolBin('qpdf_bin', 'qpdf'), $pdf, ...$corrections, $upright], $directory, $execution, $deadline);
+                    $ocrInput = $upright;
+                }
+                $this->run([$this->toolBin('ocrmypdf_bin', 'ocrmypdf'), '--force-ocr', '--rotate-pages', '--pages', implode(',', $selected),
                     '--jobs', '1', '--max-image-mpixels', '250', '--output-type', 'pdf', '--language', $this->policy->languages,
-                    '--tesseract-timeout', (string) $this->policy->tesseractTimeout, '--sidecar', $sidecar, $pdf, $ocr], $directory, $execution, $deadline);
+                    '--tesseract-timeout', (string) $this->policy->tesseractTimeout, '--sidecar', $sidecar, $ocrInput, $ocr], $directory, $execution, $deadline);
                 $all = $reader->read($ocr, $range->length());
             }
 
@@ -147,8 +192,7 @@ final class PageBatchOcr implements PdfPreparationTools
                 foreach ($selected as $i => $number) {
                     $nativeText = $native[$i] ?? throw new \LogicException("Missing native page text at index {$i}.");
                     $allText = $all[$i] ?? throw new \LogicException("Missing OCR page text at index {$i}.");
-                    $minimum = isset($mixed[$i]) ? $this->nonWhitespaceLength($nativeText) + 3 : 3;
-                    if ($this->nonWhitespaceLength($allText) < $minimum) {
+                    if (isset($mixed[$i]) ? ! PdfPageTextReader::preservesLayer($nativeText, $allText) : $this->nonWhitespaceLength($allText) < 3) {
                         $retry[] = $number;
                     }
                 }
@@ -158,7 +202,8 @@ final class PageBatchOcr implements PdfPreparationTools
                     foreach ($layout as $number => $body) {
                         $i = $number - 1;
                         $currentAll = $all[$i] ?? throw new \LogicException("Missing OCR page text at index {$i}.");
-                        if ($this->nonWhitespaceLength($body) > $this->nonWhitespaceLength($currentAll)) {
+                        if (isset($mixed[$i]) ? PdfPageTextReader::preservesLayer($native[$i], $body)
+                        : $this->nonWhitespaceLength($body) > $this->nonWhitespaceLength($currentAll)) {
                             $all[$i] = $body;
                         }
                     }
@@ -166,15 +211,17 @@ final class PageBatchOcr implements PdfPreparationTools
             }
 
             $pages = [];
+            $texts = [];
+            $sources = [];
             $text = '';
             foreach ($all as $i => $pageText) {
                 $page = $range->start + $i + 1;
                 $nativeText = $native[$i] ?? throw new \LogicException("Missing native page text at index {$i}.");
                 $nativeNonWs = $this->nonWhitespaceLength($nativeText);
                 $ocrNonWs = $this->nonWhitespaceLength($pageText);
-                $evidence = null;
+                $evidence = $rotationEvidence[$i] ?? null;
 
-                if ($nativeNonWs >= 3 && ! isset($mixed[$i])) {
+                if ($nativeNonWs > 0 && ! isset($mixed[$i])) {
                     $status = PageTextStatus::NativeText;
                     $chosenText = $nativeText;
                 } elseif (isset($blanks[$i])) {
@@ -185,23 +232,32 @@ final class PageBatchOcr implements PdfPreparationTools
                     $status = PageTextStatus::NotAttempted;
                     $chosenText = $nativeText;
                 } else {
-                    $minimum = isset($mixed[$i]) ? $nativeNonWs + 3 : 3;
-                    $status = $ocrNonWs >= $minimum ? PageTextStatus::OcrText : PageTextStatus::Unrecognized;
-                    $chosenText = $pageText;
+                    $merged = isset($mixed[$i]) ? PdfPageTextReader::mixedText($nativeText, $pageText) : ($ocrNonWs >= 3 ? $pageText : null);
+                    $status = $merged === null ? PageTextStatus::Unrecognized : PageTextStatus::OcrText;
+                    $chosenText = $merged ?? (isset($mixed[$i]) ? $nativeText : $pageText);
                 }
 
-                $pages[] = new PreparePage($page, $status, $evidence);
+                $pages[] = $warning ? new PreparePage($page, PageTextStatus::Unrecognized, 'qpdf_warning')
+                    : new PreparePage($page, $status, $evidence);
+                $texts[] = $chosenText;
+                $sources[] = match ($status) {
+                    PageTextStatus::OcrText => isset($mixed[$i]) ? 'mixed' : 'ocr',
+                    PageTextStatus::ProvedBlank => 'blank',
+                    default => 'native',
+                };
                 $text .= '[page:'.$page."]\n".$chosenText."\n";
             }
 
-            return new PdfBatchText($text, $pages, max(.001, (Monotonic::nanoseconds() - $started) / 1e9));
+            $geometry = $reader->geometry($selected === [] ? $pdf : $ocr, $texts, $sources, $range->start);
+
+            return new PdfBatchText($text, $pages, max(.001, (Monotonic::nanoseconds() - $started) / 1e9), $geometry);
         } catch (ToolCleanupUnconfirmed $exception) {
             $cleanupConfirmed = false;
 
             throw $exception;
         } finally {
             if ($cleanupConfirmed && ! PrepareWorkspace::directoryHasActiveTools($directory)) {
-                foreach ([$pdf, $ocr, $sidecar, $subset] as $tempFile) {
+                foreach ([$pdf, $ocr, $sidecar, $subset, $upright] as $tempFile) {
                     if (is_file($tempFile) || is_link($tempFile)) {
                         @unlink($tempFile);
                     }

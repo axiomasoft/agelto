@@ -179,8 +179,9 @@ test('registered runtime проводит reference download prepare через 
             ->and(PackageNetworkFacts::attempts()->count())->toBe(1)
             ->and(DB::table('prc_outbound_operations')->where('kind', 'standalone')->count())->toBe(0);
 
-        // A prepared version alone cannot hold a slot while screening has no work.
-        expect($demand->hasInitialDemandCapacity(1))->toBeTrue();
+        // A pending screening intent still owns a slot before work is planned.
+        expect($demand->hasInitialDemandCapacity(1))->toBeFalse()
+            ->and($demand->hasInitialDemandCapacity(2))->toBeTrue();
 
         // Extend the actual reference→HTTP→prepare chain into a test-only transactional sink.
         // The real screening intent is deliberately not activated or consumed by this fixture.

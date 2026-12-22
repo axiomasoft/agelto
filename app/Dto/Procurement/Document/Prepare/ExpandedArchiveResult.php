@@ -10,11 +10,16 @@ use App\Enums\Procurement\Process\Core\StageCode;
 
 final readonly class ExpandedArchiveResult implements ValidatedStageResult
 {
-    /** @param list<int> $expandedChildDocumentIds */
+    /**
+     * @param  list<int>  $expandedChildDocumentIds
+     * @param  list<array{path_sha256:string, bytes:int}>  $exclusions
+     */
     public function __construct(
         public DocumentHead $head,
         public array $expandedChildDocumentIds,
         public int $skippedEntries = 0,
+        public array $exclusions = [],
+        public ?int $expectedFiles = null,
     ) {
         if ($head->versionId === null || $skippedEntries < 0) {
             throw new \InvalidArgumentException('Expanded archive result requires a document version and non-negative skip count.');

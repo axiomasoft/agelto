@@ -11,7 +11,10 @@ use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Projection\ProjectionRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
+use App\Repositories\Procurement\Process\Projection\TransitionStorage;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Cleanup\CleanupContext;
+use App\Services\Cleanup\Handlers\Transitions;
 use App\Services\PartitionCoverage;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Process\Projection\MetricProjector;
@@ -239,6 +242,8 @@ test('month boundary: тот же момент в другой зоне, в то
 });
 
 test('process:prune-history: --dry-run ничего не удаляет; реальный запуск удаляет только подтверждённое и сообщает полноту истории', function (): void {
+    // Сохраняем контракт CLI для прежней непартиционированной схемы.
+    $this->mock(TransitionStorage::class)->shouldReceive('allowsLegacyPrune')->andReturnTrue();
     $work = cancelledWork();
     $old = Fixture::transition($work, 'ready');
     Fixture::transition($work, 'cancelled', 'cancelled', 'ready');
@@ -402,6 +407,8 @@ function confirmedPrunableEvent(ActorKind $actor = ActorKind::System, array $det
 }
 
 test('process:prune-history: maintenance rebuild откладывает batch — ничего не удалено, полнота истории не тронута; после снятия gate удаляет', function (): void {
+    // Сохраняем контракт CLI для прежней непартиционированной схемы.
+    $this->mock(TransitionStorage::class)->shouldReceive('allowsLegacyPrune')->andReturnTrue();
     [, $old] = confirmedPrunableEvent();
     $token = LedgerFixtures::uuid();
     $projections = app(ProjectionRepository::class);
@@ -423,6 +430,8 @@ test('process:prune-history: maintenance rebuild откладывает batch �
 });
 
 test('process:prune-history: stdout не содержит event/work id, reason и details operator-аудита ни в dry-run, ни после удаления', function (): void {
+    // Сохраняем контракт CLI для прежней непартиционированной схемы.
+    $this->mock(TransitionStorage::class)->shouldReceive('allowsLegacyPrune')->andReturnTrue();
     $reason = 'sensitive-operator-reason-'.bin2hex(random_bytes(4));
     $command = LedgerFixtures::uuid();
     [$work, $old] = confirmedPrunableEvent(ActorKind::Operator, ['reason' => $reason, 'command_id' => $command->value]);
@@ -445,4 +454,17 @@ test('process:prune-history: stdout не содержит event/work id, reason 
     expect($pruned)->toContain('Удалено 1,')
         ->and(DB::table('prc_process_transitions')->where('event_id', $old->value)->exists())->toBeFalse();
     $assertRedacted($pruned);
+});
+
+test('партиционированные переходы не удаляются до холодного архива ни командой, ни cleanup', function (): void {
+    [, $old] = confirmedPrunableEvent();
+    expect(app(TransitionStorage::class)->allowsLegacyPrune())->toBeFalse();
+    $this->artisan('process:prune-history')->expectsOutputToContain('partitions:maintain')->assertFailed();
+    $result = app(Transitions::class)->run(
+        new CleanupContext(new DateTimeImmutable, 2160, 100, false),
+    );
+    expect($result->reason)->toBe('partition_archive_required')
+        ->and($result->deleted)->toBe(0)
+        ->and(DB::table('prc_process_transitions')->where('event_id', $old->value)->exists())->toBeTrue()
+        ->and(app(ProjectionRepository::class)->state('work_transitions')?->historyComplete)->toBeTrue();
 });

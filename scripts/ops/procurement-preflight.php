@@ -2,14 +2,27 @@
 
 declare(strict_types=1);
 
+use App\Dto\Platforms\Eis\EisSearchFilter;
+use App\Enums\Procurement\Process\Core\AcquisitionKind;
+use App\Repositories\Procurement\Crawler\ProfileBindingRepository;
+use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
+use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
+use App\Services\Procurement\Acquisition\Listing\AcquisitionProfiles;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Symfony\Component\Process\ExecutableFinder;
 
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 $app = require dirname(__DIR__, 2).'/bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
 
+$annual = in_array('--annual', $argv, true);
+$collection = in_array('--collection', $argv, true);
+if (array_diff(array_slice($argv, 1), ['--annual', '--collection'])) {
+    fwrite(STDERR, "Usage: procurement-preflight.php [--annual] [--collection]\n");
+    exit(2);
+}
 // This is a data readiness check, independent of daemon liveness.
 $failures = 0;
 $check = static function (string $name, callable $probe) use (&$failures): void {
@@ -41,9 +54,66 @@ $check('separate intel database', static function (): bool {
         && $intel->getSchemaBuilder()->hasTable('intel_document_ir')
         && $intel->getSchemaBuilder()->hasTable('intel_document_syntheses');
 });
+$check('collection schema and write privileges', static fn () => DB::connection('pgsql')->scalar(<<<'SQL'
+    SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off'
+        AND EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public'
+            AND table_name='prc_items' AND column_name='classifier_evidence' AND data_type='jsonb')
+        AND EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public'
+            AND table_name='prc_items' AND column_name='classifier_code' AND is_nullable='YES')
+        AND bool_and(has_table_privilege(t, permission))
+    FROM unnest(ARRAY['prc_items','prc_eis_details','prc_procurements','prc_documents','prc_document_versions','prc_process_work']) AS t
+    CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE']) AS permission
+    SQL, [], false) === true);
 $check('IR enabled', static fn () => config('intel.ir.enabled') === true);
+$check('IR writer', static fn () => app(DocumentIrRepository::class)->acceptsWrites());
 $check('IR compression', static fn () => extension_loaded('zstd'));
-$check('detail retention', static fn () => config('acquisition.raw_html_retention_enabled') === true);
+$check('Redis', static fn () => (bool) app('redis')->connection()->ping());
+$check('storage domains synchronized', static function (): bool {
+    $limits = config()->array('documents.storage');
+    $keys = array_unique(array_map(static fn (string $key): string => config()->string('documents.'.$key),
+        ['download.durable_domain', 'download.temporary_domain', 'prepare.durable_domain', 'prepare.temporary_domain']));
+    foreach ($keys as $key) {
+        $domain = DB::table('prc_storage_domains')->where('domain_key', $key)->first();
+        if ($domain === null || $domain->capacity_bytes !== ($limits[$key]['capacity_bytes'] ?? null)
+            || $domain->high_watermark_bytes !== ($limits[$key]['high_watermark_bytes'] ?? null)) {
+            return false;
+        }
+    }
+
+    return true;
+});
+$check('no handler holds', static fn () => ! DB::table('prc_process_handler_holds')->where('state', 'held')->exists());
+$check('raw detail policy', static fn () => config('acquisition.raw_html_retention_enabled') === ! $annual);
+foreach (['7z', 'bsdtar', 'lsar', 'unar'] as $tool) {
+    $check('archive tool '.$tool, static fn () => (new ExecutableFinder)->find($tool) !== null);
+}
+$check('bounded download and prepare queues', static function (): bool {
+    $settings = config()->array('documents.backpressure');
+
+    return $settings['max_downloaded'] > 0 && $settings['max_prepared'] > 0
+        && $settings['initial_source_buffer'] === 0 && $settings['download_bytes'] > 0
+        && $settings['prepare_bytes'] > $settings['download_bytes'];
+});
+$check('disk and inode guard', static function (): bool {
+    $settings = config()->array('documents.backpressure');
+    if (! $settings['guard_disk'] || $settings['min_free_bytes'] < 1 || $settings['min_free_inodes'] < 1
+        || $settings['resume_bytes'] < 1 || $settings['resume_inodes'] < 1) {
+        return false;
+    }
+    $snapshot = app(DocumentBackpressure::class)->snapshot(4);
+
+    return $snapshot->downloadStop === null && $snapshot->diskStop === null;
+});
+if (! $annual) {
+    $check('pilot GC disabled', static fn () => ! config()->boolean('documents.retention.enabled')
+        && ! config()->boolean('documents.retention.representations_enabled'));
+}
+if ($annual) {
+    if (! $collection) {
+        $check('analysis consumers', static fn () => app(DocumentBackpressure::class)->consumersReady());
+    }
+    $check('operator provisioned', static fn () => DB::table('users')->exists());
+}
 $check('detail storage listing', static function (): bool {
     $disk = Storage::disk(config('acquisition.raw_html_disk'));
     // Iterate a narrow prefix so a large archive is never enumerated.
@@ -51,9 +121,82 @@ $check('detail storage listing', static function (): bool {
 
     return true;
 });
+$check('document object storage', static function (): bool {
+    $disk = config()->string('documents.disk');
+    if (config('filesystems.disks.'.$disk.'.driver') !== 's3') {
+        return false;
+    }
+    Storage::disk($disk)->files('preflight/'.bin2hex(random_bytes(16)));
+
+    return true;
+});
+$check('EIS archive profile 1 and all 365 daily windows', static function (): bool {
+    $profile = app(ProfileBindingRepository::class)->requireProfile('1');
+    $filter = $profile->filter;
+    if (! $filter instanceof EisSearchFilter || $profile->listing_kind !== AcquisitionKind::Archive
+        || ! $filter->stageCompleted || $filter->stageApplications || $filter->stageCancelled || $filter->stageCommission
+        || $filter->priceFrom !== 100_000 || $filter->priceTo !== null || $filter->searchString !== null
+        || $filter->okpd2Codes !== ['41', '42', '43'] || $filter->publishedFrom?->toDateString() !== '2025-01-01'
+        || $filter->publishedTo?->toDateString() !== '2025-12-31') {
+        return false;
+    }
+    // Same plan as process:run --preview. Never allocate work.
+    $day = new DateTimeImmutable('2025-01-01');
+    $launch = app(AcquisitionProfiles::class)->prepare($profile, AcquisitionKind::Archive, $day, new DateTimeImmutable('2025-12-31'));
+    if ($launch->registry !== 'fz44' || $profile->registry?->platform?->code !== 'eis'
+        || count($launch->plan->windows) !== 365 || $launch->plan->continuation !== null) {
+        return false;
+    }
+    foreach ($launch->plan->windows as $window) {
+        if ($window->start !== $day->format('Y-m-d') || $window->end !== $window->start) {
+            return false;
+        }
+        $day = $day->modify('+1 day');
+    }
+
+    return true;
+});
+$check('EIS station and seven distinct pool routes', static function () use ($annual): bool {
+    $bindings = DB::selectOne(<<<'SQL'
+        SELECT count(*) AS profiles, count(DISTINCT w.id) AS stations,
+               count(DISTINCT r.id) FILTER (WHERE w.enabled AND r.enabled AND r.kind='proxy'
+                 AND r.retired_at IS NULL AND p.retired_at IS NULL AND m.id IS NOT NULL
+                 AND b.metadata->>'driver_kind' IN ('chromium_cdp','yandex_mv3')) AS routes,
+               count(*) FILTER (WHERE b.apply_status='applied' AND b.applied_generation=b.desired_generation
+                 AND w.last_seen_at >= clock_timestamp() - interval '5 minutes') AS synced
+        FROM bh_profile_bindings b
+        JOIN bh_workstations w ON w.id=b.workstation_id
+        LEFT JOIN pxm_routes r ON r.id::text=b.route_ref AND r.tenant_key='system'
+        LEFT JOIN pxm_route_profiles p ON p.tenant_key='system' AND p.profile_key=w.route_pool_key
+        LEFT JOIN pxm_route_profile_members m ON m.route_id=r.id AND m.profile_id=p.id
+        WHERE b.namespace='eis'
+        SQL);
+    printf("INFO BrowseHub synced %d/%d\n", $bindings->synced, $bindings->profiles);
+
+    return $bindings->stations === 1 && $bindings->profiles === 7 && $bindings->routes === 7
+        && (! $annual || $bindings->synced === 7);
+});
+if ($collection) {
+    echo "INFO Collection data checks only. Analytics and document processing are not certified.\n";
+}
 foreach (['okpd2', 'okved2', 'ktru', 'kbk', 'okei', 'oktmo', 'etp', 'eis_doc_kinds',
     'eis_requirements', 'pp615_work_types', 'budget_levels', 'okopf'] as $classifier) {
     $table = 'ref_'.$classifier;
+    if ($collection) {
+        $check($table.' readable', static function () use ($table): bool {
+            if (! DB::connection('pgsql')->table($table)->exists()) {
+                echo "WARN $table empty, enrichment pending\n";
+            }
+
+            return true;
+        });
+
+        continue;
+    }
     $check($table, static fn () => DB::connection('pgsql')->table($table)->exists());
+    if ($annual && in_array($classifier, ['okpd2', 'okved2'], true)) {
+        $check($table.' known validity', static fn () => DB::connection('pgsql')->table($table)->exists()
+            && ! DB::connection('pgsql')->table($table)->whereNull('valid_from')->exists());
+    }
 }
 exit($failures === 0 ? 0 : 1);

@@ -131,7 +131,7 @@ final readonly class ArchiveStrategy implements PreparationStrategy
      * Entry-by-entry archive expansion inside a caller-owned workspace directory (e.g. PrepareWorkspace under flock()).
      *
      * @param  (Closure(int, ContentHash): void)|null  $onEntryCompleted
-     * @return array{childDocumentIds: list<int>, skippedEntries: int}
+     * @return array{childDocumentIds: list<int>, skippedEntries: int, exclusions: list<array{path_sha256:string, bytes:int}>, expectedFiles:int}
      */
     public function expandLocalArchive(
         Document $document,
@@ -164,6 +164,7 @@ final readonly class ArchiveStrategy implements PreparationStrategy
         $extractable = [];
         $nonExtractableReservations = [];
         $skippedEntries = 0;
+        $exclusions = [];
 
         foreach ($validated as $entry) {
             if ($entry->isDirectory) {
@@ -177,6 +178,7 @@ final readonly class ArchiveStrategy implements PreparationStrategy
             }
             if ($this->shouldSkipEntry($entry->path, $skipExtensions, $skipPatterns)) {
                 $skippedEntries++;
+                $exclusions[] = ['path_sha256' => hash('sha256', $entry->path), 'bytes' => $entry->declaredSize];
                 $nonExtractableReservations[] = [
                     'isDirectory' => false,
                     'memberKey' => $entry->path,
@@ -325,6 +327,8 @@ final readonly class ArchiveStrategy implements PreparationStrategy
         return [
             'childDocumentIds' => array_values(array_unique($childDocumentIds)),
             'skippedEntries' => $skippedEntries,
+            'exclusions' => $exclusions,
+            'expectedFiles' => count($extractable),
         ];
     }
 

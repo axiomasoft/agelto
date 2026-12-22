@@ -115,7 +115,7 @@ final readonly class DocumentBlobEviction
         }
         $signals = new RepresentationEstimateSignals;
         $this->blobs->verifyBlobReference(ArtifactRepository::reference($candidate), observe: $signals->observe(...));
-        if (! $signals->allowsRemoval(false)) {
+        if (! $signals->allowsRemoval($candidate->bool('verified_publication'))) {
             return false;
         }
         $ticket = $this->evicted->claimRepresentation($candidate, $hours);

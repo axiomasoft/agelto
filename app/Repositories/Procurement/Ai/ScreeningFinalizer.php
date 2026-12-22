@@ -356,14 +356,18 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                 'second_opinion_resolved_conflict',
             ], true);
         $branchReason = $needsReview
-            ? ($accepted->escalationBranchReason ?? ($decision->disposition === ScreeningDisposition::Review ? 'second_opinion_unavailable' : null))
+            ? ($accepted->escalationBranchReason ?? $evaluation['reason_code'] ?? ($decision->disposition === ScreeningDisposition::Review ? 'second_opinion_unavailable' : null))
             : null;
-        if ($needsReview && $secondOpinion === null && $decision->disposition === ScreeningDisposition::Review) {
+        if ($needsReview && $secondOpinion === null && $decision->disposition === ScreeningDisposition::Review && $evaluation['reason_code'] === null) {
             $secondOpinion = ['status' => 'unavailable', 'reason' => 'no_alternative_target'];
         }
         $isEstimateCandidate = $needsReview && $screening instanceof ScreeningOutputV2
             ? $screening->is_estimate_candidate
             : null;
+
+        if ($needsReview && $metrics->hasLocalEstimateSignals) {
+            $isEstimateCandidate = true;
+        }
 
         $classificationNote = TechSpecEligibilityPolicy::appendNote(
             $screening->classification_note,

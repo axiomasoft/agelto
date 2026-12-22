@@ -6,6 +6,9 @@ namespace App\Services\Procurement\Intelligence\Ir\Replay;
 
 use App\Enums\Procurement\Intelligence\Contract\PiiState;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
+use App\Services\Procurement\Intelligence\Ir\LocalDocumentReview;
+use App\Services\Procurement\Intelligence\Ir\Vision\RegionReview;
+use App\Services\Procurement\Screening\EstimateCandidateScanner;
 
 /**
  * Детерминированный replay-адаптер для смет и ВОР (`--scope=estimates`) поверх `document-ir/1`.
@@ -29,8 +32,14 @@ final readonly class EstimateIrReplayAdapter implements IrReplayAdapter
             return true;
         }
 
-        if (in_array('tech_spec', $hints, true) || in_array('marketplace_offer', $hints, true)) {
-            return false;
+        // A mixed document can contain both specifications and estimates.
+        foreach ($envelope->parts as $part) {
+            if (($part['kind'] ?? null) === 'flow' && is_array($part['blocks'] ?? null)) {
+                $lines = array_filter(array_column($part['blocks'], 'text'), 'is_string');
+                if ((new EstimateCandidateScanner)->scan(implode("\n", $lines))->valid()) {
+                    return true;
+                }
+            }
         }
 
         $ext = strtolower((string) ($envelope->sourceExt ?? $candidate->extension ?? ''));
@@ -74,11 +83,16 @@ final readonly class EstimateIrReplayAdapter implements IrReplayAdapter
             }
         }
 
+        $review = (new LocalDocumentReview)->review($envelope);
+        $pending = RegionReview::pending($envelope, $candidate->versionId, $candidate->contentSha256);
+
         return IrReplayOutcome::processed([
+            'review' => $review,
+            'pending_regions' => count($pending),
             'scope' => self::SCOPE,
             'dry_run' => $dryRun,
             'version_id' => $candidate->versionId,
-            'sheets' => $sheets,
+            'sheets' => $envelope->meta['sheet_count'] ?? $sheets,
             'rows' => $rows,
             'xml_parts' => $xmlParts,
             'noise_parts' => $noiseParts,

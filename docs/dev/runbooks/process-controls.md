@@ -140,23 +140,4 @@ CLI: `process:control {pause|resume|cancel-work|cancel-run|retry-fault|retry-qua
 
 ## Хранение истории переходов
 
-`process:prune-history [--dry-run]` удаляет один bounded batch через `RetentionService`: терминальные work,
-resolved incidents, runs без нетерминального required work, старше `process.retention.transition_days`
-(минимум 365; operator audit — `audit_days`). Хвост истории каждой сущности, активные incidents и события без
-receipt/fanout не удаляются; rebuild в maintenance откладывает batch.
-
-Срок считается в сутках по 24 ч от `now` в UTC (граница строгая: событие ровно на cutoff остаётся), не в календарных
-месяцах и не по wall-clock зоны с DST. `--dry-run` и реальный запуск после каждого batch сообщают полноту истории:
-если хотя бы один projector стал `history_complete=false`, команда пишет, что rebuild недоступен
-(`history_unavailable`), — архив не выдаёт урезанную историю за полную; live totals при этом не уменьшаются.
-
-Проверка на реальных соединениях PostgreSQL: SIGKILL процесса после первого `DELETE` ledger event, сбой при
-пометке `history_complete` и гонка `prune`↔`apply` откатывают batch целиком (источник, receipts и
-`history_complete` не тронуты); повтор завершает batch и затем no-op. Новый receipt, появившийся одновременно с
-удалением, оставляет событие, пока fanout не подтверждён. Eligibility кандидата вычисляется до locks по монотонным
-предикатам (терминальная work, resolved incident, закрытый discovery, не последнее transition); authority rows
-retention не трогает.
-
-Двухфазная очистка объектов хранилища (сырые артефакты, `PruneCrawlerHistory`) не часть журнала Process.
-`process:prune-history` вызывается из `process:retention`, который планировщик запускает каждый час; вручную
-команду можно запустить для проверки с `--dry-run`.
+На партиционированной схеме `process:prune-history --dry-run` только оценивает возраст строк и состояние проекций. Применение построчной очистки запрещено. Обработчик `process.transitions` сообщает `partition_archive_required`. Для снятия старых партиций служит `partitions:maintain`. Проверьте checkpoint каждого проектора, выгрузку и чтение архива с контролем числа строк и SHA-256 по [ADR 0012](../adr/0012-process-transitions-partitioning-and-checkpoints.md). Сохраняйте доступ к холодному архиву минимум 365 дней.

@@ -54,7 +54,7 @@ it('берёт только согласованные скрининги без
         ->and($policy->releasesArchiveMember('prepared', true, 'Протокол', null))->toBeFalse()
         ->and($policy->releasesArchiveMember('downloaded', true, 'Протокол', $valid))->toBeFalse()
         ->and($policy->releasesArchiveMember('unprocessable', false, 'Файл', null))->toBeFalse()
-        ->and($policy->releasesArchiveMember('unprocessable', true, 'Файл', null))->toBeTrue();
+        ->and($policy->releasesArchiveMember('unprocessable', true, 'Файл', null))->toBeFalse();
     foreach (['СМЕТА_2.xlsx', 'Приложение_ЛСР02', 'Расчёт ГЭСН-2022', 'КС-2', 'Сводный сметный расчёт', 'Пакет.gsfx'] as $name) {
         expect($policy->confirmedNonEstimate($name, $valid))->toBeFalse();
     }
@@ -77,7 +77,7 @@ it('берёт только согласованные скрининги без
         ->and($policy->confirmedNonEstimate('Протокол', json_encode([[...$row, 'schema' => 2]], JSON_THROW_ON_ERROR)))->toBeFalse();
 });
 
-test('combined отсчитывает срок только для необрабатываемых документов', function (): void {
+test('combined сохраняет необработанные документы независимо от срока', function (): void {
     $policy = new BlobRetentionPolicy(RetentionMode::Combined);
     $now = CarbonImmutable::parse('2026-01-31 13:15:00Z');
     expect($policy->due('prepared', RetentionMode::AfterProcessing, 'active', null, $now, 24, $now))->toBeTrue()
@@ -86,5 +86,5 @@ test('combined отсчитывает срок только для необра�
         ->and($policy->due('downloaded', null, 'active', null, null, 24, $now))->toBeFalse()
         ->and($policy->due('unprocessable', null, 'active', null, null, 24, $now))->toBeFalse()
         ->and($policy->due('unprocessable', null, 'active', null, $now->subHours(23), 24, $now))->toBeFalse()
-        ->and($policy->due('unprocessable', null, 'active', null, $now->subHours(25), 24, $now))->toBeTrue();
+        ->and($policy->due('unprocessable', null, 'active', null, $now->subHours(25), 24, $now))->toBeFalse();
 });

@@ -168,7 +168,7 @@ final readonly class ArtifactGcRepository
 
         $rows = LedgerRow::all("SELECT b.*, b.verified_at::text AS verified_at_cursor, encode(b.content_hash, 'hex') AS hash FROM prc_document_blobs b
             WHERE b.evicted_at IS NULL AND b.verified_at < statement_timestamp() - (? * interval '1 second')
-              AND (SELECT ".$this->unreferencedBlobPredicate().')'
+              AND (".$this->unreferencedBlobPredicate().')'
             .$cursorClause.' ORDER BY b.verified_at, b.id LIMIT ?', $bindings);
 
         return array_map(static fn (LedgerRow $row): UnreferencedBlobCandidate => new UnreferencedBlobCandidate(

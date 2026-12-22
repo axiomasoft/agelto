@@ -1,0 +1,240 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Dto\Procurement\Document\Prepare\PreparedBatch;
+use App\Dto\Procurement\Document\Prepare\PreparedDocument;
+use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
+use App\Dto\Procurement\Document\Prepare\PreparePage;
+use App\Dto\Procurement\Process\Inputs\DownloadInput;
+use App\Dto\Procurement\Process\Inputs\PublicationInput;
+use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Document\PageTextStatus;
+use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Models\Procurement\Document\DocumentVersion;
+use App\Models\Procurement\Estimate\Estimate;
+use App\Models\Procurement\Estimate\Item;
+use App\Models\User;
+use App\Repositories\Procurement\Document\DocumentWorkRepository;
+use App\Services\Cleanup\CleanupPipeline;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
+use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrPublisher;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
+use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
+use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Tests\Support\ProcessCore\BlobRetentionFixture;
+use Tests\Support\ProcessCore\DocumentStorageFixtures;
+use Tests\Support\ProcessCore\DownloadFixtures;
+use Tests\Support\ProcessCore\ExecutionFixtures;
+use Tests\Support\ProcessCore\FinalizeFixtures;
+use Tests\Support\ProcessCore\Http\PermitFixtures;
+use Tests\Support\ProcessCore\Http\WireFixture;
+use Tests\Support\ProcessCore\LedgerFixtures;
+use Tests\Support\ProcessCore\StoredDocumentFixtures;
+use Tests\Support\RefreshesIntelDatabase;
+use Tests\Support\WithoutTestTransaction;
+
+uses(WithoutTestTransaction::class, RefreshesIntelDatabase::class);
+
+beforeEach(function (): void {
+    StoredDocumentFixtures::reset();
+    config(['documents.disk' => 'local', 'documents.download.disk' => 'local', 'intel.ir.enabled' => true,
+        'documents.retention.enabled' => true, 'documents.retention.policy' => 'combined']);
+});
+
+test('проверенная смета освобождает оба объекта сразу после сверки всех якорей', function (): void {
+    $text = "[page:1]\nЛокальная смета\n1 Стена 2 м";
+    $then = now()->subMinute();
+    $f = new BlobRetentionFixture('published', $text, $then);
+    $sha = hash('sha256', $f->original);
+    $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text);
+    expect(app(DocumentIrProof::class)->publish($f->version->id, $sha, hash('sha256', $text), $ir))->toBeTrue();
+    $estimate = Estimate::factory()->create([
+        'analysis_id' => null, 'analysis_run_id' => $f->run->id->value,
+        'document_version_id' => $f->version->id, 'procurement_id' => $f->document->procurement_id,
+        'platform_id' => $f->document->platform_id, 'created_at' => $then,
+        'validation_status' => 'valid', 'rows_expected' => 1, 'rows_extracted' => 1,
+        'verified_at' => now()->addHour(), 'verified_by' => User::factory()->create()->id,
+    ]);
+    DB::table('prc_analysis_runs')->where('id', $f->run->id->value)->update([
+        'publication_status' => 'published', 'publication_digest' => DB::raw("decode(repeat('ab', 32), 'hex')"),
+    ]);
+    DB::table('prc_document_versions')->where('id', $f->version->id)->update(['published_analysis_run_id' => $f->run->id->value]);
+    $work = DB::transaction(fn () => LedgerFixtures::storeWork(new PublicationInput($f->run->id, $f->run->recipe->hash, 1)));
+    DB::table('prc_process_work')->where('id', $work->value->value)->update(['state' => 'succeeded', 'updated_at' => $then]);
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=0')->assertSuccessful();
+    DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => now()->subSecond()]);
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=0')->assertSuccessful();
+    $item = Item::factory()->create(['estimate_id' => $estimate->id, 'row_index' => 1]);
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=0')->assertSuccessful();
+    DB::table('prc_estimate_items')->where('id', $item->id)->update([
+        'analysis_provenance' => json_encode(['source_anchor' => 'page:0:line:1'], JSON_THROW_ON_ERROR), 'analysis_provenance_schema_version' => 1,
+    ]);
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=1')->assertSuccessful();
+    DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => now()->addHour()]);
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=0')->assertSuccessful();
+    DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => now()->subSecond()]);
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
+    Storage::disk($f->version->blob->disk)->assertMissing($f->version->blob->objectKey);
+    config(['documents.retention.representations_enabled' => true]);
+    $cleanup = app(CleanupPipeline::class);
+    $handler = 'documents.non_estimates';
+    expect($cleanup->run(only: [$handler])[$handler]->eligible)->toBe(1);
+    DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => null]);
+    expect($cleanup->run(only: [$handler], dryRun: false)[$handler]->deleted)->toBe(0);
+    DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => now()->subSecond()]);
+    expect($cleanup->run(only: [$handler], dryRun: false)[$handler]->deleted)->toBe(1);
+    $rep = DB::table('prc_document_representations')->where('id', $f->run->representationId)->sole();
+    Storage::disk($rep->disk)->assertMissing($rep->storage_path);
+    Storage::shouldReceive('disk')->never();
+    expect(app(AnalysisRepresentation::class)->text($f->run))->toBe($text);
+    $this->assertDatabaseHas('prc_estimates', ['id' => $estimate->id]);
+});
+
+test('отзыв после отбора блокирует удаление по сохранённой квитанции', function (): void {
+    $text = "[page:1]\nПротокол";
+    $f = new BlobRetentionFixture('ignore', $text, reversible: true);
+    $sha = hash('sha256', $text);
+    $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text);
+    expect(app(DocumentIrProof::class)->publish($f->version->id, $sha, $sha, $ir))->toBeTrue();
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=1')->assertSuccessful();
+    $receipt = DB::table('prc_document_version_runtime_states')->where('document_version_id', $f->version->id)
+        ->where('namespace', DocumentIrProof::KEY);
+    expect($receipt->sole()->expires_at)->toBeNull();
+    $receipt->update(['expires_at' => now()->addDay()]);
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+    $f->assertRetained();
+    $receipt->update(['expires_at' => null]);
+    app(DocumentIrStore::class)->redact($sha);
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+    $f->assertRetained();
+});
+
+test('точно обратимый оригинал восстанавливается по ручной заявке без обращения к площадке', function (): void {
+    PermitFixtures::clean();
+    $wire = new WireFixture;
+    try {
+        $network = new DownloadFixtures($wire);
+        $text = "[page:1]\nПротокол приёмки";
+        $f = new BlobRetentionFixture('ignore', $text, reversible: true);
+        $sha = hash('sha256', $text);
+        $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text);
+        expect(app(DocumentIrProof::class)->publish($f->version->id, $sha, $sha, $ir))->toBeTrue();
+        $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
+        $blob = $f->version->blob;
+        Storage::disk($blob->disk)->assertMissing($blob->objectKey);
+        $id = $f->document->id;
+        $manual = app(ManualDocumentAnalysis::class);
+        $manual->request($id, LedgerFixtures::uuid(), $f->run->recipe->llm, User::factory()->create()->id);
+        $manual->reconcile();
+        expect(app(DocumentWorkRepository::class)->activate($id))->toBe(1);
+        $row = DB::table('prc_process_work')->where('stage', 'download')->sole();
+        $intent = DB::table('prc_operation_intents')->where('id', $row->intent_id)->selectRaw("encode(access_policy_hash,'hex') AS access")->sole();
+        $input = new DownloadInput($id, new ProcessUuid($row->intent_id), $row->input_revision, new ContentHash($intent->access));
+        ExecutionFixtures::ensureWorkScopes(StageCode::Download, $row->cohort_key);
+        $lease = FinalizeFixtures::running(new WorkId(new ProcessUuid($row->id)));
+        $outcome = $network->handler()->execute($input, app(ExecutionContextFactory::class)->open($lease));
+        expect($outcome)->toBeInstanceOf(StageSucceeded::class);
+        expect(app(WorkFinalizer::class)->finish($lease, $outcome)->state?->value)->toBe('succeeded');
+        $f->assertRetained();
+        expect($wire->receipts())->toHaveCount(0);
+    } finally {
+        $wire->stop();
+        PermitFixtures::clean();
+    }
+});
+
+test('prepare подтверждает только прочитанный артефакт с исходным SHA представления', function (): void {
+    $text = "[page:1]\nПротокол приёмки";
+    $f = new BlobRetentionFixture('ignore', $text);
+    $version = DocumentVersion::query()->findOrFail($f->version->id);
+    $artifact = DocumentStorageFixtures::upload($text, DocumentStorageFixtures::domain());
+    $manifest = new PrepareOcrCheckpoint($f->version->blob->hash, LedgerFixtures::hash('prepare'), 1, 1, batches: [
+        new PreparedBatch($artifact, [new PreparePage(1, PageTextStatus::NativeText)]),
+    ]);
+    $prepared = new PreparedDocument($f->version->head, $manifest, $artifact);
+    $proof = app(DocumentIrProof::class);
+    $publisher = app(DocumentIrPublisher::class);
+    $disk = Storage::disk($artifact->reservation->disk);
+    $disk->put($artifact->reservation->objectKey(), str_repeat('x', strlen($text)));
+    $publisher->publishFromArtifactBestEffort($version->content_hash, $version, $prepared);
+    expect($proof->recover($version->id, $version->content_hash, $artifact->hash->hex))->toBeNull();
+    $disk->put($artifact->reservation->objectKey(), $text);
+    $publisher->publishFromArtifactBestEffort($version->content_hash, $version, $prepared);
+    expect($proof->recover($version->id, $version->content_hash, $artifact->hash->hex))->toBe($text)
+        ->and($proof->recover($version->id, $version->content_hash, $version->content_hash))->toBeNull();
+});
+
+test('плановый повтор после потери публикации проверяет байты и не дублирует запись', function (): void {
+    $text = "[page:1]\nПротокол приёмки";
+    $f = new BlobRetentionFixture('ignore', $text);
+    $sha = hash('sha256', $f->original);
+    $hash = hash('sha256', $text);
+    $proof = app(DocumentIrProof::class);
+    $command = 'intel:ir:reconcile --pending --limit=5';
+    $this->artisan($command)->expectsOutputToContain('"unresolved":1')->assertFailed();
+    expect($proof->recover($f->version->id, $sha, $hash))->toBeNull();
+    $this->artisan($command.' --apply')->expectsOutputToContain('"repaired":1')->assertSuccessful();
+    expect($proof->recover($f->version->id, $sha, $hash))->toBe($text);
+    $this->artisan($command.' --apply')->expectsOutputToContain('"checked":0')->assertSuccessful();
+    $this->artisan('intel:ir:reconcile')->expectsOutputToContain('"exact":1')->assertSuccessful();
+    $f->assertRetained();
+});
+
+test('пропуск или пустая страница скана запрещает освобождение даже при совпадении хеша текста', function (string $text): void {
+    $f = new BlobRetentionFixture('ignore', $text);
+    $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text, 'pdf', meta: ['ocr_quality' => 'ocr_high', 'page_count' => 3]);
+    expect(app(DocumentIrProof::class)->publish($f->version->id, hash('sha256', $f->original), hash('sha256', $text), $ir))->toBeFalse();
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+    $f->assertRetained();
+})->with(["[page:1]\nАкт\n[page:3]\nПодписи", "[page:1]\nАкт\n[page:2]\n\n[page:3]\nПодписи"]);
+
+test('побайтный повтор с пробелом в структуре не открывает очистку', function (): void {
+    $text = "[page:1]\nЛист 1 из 2\n1 | Плитка | 12";
+    $f = new BlobRetentionFixture('ignore', $text, reversible: true);
+    $sha = hash('sha256', $text);
+    $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text);
+    $proof = app(DocumentIrProof::class);
+    expect($ir->meta['gaps'])->toContain('incomplete_folios')
+        ->and($proof->publish($f->version->id, $sha, $sha, $ir))->toBeTrue()
+        ->and($proof->recover($f->version->id, $sha, $sha))->toBe($text);
+    foreach ([1, 2] as $cycle) {
+        $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+        $f->assertRetained();
+    }
+});
+
+test('совместимое чтение 1.1 не подтверждает структуру 1.2 при конфликте по одному SHA', function (): void {
+    $text = "[page:1]\nПротокол с прежней разметкой";
+    $f = new BlobRetentionFixture('ignore', $text, reversible: true);
+    $sha = hash('sha256', $text);
+    $current = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text);
+    $payload = $current->toArray();
+    $payload['meta']['builder_version'] = 'ir-builder/1.1';
+    unset($payload['meta']['prepared_sha256']);
+    $legacy = DocumentIrEnvelope::fromDecoded($payload, $current->structuralFingerprint,
+        $current->piiState, $current->redactorVersion, $current->kindFlags,
+        $current->ocrQuality, 'ir-builder/1.1', $current->sourceExt);
+    $proof = app(DocumentIrProof::class);
+    $version = $f->version->id;
+    expect($proof->publish($version, $sha, $sha, $legacy))->toBeTrue()
+        ->and($proof->recover($version, $sha, $sha))->toBe($text)
+        ->and(fn () => $proof->publish($version, $sha, $sha, $current))
+        ->toThrow(RuntimeException::class, 'IR revoked or builder/content conflict.');
+    expect($proof->verifyExisting($version, $sha, $sha))->toBeTrue()
+        ->and($proof->verifiedEnvelope($version, $sha, $sha)?->builderVersion)->toBe('ir-builder/1.1');
+    foreach ([1, 2] as $attempt) {
+        $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+        $f->assertRetained();
+    }
+});

@@ -16,16 +16,22 @@ use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Analyzers\Estimate\Eval\LocalEstimateSourcePreparer;
 use App\Services\Procurement\Document\PrepareHandler;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrPublisher;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
 use App\Services\Procurement\Intelligence\Ir\LayoutBlockInput;
+use App\Services\Procurement\Intelligence\Ir\LocalDocumentReview;
+use App\Services\Procurement\Intelligence\Ir\PreparedIrBytes;
 use App\Services\Procurement\Intelligence\Storage\PayloadIntegrityException;
 use App\Services\Procurement\Prepare\RepresentationWriter;
+use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use App\Services\Procurement\Screening\EstimateCandidateScanner;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
@@ -230,7 +236,8 @@ test('AC-2: DocumentIrBuilder строит flow, grid, xml_tree, layout с оч�
         ->and($flowJson)->not->toContain('123-456-789 01')
         ->and($flowJson)->not->toContain('45 10 номер 123456')
         ->and($flowJson)->not->toContain('Иванов Иван Иванович')
-        ->and($flowJson)->not->toContain('шаблон колонтитула')
+        ->and($flowIr->parts[1]['blocks'][0]['repeated'])->toBeTrue()
+        ->and($flowIr->parts[1]['blocks'][0]['text'])->toBe('ООО Ромашка — шаблон колонтитула')
         ->and($flowJson)->toContain('[EMAIL]')
         ->and($flowJson)->toContain('[PHONE]')
         ->and($flowJson)->toContain('[SNILS]')
@@ -660,4 +667,199 @@ test('AC-3: PrepareHandler публикует IR на StageSucceeded и обно
 
     $afterReuse = $repo->findBySha256($sourceSha);
     expect($afterReuse['last_seen_month'])->not->toBe('2026-01-01');
+    $hash = $reusedOutcome->result->representationHash->hex;
+    $proof = app(DocumentIrProof::class);
+    $firstBytes = $proof->recover($version1->id, $sourceSha, $hash);
+    expect($firstBytes)->not->toBeNull()->and($proof->recover($rev2->id, $sourceSha, $hash))->toBe($firstBytes);
+});
+
+test('IR восстанавливает байты и координаты TextGrid, отзыв и расхождение блокируют повтор', function (): void {
+    config(['intel.ir.enabled' => true]);
+    PermitFixtures::clean();
+    ExecutionFixtures::truncateLedger();
+    DocumentStorageFixtures::reset();
+    $f = new PrepareFixtures;
+    $version = DocumentVersion::query()->findOrFail($f->input->documentVersionId);
+    $proof = app(DocumentIrProof::class);
+    $text = "## SHEET: Лист 1\n[sheet:1:row:4]\n4\tСтена\t\t3\n\n[sheet:1:row:6]\n6\tПроём\t\t2\n## SHEET: Лист 2\n[sheet:2:row:1]\n1\tБалка\t\t1\n";
+    $hash = hash('sha256', $text);
+    $sha = $version->content_hash;
+    $builder = app(DocumentIrBuilder::class);
+    $ir = $builder->build(RepresentationKind::TextGrid, $text);
+    expect($ir->parts)->toHaveCount(2)
+        ->and($ir->parts[0]['row_numbers'])->toBe([0, 1, 3, 4])
+        ->and($proof->recover($version->id, $sha, $hash))->toBeNull()
+        ->and($proof->publish($version->id, $sha, $hash, $ir))->toBeTrue()
+        ->and($proof->recover($version->id, $sha, $hash))->toBe($text)
+        ->and($proof->recover($version->id, $sha, hash('sha256', $text.'.')))->toBeNull();
+    expect(fn () => $proof->publish($version->id, $sha, $hash, $builder->build(RepresentationKind::Text, 'other')))->toThrow(RuntimeException::class);
+    app(DocumentIrStore::class)->redact($sha);
+    expect($proof->recover($version->id, $sha, $hash))->toBeNull();
+    expect(fn () => $proof->publish($version->id, $sha, $hash, $ir))->toThrow(RuntimeException::class);
+});
+
+test('IR сохраняет только обратимые входы анализа', function (): void {
+    $builder = app(DocumentIrBuilder::class);
+    foreach (["[page:1]\n Протокол    закупки\n", '{"items":[{"name":"Труба"}]}'] as $i => $text) {
+        $ir = $builder->build($i ? RepresentationKind::StructuredXml : RepresentationKind::Text, $text);
+        expect(PreparedIrBytes::restore($ir, hash('sha256', $text)))->toBe($text);
+    }
+    foreach (['', 'Текст test@example.ru', 'Сбой OCR'] as $text) {
+        $ir = $builder->build(RepresentationKind::Text, $text, meta: $text === 'Сбой OCR' ? ['ocr_quality' => 'low'] : []);
+        expect(PreparedIrBytes::restore($ir, hash('sha256', $text)))->toBeNull();
+    }
+});
+
+test('IR хранит координаты объединений отдельно от текста и не переносит предпросмотр', function (): void {
+    $text = "## TEXT_GRID_FORMAT: escaped_v1\n## SHEET: Лист 1\n[sheet:1:row:4]\n4\t123\t123";
+    $builder = app(DocumentIrBuilder::class);
+    $maps = [[[4, 1, 4, 2]]];
+    $ir = $builder->build(RepresentationKind::TextGrid, $text, meta: [
+        'workbook_manifest' => ['grid_merges' => $maps, 'previews' => [['head' => 'private sample']]],
+    ]);
+    expect($ir->meta['sheet_count'])->toBe(1)
+        ->and($ir->meta['grid_merges'])->toBe($maps)
+        ->and($ir->toCanonicalJson())->not->toContain('private sample')
+        ->and(PreparedIrBytes::restore($ir, hash('sha256', $text)))->toBe($text);
+    expect(fn () => $builder->build(RepresentationKind::TextGrid, $text, meta: [
+        'workbook_manifest' => ['grid_merges' => [[[4, 1, 4, 'private sample']]]],
+    ]))->toThrow(UnexpectedValueException::class);
+});
+
+test('сохраняет страницу 7 с ячейками, координатами и повторяемым скринингом', function (): void {
+    $input = '';
+    $geometry = [];
+    for ($i = 1; $i <= 13; $i++) {
+        $body = $i === 7
+            ? "Пояснения\n№ | Наименование | Ед. | Количество | Цена\n1 | Укладка плитки | м2 | 17,50 | 1 250,00\nУсловия выполнения работ"
+            : "Общий заголовок\nТекст $i";
+        $input .= "[page:$i]\n$body\n";
+        $geometry[] = ['source' => 'native', 'width' => 600, 'height' => 800, 'rotation' => 0, 'unmapped' => 0, 'page' => $i,
+            'words' => $i === 7 ? [[strpos($body, '17,50'), 5, 100, 200, 125, 213]] : []];
+    }
+    $sha = hash('sha256', 'page-7-source');
+    $store = app(DocumentIrStore::class);
+    $ir = (new DocumentIrBuilder)->build(RepresentationKind::Text, $input, 'pdf', meta: ['page_geometry' => $geometry]);
+    expect($store->put($sha, $ir))->toBeTrue();
+    $part = $store->part($sha, 6);
+    $text = PreparedIrBytes::restore($store->get($sha), hash('sha256', $input));
+    expect($part)->toBe($ir->parts[6])
+        ->and($part['geometry']['words'][0][0])->toBe(2)
+        ->and($part['blocks'][2]['header'])->toBe([6, 1])
+        ->and($part['blocks'][2]['cells'][3])->toBe(['raw' => '17,50', 'decimal' => '17.50'])
+        ->and($part['blocks'][2]['cells'][4])->toBe(['raw' => '1 250,00', 'decimal' => '1250.00'])
+        ->and($text)->toBe($input)
+        ->and((new EstimateCandidateScanner)->preview($text, false))->toContain('Укладка плитки')
+        ->and($store->part($sha, 13))->toBeNull();
+
+    DB::connection('intel')->update('UPDATE intel_document_ir SET ir_zstd_inline=set_byte(ir_zstd_inline,ir_bytes_compressed-1, get_byte(ir_zstd_inline,ir_bytes_compressed-1) # 1) WHERE content_sha256=?', [$sha]);
+    expect($store->part($sha, 6))->toBe($part)
+        ->and(fn () => $store->part($sha, 12))->toThrow(PayloadIntegrityException::class)
+        ->and(fn () => $store->get($sha))->toThrow(PayloadIntegrityException::class);
+    $store->redact($sha);
+    expect($store->part($sha, 6))->toBeNull();
+});
+
+test('сохраняет физические адреса и связывает только однозначно пронумерованные фрагменты', function (): void {
+    $pages = [
+        1 => "№ | Название | Количество | Цена\n1 | Работа | 1 | 30",
+        2 => '2 | Разборка | 2 |',
+        3 => "| стен | | 100\n3 | Сборка | 1 | 70",
+        4 => '4 | Установка | 1 | 150',
+        5 => "5 | Монтаж | 1 | 50\nИтого | | | 500\nПримечания\n№ | Товар | Количество | Сумма\n1 | Болт | 1 | 20",
+    ];
+    $build = function (array $order, array $overrides = []) use ($pages) {
+        $text = '';
+        foreach ($order as $i => $n) {
+            $text .= '[page:'.($i + 1)."]\nЛист $n из 5\n".($overrides[$n] ?? $pages[$n])."\n";
+        }
+
+        return (new DocumentIrBuilder)->build(RepresentationKind::Text, $text);
+    };
+    $store = app(DocumentIrStore::class);
+    foreach ([[1, 2, 3, 4, 5], [1, 3, 2, 4, 5]] as $order) {
+        $ir = $build($order);
+        $sha = hash('sha256', implode(',', $order));
+        $store->put($sha, $ir);
+        $index = array_flip($order);
+        $last = $store->part($sha, 4);
+        $header = $last['blocks'][1]['header'];
+        expect($ir->meta['flow']['order'])->toBe(array_values(array_map(fn ($n) => $index[$n], range(1, 5))))
+            ->and($ir->meta['flow']['gaps'])->toBe([])
+            ->and($store->part($sha, $header[0])['blocks'][$header[1]]['cells'][3]['raw'])->toBe('Цена')
+            ->and($store->part($sha, $index[2])['blocks'][1]['continues_at'])->toBe([$index[3], 1])
+            ->and($store->part($sha, $index[3])['blocks'][1]['continuation_of'])->toBe([$index[2], 1])
+            ->and($last['blocks'][2]['role'])->toBe('total')
+            ->and($last['blocks'][5]['header'])->toBe([4, 4]);
+    }
+    foreach ([[1, 2, 4, 5], [1, 2, 2, 4, 5], [1, 2, 3, 4, 5, 1]] as $order) {
+        $ir = $build($order);
+        expect($ir->meta['flow']['gaps'])->not->toBeEmpty()
+            ->and($ir->parts[1]['blocks'][1])->not->toHaveKey('header');
+    }
+    $changed = $build([1, 2, 3, 4, 5], [4 => "№ | Название | Количество | Сумма\n".$pages[4]]);
+    expect($changed->meta['flow']['gaps'])->toContain('new_header:3:1')
+        ->and($changed->parts[3]['blocks'][2]['header'])->toBe([3, 1]);
+});
+
+test('проверка переименованной книги из корпуса и повтор из intel дают один результат без исходника', function (): void {
+    config(['intel.ir.enabled' => true]);
+    PermitFixtures::clean();
+    ExecutionFixtures::truncateLedger();
+    DocumentStorageFixtures::reset();
+    $fixture = new PrepareFixtures;
+    $source = app(LocalEstimateSourcePreparer::class)->resolveSource('EST-XLSX-KS2-003');
+    $renamed = sys_get_temp_dir().'/ir-'.bin2hex(random_bytes(8)).'.unknown';
+    $reviews = new LocalDocumentReview;
+    try {
+        copy($source['path'], $renamed);
+        $direct = $reviews->file($renamed);
+        $grid = app(TextGridRenderer::class)->render($source['path'], 'xlsx');
+        $sha = hash_file('sha256', $renamed);
+        $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::TextGrid, $grid['text'], 'xlsx', meta: ['workbook_manifest' => $grid['workbook_manifest']]);
+        $version = $fixture->input->documentVersionId;
+        expect(app(DocumentIrProof::class)->publish($version, $sha, hash('sha256', $grid['text']), $ir))->toBeTrue();
+    } finally {
+        unset($source, $grid, $ir);
+        unlink($renamed);
+    }
+
+    Storage::shouldReceive('disk')->never();
+    expect($direct['positions'])->toBe(20)
+        ->and($direct['digest'])->not->toBeNull()
+        ->and($reviews->stored($version, $sha))->toBe($direct)
+        ->and(fn () => $reviews->stored($version + 1, $sha))->toThrow(RuntimeException::class);
+});
+
+test('нативный локальный разбор GSFX без отправки в модель', function (): void {
+    $source = app(LocalEstimateSourcePreparer::class)->resolveSource('EST-GSFX-LSR-001');
+    $review = (new LocalDocumentReview)->file($source['path']);
+    expect($review['positions'])->toBe(110)->and($review['resources'])->toBe(470);
+});
+
+test('повтор и пропуск физических якорей не дают доказательства порядка', function (int $last): void {
+    $text = "[page:1]\nАкт\n[page:$last]\nИтого\n";
+    $ir = (new DocumentIrBuilder)->build(RepresentationKind::Text, $text, 'doc', meta: ['detected_format' => 'pdf']);
+    expect($ir->sourceExt)->toBe('pdf')
+        ->and($ir->meta['gaps'])->toContain('ambiguous_page_anchors')
+        ->and(PreparedIrBytes::restore($ir, hash('sha256', $text)))->toBeNull();
+})->with([1, 3]);
+
+test('обезличенная при подготовке опись не превращается в исходную при повторной сборке', function (): void {
+    $ir = (new DocumentIrBuilder)->build(RepresentationKind::TextGrid, "## SHEET: Лист\n1 | 10\n", 'xlsx', meta: ['inventory_redacted' => true]);
+    expect($ir->piiState)->toBe(PiiState::Redacted)->and($ir->meta)->not->toHaveKey('separators');
+});
+
+test('без описи листов или геометрии PDF подтверждение структуры закрыто', function (): void {
+    $builder = new DocumentIrBuilder;
+    $grid = $builder->build(RepresentationKind::TextGrid, "## SHEET: Лист\n1\t10\n", 'xlsx');
+    $pdf = $builder->build(RepresentationKind::Text, "[page:1]\nПротокол", 'pdf');
+    expect($grid->meta['gaps'])->toContain('missing_sheet_inventory')
+        ->and($pdf->meta['gaps'])->toContain('geometry_incomplete');
+});
+
+test('два поля CSV сохраняются, оборванная запись остаётся пробелом', function (): void {
+    $ir = (new DocumentIrBuilder)->build(RepresentationKind::Text, "Работа;Объём\nМонтаж;2,5\n\"Оборвано;3\n", 'txt', meta: ['delimiter' => ';']);
+    expect($ir->parts[0]['blocks'][1]['cells'][1]['decimal'])->toBe('2.5')
+        ->and($ir->meta['gaps'])->toContain('unparsed_record:0:2');
 });

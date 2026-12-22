@@ -82,6 +82,7 @@ final class NativeEstimateFormatDetector
 
         if ($root[1] === 'Document'
             && (preg_match('/\bProgramVersion\s*=\s*(["\'])GRAND[^"\']*\1/i', $root[0]) === 1
+                || preg_match('/\sGenerator\s*=\s*(["\'])GrandSmeta\1/i', $root[0]) === 1
                 || preg_match('/<Chapters\b|<Chapter\b/i', $withoutComments) === 1)) {
             return 'grand_smeta_xml';
         }

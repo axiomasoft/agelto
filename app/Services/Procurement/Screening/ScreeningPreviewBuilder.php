@@ -41,14 +41,14 @@ final readonly class ScreeningPreviewBuilder
         private AnalysisInputRepository $inputs = new AnalysisInputRepository,
     ) {}
 
-    public function buildForRun(AnalysisRunSnapshot $run, ?ExecutionContext $context = null): string
+    public function buildForRun(AnalysisRunSnapshot $run, ?ExecutionContext $context = null, bool $secondOpinion = false): string
     {
         $row = $this->inputs->preview($run->representationId);
 
         $rawText = $this->representation->text(run: $run, context: $context);
 
         if ($row === null) {
-            return $this->boundToLimit($rawText);
+            return $this->buildFromRepresentation(RepresentationKind::Text->value, $rawText, secondOpinion: $secondOpinion);
         }
 
         return $this->buildFromRepresentation(
@@ -59,6 +59,7 @@ final readonly class ScreeningPreviewBuilder
             filename: $row->nullableString('filename'),
             fileSizeBytes: $row->nullableInt('file_size_bytes') ?? $row->nullableInt('size_bytes'),
             pageCount: $row->nullableInt('page_count'),
+            secondOpinion: $secondOpinion,
         );
     }
 
@@ -74,18 +75,20 @@ final readonly class ScreeningPreviewBuilder
         ?string $filename = null,
         ?int $fileSizeBytes = null,
         ?int $pageCount = null,
+        bool $secondOpinion = false,
     ): string {
         $extension = $this->resolveExtension($filename, $meta, $kind);
-
-        if ($kind === RepresentationKind::TextGrid->value) {
-            return $this->buildSpreadsheetPreview($content, $meta, $filename, $extension, $fileSizeBytes);
-        }
 
         if ($kind === RepresentationKind::StructuredXml->value) {
             return $this->buildStructuredXmlPreview($content, $meta, $filename, $extension, $fileSizeBytes);
         }
 
-        return $this->buildPagedTextPreview($content, $meta, $coverage, $filename, $extension, $fileSizeBytes, $pageCount);
+        $signals = (new EstimateCandidateScanner)->preview($content, $secondOpinion);
+        if ($kind === RepresentationKind::TextGrid->value) {
+            return $this->buildSpreadsheetPreview($content, $meta, $filename, $extension, $fileSizeBytes, $signals);
+        }
+
+        return $this->buildPagedTextPreview($content, $meta, $coverage, $filename, $extension, $fileSizeBytes, $pageCount, $signals);
     }
 
     /**
@@ -100,6 +103,7 @@ final readonly class ScreeningPreviewBuilder
         string $extension,
         ?int $fileSizeBytes,
         ?int $pageCount,
+        string $signals,
     ): string {
         [$headPages, $tailPages] = $this->pageLimits();
         $pages = $this->splitAnchoredPages($content);
@@ -120,7 +124,7 @@ final readonly class ScreeningPreviewBuilder
             'has_vector_text_layer' => $stats['has_vector_text_layer'],
         ];
 
-        $prefix = $this->buildEnvelopePrefix($headerMeta);
+        $prefix = $this->buildEnvelopePrefix($headerMeta, $signals);
 
         if ($pages === null) {
             $body = $this->slicePlainLines($content, $headPages * 45, $tailPages * 45);
@@ -168,6 +172,7 @@ final readonly class ScreeningPreviewBuilder
         ?string $filename,
         string $extension,
         ?int $fileSizeBytes,
+        string $signals,
     ): string {
         [$headRows, $tailRows] = $this->excelRowLimits();
         $rawManifest = StringKeyMap::from($meta['workbook_manifest'] ?? null);
@@ -215,7 +220,7 @@ final readonly class ScreeningPreviewBuilder
         $body = $this->buildExcelBody($parsedSheets, $rawManifest, $headRows, $tailRows);
         $samples = $this->additionalSheetSamples($parsedSheets, $rawManifest);
 
-        return $this->formatEnvelope($headerMeta, $samples === '' ? $body : $samples."\n\n".$body);
+        return $this->finalizeEnvelope($this->buildEnvelopePrefix($headerMeta, $signals), $samples === '' ? $body : $samples."\n\n".$body);
     }
 
     /**
@@ -253,7 +258,7 @@ final readonly class ScreeningPreviewBuilder
     /**
      * @param  array<string, mixed>  $meta
      */
-    private function buildEnvelopePrefix(array $meta): string
+    private function buildEnvelopePrefix(array $meta, string $signals = ''): string
     {
         $json = json_encode($meta, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
         if (! is_string($json)) {
@@ -263,7 +268,7 @@ final readonly class ScreeningPreviewBuilder
         $prefix = "### SCREENING_METADATA\n".$json."\n\n### DOCUMENT_PREVIEW\n";
         $prefixLen = mb_strlen($prefix, 'UTF-8');
 
-        if ($prefixLen >= self::MAX_PREVIEW_CHARS - 256) {
+        if ($prefixLen + mb_strlen($signals) >= self::MAX_PREVIEW_CHARS - 2048) {
             if (isset($meta['workbook_manifest']) && is_array($meta['workbook_manifest'])
                 && is_array($meta['workbook_manifest']['visible_sheets'] ?? null)) {
                 $sheets = $meta['workbook_manifest']['visible_sheets'];
@@ -274,7 +279,11 @@ final readonly class ScreeningPreviewBuilder
             }
         }
 
-        return $prefix;
+        if (mb_strlen($prefix) + mb_strlen($signals) >= self::MAX_PREVIEW_CHARS - 2048) {
+            $prefix = "### SCREENING_METADATA\n{\"metadata_truncated\": true}\n\n### DOCUMENT_PREVIEW\n";
+        }
+
+        return $prefix.$signals;
     }
 
     private function finalizeEnvelope(string $prefix, string $body): string

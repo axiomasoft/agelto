@@ -463,3 +463,55 @@ test('AC-2: конкурентный OrganizationResolver сериализует
         ->and($advisoryLocks)->toContain(['org_organizations.inn', '7431004348'])
         ->and(Organization::query()->where('inn', '7431004348')->where('kpp', '745501001')->count())->toBe(1);
 });
+
+test('XML совместной закупки не присваивает ИКЗ и регион первого заказчика остальным', function (): void {
+    $xml = str_replace('</customerRequirementsInfo>', <<<'XML'
+        <customerRequirementInfo>
+          <customer><regNum>03382000093</regNum><fullName>Второй заказчик</fullName></customer>
+        </customerRequirementInfo>
+        </customerRequirementsInfo>
+        XML, eisXmlMetadataNotice());
+    $parsed = (new EisXmlNoticeParser)->parse($xml, eisDetailRequestFor('0338200009125000001')->identity);
+    expect($parsed)->not->toBeNull()
+        ->and($parsed['partiesComplete'])->toBeTrue()
+        ->and($parsed['commonInfo']->regionCode)->toBeNull()
+        ->and($parsed['commonInfo']->extension->ikzCustomerCode)->toBeNull()
+        ->and($parsed['parties'][0]->organization->inn)->toBe('0253020551')
+        ->and($parsed['parties'][1]->organization->inn)->toBeNull()
+        ->and($parsed['parties'][1]->organization->kpp)->toBeNull()
+        ->and($parsed['parties'][1]->organization->identifiers)->toHaveCount(1);
+});
+
+test('противоречие ИКЗ и явных реквизитов не позволяет принять стороны как полные', function (string $tax): void {
+    $xml = str_replace('<customer>', '<customer>'.$tax, eisXmlMetadataNotice());
+    $parsed = (new EisXmlNoticeParser)->parse($xml, eisDetailRequestFor('0338200009125000001')->identity);
+    expect($parsed)->not->toBeNull()
+        ->and($parsed['partiesComplete'])->toBeFalse()
+        ->and($parsed['partiesStats']['conflicting'])->toBe(1)
+        ->and($parsed['parties'])->toHaveCount(1)
+        ->and($parsed['parties'][0]->role)->toBe(ProcurementPartyRole::Placer);
+})->with(['<INN>7707083893</INN>', '<KPP>770701001</KPP>']);
+
+test('реальный XML связывает организацию по regNum и consRegistryNum', function (): void {
+    $xml = file_get_contents(base_path('tests/Fixtures/Platforms/Eis/field-audit/fz44-single/viewXml.xml'));
+    assert(is_string($xml));
+    $parsed = (new EisXmlNoticeParser)->parse($xml, eisDetailRequestFor('0338200008726000058')->identity);
+    expect($parsed)->not->toBeNull()
+        ->and($parsed['partiesComplete'])->toBeTrue();
+    $customer = $parsed['parties'][0]->organization;
+    expect(array_column($customer->identifiers, 'value', 'type'))->toMatchArray([
+        'organization_code' => '03382000087',
+        'cons_registry_num' => '30200118',
+    ]);
+});
+
+test('HTML хранит общий ИКЗ только при совпадении значений всех блоков', function (): void {
+    $section = '<section class="blockInfo__section"><span class="section__title">Идентификационный код закупки (ИКЗ)</span>'
+        .'<span class="section__info">253025302055102530100100040014321244</span></section>';
+    $parser = app(CommonInfoParser::class);
+    $same = $parser->parse('<html><body>'.$section.$section.'</body></html>')->commonInfo;
+    $joint = $parser->parse('<html><body>'.$section.str_replace('253025302055102530100100040014321244', '262410112488141010100100880644211244', $section).'</body></html>')->commonInfo;
+    expect($same->extension->ikz)->toBe('253025302055102530100100040014321244')
+        ->and($joint->extension->ikz)->toBeNull()
+        ->and($joint->regionCode)->toBeNull();
+});

@@ -31,10 +31,13 @@ use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
+use App\Services\Procurement\Prepare\Tools\PdfBatchArtifact;
+use App\Services\Procurement\Prepare\Tools\PdfPageGeometry;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Prepare\Tools\PositionManifestBuilder;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use App\Services\Procurement\Screening\EstimateCandidateScanner;
 
 final readonly class PdfPrepareStrategy
 {
@@ -175,7 +178,8 @@ final readonly class PdfPrepareStrategy
                 throw new \LogicException('Tool returned incorrect source page mapping.');
             }
             $maxBytes = min($this->publisher->artifactMaxBytes(), $r->output->byteUpperBound);
-            if (strlen($batch->anchoredText) > $maxBytes) {
+            $body = PdfBatchArtifact::encode($batch);
+            if (strlen($body) > $maxBytes) {
                 if ($range->length() > 1) {
                     $mid = $range->start + intdiv($range->length(), 2);
                     array_unshift($pending, new PrepareRange($range->start, $mid), new PrepareRange($mid, $range->end));
@@ -196,7 +200,7 @@ final readonly class PdfPrepareStrategy
 
                 return new StageBlocked(BlockedReason::DocumentQuality);
             }
-            $artifact = $this->persist($batch->anchoredText, $r, $execution, $deadline, $clock);
+            $artifact = $this->persist($body, $r, $execution, $deadline, $clock);
             $batches[] = new PreparedBatch($artifact, $batch->pages);
             $next = max(1, min(20, (int) floor(150 / (max(0.001, $batch->seconds) / $range->length()))));
         } catch (ToolFailed $e) {
@@ -304,19 +308,24 @@ final readonly class PdfPrepareStrategy
 
         try {
             $assembledBytes = 0;
+            $geometry = [];
+            $remainingWords = PdfPageGeometry::MAX_WORDS;
             foreach ($batches as $batch) {
                 $a = $batch->artifact;
                 if ($assembledBytes + $a->sizeBytes > $maxBytes) {
                     return new StageBlocked(BlockedReason::DocumentQuality);
                 }
                 $this->blobs->streamVerified($a->reservation, $a->hash, $a->sizeBytes, $assembled, $execution);
-                $assembledBytes += $a->sizeBytes;
+                $assembledBytes = PdfBatchArtifact::extract($assembled, $a->sizeBytes, $geometry, $remainingWords);
             }
             if (! rewind($assembled)) {
                 throw new ArtifactUnavailable('Prepare assembly stream cannot be rewound.');
             }
 
             $meta = $this->buildPdfMeta($progress, $assembled);
+            $meta['page_geometry'] = $geometry;
+            $meta['geometry_incomplete'] = count($geometry) !== $progress->originalPages
+                || array_any($geometry, static fn (array $page): bool => $page['unmapped'] !== 0);
             if (! rewind($assembled)) {
                 throw new ArtifactUnavailable('Prepare assembly stream cannot be rewound.');
             }
@@ -394,6 +403,7 @@ final readonly class PdfPrepareStrategy
 
         return [
             'page_count' => $progress->originalPages,
+            'estimate_signals' => (new EstimateCandidateScanner)->summary($assembledStream),
             'position_manifest' => PositionManifestBuilder::pdf($assembledStream, $ocrPages + $lowConfidencePages > 0)->fields(),
             'ocr_page_ratio' => round($ocrPages / $pageCount, 4),
             'low_confidence_pages' => $lowConfidencePages,

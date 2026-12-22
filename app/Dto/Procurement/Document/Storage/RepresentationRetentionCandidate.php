@@ -13,6 +13,7 @@ final readonly class RepresentationRetentionCandidate
         public int $id,
         public int $documentId,
         public int $versionId,
+        public string $sourceHash,
         public ProcessUuid $blobId,
         public ProcessUuid $domainId,
         public ProcessUuid $runId,

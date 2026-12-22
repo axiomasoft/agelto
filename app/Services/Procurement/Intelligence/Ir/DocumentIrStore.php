@@ -86,10 +86,23 @@ final readonly class DocumentIrStore
         $rawJson = $envelope->toCanonicalJson();
         $irBytesRaw = strlen($rawJson);
         $irSha256 = hash('sha256', $rawJson);
-        [$compressed, $codec, $extension] = $this->compress($rawJson);
+        $mode = $this->resolveStorageMode();
+        if ($mode === self::MODE_INLINE_ZSTD && count($envelope->parts) >= 5 && count($envelope->parts) < 100000) {
+            $codec = $this->shouldUseZstd() ? DocumentIrEnvelope::CODEC_ZSTD : DocumentIrEnvelope::CODEC_GZIP;
+            $compressed = IrFrames::pack($envelope, function (string $json) use ($codec): string {
+                [$frame, $actual] = $this->compress($json);
+                if ($actual !== $codec) {
+                    throw new RuntimeException('Inconsistent IR codec.');
+                }
+
+                return $frame;
+            });
+            $extension = '';
+        } else {
+            [$compressed, $codec, $extension] = $this->compress($rawJson);
+        }
         $irBytesCompressed = strlen($compressed);
 
-        $mode = $this->resolveStorageMode();
         if ($mode === self::MODE_S3_BUNDLE) {
             $diskName = $this->resolveDiskName();
             $ref = sprintf('ir/%s/%s.ir.%s', substr($sha, 0, 2), $sha, $extension);
@@ -173,7 +186,16 @@ final readonly class DocumentIrStore
         }
 
         $compressed = $this->loadCompressedBytes($row, $sha);
-        $rawJson = $this->decompress($compressed, $row['ir_codec'], $sha);
+        if (strlen($compressed) !== $row['ir_bytes_compressed']) {
+            throw PayloadIntegrityException::lengthMismatch($row['ir_bytes_compressed'], strlen($compressed), "document-ir:{$sha}");
+        }
+        $rawJson = str_starts_with($compressed, IrFrames::MAGIC)
+            ? (string) IrFrames::read(
+                static fn (int $offset, int $length): string => substr($compressed, $offset, $length),
+                fn (string $frame): string => $this->decompress($frame, $row['ir_codec'], $sha),
+                strlen($compressed),
+            )
+            : $this->decompress($compressed, $row['ir_codec'], $sha);
 
         $actualSha256 = hash('sha256', $rawJson);
         if (! hash_equals(strtolower($row['ir_sha256']), $actualSha256)) {
@@ -204,6 +226,45 @@ final readonly class DocumentIrStore
             builderVersion: $row['builder_version'],
             sourceExt: $row['source_ext'],
         );
+    }
+
+    /**
+     * Read one zero-based part. The caller must check source permissions before resolving its SHA.
+     *
+     * @return array<string,mixed>|null
+     */
+    public function part(string $contentSha256, int $index): ?array
+    {
+        if ($index < 0) {
+            throw new InvalidArgumentException('Negative part index.');
+        }
+        $sha = self::normalizeSha256($contentSha256);
+        $head = $this->repository->slice($sha, 0, IrFrames::HEADER);
+        if ($head === null || ! str_starts_with($head['data'], IrFrames::MAGIC)) {
+            return $this->get($sha)?->parts[$index] ?? null;
+        }
+        $raw = IrFrames::read(
+            function (int $offset, int $length) use ($head, $sha): string {
+                if ($offset === 0) {
+                    return $head['data'];
+                }
+                $slice = $this->repository->slice($sha, $offset, $length);
+                if ($slice === null || $slice['digest'] !== $head['digest']) {
+                    throw new PayloadIntegrityException('IR changed during range read.');
+                }
+
+                return $slice['data'];
+            },
+            fn (string $frame): string => $this->decompress($frame, $head['codec'], $sha),
+            $head['length'], $index,
+        );
+        if ($raw === null) {
+            return null;
+        }
+        /** @var array<string,mixed> $part */
+        $part = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+
+        return $part;
     }
 
     public function touchLastSeen(string $contentSha256, ?string $seenMonth = null): bool
