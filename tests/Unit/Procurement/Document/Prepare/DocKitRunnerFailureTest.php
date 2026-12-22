@@ -13,9 +13,11 @@ use App\Enums\Procurement\Prepare\DocKitFailure;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Exceptions\Procurement\Process\SliceExhausted;
+use App\Services\Procurement\Document\PrepareWorkspace;
 use App\Services\Procurement\Prepare\Tools\DocKitRunner;
 use App\Services\Procurement\Process\Contracts\LeaseKeeper;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
+use App\Support\Files\PipelineTemporaryFile;
 use Illuminate\Support\Facades\Context;
 use PHPUnit\Framework\Assert;
 use Symfony\Component\Process\Process;
@@ -76,7 +78,20 @@ test('doc-kit получает остаток бюджета и отбрасыв
 test('неподтверждённая остановка Poppler не разрешает очистку рабочего каталога', function (): void {
     $fixture = new DocKitFixture;
     $runner = new DocKitRunner($fixture->binary('exit 22'));
-    expect(fn () => $runner->prepareReferenceBundle($fixture->input))->toThrow(ToolCleanupUnconfirmed::class);
+    $root = PipelineTemporaryFile::createDirectory('pdf_proof_');
+    $previous = config('documents.temporary_directory');
+    try {
+        config(['documents.temporary_directory' => $root]);
+        expect(fn () => $runner->prepareReferenceBundle($fixture->input))->toThrow(ToolCleanupUnconfirmed::class);
+        $directories = glob($root.'/dockit_*');
+        expect($directories)->toHaveCount(1)
+            ->and(PrepareWorkspace::directoryHasActiveTools($directories[0]))->toBeTrue()
+            ->and(glob($directories[0].'/tool-*.stopped'))->toBeEmpty()
+            ->and(file_get_contents(glob($directories[0].'/tool-*.active')[0]))->toBe('unconfirmed');
+    } finally {
+        config(['documents.temporary_directory' => $previous]);
+        PipelineTemporaryFile::deleteDirectory($root);
+    }
 });
 
 test('inspect сохраняет рекомендации для таблицы', function (): void {
