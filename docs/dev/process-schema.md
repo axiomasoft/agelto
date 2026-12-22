@@ -252,6 +252,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_21_160000_prc_process_attempts_retention.php` | keep | ADR 0013 (Вариант A): компактная сводка сбоев prc_process_failures (PK attempt_id, без FK), тюнинг autovacuum на prc_process_attempts и частичные индексы для FK-safe батч-очистки >30д (M2.3). |
 | `2026_12_21_170000_process_work_and_intents_retention.php` | keep | M1.5b: частичные TTL-индексы на prc_process_work(updated_at, id) и prc_operation_intents(requested_at, id) и недостающие FK-индексы для FK-safe NOT EXISTS очистки при сохранении финансовых RESTRICT FK. |
 | `2026_12_21_180000_create_eis_analytics_dictionaries.php` | keep | H1c: аналитические справочники ЕИС (ref_okei, ref_oktmo, ref_etp, ref_eis_doc_kinds, ref_eis_requirements, ref_pp615_work_types, ref_budget_levels, ref_okopf). |
+| `2026_12_22_100000_preserve_reference_snapshot_fields.php` | keep | Срезы справочников ЕИС сохраняют происхождение, длинные наименования и отсутствие даты действия или национального обозначения. |
 
 Параметры Process Outbox — `PARTITION BY RANGE (created_at);`
 
@@ -7640,7 +7641,7 @@ Retention: business.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | code | character varying / varchar | NO | character varying(10) NOT NULL |
-| national_code | text / text | NO | text NOT NULL |
+| national_code | text / text | YES | text |
 | name | text / text | NO | text NOT NULL |
 | base_unit_code | character varying / varchar | YES | character varying(10) |
 | si_factor | numeric / numeric | YES | numeric(18,6) |
@@ -7677,8 +7678,8 @@ Retention: business.
 | code | character varying / varchar | NO | character varying(255) NOT NULL |
 | parent_code | character varying / varchar | YES | character varying(255) |
 | level | integer / int4 | NO | integer NOT NULL |
-| name | character varying / varchar | NO | character varying(255) NOT NULL |
-| valid_from | date / date | NO | date NOT NULL |
+| name | text / text | NO | text NOT NULL |
+| valid_from | date / date | YES | date |
 | valid_to | date / date | YES | date |
 | attributes | jsonb / jsonb | YES | jsonb |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
@@ -7686,6 +7687,7 @@ Retention: business.
 
 Constraints:
 - `ref_okpd2_code_unique`: `UNIQUE (code)`
+- `ref_okpd2_known_validity_or_snapshot`: `CHECK (((valid_from IS NOT NULL) OR ((valid_to IS NULL) AND (((attributes ->> 'source_sha256'::text) ~ '^[0-9a-f]{64}$'::text) IS TRUE) AND (((attributes ->> 'source_revision'::text) <> ''::text) IS TRUE) AND (((attributes ->> 'source_url'::text) <> ''::text) IS TRUE))))`
 - `ref_okpd2_pkey`: `PRIMARY KEY (id)`
 
 Indexes:
@@ -7721,8 +7723,8 @@ Retention: business.
 | code | character varying / varchar | NO | character varying(255) NOT NULL |
 | parent_code | character varying / varchar | YES | character varying(255) |
 | level | integer / int4 | NO | integer NOT NULL |
-| name | character varying / varchar | NO | character varying(255) NOT NULL |
-| valid_from | date / date | NO | date NOT NULL |
+| name | text / text | NO | text NOT NULL |
+| valid_from | date / date | YES | date |
 | valid_to | date / date | YES | date |
 | attributes | jsonb / jsonb | YES | jsonb |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
@@ -7730,6 +7732,7 @@ Retention: business.
 
 Constraints:
 - `ref_okved2_code_unique`: `UNIQUE (code)`
+- `ref_okved2_known_validity_or_snapshot`: `CHECK (((valid_from IS NOT NULL) OR ((valid_to IS NULL) AND (((attributes ->> 'source_sha256'::text) ~ '^[0-9a-f]{64}$'::text) IS TRUE) AND (((attributes ->> 'source_revision'::text) <> ''::text) IS TRUE) AND (((attributes ->> 'source_url'::text) <> ''::text) IS TRUE))))`
 - `ref_okved2_pkey`: `PRIMARY KEY (id)`
 
 Indexes:

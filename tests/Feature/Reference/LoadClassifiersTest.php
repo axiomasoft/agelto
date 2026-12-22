@@ -149,3 +149,35 @@ test('строгий импорт требует все выбранные фа�
     $this->artisan('ref:load-classifiers', ['classifier' => 'okpd2', '--strict' => true])->assertSuccessful();
     expect(Okpd2::query()->count())->toBe(3);
 });
+
+test('срез ОКПД2 сохраняет длинное название и источник без выдуманной даты действия', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'classifier_');
+    assert(is_string($path));
+    $name = str_repeat('Работы ', 290).'по проекту';
+    $source = ['source_revision' => '25', 'source_url' => 'https://esnsi.gosuslugi.ru/classifiers/16260', 'source_sha256' => str_repeat('a', 64)];
+    try {
+        $csv = fopen($path, 'wb');
+        assert(is_resource($csv));
+        fputcsv($csv, ['code', 'name', 'attributes'], escape: '');
+        fputcsv($csv, ['42.11.20.300', $name, json_encode($source, JSON_THROW_ON_ERROR)], escape: '');
+        fclose($csv);
+        config(['reference.classifiers.okpd2.source_path' => $path]);
+        expect(fn () => $this->artisan('ref:load-classifiers', ['classifier' => 'okpd2', '--strict' => true])->run())
+            ->toThrow(RuntimeException::class, 'Некорректная запись');
+        $this->artisan('ref:load-classifiers', ['classifier' => 'okpd2', '--snapshot' => true])->assertSuccessful();
+        $row = Okpd2::query()->sole();
+        expect($row->name)->toBe($name)
+            ->and($row->valid_from)->toBeNull()
+            ->and($row->attributes)->toEqual($source);
+    } finally {
+        unlink($path);
+    }
+});
+
+test('срез без дат не затирает исторические сроки действия', function (): void {
+    config(['reference.classifiers.okpd2.source_path' => fixtureOkpd2Path()]);
+    $this->artisan('ref:load-classifiers', ['classifier' => 'okpd2', '--strict' => true])->assertSuccessful();
+    expect(fn () => $this->artisan('ref:load-classifiers', ['classifier' => 'okpd2', '--snapshot' => true])->run())
+        ->toThrow(RuntimeException::class, 'не может заменить датированный справочник');
+    expect(Okpd2::query()->whereNotNull('valid_from')->count())->toBe(3);
+});

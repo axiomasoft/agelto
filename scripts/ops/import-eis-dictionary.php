@@ -51,7 +51,7 @@ try {
             throw new InvalidArgumentException($error);
         }
         foreach ($row as $field => $value) {
-            if ($value === null && in_array($field, $optional, true)) {
+            if ($value === null && (in_array($field, $optional, true) || $field === 'national_code')) {
                 continue;
             }
             $valid = match ($field) {

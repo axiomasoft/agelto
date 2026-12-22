@@ -20,7 +20,7 @@ final readonly class EisAnalyticsDictionaryRepository
     /**
      * @param  list<array{
      *     code: string,
-     *     national_code: string,
+     *     national_code: string|null,
      *     name: string,
      *     base_unit_code?: string|null,
      *     si_factor?: string|int|float|null,

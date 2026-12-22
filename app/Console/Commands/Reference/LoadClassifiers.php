@@ -23,7 +23,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
  */
 #[Description('Наполняет справочники ref_* из официальной выгрузки (идемпотентный upsert по code)')]
 #[AsCommand(name: 'ref:load-classifiers')]
-#[Signature('ref:load-classifiers {classifier? : okpd2|ktru|okved2|kbk — по умолчанию все} {--strict : Требовать полную выгрузку без повторяющихся кодов}')]
+#[Signature('ref:load-classifiers {classifier? : okpd2|ktru|okved2|kbk — по умолчанию все} {--strict : Требовать полную выгрузку без повторяющихся кодов} {--snapshot : Срез без дат действия с обязательным источником}')]
 final class LoadClassifiers extends Command
 {
     public function handle(ClassifierImporter $importer): int
@@ -61,7 +61,11 @@ final class LoadClassifiers extends Command
     private function importClassifier(ClassifierImporter $importer, string $key, array $config): ?int
     {
         $path = $config['source_path'];
-        $strict = $this->option('strict') === true;
+        $snapshot = $this->option('snapshot') === true;
+        if ($snapshot && ! in_array($key, ['okpd2', 'okved2'], true)) {
+            throw new \RuntimeException('Для среза укажите okpd2 или okved2.');
+        }
+        $strict = $snapshot || $this->option('strict') === true;
         if ($strict && ($path === null || ! is_file($path) || ! is_readable($path))) {
             throw new \RuntimeException("Классификатор «{$key}» недоступен.");
         }
@@ -79,6 +83,9 @@ final class LoadClassifiers extends Command
         }
 
         $modelClass = $config['model'];
+        if ($snapshot) {
+            app(ClassifierRepository::class)->lockSnapshotTarget($modelClass);
+        }
         $columns = $this->columnsFor(key: $key);
         $chunkSize = config('reference.import_chunk_size', 500);
 
@@ -92,7 +99,7 @@ final class LoadClassifiers extends Command
             yield from $importer->rows(path: $path);
         })
             ->chunk($chunkSize)
-            ->each(function (LazyCollection $chunk) use ($modelClass, $columns, $key, $strict, &$seen, &$imported): void {
+            ->each(function (LazyCollection $chunk) use ($modelClass, $columns, $key, $strict, $snapshot, &$seen, &$imported): void {
                 $now = now();
                 $chunkRows = $chunk->collect();
                 if ($strict) {
@@ -104,7 +111,8 @@ final class LoadClassifiers extends Command
                         if (isset($seen[$code])) {
                             throw new \RuntimeException("Классификатор «{$key}» содержит повтор кода «{$code}».");
                         }
-                        if (trim($code) !== $code || trim($row['name']) === '' || $row['valid_from'] === null
+                        if (trim($code) !== $code || trim($row['name']) === '' || (! $snapshot && $row['valid_from'] === null)
+                            || ($snapshot && ($row['valid_from'] !== null || $row['valid_to'] !== null))
                             || ($row['valid_to'] !== null && $row['valid_to'] < $row['valid_from'])) {
                             throw new \RuntimeException("Некорректная запись классификатора «{$key}» для кода «{$code}».");
                         }

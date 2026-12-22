@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "2eee79569e67f221eade2e32adf03db1a3df128c055f3c5ca1e795ae3b20f234",
-            "ddl_sha256": "24f984bc315af4b7e91c9b8eea5ddc8d85e44e00334ad80d7ee971cd0ae7d7db",
+            "migration_sha256": "09a4109f22859fa633ce237577a01071bb6697de2405911b9ffe9ca6942cd002",
+            "ddl_sha256": "554061cf397165ae905eb705c0c9eabe39270e7b5b774d81f393f9b5cf19888f",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -1299,6 +1299,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "H1c: аналитические справочники ЕИС (ref_okei, ref_oktmo, ref_etp, ref_eis_doc_kinds, ref_eis_requirements, ref_pp615_work_types, ref_budget_levels, ref_okopf)."
+        },
+        {
+            "path": "database/migrations/2026_12_22_100000_preserve_reference_snapshot_fields.php",
+            "sha256": "7e41beff52eb6e7ede28f13a4e4222e12f1521955d8aca00be4677e9b8a73915",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Срезы справочников ЕИС сохраняют происхождение, длинные наименования и отсутствие даты действия или национального обозначения."
         }
     ],
     "baseline": {
@@ -36326,7 +36333,7 @@
             "ref_okei": {
                 "owner": "Reference",
                 "retention": "business",
-                "definition": "CREATE TABLE public.ref_okei (\n    code character varying(10) NOT NULL,\n    national_code text NOT NULL,\n    name text NOT NULL,\n    base_unit_code character varying(10),\n    si_factor numeric(18,6)\n);",
+                "definition": "CREATE TABLE public.ref_okei (\n    code character varying(10) NOT NULL,\n    national_code text,\n    name text NOT NULL,\n    base_unit_code character varying(10),\n    si_factor numeric(18,6)\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -36342,7 +36349,7 @@
                         "column_default": null,
                         "column_name": "national_code",
                         "data_type": "text",
-                        "is_nullable": "NO",
+                        "is_nullable": "YES",
                         "ordinal_position": 2,
                         "table_name": "ref_okei",
                         "table_schema": "public",
@@ -36454,7 +36461,7 @@
             "ref_okpd2": {
                 "owner": "Reference",
                 "retention": "business",
-                "definition": "CREATE TABLE public.ref_okpd2 (\n    id bigint NOT NULL,\n    code character varying(255) NOT NULL,\n    parent_code character varying(255),\n    level integer NOT NULL,\n    name character varying(255) NOT NULL,\n    valid_from date NOT NULL,\n    valid_to date,\n    attributes jsonb,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone\n);",
+                "definition": "CREATE TABLE public.ref_okpd2 (\n    id bigint NOT NULL,\n    code character varying(255) NOT NULL,\n    parent_code character varying(255),\n    level integer NOT NULL,\n    name text NOT NULL,\n    valid_from date,\n    valid_to date,\n    attributes jsonb,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    CONSTRAINT ref_okpd2_known_validity_or_snapshot CHECK (((valid_from IS NOT NULL) OR ((valid_to IS NULL) AND (((attributes ->> 'source_sha256'::text) ~ '^[0-9a-f]{64}$'::text) IS TRUE) AND (((attributes ->> 'source_revision'::text) <> ''::text) IS TRUE) AND (((attributes ->> 'source_url'::text) <> ''::text) IS TRUE))))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('ref_okpd2_id_seq'::regclass)",
@@ -36499,18 +36506,18 @@
                     {
                         "column_default": null,
                         "column_name": "name",
-                        "data_type": "character varying",
+                        "data_type": "text",
                         "is_nullable": "NO",
                         "ordinal_position": 5,
                         "table_name": "ref_okpd2",
                         "table_schema": "public",
-                        "udt_name": "varchar"
+                        "udt_name": "text"
                     },
                     {
                         "column_default": null,
                         "column_name": "valid_from",
                         "data_type": "date",
-                        "is_nullable": "NO",
+                        "is_nullable": "YES",
                         "ordinal_position": 6,
                         "table_name": "ref_okpd2",
                         "table_schema": "public",
@@ -36564,6 +36571,13 @@
                         "schema": "public",
                         "table_name": "ref_okpd2",
                         "type": "u"
+                    },
+                    {
+                        "definition": "CHECK (((valid_from IS NOT NULL) OR ((valid_to IS NULL) AND (((attributes ->> 'source_sha256'::text) ~ '^[0-9a-f]{64}$'::text) IS TRUE) AND (((attributes ->> 'source_revision'::text) <> ''::text) IS TRUE) AND (((attributes ->> 'source_url'::text) <> ''::text) IS TRUE))))",
+                        "name": "ref_okpd2_known_validity_or_snapshot",
+                        "schema": "public",
+                        "table_name": "ref_okpd2",
+                        "type": "c"
                     },
                     {
                         "definition": "PRIMARY KEY (id)",
@@ -36671,7 +36685,7 @@
             "ref_okved2": {
                 "owner": "Reference",
                 "retention": "business",
-                "definition": "CREATE TABLE public.ref_okved2 (\n    id bigint NOT NULL,\n    code character varying(255) NOT NULL,\n    parent_code character varying(255),\n    level integer NOT NULL,\n    name character varying(255) NOT NULL,\n    valid_from date NOT NULL,\n    valid_to date,\n    attributes jsonb,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone\n);",
+                "definition": "CREATE TABLE public.ref_okved2 (\n    id bigint NOT NULL,\n    code character varying(255) NOT NULL,\n    parent_code character varying(255),\n    level integer NOT NULL,\n    name text NOT NULL,\n    valid_from date,\n    valid_to date,\n    attributes jsonb,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    CONSTRAINT ref_okved2_known_validity_or_snapshot CHECK (((valid_from IS NOT NULL) OR ((valid_to IS NULL) AND (((attributes ->> 'source_sha256'::text) ~ '^[0-9a-f]{64}$'::text) IS TRUE) AND (((attributes ->> 'source_revision'::text) <> ''::text) IS TRUE) AND (((attributes ->> 'source_url'::text) <> ''::text) IS TRUE))))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('ref_okved2_id_seq'::regclass)",
@@ -36716,18 +36730,18 @@
                     {
                         "column_default": null,
                         "column_name": "name",
-                        "data_type": "character varying",
+                        "data_type": "text",
                         "is_nullable": "NO",
                         "ordinal_position": 5,
                         "table_name": "ref_okved2",
                         "table_schema": "public",
-                        "udt_name": "varchar"
+                        "udt_name": "text"
                     },
                     {
                         "column_default": null,
                         "column_name": "valid_from",
                         "data_type": "date",
-                        "is_nullable": "NO",
+                        "is_nullable": "YES",
                         "ordinal_position": 6,
                         "table_name": "ref_okved2",
                         "table_schema": "public",
@@ -36781,6 +36795,13 @@
                         "schema": "public",
                         "table_name": "ref_okved2",
                         "type": "u"
+                    },
+                    {
+                        "definition": "CHECK (((valid_from IS NOT NULL) OR ((valid_to IS NULL) AND (((attributes ->> 'source_sha256'::text) ~ '^[0-9a-f]{64}$'::text) IS TRUE) AND (((attributes ->> 'source_revision'::text) <> ''::text) IS TRUE) AND (((attributes ->> 'source_url'::text) <> ''::text) IS TRUE))))",
+                        "name": "ref_okved2_known_validity_or_snapshot",
+                        "schema": "public",
+                        "table_name": "ref_okved2",
+                        "type": "c"
                     },
                     {
                         "definition": "PRIMARY KEY (id)",

@@ -113,5 +113,9 @@ foreach (['okpd2', 'okved2', 'ktru', 'kbk', 'okei', 'oktmo', 'etp', 'eis_doc_kin
     'eis_requirements', 'pp615_work_types', 'budget_levels', 'okopf'] as $classifier) {
     $table = 'ref_'.$classifier;
     $check($table, static fn () => DB::connection('pgsql')->table($table)->exists());
+    if ($annual && in_array($classifier, ['okpd2', 'okved2'], true)) {
+        $check($table.' known validity', static fn () => DB::connection('pgsql')->table($table)->exists()
+            && ! DB::connection('pgsql')->table($table)->whereNull('valid_from')->exists());
+    }
 }
 exit($failures === 0 ? 0 : 1);
