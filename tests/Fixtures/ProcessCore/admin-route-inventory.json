@@ -1,0 +1,581 @@
+{
+    "format": "admin-route-inventory/v1",
+    "historical_source": "tests/Fixtures/ProcessCore/historical/P9-admin-route-role-matrix.md",
+    "retired_from_p9": [
+        "filament.admin.pages.crawler-proxy-settings",
+        "filament.admin.pages.doctor-page",
+        "filament.admin.resources.direct-grants.create",
+        "filament.admin.resources.direct-grants.index",
+        "filament.admin.resources.procurement.ai.llm-routes.create",
+        "filament.admin.resources.procurement.ai.llm-routes.edit",
+        "filament.admin.resources.procurement.ai.llm-routes.index",
+        "filament.admin.resources.procurement.crawler.proxies.create",
+        "filament.admin.resources.procurement.crawler.proxies.edit",
+        "filament.admin.resources.procurement.crawler.proxies.index",
+        "filament.admin.resources.procurement.crawler.runs.index",
+        "filament.admin.resources.procurement.crawler.runs.view",
+        "filament.admin.resources.procurement.crawler.source-circuits.edit",
+        "filament.admin.resources.procurement.crawler.source-circuits.index",
+        "filament.admin.resources.procurement.crawler.source-incidents.index",
+        "filament.admin.resources.roles.create",
+        "filament.admin.resources.roles.edit",
+        "filament.admin.resources.roles.index"
+    ],
+    "migrated_from_p9": {
+        "filament.admin.resources.procurement.ai.prompts.create": "filament.admin.resources.ai.prompts.create",
+        "filament.admin.resources.procurement.ai.prompts.edit": "filament.admin.resources.ai.prompts.edit",
+        "filament.admin.resources.procurement.ai.prompts.index": "filament.admin.resources.ai.prompts.index",
+        "filament.admin.resources.procurement.ai.prompts.view": "filament.admin.resources.ai.prompts.view",
+        "filament.admin.resources.procurement.ai.providers.create": "filament.admin.resources.ai.providers.create",
+        "filament.admin.resources.procurement.ai.providers.edit": "filament.admin.resources.ai.providers.edit",
+        "filament.admin.resources.procurement.ai.providers.index": "filament.admin.resources.ai.providers.index"
+    },
+    "routes": [
+        {
+            "method": "GET|HEAD",
+            "uri": "admin",
+            "name": "filament.admin.pages.dashboard",
+            "action": "App\\Filament\\Pages\\Dashboard"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/execution-targets",
+            "name": "filament.admin.resources.ai.execution-targets.index",
+            "action": "ControLlm\\Filament\\Resources\\ExecutionTargets\\Pages\\ListExecutionTargets"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/llm-accounts",
+            "name": "filament.admin.resources.ai.llm-accounts.index",
+            "action": "ControLlm\\Filament\\Resources\\LlmAccounts\\Pages\\ListLlmAccounts"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/llm-accounts/create",
+            "name": "filament.admin.resources.ai.llm-accounts.create",
+            "action": "ControLlm\\Filament\\Resources\\LlmAccounts\\Pages\\CreateLlmAccount"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/llm-accounts/{record}",
+            "name": "filament.admin.resources.ai.llm-accounts.view",
+            "action": "ControLlm\\Filament\\Resources\\LlmAccounts\\Pages\\ViewLlmAccount"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/llm-accounts/{record}/edit",
+            "name": "filament.admin.resources.ai.llm-accounts.edit",
+            "action": "ControLlm\\Filament\\Resources\\LlmAccounts\\Pages\\EditLlmAccount"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/llm-models",
+            "name": "filament.admin.resources.ai.llm-models.index",
+            "action": "ControLlm\\Filament\\Resources\\LlmModels\\Pages\\ListLlmModels"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/llm-models/create",
+            "name": "filament.admin.resources.ai.llm-models.create",
+            "action": "ControLlm\\Filament\\Resources\\LlmModels\\Pages\\CreateLlmModel"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/llm-models/{record}/edit",
+            "name": "filament.admin.resources.ai.llm-models.edit",
+            "action": "ControLlm\\Filament\\Resources\\LlmModels\\Pages\\EditLlmModel"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/llm-routing-policies",
+            "name": "filament.admin.resources.ai.llm-routing-policies.index",
+            "action": "ControLlm\\Filament\\Resources\\LlmRoutingPolicies\\Pages\\ListLlmRoutingPolicies"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/llm-routing-policies/create",
+            "name": "filament.admin.resources.ai.llm-routing-policies.create",
+            "action": "ControLlm\\Filament\\Resources\\LlmRoutingPolicies\\Pages\\CreateLlmRoutingPolicy"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/llm-routing-policies/{record}",
+            "name": "filament.admin.resources.ai.llm-routing-policies.view",
+            "action": "ControLlm\\Filament\\Resources\\LlmRoutingPolicies\\Pages\\ViewLlmRoutingPolicy"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/llm-routing-policies/{record}/edit",
+            "name": "filament.admin.resources.ai.llm-routing-policies.edit",
+            "action": "ControLlm\\Filament\\Resources\\LlmRoutingPolicies\\Pages\\EditLlmRoutingPolicy"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/prompts",
+            "name": "filament.admin.resources.ai.prompts.index",
+            "action": "ControLlm\\Filament\\Resources\\Prompts\\Pages\\ListPrompts"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/prompts/create",
+            "name": "filament.admin.resources.ai.prompts.create",
+            "action": "ControLlm\\Filament\\Resources\\Prompts\\Pages\\CreatePrompt"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/prompts/{record}",
+            "name": "filament.admin.resources.ai.prompts.view",
+            "action": "ControLlm\\Filament\\Resources\\Prompts\\Pages\\ViewPrompt"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/prompts/{record}/edit",
+            "name": "filament.admin.resources.ai.prompts.edit",
+            "action": "ControLlm\\Filament\\Resources\\Prompts\\Pages\\EditPrompt"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/providers",
+            "name": "filament.admin.resources.ai.providers.index",
+            "action": "ControLlm\\Filament\\Resources\\Providers\\Pages\\ListProviders"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/providers/create",
+            "name": "filament.admin.resources.ai.providers.create",
+            "action": "ControLlm\\Filament\\Resources\\Providers\\Pages\\CreateProvider"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ai/providers/{record}/edit",
+            "name": "filament.admin.resources.ai.providers.edit",
+            "action": "ControLlm\\Filament\\Resources\\Providers\\Pages\\EditProvider"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/cleanup",
+            "name": "filament.admin.pages.cleanup",
+            "action": "App\\Filament\\Pages\\CleanupPage"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/documentation/{path?}",
+            "name": "admin.documentation.show",
+            "action": "App\\Http\\Controllers\\Documentation\\PrivateDocumentationController"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/estimate-pipeline-control",
+            "name": "filament.admin.pages.estimate-pipeline-control",
+            "action": "App\\Filament\\Pages\\EstimatePipelineControlPage"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/final-prompt/{run}",
+            "name": "filament.admin.pages.final-prompt.{run}",
+            "action": "App\\Filament\\Pages\\FinalPromptPage"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/login",
+            "name": "filament.admin.auth.login",
+            "action": "Filament\\Auth\\Pages\\Login"
+        },
+        {
+            "method": "POST",
+            "uri": "admin/logout",
+            "name": "filament.admin.auth.logout",
+            "action": "Filament\\Auth\\Http\\Controllers\\LogoutController"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/ops-incidents",
+            "name": "filament.admin.pages.ops-incidents",
+            "action": "App\\Filament\\Pages\\Ops\\OpsIncidents"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/organization/organizations",
+            "name": "filament.admin.resources.organization.organizations.index",
+            "action": "App\\Filament\\Resources\\Organization\\Organizations\\Pages\\ListOrganizations"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/organization/organizations/{record}",
+            "name": "filament.admin.resources.organization.organizations.view",
+            "action": "App\\Filament\\Resources\\Organization\\Organizations\\Pages\\ViewOrganization"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/pipeline-settings",
+            "name": "filament.admin.pages.pipeline-settings",
+            "action": "App\\Filament\\Pages\\PipelineSettingsPage"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/analyses",
+            "name": "filament.admin.resources.procurement.ai.analyses.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\Analyses\\Pages\\ListAnalyses"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/analyses/{record}",
+            "name": "filament.admin.resources.procurement.ai.analyses.view",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\Analyses\\Pages\\ViewAnalysis"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/dataset-examples",
+            "name": "filament.admin.resources.procurement.ai.dataset-examples.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\DatasetExamples\\Pages\\ListDatasetExamples"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/dataset-examples/{record}",
+            "name": "filament.admin.resources.procurement.ai.dataset-examples.view",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\DatasetExamples\\Pages\\ViewDatasetExample"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/fixtures",
+            "name": "filament.admin.resources.procurement.ai.fixtures.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\Fixtures\\Pages\\ListFixtures"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/fixtures/create",
+            "name": "filament.admin.resources.procurement.ai.fixtures.create",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\Fixtures\\Pages\\CreateFixture"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/fixtures/{record}",
+            "name": "filament.admin.resources.procurement.ai.fixtures.view",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\Fixtures\\Pages\\ViewFixture"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/fixtures/{record}/edit",
+            "name": "filament.admin.resources.procurement.ai.fixtures.edit",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\Fixtures\\Pages\\EditFixture"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/fixtures/{record}/gold",
+            "name": "filament.admin.resources.procurement.ai.fixtures.gold",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\Fixtures\\Pages\\ViewFixtureGold"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/parsing-dictionaries",
+            "name": "filament.admin.resources.procurement.ai.parsing-dictionaries.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\ParsingDictionaries\\Pages\\ListParsingDictionaries"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/parsing-dictionaries/create",
+            "name": "filament.admin.resources.procurement.ai.parsing-dictionaries.create",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\ParsingDictionaries\\Pages\\CreateParsingDictionary"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/parsing-dictionaries/{record}",
+            "name": "filament.admin.resources.procurement.ai.parsing-dictionaries.view",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\ParsingDictionaries\\Pages\\ViewParsingDictionary"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/parsing-dictionaries/{record}/edit",
+            "name": "filament.admin.resources.procurement.ai.parsing-dictionaries.edit",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\ParsingDictionaries\\Pages\\EditParsingDictionary"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/prompt-suggestions",
+            "name": "filament.admin.resources.procurement.ai.prompt-suggestions.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\PromptSuggestions\\Pages\\ListPromptSuggestions"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/prompt-suggestions/{record}",
+            "name": "filament.admin.resources.procurement.ai.prompt-suggestions.view",
+            "action": "App\\Filament\\Resources\\Procurement\\Ai\\PromptSuggestions\\Pages\\ViewPromptSuggestion"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/ai/{catalog}/{path?}",
+            "name": "filament.admin.ai.legacy-catalog",
+            "action": "Closure"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/crawler/crawlers",
+            "name": "filament.admin.resources.procurement.crawler.crawlers.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Crawler\\Crawlers\\Pages\\ListCrawlers"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/crawler/crawlers/create",
+            "name": "filament.admin.resources.procurement.crawler.crawlers.create",
+            "action": "App\\Filament\\Resources\\Procurement\\Crawler\\Crawlers\\Pages\\CreateCrawler"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/crawler/crawlers/{record}/edit",
+            "name": "filament.admin.resources.procurement.crawler.crawlers.edit",
+            "action": "App\\Filament\\Resources\\Procurement\\Crawler\\Crawlers\\Pages\\EditCrawler"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/discovery",
+            "name": "filament.admin.resources.procurement.discovery.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Discovery\\Pages\\ListAnalyses"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/discovery/types",
+            "name": "filament.admin.resources.procurement.discovery.types",
+            "action": "App\\Filament\\Resources\\Procurement\\Discovery\\Pages\\ListTypes"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/documents",
+            "name": "filament.admin.resources.procurement.documents.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Documents\\Pages\\ListDocuments"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/documents/{document}/download",
+            "name": "filament.admin.procurement.documents.download",
+            "action": "App\\Http\\Controllers\\Procurement\\DownloadDocumentController"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/documents/{record}",
+            "name": "filament.admin.resources.procurement.documents.view",
+            "action": "App\\Filament\\Resources\\Procurement\\Documents\\Pages\\ViewDocument"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/estimates",
+            "name": "filament.admin.resources.procurement.estimates.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Estimates\\Pages\\ListEstimates"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/estimates/{estimate}/download",
+            "name": "filament.admin.procurement.estimates.download",
+            "action": "App\\Http\\Controllers\\Procurement\\DownloadEstimateController"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/estimates/{record}",
+            "name": "filament.admin.resources.procurement.estimates.view",
+            "action": "App\\Filament\\Resources\\Procurement\\Estimates\\Pages\\ViewEstimate"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/estimates/{record}/compare",
+            "name": "filament.admin.resources.procurement.estimates.compare",
+            "action": "App\\Filament\\Resources\\Procurement\\Estimates\\Pages\\CompareEstimateRunsPage"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/health/platform-checks",
+            "name": "filament.admin.resources.procurement.health.platform-checks.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Health\\PlatformChecks\\Pages\\ListPlatformChecks"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/health/platform-checks/{record}",
+            "name": "filament.admin.resources.procurement.health.platform-checks.view",
+            "action": "App\\Filament\\Resources\\Procurement\\Health\\PlatformChecks\\Pages\\ViewPlatformCheck"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/operation-logs",
+            "name": "filament.admin.resources.procurement.operation-logs.index",
+            "action": "App\\Filament\\Resources\\Procurement\\OperationLogs\\Pages\\ListOperationLogs"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/platform/parsing-rule-sets",
+            "name": "filament.admin.resources.procurement.platform.parsing-rule-sets.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Platform\\ParsingRuleSets\\Pages\\ListParsingRuleSets"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/platform/parsing-rule-sets/create",
+            "name": "filament.admin.resources.procurement.platform.parsing-rule-sets.create",
+            "action": "App\\Filament\\Resources\\Procurement\\Platform\\ParsingRuleSets\\Pages\\CreateParsingRuleSet"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/platform/parsing-rule-sets/{record}",
+            "name": "filament.admin.resources.procurement.platform.parsing-rule-sets.view",
+            "action": "App\\Filament\\Resources\\Procurement\\Platform\\ParsingRuleSets\\Pages\\ViewParsingRuleSet"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/platform/platforms",
+            "name": "filament.admin.resources.procurement.platform.platforms.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Platform\\Platforms\\Pages\\ListPlatforms"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/platform/platforms/create",
+            "name": "filament.admin.resources.procurement.platform.platforms.create",
+            "action": "App\\Filament\\Resources\\Procurement\\Platform\\Platforms\\Pages\\CreatePlatform"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/platform/platforms/{record}/edit",
+            "name": "filament.admin.resources.procurement.platform.platforms.edit",
+            "action": "App\\Filament\\Resources\\Procurement\\Platform\\Platforms\\Pages\\EditPlatform"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/platform/registries",
+            "name": "filament.admin.resources.procurement.platform.registries.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Platform\\Registries\\Pages\\ListRegistries"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/platform/registries/create",
+            "name": "filament.admin.resources.procurement.platform.registries.create",
+            "action": "App\\Filament\\Resources\\Procurement\\Platform\\Registries\\Pages\\CreateRegistry"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/platform/registries/{record}/edit",
+            "name": "filament.admin.resources.procurement.platform.registries.edit",
+            "action": "App\\Filament\\Resources\\Procurement\\Platform\\Registries\\Pages\\EditRegistry"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/platform/status-mappings",
+            "name": "filament.admin.resources.procurement.platform.status-mappings.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Platform\\StatusMappings\\Pages\\ListStatusMappings"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/platform/status-mappings/create",
+            "name": "filament.admin.resources.procurement.platform.status-mappings.create",
+            "action": "App\\Filament\\Resources\\Procurement\\Platform\\StatusMappings\\Pages\\CreateStatusMapping"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/platform/status-mappings/{record}/edit",
+            "name": "filament.admin.resources.procurement.platform.status-mappings.edit",
+            "action": "App\\Filament\\Resources\\Procurement\\Platform\\StatusMappings\\Pages\\EditStatusMapping"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/process/control-scopes",
+            "name": "filament.admin.resources.procurement.process.control-scopes.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Process\\ControlScopes\\Pages\\ListControlScopes"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/process/incidents",
+            "name": "filament.admin.resources.procurement.process.incidents.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Process\\Incidents\\Pages\\ListIncidents"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/process/runs/process-runs",
+            "name": "filament.admin.resources.procurement.process.runs.process-runs.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Process\\Runs\\Pages\\ListProcessRuns"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/process/work/work-items",
+            "name": "filament.admin.resources.procurement.process.work.work-items.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Process\\Work\\Pages\\ListWorkItems"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/procurements",
+            "name": "filament.admin.resources.procurement.procurements.index",
+            "action": "App\\Filament\\Resources\\Procurement\\Procurements\\Pages\\ListProcurements"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/procurements/{record}",
+            "name": "filament.admin.resources.procurement.procurements.view",
+            "action": "App\\Filament\\Resources\\Procurement\\Procurements\\Pages\\ViewProcurement"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/prompt-composition",
+            "name": "filament.admin.pages.prompt-composition",
+            "action": "ControLlm\\Filament\\Pages\\PromptCompositionPage"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/proxyma/attempts",
+            "name": "filament.admin.pages.proxyma.attempts",
+            "action": "Proxyma\\Filament\\Pages\\Operations\\AttemptsPage"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/proxyma/audit",
+            "name": "filament.admin.pages.proxyma.audit",
+            "action": "Proxyma\\Filament\\Pages\\Operations\\AuditPage"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/proxyma/bindings",
+            "name": "filament.admin.pages.proxyma.bindings",
+            "action": "Proxyma\\Filament\\Pages\\Policy\\BindingsPage"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/proxyma/budgets",
+            "name": "filament.admin.pages.proxyma.budgets",
+            "action": "Proxyma\\Filament\\Pages\\Budgets\\BudgetsPage"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/proxyma/endpoints",
+            "name": "filament.admin.pages.proxyma.endpoints",
+            "action": "Proxyma\\Filament\\Resources\\Pages\\Endpoints"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/proxyma/health",
+            "name": "filament.admin.pages.proxyma.health",
+            "action": "Proxyma\\Filament\\Pages\\Health\\HealthPage"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/proxyma/policy-inspector",
+            "name": "filament.admin.pages.proxyma.policy-inspector",
+            "action": "Proxyma\\Filament\\Pages\\Policy\\PolicyInspector"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/proxyma/profiles",
+            "name": "filament.admin.pages.proxyma.profiles",
+            "action": "Proxyma\\Filament\\Resources\\Pages\\RouteProfiles"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/proxyma/routes",
+            "name": "filament.admin.pages.proxyma.routes",
+            "action": "Proxyma\\Filament\\Resources\\Pages\\Routes"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/workstations",
+            "name": "filament.admin.resources.workstations.index",
+            "action": "BrowseHub\\Filament\\Resources\\Workstations\\Pages\\ListWorkstations"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/workstations/{record}",
+            "name": "filament.admin.resources.workstations.view",
+            "action": "BrowseHub\\Filament\\Resources\\Workstations\\Pages\\ViewWorkstation"
+        }
+    ]
+}
