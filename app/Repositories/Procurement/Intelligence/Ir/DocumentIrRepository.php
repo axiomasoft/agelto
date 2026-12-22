@@ -25,6 +25,21 @@ final readonly class DocumentIrRepository
         private string $connection = 'intel',
     ) {}
 
+    /** Probe the writer connection. A SELECT on a replica cannot confirm admission. */
+    public function acceptsWrites(): bool
+    {
+        try {
+            return DB::connection($this->connection)->scalar(<<<'SQL'
+                SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off'
+                    AND has_table_privilege('intel_document_ir', 'SELECT')
+                    AND has_table_privilege('intel_document_ir', 'INSERT')
+                    AND has_table_privilege('intel_document_ir', 'UPDATE')
+                SQL, [], false) === true;
+        } catch (\Exception) {
+            return false;
+        }
+    }
+
     /**
      * @param  array{
      *     content_sha256: string,

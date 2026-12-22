@@ -11,10 +11,12 @@ use App\Repositories\Procurement\Document\Admission\DocumentHolds;
 use App\Repositories\Procurement\Document\Admission\ResumeBudget;
 use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
+use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\Admission\AdmissionSnapshot;
 use App\Services\Procurement\Document\Admission\DiskBudget;
 use App\Services\Procurement\Document\AutomaticDownloadPolicy;
+use App\Services\Procurement\Process\Diagnostics\StageQueueInspector;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
@@ -25,6 +27,22 @@ final readonly class DocumentBackpressure
     private const string DOWNLOADED = "FROM prc_documents d
         WHERE d.status='downloaded' AND d.current_version_id IS NOT NULL AND d.removed_at IS NULL
           AND NOT d.failed_permanently AND d.deduplicated_by_document_id IS NULL";
+
+    public function consumersReady(): bool
+    {
+        $synchronous = app()->runningUnitTests() && Config::string('queue.default') === 'sync'
+            && ! Config::boolean('documents.backpressure.require_consumers');
+
+        return ($synchronous || app(StageQueueInspector::class)->documentConsumersReady())
+            && (! Config::boolean('intel.ir.enabled') || app(DocumentIrRepository::class)->acceptsWrites());
+    }
+
+    /** Recheck after reservations. Their bytes are already charged, so do not debit them again. */
+    public function transferReady(): bool
+    {
+        return $this->consumersReady()
+            && LedgerRow::one('SELECT 1 WHERE '.DocumentAccessReadRepository::DOWNLOAD_UNPAUSED_SQL) !== null;
+    }
 
     public function paused(string $lane): bool
     {
@@ -67,6 +85,9 @@ final readonly class DocumentBackpressure
             return $requested;
         }
 
+        if ($lane === 'download' && ! $this->consumersReady()) {
+            return 0;
+        }
         $snapshot = $this->current();
 
         return $snapshot->grantLimit($lane, $requested, $outstanding);
@@ -135,10 +156,11 @@ final readonly class DocumentBackpressure
         $bindings = [];
         $sql = '';
         if ($initialLimit > 0) {
-            $sql = 'WITH initial_slots AS ('.DocumentWorkRepository::initialSourceStagesSql($classified).') ';
+            $sql = 'WITH initial_slots AS ('.DocumentWorkRepository::initialSourceStagesSql().') ';
             $bindings[] = $initialLimit;
         }
-        $sql .= 'SELECT floor(extract(epoch FROM statement_timestamp())*1000)::bigint AS db_ms';
+        $sql .= 'SELECT floor(extract(epoch FROM statement_timestamp())*1000)::bigint AS db_ms, ('
+            .DocumentAccessReadRepository::DOWNLOAD_UNPAUSED_SQL.') AS unpaused';
         if ($maxDownloaded > 0 || $report) {
             $sql .= ', (SELECT count(*) FROM (SELECT 1 '.self::DOWNLOADED.' LIMIT ?) buf) AS downloaded';
             $bindings[] = $report ? null : $maxDownloaded;
@@ -158,17 +180,14 @@ final readonly class DocumentBackpressure
                 (SELECT count(*) FROM initial_slots WHERE slot_stage='prepare') AS initial_preparing,
                 (SELECT count(*) FROM initial_slots WHERE slot_stage='screening') AS initial_screening,
                 (SELECT count(*) FROM initial_slots WHERE manual AND slot_stage='download') AS manual_downloads,
-                (".DocumentAccessReadRepository::AUTOMATIC_SWITCH_SQL.') AS enabled,
-                ('.DocumentAccessReadRepository::DOWNLOAD_UNPAUSED_SQL.') AS unpaused';
+                (".DocumentAccessReadRepository::AUTOMATIC_SWITCH_SQL.') AS enabled';
             if ($classified) {
                 $sources = "FROM prc_process_work w JOIN prc_process_runs r ON r.id=w.origin_run_id
                     WHERE w.stage='download' AND (r.configuration_snapshot->>'analysis_demand'='true'
                         OR r.configuration_snapshot->>'initial_manual'='true')";
                 $sql .= ", (SELECT count(*) $sources AND w.created_at > statement_timestamp() - ? * interval '1 millisecond') AS recent_grants,
                     coalesce((SELECT r.configuration_snapshot->>'initial_manual' IS NULL $sources
-                        ORDER BY w.created_at DESC,w.id DESC LIMIT 1),true) AS manual_turn,
-                    EXISTS (SELECT FROM prc_control_scopes WHERE desired_mode='paused'
-                        AND scope_key IN ('documents:stage:screening','documents:stage:extraction')) AS ai_paused";
+                        ORDER BY w.created_at DESC,w.id DESC LIMIT 1),true) AS manual_turn";
                 $bindings[] = $ttl;
             }
         }
@@ -208,12 +227,9 @@ final readonly class DocumentBackpressure
         if ($classified) {
             $operatorFull = $this->full('operator', $operators, $operatorBytes);
             $awaitingFull = $this->full('awaiting', $awaiting, $awaitingBytes);
-            if ($initialLimit > 0 && $row->bool('ai_paused')) {
-                $stop = 'paused';
-            }
             $stop ??= $operatorFull ? 'operator_full' : ($awaitingFull ? 'awaiting_full' : null);
         }
-        $paused = $initialLimit > 0 && ! $row->bool('unpaused');
+        $paused = ! $row->bool('unpaused');
         $disk = $strict ? $this->diskStops($row) : null;
 
         return new AdmissionSnapshot(

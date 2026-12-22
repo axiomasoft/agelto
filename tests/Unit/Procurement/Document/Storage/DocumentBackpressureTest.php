@@ -9,8 +9,8 @@ test('два порога оставляют место для подготов�
     config(['documents.backpressure.max_downloaded' => 0, 'documents.backpressure.max_prepared' => 0,
         'documents.backpressure.download_bytes' => 100, 'documents.backpressure.prepare_bytes' => 120]);
     DB::shouldReceive('selectOne')->times(5)->andReturn(
-        (object) ['db_ms' => 1000, 'bytes' => 100], (object) ['db_ms' => 1000, 'bytes' => 100], (object) ['db_ms' => 1000, 'bytes' => 120],
-        (object) ['db_ms' => 1000, 'bytes' => 119], (object) ['db_ms' => 1000, 'bytes' => 99],
+        (object) ['unpaused' => true, 'db_ms' => 1000, 'bytes' => 100], (object) ['unpaused' => true, 'db_ms' => 1000, 'bytes' => 100], (object) ['unpaused' => true, 'db_ms' => 1000, 'bytes' => 120],
+        (object) ['unpaused' => true, 'db_ms' => 1000, 'bytes' => 119], (object) ['unpaused' => true, 'db_ms' => 1000, 'bytes' => 99],
     );
     $pressure = new DocumentBackpressure;
     expect($pressure->paused('download'))->toBeTrue()
@@ -40,10 +40,10 @@ test('размер партии учитывает занятое место и 
     config(['documents.backpressure.max_downloaded' => 10, 'documents.backpressure.max_prepared' => 20,
         'documents.backpressure.download_bytes' => 0, 'documents.backpressure.prepare_bytes' => 0]);
     DB::shouldReceive('selectOne')->times(4)->andReturn(
-        (object) ['db_ms' => 1000, 'downloaded' => 6, 'prepared' => 19],
-        (object) ['db_ms' => 2000, 'downloaded' => 6, 'prepared' => 19],
-        (object) ['db_ms' => 3000, 'downloaded' => 6, 'prepared' => 17],
-        (object) ['db_ms' => 4000, 'downloaded' => 6, 'prepared' => 20],
+        (object) ['unpaused' => true, 'db_ms' => 1000, 'downloaded' => 6, 'prepared' => 19],
+        (object) ['unpaused' => true, 'db_ms' => 2000, 'downloaded' => 6, 'prepared' => 19],
+        (object) ['unpaused' => true, 'db_ms' => 3000, 'downloaded' => 6, 'prepared' => 17],
+        (object) ['unpaused' => true, 'db_ms' => 4000, 'downloaded' => 6, 'prepared' => 20],
     );
     $pressure = new DocumentBackpressure;
     expect($pressure->grantLimit('download', $width, 2))->toBe(min(2, $width))
