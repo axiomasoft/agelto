@@ -137,6 +137,8 @@ pub struct SheetPreviewMeta {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkbookManifest {
+    // Per visible sheet: 1-based Excel rows and 1-based compact grid columns.
+    pub grid_merges: Vec<Vec<[u32; 4]>>,
     pub visible_sheets: Vec<VisibleSheetMeta>,
     pub hidden_structured_sheets: Vec<String>,
     pub filtered_service_sheets: Vec<String>,
@@ -339,6 +341,7 @@ struct ParsedSheet {
 }
 
 struct PreparedSheet {
+    merges: Vec<MergeRange>,
     name: String,
     state: String,
     rows: BTreeMap<u32, BTreeMap<u32, String>>,
@@ -3153,6 +3156,7 @@ fn build_prepare_outcome(
         }
 
         prepared_cache.push(PreparedSheet {
+            merges: sheet.merges,
             name: sheet.name,
             state: sheet.state,
             rows,
@@ -3214,6 +3218,7 @@ fn build_prepare_outcome(
     let mut emitted_bytes = out_lines[0].len();
     let mut total_rows: usize = 0;
 
+    let mut grid_merges = Vec::with_capacity(kept_indices.len());
     let mut visible_sheets_meta = Vec::with_capacity(kept_indices.len());
     let mut previews = Vec::new();
 
@@ -3293,6 +3298,17 @@ fn build_prepare_outcome(
             total_rows += 1;
         }
 
+        let ranges = sheet
+            .merges
+            .iter()
+            .filter_map(|m| {
+                sheet.rows.get(&m.start_row)?.get(&m.start_col)?;
+                let first = sheet.columns.binary_search(&m.start_col).ok()?;
+                let last = sheet.columns.binary_search(&m.end_col).ok()?;
+                Some([m.start_row, first as u32 + 1, m.end_row, last as u32 + 1])
+            })
+            .collect();
+        grid_merges.push(ranges);
         visible_sheets_meta.push(VisibleSheetMeta {
             name: sheet.name.clone(),
             rows: row_count,
@@ -3318,6 +3334,7 @@ fn build_prepare_outcome(
     };
 
     let workbook_manifest = WorkbookManifest {
+        grid_merges,
         visible_sheets: visible_sheets_meta,
         hidden_structured_sheets: hidden_structured_sheets.clone(),
         filtered_service_sheets,
@@ -3768,6 +3785,7 @@ mod tests {
         assert!(ok.text.starts_with("## TEXT_GRID_FORMAT: escaped_v1\n"));
         assert!(ok.text.contains("1\tРаздел 1\tРаздел 1\t\t\t"));
         assert!(!ok.text.contains("Неякорное"));
+        assert_eq!(ok.workbook_manifest.grid_merges, vec![vec![[1, 1, 1, 2]]]);
         assert!(
             ok.text
                 .contains("4\tУстройство перегородок\tшт\t10\t99999999999999.99\t20")

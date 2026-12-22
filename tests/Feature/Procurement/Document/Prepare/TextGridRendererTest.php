@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Services\Procurement\Extraction\Spreadsheet\Input\TextGridCodec;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx as XlsxWriter;
@@ -300,5 +301,32 @@ SH
         @unlink($path);
         array_map(static fn (string $f) => @unlink($f), glob($tmpDir.'/*') ?: []);
         @rmdir($tmpDir);
+    }
+});
+
+test('повтор суммы из объединённой ячейки исключается только по проверенным координатам', function (): void {
+    $path = buildXlsx(function (Spreadsheet $book): void {
+        $sheet = $book->getActiveSheet();
+        $sheet->setCellValue('C5', '125.55');
+        $sheet->mergeCells('C5:D6');
+        $sheet->setCellValue('F5', '125.55');
+        $sheet->setCellValue('C9', 'Итого');
+    });
+    try {
+        $result = app(TextGridRenderer::class)->render($path, 'xlsx');
+        $ranges = $result['workbook_manifest']['grid_merges'][0];
+        $rows = TextGridCodec::decodeTextGridSheets($result['text'])[0]['rows'];
+        expect($ranges)->toBe([[5, 1, 6, 2]])
+            ->and(array_column($rows, 'excel_row'))->toBe([5, 6, 9]);
+        $decoded = TextGridCodec::withoutMergeCopies($rows, $ranges);
+        expect(array_column($decoded, 'excel_row'))->toBe([5, 9])
+            ->and($decoded[0]['cells'])->toBe(['125.55', '', '125.55'])
+            ->and(fn () => TextGridCodec::withoutMergeCopies($rows, [[5, 1, 8, 2]]))->toThrow(UnexpectedValueException::class);
+        $rows[1]['cells'][1] = '999';
+        expect(fn () => TextGridCodec::withoutMergeCopies($rows, $ranges))->toThrow(UnexpectedValueException::class);
+    } finally {
+        if (is_file($path)) {
+            unlink($path);
+        }
     }
 });

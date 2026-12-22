@@ -668,6 +668,7 @@ final readonly class TextGridRenderer
             $effectiveMaxTextBytes = max(1, $maxTextBytes);
             $remainingGridPositions = max(1, $maxCells);
             $totalRows = 0;
+            $gridMerges = [];
             $visibleSheetsMeta = [];
             $previews = [];
 
@@ -697,6 +698,16 @@ final readonly class TextGridRenderer
                     return false;
                 }
 
+                // Coordinates refer to the compact grid, not the original sparse columns.
+                $offsets = array_flip($cached['columns']);
+                $ranges = [];
+                foreach ($sheet->getMergeCells() as $range) {
+                    [[$left, $top], [$right, $bottom]] = Coordinate::rangeBoundaries($range);
+                    if (isset($cached['values'][$top][$left], $offsets[$left], $offsets[$right])) {
+                        $ranges[] = [$top, $offsets[$left] + 1, $bottom, $offsets[$right] + 1];
+                    }
+                }
+                $gridMerges[] = $ranges;
                 $visibleSheetsMeta[] = [
                     'name' => $sheet->getTitle(),
                     'rows' => $rowCount,
@@ -719,6 +730,7 @@ final readonly class TextGridRenderer
 
             $workbookManifest = [
                 'visible_sheets' => $visibleSheetsMeta,
+                'grid_merges' => $gridMerges,
                 'hidden_structured_sheets' => $filtered['hidden_structured_sheets'],
                 'filtered_service_sheets' => $filtered['filtered_service_sheets'],
                 'has_smeta_ru_source_sheets' => $filtered['has_smeta_ru_source_sheets'],
