@@ -121,3 +121,31 @@ test('команда предупреждает о дубле внутри ча�
         unlink($path);
     }
 });
+
+test('строгий импорт откатывает неполную выгрузку и дубликаты между партиями', function (string $rows, string $reason): void {
+    $path = tempnam(sys_get_temp_dir(), 'classifier_');
+    assert(is_string($path));
+    try {
+        file_put_contents($path, "code,name,valid_from,valid_to\n".$rows);
+        config(['reference.classifiers.okpd2.source_path' => $path, 'reference.import_chunk_size' => 1]);
+        expect(fn () => $this->artisan('ref:load-classifiers', ['classifier' => 'okpd2', '--strict' => true])->run())
+            ->toThrow(RuntimeException::class, $reason);
+        expect(Okpd2::query()->count())->toBe(0);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    ['', 'пуст'],
+    ["62,Первая,2024-01-01,\n63,Вторая,2024-01-01,\n62,Опять,2024-01-01,\n", 'повтор кода'],
+    ["62,Первая,2024-01-01,\n63,Вторая,2024-01-01,2023-02-01\n", 'Некорректная запись'],
+    ["62,,2024-01-01,\n", 'Некорректная запись'],
+]);
+
+test('строгий импорт требует все выбранные файлы и принимает проверяемую выборку', function (): void {
+    config(['reference.classifiers.okpd2.source_path' => fixtureOkpd2Path(), 'reference.classifiers.ktru.source_path' => null]);
+    expect(fn () => $this->artisan('ref:load-classifiers', ['--strict' => true])->run())
+        ->toThrow(RuntimeException::class, 'недоступен');
+    expect(Okpd2::query()->count())->toBe(0);
+    $this->artisan('ref:load-classifiers', ['classifier' => 'okpd2', '--strict' => true])->assertSuccessful();
+    expect(Okpd2::query()->count())->toBe(3);
+});

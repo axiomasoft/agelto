@@ -355,9 +355,19 @@ final readonly class CardDomHelper
      */
     public static function parseIkz(Crawler $crawler, string $term, int $expectedLength = 36): array
     {
-        $ikz = self::readDefinitionValue($crawler, $term);
+        // Joint purchases may carry several customer-specific IKZs.
+        $labels = $crawler->filter('span.section__title')
+            ->reduce(static fn (Crawler $span): bool => trim($span->text()) === $term);
+        $values = $labels->each(static function (Crawler $label): ?string {
+            $section = $label->ancestors()->first();
 
-        return EisIkzParser::parseStrict($ikz, $expectedLength) ?? [];
+            return $section->count() === 1 ? self::infoNode($section)?->text() : null;
+        });
+        if ($values === [] || count(array_unique($values)) !== 1) {
+            return [];
+        }
+
+        return EisIkzParser::parseStrict($values[0], $expectedLength) ?? [];
     }
 
     public static function parseBooleanFlag(?string $raw): ?bool

@@ -23,7 +23,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
  */
 #[Description('Наполняет справочники ref_* из официальной выгрузки (идемпотентный upsert по code)')]
 #[AsCommand(name: 'ref:load-classifiers')]
-#[Signature('ref:load-classifiers {classifier? : okpd2|ktru|okved2|kbk — по умолчанию все}')]
+#[Signature('ref:load-classifiers {classifier? : okpd2|ktru|okved2|kbk — по умолчанию все} {--strict : Требовать полную выгрузку без повторяющихся кодов}')]
 final class LoadClassifiers extends Command
 {
     public function handle(ClassifierImporter $importer): int
@@ -61,6 +61,10 @@ final class LoadClassifiers extends Command
     private function importClassifier(ClassifierImporter $importer, string $key, array $config): ?int
     {
         $path = $config['source_path'];
+        $strict = $this->option('strict') === true;
+        if ($strict && ($path === null || ! is_file($path) || ! is_readable($path))) {
+            throw new \RuntimeException("Классификатор «{$key}» недоступен.");
+        }
 
         if ($path === null || $path === '') {
             $this->warn("Классификатор «{$key}»: путь выгрузки не сконфигурирован, пропуск.");
@@ -82,14 +86,31 @@ final class LoadClassifiers extends Command
             throw new \UnexpectedValueException('reference.import_chunk_size must be a positive integer.');
         }
         $imported = 0;
+        $seen = [];
 
         LazyCollection::make(function () use ($importer, $path): \Generator {
             yield from $importer->rows(path: $path);
         })
             ->chunk($chunkSize)
-            ->each(function (LazyCollection $chunk) use ($modelClass, $columns, $key, &$imported): void {
+            ->each(function (LazyCollection $chunk) use ($modelClass, $columns, $key, $strict, &$seen, &$imported): void {
                 $now = now();
                 $chunkRows = $chunk->collect();
+                if ($strict) {
+                    foreach ($chunkRows as $row) {
+                        $code = $row['code'];
+                        if (! is_string($code) || ! is_string($row['name'])) {
+                            throw new \RuntimeException("Некорректный код или название классификатора «{$key}».");
+                        }
+                        if (isset($seen[$code])) {
+                            throw new \RuntimeException("Классификатор «{$key}» содержит повтор кода «{$code}».");
+                        }
+                        if (trim($code) !== $code || trim($row['name']) === '' || $row['valid_from'] === null
+                            || ($row['valid_to'] !== null && $row['valid_to'] < $row['valid_from'])) {
+                            throw new \RuntimeException("Некорректная запись классификатора «{$key}» для кода «{$code}».");
+                        }
+                        $seen[$code] = true;
+                    }
+                }
                 $duplicates = $chunkRows->duplicatesStrict('code')->uniqueStrict();
                 if ($duplicates->isNotEmpty()) {
                     $this->warn("Классификатор «{$key}»: повторяющиеся коды в чанке: {$duplicates->implode(', ')}.");
@@ -114,6 +135,10 @@ final class LoadClassifiers extends Command
 
                 $imported += count($rows);
             });
+
+        if ($strict && $imported === 0) {
+            throw new \RuntimeException("Классификатор «{$key}» пуст.");
+        }
 
         return $imported;
     }

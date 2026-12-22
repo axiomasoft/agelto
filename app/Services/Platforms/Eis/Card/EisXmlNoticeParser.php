@@ -111,7 +111,9 @@ final readonly class EisXmlNoticeParser
             '//*[local-name()="IKZInfo"]/*[local-name()="purchaseCode"]',
             '//*[local-name()="purchaseCode"]',
         ]);
-        $ikz = $this->splitIkz($ikzRaw);
+        // A joint notice has one IKZ per customer. A scalar field cannot identify them all.
+        $joint = $xpath->evaluate('count(//*[local-name()="customerRequirementsInfo" or local-name()="customerRequirements"]//*[local-name()="customer"])') > 1;
+        $ikz = $joint ? null : $this->splitIkz($ikzRaw);
 
         $etpName = $this->firstText($xpath, ['//*[local-name()="ETP"]/*[local-name()="name"]']);
         $etpUrl = $this->firstText($xpath, ['//*[local-name()="ETP"]/*[local-name()="url"]']);
@@ -135,7 +137,7 @@ final readonly class EisXmlNoticeParser
         $details = $this->extractExtensionDetails($xpath);
         $regionCode = null;
         foreach ($parties as $party) {
-            if ($party->role === ProcurementPartyRole::Customer && $party->organization->regionCode !== null) {
+            if (! $joint && $party->role === ProcurementPartyRole::Customer && $party->organization->regionCode !== null) {
                 $regionCode = $party->organization->regionCode;
                 break;
             }
@@ -143,7 +145,7 @@ final readonly class EisXmlNoticeParser
         $regionCode ??= PartiesParser::extractTaxIdsFromCustomerCode($noticeCustomerCode)['region_code'];
         $regionCode ??= PartiesParser::regionCodeFromLabel($this->firstText($xpath, [
             '//*[local-name()="commonInfo"]/*[local-name()="region"]',
-            '//*[local-name()="region"]',
+            ...($joint ? [] : ['//*[local-name()="region"]']),
         ]));
 
         $commonInfo = new CommonInfoData(
@@ -599,6 +601,12 @@ final readonly class EisXmlNoticeParser
                         ? ($localIkz !== null ? $localIkz['ikz_customer_code'] : null)
                         : $noticeCustomerCode;
                     $derived = PartiesParser::extractTaxIdsFromCustomerCode($localCustomerCode);
+                    if (($inn !== null && $derived['inn'] !== null && $inn !== $derived['inn'])
+                        || ($kpp !== null && $derived['kpp'] !== null && $kpp !== $derived['kpp'])) {
+                        $stats['conflicting']++;
+
+                        continue;
+                    }
                     if ($inn === null) {
                         $inn = $derived['inn'];
                     }
@@ -620,7 +628,15 @@ final readonly class EisXmlNoticeParser
                 $partyRegionCode = PartiesParser::regionCodeFromKpp($kpp) ?? $derivedRegionCode;
                 $ogrn = $this->firstText($xpath, ['./*[local-name()="OGRN"]'], $node);
                 $regNum = $this->firstText($xpath, ['./*[local-name()="regNum"]'], $node);
-                $exactKey = $candidate['role']->value.'|'.($inn ?? '').'|'.($kpp ?? '').'|'.($ogrn ?? '').'|'.($regNum ?? '').'|'.$fullName;
+                $consRegistryNum = $this->firstText($xpath, ['./*[local-name()="consRegistryNum"]'], $node);
+                if (($inn === null && $ogrn === null && $regNum === null && $consRegistryNum === null)
+                    || ($ogrn !== null && preg_match('/^(?:\d{13}|\d{15})$/D', $ogrn) !== 1)
+                    || mb_strlen($regNum ?? '') > 255 || mb_strlen($consRegistryNum ?? '') > 255) {
+                    $stats['skipped']++;
+
+                    continue;
+                }
+                $exactKey = json_encode([$candidate['role']->value, $inn, $kpp, $ogrn, $regNum, $consRegistryNum, $fullName, $partyAttributes], JSON_THROW_ON_ERROR);
                 if (isset($seenExact[$exactKey])) {
                     $stats['duplicates']++;
 
@@ -628,10 +644,16 @@ final readonly class EisXmlNoticeParser
                 }
                 $identityKeys = [];
                 if ($inn !== null) {
-                    $identityKeys[] = $candidate['role']->value.'|inn:'.$inn;
+                    $identityKeys[] = $candidate['role']->value.'|inn:'.$inn.'|kpp:'.($kpp ?? '');
                 }
                 if ($regNum !== null) {
                     $identityKeys[] = $candidate['role']->value.'|reg:'.$regNum;
+                }
+                if ($consRegistryNum !== null) {
+                    $identityKeys[] = $candidate['role']->value.'|cons:'.$consRegistryNum;
+                }
+                if ($ogrn !== null) {
+                    $identityKeys[] = $candidate['role']->value.'|ogrn:'.$ogrn.'|kpp:'.($kpp ?? '');
                 }
                 $conflict = false;
                 foreach ($identityKeys as $idKey) {
@@ -656,6 +678,13 @@ final readonly class EisXmlNoticeParser
                         platformCode: EisDefinition::CODE,
                         type: 'organization_code',
                         value: $regNum,
+                    );
+                }
+                if ($consRegistryNum !== null) {
+                    $identifiers[] = new OrganizationIdentifierData(
+                        platformCode: EisDefinition::CODE,
+                        type: 'cons_registry_num',
+                        value: $consRegistryNum,
                     );
                 }
                 if ($localCustomerCode !== null && $derivedRegionCode !== null) {

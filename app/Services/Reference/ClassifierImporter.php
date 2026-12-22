@@ -33,6 +33,10 @@ final readonly class ClassifierImporter
             $header = fgetcsv($handle, escape: '');
 
             if ($header === false) {
+                if (! feof($handle)) {
+                    throw new RuntimeException("Не удалось прочитать заголовок выгрузки: {$path}");
+                }
+
                 return;
             }
 
@@ -87,6 +91,9 @@ final readonly class ClassifierImporter
                 $row = array_combine($columns, $values);
 
                 yield $this->normalize(row: $row);
+            }
+            if (! feof($handle)) {
+                throw new RuntimeException("Неполное чтение выгрузки: {$path}");
             }
         } finally {
             fclose($handle);
