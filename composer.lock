@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "30e90a7631eb4de59c51d6b17dbe4f1a",
+    "content-hash": "7f12c5777d5c450ecffc0c44c95f7b9f",
     "packages": [
         {
             "name": "anourvalar/eloquent-serialize",
@@ -599,11 +599,11 @@
         },
         {
             "name": "axiomasoft/controllm-core",
-            "version": "1.2.0",
+            "version": "1.2.1-RC1",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/controllm/packages/core",
-                "reference": "89e7c3a5bd94d44dea48917f1a43fc1d273dc511"
+                "reference": "c46e61b58146e9ea220501729b71086722293c13"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.2",
@@ -673,11 +673,11 @@
         },
         {
             "name": "axiomasoft/controllm-filament",
-            "version": "1.2.0",
+            "version": "1.2.1-RC1",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/controllm/packages/filament",
-                "reference": "8f2b0667599a23b927d9f5d7a8e28be4607f03e1"
+                "reference": "8d832a98135de9ec1d591d06f722eece600a1146"
             },
             "require": {
                 "axiomasoft/controllm-core": "self.version",
@@ -726,17 +726,17 @@
         },
         {
             "name": "axiomasoft/controllm-proxyma-bridge",
-            "version": "1.2.0",
+            "version": "1.2.1-RC1",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/controllm/packages/proxyma-bridge",
-                "reference": "450deca794f876d3a31055ab9322566dfc4d98fb"
+                "reference": "6f00ed2d417ddc2b45ca71abd2e90f406158ea59"
             },
             "require": {
                 "axiomasoft/controllm-core": "self.version",
                 "axiomasoft/packman": "^0.1.2",
                 "axiomasoft/packman-plugins": "^0.1.2",
-                "axiomasoft/proxyma-core": "^1.1",
+                "axiomasoft/proxyma-core": "^1.4.0-RC1",
                 "php": ">=8.4 <8.7"
             },
             "type": "library",
@@ -1124,11 +1124,11 @@
         },
         {
             "name": "axiomasoft/proxyma-core",
-            "version": "1.3.2",
+            "version": "1.4.0-RC1",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/proxyma/packages/core",
-                "reference": "4424526c12065bd96f650e494bc862e2a182bb5a"
+                "reference": "0a024bb0cfc6996e660ab16de5967d6d19c40be7"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.2",
@@ -1194,11 +1194,11 @@
         },
         {
             "name": "axiomasoft/proxyma-filament",
-            "version": "1.3.2",
+            "version": "1.4.0-RC1",
             "dist": {
                 "type": "path",
                 "url": "local/vendors/proxyma/packages/filament",
-                "reference": "8aae68a7921795339a917b974ccb63eba4d9d5f8"
+                "reference": "95b4a8f9a02b19253bf02a67259df37e10ca9c4c"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.2",
@@ -16261,7 +16261,12 @@
     "minimum-stability": "stable",
     "stability-flags": {
         "axiomasoft/azguard": 20,
-        "axiomasoft/azguard-filament": 20
+        "axiomasoft/azguard-filament": 20,
+        "axiomasoft/controllm-core": 5,
+        "axiomasoft/controllm-filament": 5,
+        "axiomasoft/controllm-proxyma-bridge": 5,
+        "axiomasoft/proxyma-core": 5,
+        "axiomasoft/proxyma-filament": 5
     },
     "prefer-stable": true,
     "prefer-lowest": false,

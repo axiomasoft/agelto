@@ -22,6 +22,7 @@ use Proxyma\Contracts\Execution\PhysicalTransport;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Execution\AttemptResult;
 use Proxyma\Domain\Execution\AuthorizedWireRequest;
+use Proxyma\Domain\Execution\DispatchWindowExpired;
 use Proxyma\Domain\Execution\HttpResponseHead;
 use Proxyma\Domain\Execution\PreparedHeaders;
 use Proxyma\Domain\Execution\SealedWire;
@@ -376,8 +377,13 @@ test('Proxyma latest-start истёкший после commit не отправ�
     $claim = $f->gate()->claimSend($f->operation, $f->wire);
     expect($claim->transport)->not->toBeNull();
     $now = PHP_INT_MAX;
-    expect(fn () => $claim->transport->sendOnce($f->wire))->toThrow(DispatchWindowExpiredException::class, 'expired')
-        ->and(DB::table('pxm_permits')->sole()->state)->toBe('unknown_after_authorization')
+    expect(fn () => $claim->transport->sendOnce($f->wire))->toThrow(function (DispatchWindowExpiredException $failure) use ($f): void {
+        expect($failure->getPrevious())->toBeInstanceOf(DispatchWindowExpired::class)
+            ->and($failure->provedNotSent)->toBeTrue()
+            ->and($failure->transportAttemptId)->toBe($f->operation->physicalCallId)
+            ->and($failure->evidenceCode)->toBe('dispatch_refused_not_sent');
+    });
+    expect(DB::table('pxm_permits')->sole()->state)->toBe('unknown_after_authorization')
         ->and(DB::table('pxm_permits')->sole()->lease_released_at)->not->toBeNull()
         ->and(DB::table('pxm_budgets')->sum('inflight'))->toBe(0)
         ->and(DB::table('pxm_attempts')->sole()->dispatch_outcome)->toBe('not_dispatched')

@@ -62,7 +62,7 @@ test('config/proxyma.php и config/llm.php не читают env(APP_ENV)/env(HO
         ->and($llmSource)->toBeString()
         ->not->toContain("env('APP_ENV')", "env('HORIZON_ROLE')")
         ->and(config('proxyma.queue.ticketTtlMs'))->toBeInt()->toBe(60_000)
-        // The pinned Proxyma exposes its hard cap only through QueueLimits validation, so construct it.
+        ->and(config('proxyma.queue.ticketTtlMs'))->toBe(QueueLimits::MAX_TICKET_TTL_MS)
         ->and(new QueueLimits(ticketTtlMs: config('proxyma.queue.ticketTtlMs')))->toBeInstanceOf(QueueLimits::class)
         ->and(config('llm.local_route_timeout_ms'))->toBe(180_000)
         ->and(config('horizon.environments.local-core.supervisor-process-ai.maxProcesses'))->toBeLessThanOrEqual(24)

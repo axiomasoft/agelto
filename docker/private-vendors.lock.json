@@ -27,17 +27,17 @@
         "host": "github.com",
         "path": "axiomasoft/proxyma"
       },
-      "commit": "cf4f402ffba3e081e8fa7eb5add8b4c65754276b",
+      "commit": "958145256219ff998068c80766f09dd3aa0c4952",
       "packages": [
         {
           "name": "axiomasoft/proxyma-core",
           "path": "packages/core",
-          "version": "1.3.2"
+          "version": "1.4.0-RC1"
         },
         {
           "name": "axiomasoft/proxyma-filament",
           "path": "packages/filament",
-          "version": "1.3.2"
+          "version": "1.4.0-RC1"
         }
       ]
     },
@@ -82,22 +82,22 @@
         "host": "github.com",
         "path": "axiomasoft/controllm"
       },
-      "commit": "14099b38361a5ac893e676ee19bce658750208cd",
+      "commit": "d639b031a3736bd480cfa5428d894830a1ef6314",
       "packages": [
         {
           "name": "axiomasoft/controllm-core",
           "path": "packages/core",
-          "version": "1.2.0"
+          "version": "1.2.1-RC1"
         },
         {
           "name": "axiomasoft/controllm-filament",
           "path": "packages/filament",
-          "version": "1.2.0"
+          "version": "1.2.1-RC1"
         },
         {
           "name": "axiomasoft/controllm-proxyma-bridge",
           "path": "packages/proxyma-bridge",
-          "version": "1.2.0"
+          "version": "1.2.1-RC1"
         }
       ]
     },
