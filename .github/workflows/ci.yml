@@ -402,6 +402,8 @@ jobs:
       - env:
           SCOPE: ${{ inputs.scope }}
           REQUIRED: ${{ needs.changes.outputs.jobs }}
+          NEW_PHP_FILES: ${{ needs.changes.outputs.new_php_files }}
+          NEW_PHP_FILES_BASE_AVAILABLE: ${{ needs.changes.outputs.new_php_files_base_available }}
           RESULTS: ${{ toJSON(needs) }}
         run: python3 -B docker/scripts/ci/plan.py fast
 
@@ -715,10 +717,12 @@ jobs:
           python3 docker/scripts/check-coverage-floor.py tests/performance-budget.json "$report/coverage-clover.xml"
           python3 docker/scripts/check-sample-budget.py coverage tests/performance-budget.json "$report"
           base_args=()
-          if [[ "$NEW_PHP_FILES_BASE_AVAILABLE" == false ]]; then base_args=(--base-missing); fi
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_EVENT_NAME" == merge_group ]]; then
+            if [[ "$NEW_PHP_FILES_BASE_AVAILABLE" != true ]]; then base_args=(--base-missing); fi
+          fi
           python3 docker/scripts/check-new-file-coverage.py \
             --clover "$report/coverage-clover.xml" \
-            --files-json "${NEW_PHP_FILES:-[]}" \
+            --files-json "$NEW_PHP_FILES" \
             --expected-sha "$GITHUB_SHA" \
             --provenance "$report/provenance-coverage.json" \
             --summary "$GITHUB_STEP_SUMMARY" \
@@ -941,6 +945,7 @@ jobs:
           SCOPE: ${{ inputs.scope }}
           REQUIRED: ${{ needs.changes.outputs.jobs }}
           NEW_PHP_FILES: ${{ needs.changes.outputs.new_php_files }}
+          NEW_PHP_FILES_BASE_AVAILABLE: ${{ needs.changes.outputs.new_php_files_base_available }}
           RESULTS: ${{ toJSON(needs) }}
         run: python3 -B docker/scripts/ci/plan.py gate
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

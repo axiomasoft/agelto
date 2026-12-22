@@ -21,7 +21,7 @@ def normalize_path(raw: str, app_root: str | None = None) -> str:
     cwd_prefix = str(Path.cwd()).rstrip("/") + "/"
     if value.startswith(cwd_prefix):
         return value.removeprefix(cwd_prefix)
-    return value.lstrip("./")
+    return value.removeprefix("./")
 
 
 def parse_clover(clover_path: Path, app_root: str | None = None) -> dict[str, tuple[int, int]]:
@@ -32,8 +32,10 @@ def parse_clover(clover_path: Path, app_root: str | None = None) -> dict[str, tu
         metrics = file_node.find("./metrics")
         if metrics is None:
             continue
-        statements = int(metrics.attrib.get("statements", "0"))
-        covered = int(metrics.attrib.get("coveredstatements", "0"))
+        statements = int(metrics.attrib["statements"])
+        covered = int(metrics.attrib["coveredstatements"])
+        if name in stats or not 0 <= covered <= statements:
+            raise ValueError(f"Invalid or duplicate Clover metrics for {name}")
         stats[name] = (covered, statements)
     return stats
 
@@ -60,7 +62,10 @@ def evaluate(
     if not clover_path.is_file():
         return False, [], f"Clover coverage report missing: {clover_path}"
 
-    clover = parse_clover(clover_path, app_root=app_root)
+    try:
+        clover = parse_clover(clover_path, app_root=app_root)
+    except (ValueError, KeyError, ET.ParseError) as exc:
+        return False, [], f"Invalid Clover report: {exc}"
     rows: list[dict[str, object]] = []
     failed = False
     for raw_file in sorted(dict.fromkeys(files)):
@@ -113,8 +118,9 @@ def format_report(ok: bool, rows: list[dict[str, object]], note: str) -> str:
         lines.append("| File | Covered / Executable | Status | Reason |")
         lines.append("| --- | --- | --- | --- |")
         for row in rows:
+            path = str(row["path"]).replace("|", r"\|").replace("\n", r"\n").replace("\r", r"\r").replace("\x60", "%60")
             lines.append(
-                f"| `{row['path']}` | {row['covered']} / {row['statements']} | `{row['status']}` | {row['reason']} |"
+                f"| `{path}` | {row['covered']} / {row['statements']} | `{row['status']}` | {row['reason']} |"
             )
     if not ok:
         lines.append("")

@@ -150,6 +150,8 @@ class WorkflowContract(unittest.TestCase):
             evaluator = next(s for s in job["steps"] if "plan.py " + mode in s.get("run", ""))
             self.assertIn("toJSON(needs)", evaluator["env"]["RESULTS"])
             self.assertIn("needs.changes.outputs.jobs", evaluator["env"]["REQUIRED"])
+            self.assertIn("needs.changes.outputs.new_php_files", evaluator["env"]["NEW_PHP_FILES"])
+            self.assertIn("needs.changes.outputs.new_php_files_base_available", evaluator["env"]["NEW_PHP_FILES_BASE_AVAILABLE"])
         for event, scope, paths in [
             ("pull_request", "", {"app/Example.php"}), ("push", "", {"docs/dev/ci.md"}),
             ("merge_group", "", {"app/Example.php"}), ("release", "", None),

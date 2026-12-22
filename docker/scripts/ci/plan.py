@@ -132,11 +132,11 @@ def new_app_php_files(base, cwd=None):
         if code in {"R", "C"}:
             if i + 2 >= len(tokens):
                 raise ValueError(f"Malformed git diff --name-status output near {status!r}")
-            new_path = tokens[i + 2]
+            old_path, new_path = tokens[i + 1:i + 3]
             i += 3
             if code == "C" and new_path.endswith(".php"):
                 selected.add(new_path)
-            elif code == "R" and status != "R100" and new_path.endswith(".php"):
+            elif code == "R" and (status != "R100" or not old_path.endswith(".php")) and new_path.endswith(".php"):
                 selected.add(new_path)
         else:
             if i + 1 >= len(tokens):
@@ -152,10 +152,15 @@ def plan():
     event = os.environ["GITHUB_EVENT_NAME"]
     base = os.environ.get("BASE_SHA")
     paths = changed(base)
-    new_files = new_app_php_files(base)
+    new_files = new_app_php_files(base) if event in {"pull_request", "merge_group"} else []
+    if new_files is None:
+        sys.exit("Comparison base SHA is unavailable for new PHP file coverage")
+    if event in {"pull_request", "merge_group"} and not new_files and os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            print("No new app PHP files. Deletions and exact PHP renames are excluded.", file=summary)
     result = route(event, os.environ.get("SCOPE"), paths, new_php_files=new_files)
-    result["new_php_files"] = new_files if new_files is not None else []
-    result["new_php_files_base_available"] = new_files is not None
+    result["new_php_files"] = new_files
+    result["new_php_files_base_available"] = paths is not None
     migrations = set()
     if "schema" in result["jobs"]:
         if paths is None or any(p == ".squawk.toml" or p.startswith(("database/migrations/support/",
@@ -218,7 +223,20 @@ if __name__ == "__main__":
                           f"{outputs.get('digest', '')} |", file=summary)
         bad = failed(required, statuses, fast)
         event = os.getenv("GITHUB_EVENT_NAME")
-        gate_new_files = json.loads(os.getenv("NEW_PHP_FILES") or "[]")
+        raw_files = os.getenv("NEW_PHP_FILES", "" if event in {"pull_request", "merge_group"} else "[]")
+        try:
+            gate_new_files = json.loads(raw_files)
+        except json.JSONDecodeError:
+            sys.exit("Invalid or missing NEW_PHP_FILES")
+        if not isinstance(gate_new_files, list) or not all(
+                isinstance(p, str) and p.startswith("app/") and p.endswith(".php") and ".." not in p.split("/")
+                for p in gate_new_files):
+            sys.exit("Invalid NEW_PHP_FILES list")
+        if event in {"pull_request", "merge_group"}:
+            if os.getenv("NEW_PHP_FILES_BASE_AVAILABLE") != "true":
+                sys.exit("Missing comparison base for new PHP file coverage")
+            if gate_new_files and not {"coverage-shards", "coverage-merge"} <= set(required):
+                sys.exit("Missing required new PHP file coverage jobs")
         if event and event != "pull_request" and required != route(event, os.getenv("SCOPE"), None, new_php_files=gate_new_files)["jobs"]:
             sys.exit("Incomplete full CI plan")
         if not fast and not bad:

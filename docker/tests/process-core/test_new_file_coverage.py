@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -95,6 +96,7 @@ class NewFileCoverageTest(unittest.TestCase):
             (repo / 'app/Sub').mkdir(parents=True)
             (repo / 'app/ToRename.php').write_text("<?php\n// exact content line 1\n// exact content line 2\n")
             (repo / 'app/ToCopy.php').write_text("<?php\n// copied line 1\n// copied line 2\n")
+            (repo / 'app/Edited.php').write_text(''.join(f'// unique line {i:02}\n' for i in range(20)))
             (repo / 'app/ToDelete.php').write_text("<?php\n// deleted legacy class\n")
             subprocess.run(['git', 'add', '.'], cwd=repo, check=True)
             subprocess.run(['git', 'commit', '-q', '-m', 'base'], cwd=repo, check=True)
@@ -105,12 +107,36 @@ class NewFileCoverageTest(unittest.TestCase):
             (repo / 'app/ToRename.php').rename(repo / 'app/RenamedExact.php')
             (repo / 'app/CopiedNew.php').write_text((repo / 'app/ToCopy.php').read_text())
             (repo / 'app/ToDelete.php').unlink()
+            (repo / 'app/ToCopy.php').write_text('<?php // new contents')
+            (repo / 'app/Sub/Edited copy.php').write_text((repo / 'app/Edited.php').read_text().replace('19', '99'))
+            (repo / 'app/Edited.php').unlink()
             subprocess.run(['git', 'add', '-A'], cwd=repo, check=True)
             subprocess.run(['git', 'commit', '-q', '-m', 'head'], cwd=repo, check=True)
 
             detected = plan.new_app_php_files(base_sha, cwd=repo)
-            self.assertEqual(detected, ['app/CopiedNew.php', 'app/RootNew.php', 'app/Sub/NestedNew.php'])
+            self.assertEqual(detected, ['app/CopiedNew.php', 'app/RootNew.php', 'app/Sub/Edited copy.php', 'app/Sub/NestedNew.php'])
+            self.assertIsNone(plan.new_app_php_files('f' * 40, cwd=repo))
             self.assertIsNone(plan.new_app_php_files('0' * 40, cwd=repo))
+
+    def test_real_gate_checks_plan_and_both_new_file_outputs(self):
+        for event in ('pull_request', 'merge_group', 'push'):
+            for mode in ('fast', 'gate'):
+                files = ['app/New File.php']
+                jobs = plan.route(event, '', set(files), files)['jobs']
+                results = {job: {'result': 'success', 'outputs': {'digest': 'a' * 64, 'attempt': '1'}} for job in jobs}
+                def verdict(raw, available='true', required=jobs):
+                    env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_RUN_ATTEMPT='1', GITHUB_STEP_SUMMARY='',
+                               RESULTS=json.dumps(results), REQUIRED=json.dumps(required),
+                               NEW_PHP_FILES=raw, NEW_PHP_FILES_BASE_AVAILABLE=available)
+                    return subprocess.run([sys.executable, '-B', str(Path(plan.__file__)), mode],
+                                          env=env, capture_output=True, text=True)
+                valid = verdict(json.dumps(files))
+                self.assertEqual(valid.returncode, 0, valid.stderr)
+                for bad in ('', '{', '{}', 'null', '[1]'):
+                    self.assertNotEqual(verdict(bad).returncode, 0)
+                if event != 'push':
+                    self.assertNotEqual(verdict('[]', 'false').returncode, 0)
+                    self.assertNotEqual(verdict(json.dumps(files), required=[x for x in jobs if x != 'coverage-merge']).returncode, 0)
 
     def test_accepts_new_file_executed_only_in_subprocess_after_merge(self):
         sha = 'a' * 40
