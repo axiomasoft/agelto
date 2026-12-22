@@ -422,7 +422,7 @@
         },
         "current": {
             "migration_sha256": "2eee79569e67f221eade2e32adf03db1a3df128c055f3c5ca1e795ae3b20f234",
-            "ddl_sha256": "08a45ca62110c32d0f4766287249a03bbf1324008885e06d1559d8031f655e8a",
+            "ddl_sha256": "24f984bc315af4b7e91c9b8eea5ddc8d85e44e00334ad80d7ee971cd0ae7d7db",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -2505,6 +2505,130 @@
                         "tablename": "bh_profile_bindings",
                         "indexname": "bh_profile_bindings_ws_route_unique",
                         "indexdef": "CREATE UNIQUE INDEX bh_profile_bindings_ws_route_unique ON public.bh_profile_bindings USING btree (workstation_id, route_ref) WHERE (route_ref IS NOT NULL)"
+                    }
+                ]
+            },
+            "bh_task_upload_locks": {
+                "owner": "BrowseHub",
+                "retention": "runtime",
+                "definition": "CREATE TABLE public.bh_task_upload_locks (\n    task_id uuid NOT NULL,\n    operation_id uuid NOT NULL,\n    workstation_id uuid,\n    profile_name character varying(48),\n    lease_attempt integer,\n    acquired_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    expires_at timestamp with time zone NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT bh_task_upload_locks_expiry_check CHECK ((expires_at > acquired_at)),\n    CONSTRAINT bh_task_upload_locks_lease_attempt_check CHECK (((lease_attempt IS NULL) OR (lease_attempt >= 1)))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "task_id",
+                        "data_type": "uuid",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "bh_task_upload_locks",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "operation_id",
+                        "data_type": "uuid",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "bh_task_upload_locks",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "workstation_id",
+                        "data_type": "uuid",
+                        "is_nullable": "YES",
+                        "ordinal_position": 3,
+                        "table_name": "bh_task_upload_locks",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "profile_name",
+                        "data_type": "character varying",
+                        "is_nullable": "YES",
+                        "ordinal_position": 4,
+                        "table_name": "bh_task_upload_locks",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "lease_attempt",
+                        "data_type": "integer",
+                        "is_nullable": "YES",
+                        "ordinal_position": 5,
+                        "table_name": "bh_task_upload_locks",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": "clock_timestamp()",
+                        "column_name": "acquired_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 6,
+                        "table_name": "bh_task_upload_locks",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "expires_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 7,
+                        "table_name": "bh_task_upload_locks",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": "clock_timestamp()",
+                        "column_name": "updated_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
+                        "ordinal_position": 8,
+                        "table_name": "bh_task_upload_locks",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "CHECK ((expires_at > acquired_at))",
+                        "name": "bh_task_upload_locks_expiry_check",
+                        "schema": "public",
+                        "table_name": "bh_task_upload_locks",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK (((lease_attempt IS NULL) OR (lease_attempt >= 1)))",
+                        "name": "bh_task_upload_locks_lease_attempt_check",
+                        "schema": "public",
+                        "table_name": "bh_task_upload_locks",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (task_id)",
+                        "name": "bh_task_upload_locks_pkey",
+                        "schema": "public",
+                        "table_name": "bh_task_upload_locks",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE INDEX bh_task_upload_locks_expires_idx ON public.bh_task_upload_locks USING btree (expires_at)",
+                        "indexname": "bh_task_upload_locks_expires_idx",
+                        "schemaname": "public",
+                        "tablename": "bh_task_upload_locks"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX bh_task_upload_locks_pkey ON public.bh_task_upload_locks USING btree (task_id)",
+                        "indexname": "bh_task_upload_locks_pkey",
+                        "schemaname": "public",
+                        "tablename": "bh_task_upload_locks"
                     }
                 ]
             },

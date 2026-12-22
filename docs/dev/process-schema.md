@@ -2053,6 +2053,30 @@ Indexes:
 - `bh_profile_bindings_workstation_id_profile_name_unique`: `CREATE UNIQUE INDEX bh_profile_bindings_workstation_id_profile_name_unique ON public.bh_profile_bindings USING btree (workstation_id, profile_name)`
 - `bh_profile_bindings_ws_route_unique`: `CREATE UNIQUE INDEX bh_profile_bindings_ws_route_unique ON public.bh_profile_bindings USING btree (workstation_id, route_ref) WHERE (route_ref IS NOT NULL)`
 
+#### bh_task_upload_locks
+
+Retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| task_id | uuid / uuid | NO | uuid NOT NULL |
+| operation_id | uuid / uuid | NO | uuid NOT NULL |
+| workstation_id | uuid / uuid | YES | uuid |
+| profile_name | character varying / varchar | YES | character varying(48) |
+| lease_attempt | integer / int4 | YES | integer |
+| acquired_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| expires_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `bh_task_upload_locks_expiry_check`: `CHECK ((expires_at > acquired_at))`
+- `bh_task_upload_locks_lease_attempt_check`: `CHECK (((lease_attempt IS NULL) OR (lease_attempt >= 1)))`
+- `bh_task_upload_locks_pkey`: `PRIMARY KEY (task_id)`
+
+Indexes:
+- `bh_task_upload_locks_expires_idx`: `CREATE INDEX bh_task_upload_locks_expires_idx ON public.bh_task_upload_locks USING btree (expires_at)`
+- `bh_task_upload_locks_pkey`: `CREATE UNIQUE INDEX bh_task_upload_locks_pkey ON public.bh_task_upload_locks USING btree (task_id)`
+
 #### bh_tasks
 
 Retention: runtime.
