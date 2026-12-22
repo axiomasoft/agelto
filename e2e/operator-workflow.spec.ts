@@ -36,9 +36,9 @@ test('оператор исправляет некорректный адрес 
     const address = main.getByRole('textbox', { name: 'Адрес API', exact: true });
     const create = main.getByRole('button', { name: 'Создать', exact: true });
 
-    await main.getByRole('textbox', { name: /^Код провайдера/ }).fill(code);
-    await main.getByRole('textbox', { name: /^Тип подключения/ }).fill('gemini');
-    const transport = main.getByLabel(/^Тип транспорта/);
+    await main.getByRole('textbox', { name: 'Код провайдера', exact: true }).fill(code);
+    await main.getByRole('textbox', { name: 'Тип подключения', exact: true }).fill('gemini');
+    const transport = main.getByRole('combobox', { name: 'Тип транспорта', exact: true });
     await expect(transport).toHaveValue('direct_api');
     await address.fill('некорректный-адрес');
     await create.click();
@@ -50,7 +50,7 @@ test('оператор исправляет некорректный адрес 
     await address.fill(endpoint);
     await create.click();
     await expect(page).toHaveURL(/\/providers\/[^/]+\/edit$/);
-    await expect(main.getByRole('textbox', { name: /^Код провайдера/ })).toHaveValue(code);
+    await expect(main.getByRole('textbox', { name: 'Код провайдера', exact: true })).toHaveValue(code);
     await expect(address).toHaveValue(endpoint);
     await expect(transport).toHaveValue('direct_api');
     await expect(main).not.toContainText('controllm::');
