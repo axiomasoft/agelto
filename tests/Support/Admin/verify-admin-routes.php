@@ -18,11 +18,19 @@ if (count($argv) > 2 || ! in_array($mode, ['--check', '--write', '--render'], tr
 
 $app = require $root.'/bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
+// Laravel renders uncaught console exceptions without setting this standalone script's exit code.
+set_exception_handler(static function (Throwable $failure): never {
+    fwrite(STDERR, $failure->getMessage().PHP_EOL);
+    exit(1);
+});
 
-Artisan::call('route:list', [
+if (Artisan::call('route:list', [
     '--path' => 'admin',
     '--json' => true,
-]);
+]) !== 0) {
+    fwrite(STDERR, "Cannot list admin routes.\n");
+    exit(1);
+}
 
 $actualRoutes = AdminRouteInventory::collectFromJson(Artisan::output());
 $snapshotPath = $root.'/'.AdminRouteInventory::SNAPSHOT_RELATIVE_PATH;
@@ -75,7 +83,10 @@ if ($mode === '--write' || $mode === '--render') {
         exit(0);
     }
 
-    file_put_contents($snapshotPath, $rendered);
+    if (file_put_contents($snapshotPath, $rendered) !== strlen($rendered)) {
+        fwrite(STDERR, "Cannot write admin route snapshot.\n");
+        exit(1);
+    }
 
     echo json_encode([
         'mode' => 'write',

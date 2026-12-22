@@ -23,7 +23,11 @@ if ($mode === '--write') {
         fwrite(STDERR, "Failed to create fixture directory: {$directory}\n");
         exit(1);
     }
-    file_put_contents($fixturePath, CorePerimeterInventory::render($actual));
+    $rendered = CorePerimeterInventory::render($actual);
+    if (file_put_contents($fixturePath, $rendered) !== strlen($rendered)) {
+        fwrite(STDERR, "Cannot write core perimeter snapshot.\n");
+        exit(1);
+    }
     echo json_encode([
         'mode' => 'write',
         'fixture' => CorePerimeterInventory::FIXTURE_RELATIVE_PATH,
