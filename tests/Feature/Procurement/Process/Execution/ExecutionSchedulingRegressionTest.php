@@ -62,6 +62,7 @@ use App\Repositories\Procurement\Process\Projection\RecoveryRepository;
 use App\Repositories\Procurement\Process\Work\AdmissionRepository;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\PartitionCoverage;
 use App\Services\Procurement\Document\DocumentStorageReconciler;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
@@ -530,6 +531,9 @@ test('CapacityWait не ломает projectionLag и RetentionService, огра
     }
 
     // Inject a pre-fix historical capacity_wait transition row (no outbox, no receipt) aged 400 days on terminal listingA.
+    $historicalDays = [now('UTC')->subDays(400), now('UTC')->subDays(399)];
+    app(PartitionCoverage::class)->ensureMonths('prc_process_transitions', $historicalDays);
+    app(PartitionCoverage::class)->ensureDays('prc_process_projection_receipts', $historicalDays);
     $legacyEventId = LedgerFixtures::uuid();
     $maxSeq = (int) DB::table('prc_process_transitions')->where('work_id', $listingA->value->value)->max('entity_seq');
     DB::insert(

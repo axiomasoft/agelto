@@ -469,10 +469,15 @@ test('AC-3: intel:partitions:ensure динамически обнаружива�
     $repository = app(IntelPartitionRepository::class);
     $manager = app(IntelPartitionManager::class);
 
-    expect($repository->discoverPartitionedTables())->toBe([
+    $parents = [
         'intel_document_sections',
         'intel_document_syntheses',
-    ]);
+        'intel_entity_tags',
+        'intel_package_membership_events',
+        'intel_review_sentences',
+        'intel_searchable_facts',
+    ];
+    expect($repository->discoverPartitionedTables())->toBe($parents);
 
     // Создаём новую партиционированную таблицу intel_dynamic_probe во время теста,
     // чтобы доказать динамическое обнаружение через pg_partitioned_table без правок реестра.
@@ -498,7 +503,7 @@ test('AC-3: intel:partitions:ensure динамически обнаружива�
         $intel->statement("CREATE INDEX {$probeTable}_meta_gin_idx ON {$probeTable} USING gin (meta)");
 
         // Первый прогон Artisan-команды для опорного месяца 2027-06:
-        // создаёт [-1 .. +3] (2027_05 .. 2027_09) на всех трёх таблицах и переводит старый GIN (2025_01) в fastupdate=off.
+        // создаёт [-1 .. +3] (2027_05 .. 2027_09) на всех таблицах и переводит старый GIN (2025_01) в fastupdate=off.
         $exit1 = Artisan::call('intel:partitions:ensure', [
             '--reference-month' => '2027-06',
             '--months' => '3',
@@ -510,16 +515,14 @@ test('AC-3: intel:partitions:ensure динамически обнаружива�
         /** @var array{tables: list<string>, created_partitions: list<string>, frozen_gin_indexes: list<string>} $firstRun */
         $firstRun = json_decode(trim(Artisan::output()), true, 512, JSON_THROW_ON_ERROR);
 
-        expect($firstRun['tables'])->toBe([
-            'intel_document_sections',
-            'intel_document_syntheses',
-            $probeTable,
-        ]);
+        $expected = [...$parents, $probeTable];
+        sort($expected);
+        expect($firstRun['tables'])->toBe($expected);
 
         foreach (['2027_05', '2027_06', '2027_07', '2027_08', '2027_09'] as $suffix) {
-            expect($firstRun['created_partitions'])->toContain("{$probeTable}_{$suffix}")
-                ->and($firstRun['created_partitions'])->toContain("intel_document_syntheses_{$suffix}")
-                ->and($firstRun['created_partitions'])->toContain("intel_document_sections_{$suffix}");
+            foreach ($expected as $parent) {
+                expect($firstRun['created_partitions'])->toContain("{$parent}_{$suffix}");
+            }
         }
 
         expect($firstRun['frozen_gin_indexes'])->not->toBeEmpty();
@@ -567,7 +570,7 @@ test('AC-3: intel:partitions:ensure динамически обнаружива�
         expect(Artisan::call('intel:partitions:ensure', ['--reference-month' => '2027-99']))->toBe(2);
     } finally {
         $intel->statement("DROP TABLE IF EXISTS {$probeTable}");
-        foreach (['intel_document_sections', 'intel_document_syntheses'] as $parent) {
+        foreach ($parents as $parent) {
             foreach (['2027_05', '2027_06', '2027_07', '2027_08', '2027_09'] as $suffix) {
                 $partition = "{$parent}_{$suffix}";
                 $exists = $intel->selectOne(
