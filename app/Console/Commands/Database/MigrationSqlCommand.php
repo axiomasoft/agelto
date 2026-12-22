@@ -100,6 +100,7 @@ final class MigrationSqlCommand extends Command
                 fn (array $query): string => $this->terminated($connection, $query['query'], $query['bindings']),
                 $writes,
             ));
+
             return $transactional && $statements !== [] ? ['BEGIN;', ...$statements, 'COMMIT;'] : $statements;
         });
     }
