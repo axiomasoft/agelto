@@ -12,6 +12,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Throwable;
@@ -169,7 +170,7 @@ final readonly class TransitionsPartitionPreDropHook implements PartitionPreDrop
 
             $compressed = $this->compressWithZstd($rawPath, $zstPath);
             $archiveSha256 = hash_file('sha256', $zstPath);
-            if (! is_string($archiveSha256) || $archiveSha256 === '') {
+            if ($archiveSha256 === false) {
                 throw new RuntimeException('Failed to hash compressed archive file.');
             }
 
@@ -185,7 +186,7 @@ final readonly class TransitionsPartitionPreDropHook implements PartitionPreDrop
                 'raw_sha256' => $export['raw_sha256'],
                 'archive_bytes' => $compressed,
                 'archive_sha256' => $archiveSha256,
-                'min_audit_retention_days' => (int) config('partitioning.cold_archive.transitions.min_audit_retention_days', 365),
+                'min_audit_retention_days' => Config::integer('partitioning.cold_archive.transitions.min_audit_retention_days', 365),
                 'archived_at' => Carbon::now('UTC')->toIso8601String(),
             ];
 
@@ -269,7 +270,7 @@ final readonly class TransitionsPartitionPreDropHook implements PartitionPreDrop
                 throw new RuntimeException('zstd_compress failed.');
             }
             $written = file_put_contents($targetPath, $compressed);
-            if ($written !== strlen($compressed)) {
+            if ($written === false || $written !== strlen($compressed)) {
                 throw new RuntimeException('Failed to write zstd archive file.');
             }
 

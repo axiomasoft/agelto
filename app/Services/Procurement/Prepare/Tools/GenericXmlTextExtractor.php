@@ -185,8 +185,7 @@ final readonly class GenericXmlTextExtractor
         $utf8 = (string) $decoded;
         if (preg_match('/^\s*<\?xml\b[^>]*\bencoding\s*=\s*(["\'])(windows-1251|cp1251)\1/i', $utf8) === 1
             || ! mb_check_encoding($utf8, 'UTF-8')) {
-            $converted = mb_convert_encoding($utf8, 'UTF-8', 'Windows-1251');
-            $utf8 = is_string($converted) ? $converted : $utf8;
+            $utf8 = mb_convert_encoding($utf8, 'UTF-8', 'Windows-1251');
         }
 
         $normalizedDecl = preg_replace(

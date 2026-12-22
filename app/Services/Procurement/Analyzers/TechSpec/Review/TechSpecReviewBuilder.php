@@ -183,7 +183,7 @@ final readonly class TechSpecReviewBuilder
                 $droppedPhrases[] = [
                     'text' => $text,
                     'reason' => $hasWithdrawn ? self::REASON_CLAIM_WITHDRAWN : self::REASON_UNSUPPORTED_CLAIM,
-                    'claim_ids' => array_values($item->claimIds),
+                    'claim_ids' => $item->claimIds,
                 ];
 
                 continue;
@@ -324,8 +324,7 @@ final readonly class TechSpecReviewBuilder
 
         foreach ($claim->evidence as $ev) {
             $fragmentId = $this->extractFragmentId($ev);
-            $locator = is_array($ev['locator'] ?? null) ? $ev['locator'] : null;
-            $quote = is_string($ev['quote'] ?? null) ? $ev['quote'] : null;
+            [$locator, $quote] = $this->navigationEvidence($ev);
 
             if ($fragmentId === null || $locator === null) {
                 return [
@@ -516,10 +515,7 @@ final readonly class TechSpecReviewBuilder
         }
 
         foreach ($ranges as $range) {
-            $formatted = $this->formatNumericRange($range);
-            if ($formatted !== null) {
-                $clauses[] = $formatted;
-            }
+            $clauses[] = $this->formatNumericRange($range);
         }
 
         if ($quantities !== []) {
@@ -559,7 +555,7 @@ final readonly class TechSpecReviewBuilder
         return trim($quantityRaw).' '.$noun;
     }
 
-    private function formatNumericRange(ValidatedClaim $range): ?string
+    private function formatNumericRange(ValidatedClaim $range): string
     {
         $unit = trim($range->unitRaw);
         $suffix = $unit !== '' ? ' '.$unit : '';
@@ -627,6 +623,18 @@ final readonly class TechSpecReviewBuilder
         usort($targets, static fn (NavigationTarget $a, NavigationTarget $b): int => strcmp($a->identityKey(), $b->identityKey()));
 
         return $targets;
+    }
+
+    /**
+     * @param  array<string, mixed>  $evidence
+     * @return array{array<array-key, mixed>|null, string|null}
+     */
+    private function navigationEvidence(array $evidence): array
+    {
+        return [
+            is_array($evidence['locator'] ?? null) ? $evidence['locator'] : null,
+            is_string($evidence['quote'] ?? null) ? $evidence['quote'] : null,
+        ];
     }
 
     /**
