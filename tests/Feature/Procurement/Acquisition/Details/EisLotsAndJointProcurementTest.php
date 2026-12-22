@@ -202,15 +202,16 @@ function runLotDetailFinalization(
     );
 }
 
-test('AC-1: миграции intel_lot_profiles (без FK до 04.2) и prc_bids lot_id UNIQUE (NULLS NOT DISTINCT) корректны и чисто откатываются через down()', function (): void {
+test('AC-1: миграции intel_lot_profiles (FK таксономии 04.2) и prc_bids lot_id UNIQUE (NULLS NOT DISTINCT) корректны и чисто откатываются через down()', function (): void {
     $intel = DB::connection('intel');
     $pgsql = DB::connection('pgsql');
 
-    // 1. intel_lot_profiles существует только в agelto_intel_test, не партиционирована и не имеет FK (до 04.2).
+    // 1. intel_lot_profiles существует только в agelto_intel_test, не партиционирована и ссылается на справочник таксономии.
     expect($pgsql->select("SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname = 'intel_lot_profiles'"))->toBe([])
         ->and($intel->select("SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname = 'intel_lot_profiles'"))->toHaveCount(1)
         ->and($intel->select("SELECT 1 FROM pg_partitioned_table pt JOIN pg_class c ON c.oid = pt.partrelid WHERE c.relname = 'intel_lot_profiles'"))->toBe([])
-        ->and($intel->select("SELECT conname FROM pg_constraint WHERE conrelid = 'public.intel_lot_profiles'::regclass AND contype = 'f'"))->toBe([]);
+        ->and($intel->select("SELECT conname, confrelid::regclass::text AS target FROM pg_constraint WHERE conrelid = 'public.intel_lot_profiles'::regclass AND contype = 'f'"))
+        ->toEqual([(object) ['conname' => 'intel_lot_profiles_primary_category_fk', 'target' => 'intel_taxonomy_terms']]);
 
     $intelIndexes = array_column(
         $intel->select("SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'intel_lot_profiles'"),
@@ -240,10 +241,12 @@ test('AC-1: миграции intel_lot_profiles (без FK до 04.2) и prc_bid
     ]))->toThrow(QueryException::class);
 
     // Откат и повторное применение intel миграции.
-    $intelMigrationPath = 'database/migrations/intel/2026_12_21_000001_create_intel_lot_profiles_table.php';
+    $steps = $intel->table('migrations')->where('migration', '>=', '2026_12_21_000001_create_intel_lot_profiles_table')->count();
+    $intelMigrationPath = 'database/migrations/intel';
     expect(Artisan::call('migrate:rollback', [
         '--database' => 'intel',
         '--path' => $intelMigrationPath,
+        '--step' => $steps,
         '--force' => true,
         '--no-interaction' => true,
     ]))->toBe(0);

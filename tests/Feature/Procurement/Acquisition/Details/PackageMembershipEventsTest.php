@@ -366,11 +366,13 @@ test('AC-1: intel_package_membership_events партиционирована п�
                 'intel_package_membership_events_2028_09',
             );
 
-        // Откат миграции (step=1) чисто удаляет таблицу и все партиции, не затрагивая agelto_test.
+        $migration = '2026_12_20_000002_create_intel_package_membership_events_table';
+        $steps = $intel->table('migrations')->where('migration', '>=', $migration)->orderBy('migration')->pluck('migration');
+        expect($steps->first())->toBe($migration);
         expect(Artisan::call('migrate:rollback', [
             '--database' => 'intel',
-            '--path' => 'database/migrations/intel',
-            '--step' => 1,
+            '--path' => "database/migrations/intel/{$migration}.php",
+            '--step' => $steps->count(),
             '--force' => true,
             '--no-interaction' => true,
         ]))->toBe(0);
@@ -390,7 +392,7 @@ test('AC-1: intel_package_membership_events партиционирована п�
         expect(app(IntelPartitionRepository::class)->discoverPartitionedTables())
             ->toContain('intel_package_membership_events');
     } finally {
-        foreach (['intel_document_sections', 'intel_document_syntheses'] as $parent) {
+        foreach (app(IntelPartitionRepository::class)->discoverPartitionedTables() as $parent) {
             foreach (['2028_05', '2028_06', '2028_07', '2028_08', '2028_09'] as $suffix) {
                 $partition = "{$parent}_{$suffix}";
                 $exists = $intel->selectOne(
