@@ -24,6 +24,7 @@ use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
@@ -301,6 +302,34 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
             || $parent->nullableInt('current_version_id') !== $input->documentVersionId
             || LedgerRow::one('SELECT id FROM prc_document_versions WHERE id=? AND document_id=?', [$input->documentVersionId, $result->head->documentId]) === null) {
             throw new DocumentHeadChanged('Expanded archive parent head changed.');
+        }
+
+        $expected = $result->expandedChildDocumentIds;
+        sort($expected, SORT_NUMERIC);
+        $stored = array_map(
+            static fn (LedgerRow $row): int => $row->int('document_id'),
+            LedgerRow::all('SELECT v.document_id FROM prc_document_versions v
+                JOIN prc_documents d ON d.id=v.document_id AND d.current_version_id=v.id
+                WHERE v.parent_version_id=? AND d.parent_document_id=? ORDER BY v.document_id FOR SHARE OF d',
+                [$input->documentVersionId, $result->head->documentId]),
+        );
+        $count = $result->expectedFiles ?? count($expected);
+        $complete = $count > 0 && $count === count($expected) && $stored === $expected
+            && count($result->exclusions) === $result->skippedEntries;
+        DB::insert("INSERT INTO prc_document_version_runtime_states
+            (document_version_id, namespace, payload, expires_at, created_at, updated_at)
+            VALUES (?, 'archive_inventory', ?::jsonb, NULL, clock_timestamp(), clock_timestamp())
+            ON CONFLICT (document_version_id, namespace) DO UPDATE SET payload=EXCLUDED.payload, expires_at=NULL, updated_at=clock_timestamp()",
+            [$input->documentVersionId, json_encode([
+                'children' => $stored, 'skipped' => $result->skippedEntries, 'exclusions' => $result->exclusions,
+                'expected' => $count, 'complete' => $complete,
+            ], JSON_THROW_ON_ERROR)]);
+
+        if (! $complete) {
+            return $this->storeUnprocessable($input, new UnprocessableDocumentResult(
+                $result->head, UnprocessableReason::ArchiveUnsupported,
+                sprintf('archive_members_mismatch expected=%d current=%d skipped=%d', $count, count($stored), $result->skippedEntries),
+            ));
         }
 
         DB::update("UPDATE prc_documents SET status='expanded', unprocessable_reason=NULL, last_error=NULL, updated_at=clock_timestamp() WHERE id=?", [$result->head->documentId]);

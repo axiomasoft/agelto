@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Prepare\Gsfx;
 
 use App\Dto\Procurement\Prepare\Gsfx\GsfxAddZatr;
 use App\Dto\Procurement\Prepare\Gsfx\GsfxAddZatrGlava;
+use App\Dto\Procurement\Prepare\Gsfx\GsfxChapter;
 use App\Dto\Procurement\Prepare\Gsfx\GsfxDocument;
 use App\Dto\Procurement\Prepare\Gsfx\GsfxPassport;
 use App\Dto\Procurement\Prepare\Gsfx\GsfxWorkType;
@@ -40,6 +41,10 @@ final readonly class GsfxReader
         $this->xmlParser->tallyUnreadAttributes($xml, 'Document', [], $unmapped);
 
         $chapters = $this->xmlParser->parseChapters($xml, $unmapped);
+        $sourcePositions = $xml->xpath('//*[local-name()="Position"]');
+        if (! is_array($sourcePositions) || count($sourcePositions) !== $this->countPositions($chapters)) {
+            throw new GsfxUnreadableException('Не все позиции XML попали в разделы сметы.');
+        }
         $workTypeGroups = $this->parseWorkTypeGroups($xml, $unmapped);
         $addZatrGlavas = $this->parseAddZatrGlavas($xml, $unmapped);
         $indexCatalog = $this->xmlParser->parseIndexCatalog($xml, $unmapped);
@@ -52,7 +57,7 @@ final readonly class GsfxReader
         $this->tallyUnmappedTopLevel($xml, $unmapped);
 
         return new GsfxDocument(
-            passport: $this->parsePassport($this->decode($propertiesRaw)),
+            passport: $this->parsePassport($this->decode($propertiesRaw), $xml),
             chapters: $chapters,
             work_type_groups: $workTypeGroups,
             add_zatr_glavas: $addZatrGlavas,
@@ -60,6 +65,17 @@ final readonly class GsfxReader
             coefficients: $coefficients,
             unmapped: $unmapped,
         );
+    }
+
+    /** @param list<GsfxChapter> $chapters */
+    private function countPositions(array $chapters): int
+    {
+        $count = 0;
+        foreach ($chapters as $chapter) {
+            $count += count($chapter->positions) + $this->countPositions($chapter->chapters);
+        }
+
+        return $count;
     }
 
     private function guardAgainstXxe(string $rawXml): void
@@ -132,7 +148,7 @@ final readonly class GsfxReader
         return $xml;
     }
 
-    private function parsePassport(string $propertiesUtf8): GsfxPassport
+    private function parsePassport(string $propertiesUtf8, SimpleXMLElement $xml): GsfxPassport
     {
         $pairs = [];
         $lines = preg_split('/\r\n|\r|\n/', $propertiesUtf8);
@@ -153,6 +169,17 @@ final readonly class GsfxReader
 
             [$key, $value] = $parts;
             $pairs[trim($key)] = trim($value);
+        }
+
+        // Standalone XML exports carry passport fields in attributes instead of Properties.txt.
+        if (isset($xml['ProgramVersion'])) {
+            $pairs['GSmetaVersion'] ??= (string) $xml['ProgramVersion'];
+        }
+        if (isset($xml->Properties['LocNum'])) {
+            $pairs['Attribs.LocNum'] ??= (string) $xml->Properties['LocNum'];
+        }
+        if (isset($xml->Properties['Object'])) {
+            $pairs['Attribs.ObjName'] ??= (string) $xml->Properties['Object'];
         }
 
         return new GsfxPassport(
