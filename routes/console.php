@@ -19,10 +19,6 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('partitions:maintain')->hourly()->withoutOverlapping(60);
-Schedule::command('intel:partitions:ensure')
-    ->daily()
-    ->withoutOverlapping(60)
-    ->when(static fn (): bool => $hasTable('intel_document_syntheses', 'intel'));
 Schedule::call(ApplicationReadiness::recordSchedulerHeartbeat(...))->everyMinute();
 Schedule::command('browsehub:legacy-observation --sample')->everyMinute()->onOneServer();
 
@@ -62,6 +58,11 @@ $hasTable = (static function (): Closure {
         }
     };
 })();
+
+Schedule::command('intel:partitions:ensure')
+    ->daily()
+    ->withoutOverlapping(60)
+    ->when(static fn (): bool => $hasTable('intel_document_syntheses', 'intel'));
 
 $opsEnabled = static function () use ($hasTable): bool {
     if (! $hasTable('prc_settings') || ! $hasTable('prc_ops_checks') || ! $hasTable('prc_ops_deliveries')) {
