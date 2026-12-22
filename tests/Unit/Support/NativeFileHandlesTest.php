@@ -111,7 +111,7 @@ test('обёртки потоков сохраняют параметры PHP и
         descriptor_spec: [1 => ['pipe', 'w']],
         pipes: $pipes,
         cwd: base_path('tests'),
-        env_vars: ['CHECK_SHIM' => 'ok'],
+        env_vars: ['CHECK_SHIM' => 'ok', 'PHP_MEMORY_LIMIT' => '256M'],
         options: ['bypass_shell' => true],
     );
     expect(stream_get_contents($pipes[1]))->toBe(base_path('tests').'ok');
