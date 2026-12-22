@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\DB;
 use Spatie\LaravelSettings\Migrations\SettingsMigration;
 
 return new class extends SettingsMigration
@@ -21,9 +22,20 @@ return new class extends SettingsMigration
 
     public function up(): void
     {
+        // The settings have natural keys. No generated ID is needed, including on migrate --pretend.
+        $now = now();
+        $rows = [];
         foreach (self::DEFAULTS as $name => $value) {
-            $this->migrator->add("ops_supervisor.{$name}", $value);
+            $rows[] = [
+                'group' => 'ops_supervisor',
+                'name' => $name,
+                'payload' => json_encode($value, JSON_THROW_ON_ERROR),
+                'locked' => false,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
         }
+        DB::table('prc_settings')->insert($rows);
     }
 
     public function down(): void

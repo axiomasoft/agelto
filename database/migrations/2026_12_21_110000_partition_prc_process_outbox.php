@@ -21,11 +21,12 @@ return new class extends Migration
         DB::statement("SET LOCAL lock_timeout = '5s'");
 
         // 1. Освобождаем имена исходной таблицы и её индексов/ограничений для cutover.
-        DB::statement('ALTER TABLE prc_process_outbox RENAME TO prc_process_outbox_legacy');
-        DB::statement('ALTER TABLE prc_process_outbox_legacy RENAME CONSTRAINT prc_process_outbox_pkey TO prc_process_outbox_legacy_pkey');
-        DB::statement('ALTER TABLE prc_process_outbox_legacy RENAME CONSTRAINT prc_process_outbox_dedup_key_unique TO prc_process_outbox_legacy_dedup_key_unique');
-        DB::statement('ALTER INDEX IF EXISTS prc_process_outbox_pending_idx RENAME TO prc_process_outbox_legacy_pending_idx');
-        DB::statement('ALTER INDEX IF EXISTS prc_process_outbox_published_idx RENAME TO prc_process_outbox_legacy_published_idx');
+        // ADR 0012: транзакция сохраняет публичные имена при замене на PARTITION BY.
+        // FK и CHECK локальны для исходных таблиц и остаются на них до удаления.
+        DB::statement("-- squawk-ignore renaming-table\nALTER TABLE prc_process_outbox RENAME TO prc_process_outbox_legacy");
+        DB::statement("-- squawk-ignore renaming-object\nALTER TABLE prc_process_outbox_legacy RENAME CONSTRAINT prc_process_outbox_pkey TO prc_process_outbox_legacy_pkey");
+        DB::statement("-- squawk-ignore renaming-object\nALTER INDEX IF EXISTS prc_process_outbox_pending_idx RENAME TO prc_process_outbox_legacy_pending_idx");
+        DB::statement("-- squawk-ignore renaming-object\nALTER INDEX IF EXISTS prc_process_outbox_published_idx RENAME TO prc_process_outbox_legacy_published_idx");
 
         // 2. Создаём партиционированную prc_process_outbox (storage params задаются на template/дочерних партициях).
         DB::statement(<<<'SQL'
@@ -119,9 +120,9 @@ return new class extends Migration
 
         // Если в legacy-таблице есть горячие или недоставленные строки старше вчера, создаём партиции для их дат до переноса.
         $legacyDays = DB::select(<<<'SQL'
-            SELECT DISTINCT date_trunc('day', LEAST(available_at, COALESCE(published_at, clock_timestamp()), clock_timestamp()) AT TIME ZONE 'UTC')::date AS day_utc
+            SELECT DISTINCT date_trunc('day', LEAST(available_at, COALESCE(published_at, transaction_timestamp()), transaction_timestamp()) AT TIME ZONE 'UTC')::date AS day_utc
             FROM prc_process_outbox_legacy
-            WHERE published_at IS NULL OR published_at >= clock_timestamp() - interval '72 hours'
+            WHERE published_at IS NULL OR published_at >= transaction_timestamp() - interval '72 hours'
             ORDER BY 1
             SQL);
         $coverage = app(PartitionCoverage::class);
@@ -161,18 +162,31 @@ return new class extends Migration
                 message_id, dedup_key, kind, payload, payload_schema_version,
                 available_at, claim_token, claim_until, published_at,
                 attempts, last_error_code, apply_failures,
-                LEAST(available_at, COALESCE(published_at, clock_timestamp()), clock_timestamp())
+                LEAST(available_at, COALESCE(published_at, transaction_timestamp()), transaction_timestamp())
               FROM prc_process_outbox_legacy
-              WHERE published_at IS NULL OR published_at >= clock_timestamp() - interval '72 hours'
+              WHERE published_at IS NULL OR published_at >= transaction_timestamp() - interval '72 hours'
               RETURNING dedup_key, created_at
             )
             INSERT INTO prc_process_outbox_dedup (dedup_key, created_at)
             SELECT dedup_key, created_at
             FROM migrated
-            ON CONFLICT (dedup_key) DO NOTHING
             SQL);
 
-        DB::statement('DROP TABLE prc_process_outbox_legacy');
+        // Discard only expired publications. Any missing message or dedup key aborts the swap.
+        DB::unprepared(<<<'SQL'
+            DO $$
+            DECLARE
+                expected bigint;
+            BEGIN
+                SELECT count(*) INTO expected FROM prc_process_outbox_legacy
+                WHERE published_at IS NULL OR published_at >= transaction_timestamp() - interval '72 hours';
+                IF expected <> (SELECT count(*) FROM prc_process_outbox)
+                   OR expected <> (SELECT count(*) FROM prc_process_outbox_dedup) THEN
+                    RAISE EXCEPTION 'Incomplete outbox migration';
+                END IF;
+            END $$;
+            SQL);
+        DB::statement("-- squawk-ignore ban-drop-table\nDROP TABLE prc_process_outbox_legacy");
     }
 
     public function down(): void

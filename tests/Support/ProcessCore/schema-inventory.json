@@ -421,7 +421,7 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "2eee79569e67f221eade2e32adf03db1a3df128c055f3c5ca1e795ae3b20f234",
+            "migration_sha256": "96473604952de0305ae57f4e40ca9e2916f7037882fbec6c51e8ce530c11bb75",
             "ddl_sha256": "24f984bc315af4b7e91c9b8eea5ddc8d85e44e00334ad80d7ee971cd0ae7d7db",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
@@ -1176,7 +1176,7 @@
         },
         {
             "path": "database/migrations/2026_12_18_130000_create_discovery_schema.php",
-            "sha256": "e466bb4e58ed7b847d0eaabb44e99e8d369c1e4860dc2b5ca022dc8a645cb20f",
+            "sha256": "30ae351c997437d7ea95d570e3b05bf9e95462c5cafbb7d85598e8661206b559",
             "action": "keep",
             "owner_item": "W2",
             "reason": "Схема Discovery, история выборок, вызовов и решений."
@@ -1190,7 +1190,7 @@
         },
         {
             "path": "database/migrations/2026_12_18_130100_create_ops_supervisor_settings.php",
-            "sha256": "6c9405ca8e00f3783c100c88abd6eb2055782f28fbed8b42d1235649b697ba0f",
+            "sha256": "869610ad72d0234468c780d47ac0b25c0df5f752566417c4b7badfed3faae29c",
             "action": "keep",
             "owner_item": "W2",
             "reason": "Начальные настройки наблюдения Ops."
@@ -1211,7 +1211,7 @@
         },
         {
             "path": "database/migrations/2026_12_20_100000_analysis_recipes_add_hash.php",
-            "sha256": "66004462d04cc1f0a1881fd1f73849d4bd64cde501a841cea41bbe7e25d51572",
+            "sha256": "15505c3e91305912541c11236220a0ca1bd04a79f97b35718a026c334d92ab45",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Словарь неизменяемых рецептов анализа, backfill по существующему recipe_hash, переходный sync-триггер и внешний ключ."
@@ -1232,21 +1232,21 @@
         },
         {
             "path": "database/migrations/2026_12_20_130000_analysis_recipes_drop_json.php",
-            "sha256": "ba8aeaef4fdf816c7b3bd1f066f197be400b86ab26e468237421dffb72db426c",
+            "sha256": "5e5959cbe89cc925677b138b12d16b948c784b16ee25f1254861b6fe9b18f29c",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Удаление дублирующей колонки prc_analysis_runs.recipe_json и переходного sync-триггера после fail-closed проверки 100% соответствия prc_analysis_recipes."
         },
         {
             "path": "database/migrations/2026_12_21_100000_prc_eis_details_nullable_booleans.php",
-            "sha256": "57fb48025ed64babcefdbbd51a35747070af8a767ab89b2174d8d4b5b07545cc",
+            "sha256": "9e9f771827982f1d8d759bead9f8e04236f290ca4bf9c41c840685c3df200b7d",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Снятие NOT NULL и DEFAULT false с 5 булевых флагов prc_eis_details (bid_security_required, performance_security_required, is_smp_only, anti_dumping_applied, treasury_support) для различения NULL (не наблюдалось) и false (явно не требуется)."
         },
         {
             "path": "database/migrations/2026_12_21_110000_partition_prc_process_outbox.php",
-            "sha256": "cf02679cbe98b4052fdfa86fad9eff30b9cdb665a77654b6a49a6afd4d2cd985",
+            "sha256": "282b054c1f0aad12b50066ffe9cc404493fb08846611187ebb09d02c8db543fa",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Дневное партиционирование prc_process_outbox по RANGE (created_at) с PK (created_at, message_id), глобальная таблица идемпотентности prc_process_outbox_dedup, DLQ prc_process_outbox_dead и частичный индекс (dedup_key) WHERE published_at IS NULL."
@@ -1274,7 +1274,7 @@
         },
         {
             "path": "database/migrations/2026_12_21_150000_partition_transitions_and_receipts.php",
-            "sha256": "02838e6f759367e889477f2fb2734f693ffd7215c2ee4e125cf984069ec4bb21",
+            "sha256": "6ed8ddde73355e58599b7f57a336b4cb5320f0bc8c3d593ff9c8cab15049e873",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Месячное партиционирование prc_process_transitions по occurred_at (PK (occurred_at, event_id), удаление occurred_idx, occurred_at в 4 *_seq_unique) и дневное партиционирование prc_process_projection_receipts по event_occurred_at (PK (projector_key, event_occurred_at, event_id), applied_generation, снятие FK ON DELETE RESTRICT) по ADR 0012 (M3.2)."

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Process\Process;
 use Tests\Support\ProcessCore\SchemaInventory;
@@ -368,4 +369,26 @@ test('AC-2 идемпотентность: projection_sha256, verify-schema.php 
         ->and($out1)->toBe($out2)
         ->and(json_decode($out1, associative: true, flags: JSON_THROW_ON_ERROR))
         ->toBe(['schema_inventory_violations' => []]);
+});
+
+test('домен discovery принимает только 64 строчные шестнадцатеричные цифры', function (): void {
+    $digest = str_repeat('af', 32);
+    expect(DB::scalar('SELECT ?::discovery.sha256', [$digest]))->toBe($digest);
+    foreach ([strtoupper($digest), substr($digest, 1), $digest.'0', str_repeat('g', 64)] as $invalid) {
+        expect(fn () => DB::transaction(static fn () => DB::scalar('SELECT ?::discovery.sha256', [$invalid])))
+            ->toThrow(QueryException::class, '23514');
+    }
+});
+
+test('пять флагов ЕИС допускают неизвестное значение без подстановки false', function (): void {
+    $flags = ['anti_dumping_applied', 'bid_security_required', 'is_smp_only', 'performance_security_required', 'treasury_support'];
+    expect(DB::table('information_schema.columns')
+        ->where('table_schema', 'public')
+        ->where('table_name', 'prc_eis_details')
+        ->where('data_type', 'boolean')
+        ->whereIn('column_name', $flags)
+        ->where('is_nullable', 'YES')
+        ->whereNull('column_default')
+        ->orderBy('column_name')
+        ->pluck('column_name')->all())->toBe($flags);
 });

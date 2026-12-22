@@ -84,3 +84,40 @@ test('отклоняет отсутствующий файл и файл, кот
         ->and(Artisan::call('db:migration-sql', ['paths' => [$notMigration]]))->toBe(2)
         ->and(Artisan::output())->toContain('must return an anonymous Migration instance');
 });
+
+test('начальные настройки Ops вставляются одним запросом без чтения сгенерированных id', function (): void {
+    $path = database_path('migrations/2026_12_18_130100_create_ops_supervisor_settings.php');
+    expect(Artisan::call('db:migration-sql', ['paths' => [$path]]))->toBe(0);
+    $sql = Artisan::output();
+    expect(substr_count($sql, 'insert into "prc_settings"'))->toBe(1)
+        ->and(substr_count($sql, "'ops_supervisor'"))->toBe(10)
+        ->and($sql)->toContain("'mode', '\"off\"'", "'disk_critical_pct', '90'")
+        ->not->toContain('returning');
+});
+
+test('исключения при замене таблиц ограничены переносом имён и удалением проверенных источников', function (string $file, array $tables): void {
+    $path = database_path('migrations/'.$file);
+    expect(Artisan::call('db:migration-sql', ['paths' => [$path]]))->toBe(0);
+    $sql = Artisan::output();
+    expect($sql)->toContain("BEGIN;\nSET LOCAL lock_timeout = '5s';")
+        ->and(trim($sql))->toEndWith('COMMIT;')
+        ->and(substr_count($sql, 'DROP TABLE '))->toBe(count($tables))
+        ->and($sql)->not->toContain('DROP CONSTRAINT', 'ON CONFLICT');
+    foreach ($tables as $table) {
+        expect($sql)->toContain("-- squawk-ignore renaming-table\nALTER TABLE {$table} RENAME TO {$table}_legacy;")
+            ->toContain("CREATE TABLE {$table} (", "INSERT INTO {$table} (")
+            ->toContain("-- squawk-ignore ban-drop-table\nDROP TABLE {$table}_legacy;")
+            ->and(strpos($sql, "RAISE EXCEPTION 'Incomplete"))->toBeInt()->toBeLessThan(strpos($sql, "DROP TABLE {$table}_legacy;"));
+    }
+    foreach (explode("\n", $sql) as $i => $line) {
+        if (str_starts_with($line, '-- squawk-ignore ')) {
+            expect($line)->toBeIn(['-- squawk-ignore renaming-table', '-- squawk-ignore renaming-object', '-- squawk-ignore ban-drop-table']);
+            if ($line === '-- squawk-ignore renaming-object') {
+                expect(explode("\n", $sql)[$i + 1] ?? '')->toMatch('/^ALTER (INDEX|TABLE) .* RENAME (CONSTRAINT .* )?TO prc_process_\w+_legacy_\w+;$/');
+            }
+        }
+    }
+})->with([
+    ['2026_12_21_110000_partition_prc_process_outbox.php', ['prc_process_outbox']],
+    ['2026_12_21_150000_partition_transitions_and_receipts.php', ['prc_process_projection_receipts', 'prc_process_transitions']],
+]);

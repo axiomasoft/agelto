@@ -17,6 +17,8 @@ return new class extends Migration
         DB::unprepared(<<<'SQL'
             CREATE SCHEMA discovery;
             REVOKE ALL ON SCHEMA discovery FROM PUBLIC;
+            -- This new schema has no dependent columns to scan. Every digest must be lowercase hex.
+            -- squawk-ignore ban-create-domain-with-constraint
             CREATE DOMAIN discovery.sha256 AS text CHECK (VALUE ~ '^[0-9a-f]{64}$');
 
             CREATE TABLE discovery.policy (

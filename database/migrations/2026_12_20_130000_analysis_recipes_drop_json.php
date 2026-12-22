@@ -13,6 +13,13 @@ return new class extends Migration
 {
     public function up(): void
     {
+        DB::statement("SET LOCAL lock_timeout = '5s'");
+        // The ADD ... NOT VALID transaction has committed. New writes already enforce the FK.
+        DB::statement(<<<'SQL'
+            ALTER TABLE prc_analysis_runs
+                VALIDATE CONSTRAINT prc_analysis_runs_recipe_hash_fkey
+            SQL);
+
         DB::unprepared(<<<'SQL'
             DO $$
             DECLARE
@@ -33,9 +40,11 @@ return new class extends Migration
             END $$;
             SQL);
 
+        // Only remove the insert bridge and redundant JSON after verifying every immutable recipe.
+        // The rollback recreates both from the dictionary.
         DB::statement('DROP TRIGGER IF EXISTS prc_analysis_runs_sync_recipe_before_insert ON prc_analysis_runs');
-        DB::statement('DROP FUNCTION IF EXISTS prc_analysis_runs_sync_recipe_before_insert_guard()');
-        DB::statement('ALTER TABLE prc_analysis_runs DROP COLUMN recipe_json');
+        DB::statement("-- squawk-ignore ban-drop-function\nDROP FUNCTION IF EXISTS prc_analysis_runs_sync_recipe_before_insert_guard()");
+        DB::statement("-- squawk-ignore ban-drop-column\nALTER TABLE prc_analysis_runs DROP COLUMN recipe_json");
     }
 
     public function down(): void
