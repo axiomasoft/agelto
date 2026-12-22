@@ -2,25 +2,91 @@
 
 declare(strict_types=1);
 
+use Pest\Plugins\Tia\ReadCapture;
+use Pest\Plugins\Tia\Recorder;
 use Tests\Support\Tia\NativeFileHandles;
 
-test('тест получает нативные файловые дескрипторы даже при записи TIA графа', function (): void {
+test('withNativeHandles даёт нативные дескрипторы для fsync и proc_open и сохраняет ReadCapture до и после', function (): void {
     $path = tempnam(sys_get_temp_dir(), 'native_handles_');
+    $beforeFixture = base_path('tests/Fixtures/Tia/alpha.json');
+    $afterFixture = base_path('tests/Fixtures/Tia/beta.json');
     assert(is_string($path));
 
+    $wasActive = NativeFileHandles::isReadCaptureActive();
+    $recorder = null;
+    if (! $wasActive) {
+        $recorder = new Recorder;
+        $recorder->activateLinkTracking();
+        $ref = new ReflectionProperty(Recorder::class, 'currentTestFile');
+        $ref->setValue($recorder, __FILE__);
+        ReadCapture::start($recorder);
+    }
+
     try {
-        $stream = fopen($path, 'wb');
-        assert(is_resource($stream));
-        fwrite($stream, 'durable');
+        expect(NativeFileHandles::isReadCaptureActive())->toBeTrue();
+        file_get_contents($beforeFixture);
 
-        expect(stream_get_meta_data($stream)['wrapper_type'])->toBe('plainfile')
-            ->and(fflush($stream) && fsync($stream))->toBeTrue();
-        fclose($stream);
+        $exitCode = NativeFileHandles::withNativeHandles(static function () use ($path): int {
+            $stream = fopen($path, 'wb');
+            assert(is_resource($stream));
+            fwrite($stream, 'durable');
 
-        $process = proc_open([PHP_BINARY, '-r', 'exit(0);'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w']], $pipes);
-        expect(is_resource($process) ? proc_close($process) : null)->toBe(0);
+            expect(stream_get_meta_data($stream)['wrapper_type'])->toBe('plainfile')
+                ->and(fflush($stream) && fsync($stream))->toBeTrue();
+            fclose($stream);
+
+            $process = proc_open(
+                [PHP_BINARY, '-r', 'exit(0);'],
+                [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w']],
+                $pipes,
+            );
+
+            return is_resource($process) ? proc_close($process) : -1;
+        });
+
+        expect($exitCode)->toBe(0)
+            ->and(NativeFileHandles::isReadCaptureActive())->toBeTrue();
+
+        file_get_contents($afterFixture);
+
+        if ($recorder instanceof Recorder) {
+            $linked = $recorder->perTestFiles()[__FILE__] ?? [];
+            expect($linked)->toContain((string) realpath($beforeFixture), (string) realpath($afterFixture));
+        }
     } finally {
+        if ($recorder instanceof Recorder) {
+            $recorder->reset();
+        }
         @unlink($path);
+    }
+});
+
+test('withNativeHandles восстанавливает ReadCapture при исключении и вложенных вызовах', function (): void {
+    $wasActive = NativeFileHandles::isReadCaptureActive();
+    $recorder = null;
+    if (! $wasActive) {
+        $recorder = new Recorder;
+        $recorder->activateLinkTracking();
+        ReadCapture::start($recorder);
+    }
+
+    try {
+        expect(static function (): void {
+            NativeFileHandles::withNativeHandles(static function (): void {
+                expect(NativeFileHandles::isReadCaptureActive())->toBeFalse();
+                NativeFileHandles::withNativeHandles(static function (): void {
+                    expect(NativeFileHandles::isReadCaptureActive())->toBeFalse();
+
+                    throw new RuntimeException('boom inside nested native call');
+                });
+            });
+        })->toThrow(RuntimeException::class, 'boom inside nested native call');
+
+        expect(NativeFileHandles::isReadCaptureActive())->toBeTrue();
+    } finally {
+        if ($recorder instanceof Recorder) {
+            $recorder->reset();
+        }
     }
 });
 

@@ -101,6 +101,7 @@ $isolate = static function () use ($testingRoot, $identity): void {
 $isolate();
 
 require dirname(__DIR__).'/vendor/autoload.php';
+require_once __DIR__.'/Support/Tia/NativeStreamShims.php';
 
 if ($parallelToken === 'serial' || str_starts_with($parallelToken, 'runtime-')) {
     register_shutdown_function(static function () use ($parallelToken): void {

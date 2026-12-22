@@ -233,9 +233,9 @@ gh workflow run deep-checks.yml --ref BRANCH -f check=test-file -f test-file=tes
   (`timeout-minutes: 155` в workflow). При ошибке смотрите журнал, путь `evidence` в выводе шага и
   артефакт диагностики `diagnostics-tia-baseline`. Если граф отсутствует, пуст, старше текущей ветки или
   снят для другого SHA, выполните полный нужный набор тестов с `--no-tia`.
-- **Ограничение захвата чтений:** до исправления точечной изоляции нативных дескрипторов глобальный
-  `NativeFileHandles::restore()` отключал `ReadCapture` у Pest, поэтому точечные чтения не-PHP фикстур
-  могли не попадать в граф.
+- **Захват чтений файлов:** `ReadCapture` у Pest остаётся активным во время теста, а нативные
+  дескрипторы ограничиваются операциями `fsync()` и `proc_open()` через test-only обёртку
+  `NativeFileHandles::withNativeHandles()` (`tests/Support/Tia/NativeStreamShims.php`).
 
 ## Защита ветки `main`
 
