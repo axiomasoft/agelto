@@ -17,11 +17,13 @@ runs:
       env:
         PROCESS_CORE_RELEASE_GROUP: ${{ inputs.sample }}
       run: |
+        python3 -B docker/scripts/release-quality-groups.py preflight
         make core-test-release-sample
         shopt -s nullglob
         proofs=(storage/app/testing/process-core/reports/*/release-quality/"provenance-$PROCESS_CORE_RELEASE_GROUP.json")
         test "${#proofs[@]}" = 1
         dir=$(dirname "${proofs[0]}")
+        python3 -B docker/scripts/ci/summary.py "$dir"
         if [[ "$PROCESS_CORE_RELEASE_GROUP" = profile ]]; then
           python3 docker/scripts/check-sample-budget.py profile tests/performance-budget.json "$dir"
         fi

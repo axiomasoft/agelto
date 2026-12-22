@@ -45,6 +45,33 @@ def steps(job):
 
 
 class WorkflowContract(unittest.TestCase):
+    def test_only_manual_full_runs_are_grouped_by_candidate(self):
+        concurrency = workflows["ci"]["concurrency"]
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.scope == 'full' && github.sha || 'shared'",
+                      concurrency["group"])
+        self.assertIn("github.event.pull_request.number || github.ref", concurrency["group"])
+        self.assertEqual(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
+        for job in ("release-samples", "coverage-shards"):
+            script = "\n".join(step.get("run", "") for step in steps(jobs[job]))
+            self.assertLess(script.index("release-quality-groups.py preflight"), script.index("make core-test-release-sample"))
+            self.assertIn("docker/scripts/ci/summary.py", script)
+
+    def test_junit_timings_are_summed_by_safe_path(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            (path / "serial.xml").write_text("""<testsuite>
+              <testcase classname="Tests.Unit.SlowTest" time="2.25"/>
+              <testcase file="/var/www/html/tests/Unit/SlowTest.php" time="3.25"/>
+              <testcase classname="Tests.Unit.FastTest" time="1"/>
+              <testcase classname="Tests.Unit.InvalidTest" time="nan"/>
+              <testcase classname="Tests.Unit.BadTest" time="oops"/>
+              <testcase file="tests/Unit/Secret;Test.php" time="20"/>
+            </testsuite>""")
+            text = summary.summarize(path)
+            self.assertIn("5.5 с  tests/Unit/SlowTest.php", text)
+            self.assertLess(text.index("SlowTest"), text.index("FastTest"))
+            self.assertNotRegex(text, "InvalidTest|BadTest|Secret|make core-test-file")
+
     def test_supply_chain_and_permissions(self):
         for bot in (".github/dependabot.y*ml", ".github/renovate.json*", "renovate.json*"):
             self.assertFalse(list(Path(".").glob(bot)))

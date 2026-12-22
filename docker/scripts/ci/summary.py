@@ -1,5 +1,7 @@
 """Summarize failures without copying stack traces, arbitrary Markdown or credentials."""
 from pathlib import Path
+from collections import Counter
+import math
 import json
 import os
 import re
@@ -10,6 +12,7 @@ import xml.etree.ElementTree as ET
 def summarize(root):
     count = failed = skipped = 0
     files = set()
+    durations = Counter()
     reasons = []
     for path in sorted(root.rglob("*.xml")):
         if path.name == "coverage-clover.xml":
@@ -21,17 +24,26 @@ def summarize(root):
         for case in tree.iter("testcase"):
             count += 1
             skipped += case.find("skipped") is not None
+            source = case.get("file", "").split("::")[0].removeprefix("/var/www/html/")
+            if not source.startswith("tests/"):
+                cls = case.get("classname", "").replace("\\", ".").removeprefix("P.")
+                source = cls.replace("Tests.", "tests.", 1).replace(".", "/") + ".php"
+            if re.fullmatch(r"tests/(Unit|Integration|Feature)/[A-Za-z0-9_/]+Test\.php", source):
+                try:
+                    seconds = float(case.get("time", "0"))
+                except ValueError:
+                    seconds = 0
+                if math.isfinite(seconds) and seconds > 0:
+                    durations[source] += seconds
+            else:
+                source = None
             problem = case.find("failure")
             if problem is None:
                 problem = case.find("error")
             if problem is None:
                 continue
             failed += 1
-            source = case.get("file", "").split("::")[0].removeprefix("/var/www/html/")
-            if not source.startswith("tests/"):
-                cls = case.get("classname", "").replace("\\", ".").removeprefix("P.")
-                source = cls.replace("Tests.", "tests.", 1).replace(".", "/") + ".php"
-            if re.fullmatch(r"tests/(Unit|Integration|Feature)/[A-Za-z0-9_/]+Test\.php", source):
+            if source:
                 files.add(source)
                 # Show test names and exception types, never SQL, stack traces or request bodies.
                 kind = problem.get("type") or problem.tag
@@ -40,6 +52,10 @@ def summarize(root):
                     test = " ".join(test.split()).replace("~", "-")
                     reasons.append(f"{Path(source).stem} · {test} ({kind})")
     lines = ["### JUnit", f"Всего {count}, ошибок и падений {failed}, пропущено {skipped}."]
+    if durations:
+        lines.extend(["", "Десять самых долгих файлов по сумме времени тестов", "", "~~~text"])
+        lines.extend(f"{seconds:8.1f} с  {path}" for path, seconds in durations.most_common(10))
+        lines.append("~~~")
     if reasons:
         lines.extend(["", "Первые ошибки", "", "~~~text", *reasons, "~~~"])
     for path in root.glob("*/result.json"):
