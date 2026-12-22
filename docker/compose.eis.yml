@@ -1,0 +1,64 @@
+# Opt-in host overlay for Production CD. The probe must be an empty directory on
+# the S3 backing filesystem, never the bucket root or a container data directory.
+x-eis-env: &eis-env
+  INTEL_DB_HOST: ${INTEL_DB_HOST:-postgres}
+  INTEL_DB_PORT: ${INTEL_DB_PORT:-5432}
+  INTEL_DB_DATABASE: agelto_intel
+  INTEL_DB_USERNAME: ${INTEL_DB_USERNAME:-agelto_intel_app}
+  INTEL_DB_PASSWORD_FILE: /run/secrets/intel_db_password
+  INTEL_DB_SSLMODE: ${INTEL_DB_SSLMODE:-prefer}
+  INTEL_IR_ENABLED: "true"
+  INTEL_IR_STORAGE: inline_zstd
+  ACQUISITION_RAW_HTML_RETENTION_ENABLED: "false"
+  BLOB_RETENTION_ENABLED: "false"
+  DOCUMENT_REPRESENTATION_GC_ENABLED: "false"
+  DOCUMENTS_INITIAL_SOURCE_BUFFER: "0"
+  DOCUMENTS_GUARD_DISK: "true"
+  DOCUMENTS_S3_VOLUME: /run/eis-s3-capacity
+  DOCUMENTS_MAX_DOWNLOADED: ${DOCUMENTS_MAX_DOWNLOADED:?required}
+  DOCUMENTS_MAX_PENDING_PREPARED: ${DOCUMENTS_MAX_PENDING_PREPARED:?required}
+  DOCUMENTS_DOWNLOAD_STOP_BYTES: ${DOCUMENTS_DOWNLOAD_STOP_BYTES:?required}
+  DOCUMENTS_PREPARE_STOP_BYTES: ${DOCUMENTS_PREPARE_STOP_BYTES:?required}
+  DOCUMENTS_MIN_FREE_BYTES: ${DOCUMENTS_MIN_FREE_BYTES:?required}
+  DOCUMENTS_MIN_FREE_INODES: ${DOCUMENTS_MIN_FREE_INODES:?required}
+  DOCUMENTS_MIN_FREE_PERCENT: ${DOCUMENTS_MIN_FREE_PERCENT:?required}
+  DOCUMENTS_RESUME_BYTES: ${DOCUMENTS_RESUME_BYTES:?required}
+  DOCUMENTS_RESUME_INODES: ${DOCUMENTS_RESUME_INODES:?required}
+  DOCUMENTS_RESERVATION_INODES: ${DOCUMENTS_RESERVATION_INODES:?required}
+  DOCUMENTS_RASTER_BATCH_BYTES: ${DOCUMENTS_RASTER_BATCH_BYTES:?required}
+
+x-eis-service: &eis
+  environment: *eis-env
+  secrets:
+    - intel_db_password
+  volumes:
+    - type: bind
+      source: ./local/eis-s3-capacity
+      target: /run/eis-s3-capacity
+      read_only: true
+      bind:
+        create_host_path: false
+
+services:
+  app: *eis
+  app-green: *eis
+  horizon: *eis
+  horizon-prepare:
+    <<: *eis
+    environment:
+      <<: *eis-env
+      INTEL_DB_USERNAME: ${INTEL_PREPARE_DB_USERNAME:?dedicated IR writer required}
+    secrets:
+      - source: prepare_intel_db_password
+        target: intel_db_password
+  scheduler: *eis
+  process-feeder: *eis
+  process-reconciler: *eis
+  process-relay: *eis
+  process-projector: *eis
+
+secrets:
+  intel_db_password:
+    file: ./local/secrets/intel_db_password
+  prepare_intel_db_password:
+    file: ./local/secrets/prepare_intel_db_password

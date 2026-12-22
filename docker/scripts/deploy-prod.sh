@@ -48,7 +48,18 @@ named_supervisor=$(docker ps -a -q --filter 'name=^/agelto-supervisor$') || fail
 [[ -z $supervisor && -z $named_supervisor ]] || fail 'agelto-supervisor exists, unsupported by Production CD'
 compose=(docker compose --project-directory "$root" --project-name "$COMPOSE_PROJECT_NAME"
     --env-file "$env_file" -f docker-compose.prod.yml -f docker/compose.cd.yml)
-settings=$("${compose[@]}" config --environment | grep -E '^(IMAGE_REGISTRY|APP_URL)=')
+settings=$("${compose[@]}" config --environment | grep -E '^(IMAGE_REGISTRY|APP_URL|AGELTO_EIS_DEPLOY|DB_DATABASE)=')
+eis=$(sed -n 's/^AGELTO_EIS_DEPLOY=//p' <<< "$settings")
+case "$eis" in
+    true)
+        [[ $(sed -n 's/^DB_DATABASE=//p' <<< "$settings") != agelto_intel ]] || fail 'Intel requires a separate database'
+        export COMPOSE_FILE="$COMPOSE_FILE:docker/compose.eis.yml"
+        compose+=(-f docker/compose.eis.yml)
+        "${compose[@]}" config -q || fail 'invalid EIS deployment configuration'
+        ;;
+    false|'') ;;
+    *) fail 'AGELTO_EIS_DEPLOY must be true or false' ;;
+esac
 registry=$(sed -n 's/^IMAGE_REGISTRY=//p' <<< "$settings")
 url=$(sed -n 's/^APP_URL=//p' <<< "$settings")
 [[ $url =~ ^https://([a-zA-Z0-9.-]+)/?$ ]] || fail 'expected an HTTPS production APP_URL'
@@ -178,6 +189,18 @@ verify_drain
 "${compose[@]}" run --rm -T --no-deps --pull never \
     -e PGOPTIONS='-c lock_timeout=10s -c statement_timeout=300000' \
     app timeout 900 php artisan migrate --force
+if [[ $eis == true ]]; then
+    for action in migrate partitions; do
+        if [[ $action == migrate ]]; then
+            args=(migrate --database=intel --path=database/migrations/intel --force)
+        else
+            args=(intel:partitions:ensure)
+        fi
+        "${compose[@]}" run --rm -T --no-deps --pull never \
+            -e PGOPTIONS='-c lock_timeout=10s -c statement_timeout=300000' \
+            app timeout 900 php artisan "${args[@]}"
+    done
+fi
 clear_settings_cache
 start "$next"
 start "${workers[@]}"

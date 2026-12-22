@@ -31,7 +31,9 @@ case "$*" in
         if [[ $FAULT == named-supervisor ]]; then echo container; fi ;;
     *"config --environment")
         echo IMAGE_REGISTRY=ghcr.io/owner
-        echo APP_URL=https://example.test ;;
+        echo APP_URL=https://example.test
+        echo AGELTO_EIS_DEPLOY="${TEST_EIS:-false}"
+        echo DB_DATABASE="${TEST_DB:-agelto}" ;;
     *" ps -aq horizon")
         if [[ $FAULT != missing ]]; then echo horizon; fi ;;
     *" ps -q "*|*" ps -aq "*) echo "${!#}" ;;
@@ -58,6 +60,8 @@ case "$*" in
     "image inspect --format "*postgres:*) echo "$IMAGE_TAG" ;;
     "image inspect --format "*) printf '%s:%064d\n' "$IMAGE_TAG" 0 ;;
     "pull "*) [[ $FAULT != pull ]] ;;
+    *" migrate --database=intel "*) [[ $FAULT != intel ]] ;;
+    *" intel:partitions:ensure") [[ $FAULT != partitions ]] ;;
     *" migrate --force")
         if [[ $FAULT == migration || $FAULT == disconnect || $FAULT == rollback-* ]]; then exit 124; fi ;;
     *" process:daemon feed --health") [[ $FAULT != daemon || $IMAGE_TAG != "$NEW" ]] ;;
@@ -76,6 +80,38 @@ printf 'HTTP/2 200\r\nX-Agelto-Slot: %s\r\n' "$slot"
 
 
 class ProductionObservability(unittest.TestCase):
+    def test_eis_overlay_is_separate_and_prepare_uses_its_own_secret(self):
+        env = dict(os.environ, IMAGE_TAG=NEW, APP_URL="https://example.test", ADMIN_EMAIL="ops@example.test",
+                   DB_DATABASE="test", DB_USERNAME="test", INTEL_PREPARE_DB_USERNAME="prepare_writer",
+                   AGELTO_EIS_DEPLOY="true")
+        for key in ("MAX_DOWNLOADED", "MAX_PENDING_PREPARED", "DOWNLOAD_STOP_BYTES", "PREPARE_STOP_BYTES",
+                    "MIN_FREE_BYTES", "MIN_FREE_INODES", "MIN_FREE_PERCENT", "RESUME_BYTES", "RESUME_INODES",
+                    "RESERVATION_INODES", "RASTER_BATCH_BYTES"):
+            env["DOCUMENTS_" + key] = "10"
+        args = ["docker", "compose", "--env-file", "/dev/null", "-f", "docker-compose.prod.yml",
+                "-f", "docker/compose.cd.yml"]
+        settings = subprocess.check_output(args + ["config", "--environment"], env=env, text=True)
+        self.assertIn("AGELTO_EIS_DEPLOY=true", settings.splitlines())
+        model = subprocess.check_output(args + ["-f", "docker/compose.eis.yml", "config", "--format", "json"], env=env)
+        services = json.loads(model)["services"]
+        for name in ("app", "app-green", "scheduler", "horizon", "horizon-prepare", "process-relay",
+                     "process-reconciler", "process-feeder", "process-projector"):
+            service = services[name]
+            cfg = service["environment"]
+            self.assertEqual(cfg["INTEL_IR_ENABLED"], "true")
+            self.assertEqual(cfg["DOCUMENTS_GUARD_DISK"], "true")
+            self.assertEqual(cfg["BLOB_RETENTION_ENABLED"], "false")
+            self.assertNotEqual(cfg["INTEL_DB_DATABASE"], cfg["DB_DATABASE"])
+            self.assertTrue(any(v["target"] == cfg["DOCUMENTS_S3_VOLUME"] and v["read_only"]
+                                for v in service["volumes"]))
+            secrets = {s["source"] for s in service["secrets"]}
+            if name == "horizon-prepare":
+                self.assertEqual(cfg["INTEL_DB_USERNAME"], "prepare_writer")
+                self.assertIn("prepare_intel_db_password", secrets)
+                self.assertTrue(secrets.isdisjoint({"intel_db_password", "proxyma_wire_digest_key", "app_key"}))
+            else:
+                self.assertIn("intel_db_password", secrets)
+
     def test_release_and_safe_defaults_for_both_slots_and_workers(self):
         for sha in (NEW, OLD):
             env = dict(os.environ, IMAGE_TAG=sha, APP_URL="https://example.test",
@@ -143,6 +179,20 @@ class Deployment(unittest.TestCase):
             self.assertEqual((self.state / f"deploy-{sha}.status").read_text(), f"{expected}\n")
             self.assertEqual(result.stdout, (self.state / f"deploy-{sha}.log").read_text())
         return self.log.read_text()
+
+    def test_eis_migrates_separately_and_recovers_before_workers(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, TEST_EIS="true"):
+            for failure in ("intel", "partitions"):
+                log = self.deploy(fault=failure)
+                self.assertIn("Restored " + OLD, self.output)
+                self.assertNotIn("180 app-green", log)
+            log = self.deploy()
+            self.assertIn("-f docker/compose.eis.yml", log)
+            phases = ["migrate --force", "migrate --database=intel --path=database/migrations/intel --force",
+                      "intel:partitions:ensure", "settings:clear-cache", "180 app-green"]
+            offsets = [log.index(phase) for phase in phases]
+            self.assertEqual(sorted(offsets), offsets)
 
     def test_switch_and_replay(self):
         log = self.deploy(drain_result="exited 143")
