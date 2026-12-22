@@ -1026,5 +1026,6 @@ test('AC-3 (D04 риск #3 + Filament): SelectPrimaryEstimateAction отказ�
 
     Livewire::test(ViewAnalysis::class, ['record' => $analysis->getKey()])
         ->assertSuccessful()
-        ->assertSee('Результат сохранён в неподдерживаемом или повреждённом формате.');
+        ->assertSee('Проверенный обзор документа (agelto_intel)')
+        ->assertDontSee('Результат сохранён в неподдерживаемом или повреждённом формате.');
 });

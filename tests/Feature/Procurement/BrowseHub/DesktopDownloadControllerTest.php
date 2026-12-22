@@ -28,6 +28,7 @@ use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use BrowseHub\Application\Sync\WorkstationSyncService;
+use BrowseHub\Application\Tasks\UploadLockGuard;
 use BrowseHub\Configuration\BrowseHubOptions;
 use BrowseHub\Configuration\LocksOptions;
 use BrowseHub\Configuration\MultipartOptions;
@@ -999,11 +1000,12 @@ test('перекрывающийся upload сериализуется в Postgr
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
 
-    $pgCfg = config('database.connections.pgsql');
-    $dsn = sprintf('pgsql:host=%s;port=%d;dbname=%s', $pgCfg['host'], $pgCfg['port'], $pgCfg['database']);
-    $peerPdo = new PDO($dsn, $pgCfg['username'], $pgCfg['password'], [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-    ]);
+    // Отдельное соединение должно видеть committed claim во время PUT.
+    while (DB::transactionLevel() > 0) {
+        DB::commit();
+    }
+    config(['database.connections.upload_peer' => config('database.connections.pgsql')]);
+    $peer = new UploadLockGuard(DB::connection('upload_peer'), app(LocksOptions::class));
 
     [$input, $work, $context] = $f->running();
     $taskId = seedPendingDesktopTask($f, $work);
@@ -1024,26 +1026,15 @@ test('перекрывающийся upload сериализуется в Postgr
     $sha256 = hash('sha256', $binaryPayload);
 
     $s3PutCalls = 0;
-    $lockKey = app(LocksOptions::class)->uploadPrefix.$taskId;
     $peerSawLockHeldDuringPut = false;
-    instrumentFakeS3PutCounter($s3PutCalls, function () use ($peerPdo, $lockKey, &$peerSawLockHeldDuringPut): void {
-        $stmt = $peerPdo->prepare('SELECT pg_try_advisory_lock(hashtextextended(?, 0))');
-        $stmt->execute([$lockKey]);
-        $acquiredByPeer = (bool) $stmt->fetchColumn();
-        $peerSawLockHeldDuringPut = ! $acquiredByPeer;
-        if ($acquiredByPeer) {
-            $unlock = $peerPdo->prepare('SELECT pg_advisory_unlock(hashtextextended(?, 0))');
-            $unlock->execute([$lockKey]);
-        }
+    instrumentFakeS3PutCounter($s3PutCalls, function () use ($peer, $taskId, &$peerSawLockHeldDuringPut): void {
+        $peerSawLockHeldDuringPut = ! $peer->tryAcquire($taskId);
     });
 
     try {
-        // 1. Второе соединение удерживает advisory lock (перекрывающаяся загрузка в полёте, включая смешанный регистр UUID) -> текущий запрос получает 409 и 0 S3 PUT.
         $upperTaskId = strtoupper($taskId);
         $mixedCaseTaskId = substr($upperTaskId, 0, 8).substr($taskId, 8);
-        $lockStmt = $peerPdo->prepare('SELECT pg_try_advisory_lock(hashtextextended(?, 0))');
-        $lockStmt->execute([$lockKey]);
-        expect((bool) $lockStmt->fetchColumn())->toBeTrue();
+        expect($peer->tryAcquire($taskId))->toBeTrue();
 
         $this->call(
             method: 'POST',
@@ -1061,10 +1052,9 @@ test('перекрывающийся upload сериализуется в Postgr
         )->assertStatus(409)->assertJsonPath('code', 'upload_in_progress');
         expect($s3PutCalls)->toBe(0);
 
-        $unlockStmt = $peerPdo->prepare('SELECT pg_advisory_unlock(hashtextextended(?, 0))');
-        $unlockStmt->execute([$lockKey]);
+        $peer->release($taskId);
 
-        // 2. Победивший запрос (в верхнем регистре UUID) выполняет ровно 1 S3 PUT, удерживая тот же канонический advisory lock на время S3 PUT.
+        // Владение строкой bh_task_upload_locks сохраняется до конца PUT.
         $this->call(
             method: 'POST',
             uri: "/api/desktop/v1/downloads/{$upperTaskId}/upload",
@@ -1121,7 +1111,8 @@ test('перекрывающийся upload сериализуется в Postgr
 
         expect($s3PutCalls)->toBe(1);
     } finally {
-        $peerPdo = null;
+        $peer->release($taskId);
+        DB::purge('upload_peer');
     }
 });
 

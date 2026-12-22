@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
+use Monolog\Handler\RotatingFileHandler;
 use Monolog\Level;
 use Monolog\LogRecord;
 use Monolog\Processor\PsrLogMessageProcessor;
@@ -24,7 +25,10 @@ pest()->group('safe-telemetry');
 
 function telemetryLogPath(): string
 {
-    return Log::channel('json_file')->getHandlers()[0]->getUrl();
+    // DailyLogFallback wraps the daily handler. Resolve its filename using Monolog's rotation rules.
+    $daily = new RotatingFileHandler(config('logging.channels.json_file.path'));
+
+    return $daily->getUrl() ?? throw new LogicException('Missing daily log path.');
 }
 
 beforeEach(function (): void {
