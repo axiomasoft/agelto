@@ -27,6 +27,7 @@ def route(event, scope, paths, new_php_files=None):
     release = event == "release" or event == "workflow_dispatch" and scope != "routine"
     paths = set(paths or ())
     new_files = list(new_php_files or ())
+    shell = any(p.endswith(".sh") for p in paths)
     known = FRONTEND | COMPOSER | {"Makefile", "artisan", "pint.json", ".squawk.toml",
                                   "phpunit.xml", "tools/deny.toml"}
     prefixes = ("docs/", "scripts/", "app/", "bootstrap/", "config/", "database/", "lang/",
@@ -34,14 +35,14 @@ def route(event, scope, paths, new_php_files=None):
                 ".dockerignore", ".env", "e2e/", "playwright.config.", "tools/estimates-kit/",
                 "tools/agelto-supervisor/", ".github/trivy/")
     unknown = any(p not in known and not p.startswith(prefixes) and not p.endswith(".md") for p in paths)
-    full = event != "pull_request" or not paths or unknown
+    shell_only = event == "pull_request" and shell and all(p.endswith(".sh") for p in paths)
+    full = event != "pull_request" or not paths or (unknown and not shell_only)
 
     def touches(*prefixes):
         return any(path.startswith(prefixes) for path in paths)
 
-    ci = full or touches("docker/scripts/ci/", "docker/tests/ci-contract.sh", "docker/tests/ci_contract.py")
+    ci = full or not shell_only and touches("docker/scripts/ci/", "docker/tests/ci-contract.sh", "docker/tests/ci_contract.py")
     docs = ci or touches("docs/", "scripts/documentation/") or any(p.endswith(".md") for p in paths)
-    shell = any(p.endswith(".sh") for p in paths)
     docker = touches("docker/", "docker-compose", ".dockerignore", ".env")
     php = ci or docker or bool(paths & (FRONTEND | COMPOSER)) or touches(
         "app/", "bootstrap/", "config/", "database/", "lang/", "routes/", "resources/", "public/",
@@ -52,6 +53,9 @@ def route(event, scope, paths, new_php_files=None):
                          "app/Services/Procurement/Extraction/", "app/Dto/Procurement/Ai/Planning/",
                          "tests/Fixtures/Procurement/Extraction/", "resources/corpus/estimates/", ".github/actions/setup-cargo/")
     supervisor = ci or touches("tools/agelto-supervisor/", "docker/supervisor/", ".github/actions/setup-cargo/")
+    if shell_only:
+        # Keep the independent image, browser, migration and coverage triggers below.
+        php = kit = supervisor = False
     crates = [name for name, enabled in (("estimates-kit", kit), ("agelto-supervisor", supervisor)) if enabled]
     coverage = event == "pull_request" and (bool(paths & COVERAGE) or touches("docker/tests/process-core/test_merge_coverage",
                                  "docker/tests/process-core/test_compare_coverage", ".github/actions/release-sample/"))

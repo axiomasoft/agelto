@@ -9,7 +9,7 @@ fi
 
 # Read all Git-tracked shell scripts safely (preserving spaces and special characters).
 files=()
-if ! mapfile -d '' -t files < <(git ls-files -z -- '*.sh'); then
+if ! mapfile -d '' -t files < <(git ls-files -z -- '*.sh') || ! wait "$!"; then
     printf 'Failed to list tracked shell scripts with git ls-files\n' >&2
     exit 1
 fi
@@ -19,4 +19,4 @@ if ((${#files[@]} == 0)); then
     exit 1
 fi
 
-shellcheck -S warning "${files[@]}"
+shellcheck -S warning -- "${files[@]}"

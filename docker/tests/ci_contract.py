@@ -441,6 +441,10 @@ fi
                                "scripts/documentation/check.sh": "lint",
                                "database/migrations/new.php": "schema", "docker/scripts/merge-coverage-shards.py": "coverage-merge"}.items():
             self.assertIn(required, plan.route("pull_request", "", {path})["jobs"])
+        for path in ("check.sh", "scripts/ops/a.sh", "docker/host/backup/check.sh", "scripts/documentation/check.sh"):
+            selected = set(plan.route("pull_request", "", {path})["jobs"])
+            self.assertTrue({"dependencies", "lint"} <= selected)
+            self.assertFalse(selected & {"tests", "quality", "e2e", "rust", "kit-build"})
         doc_shell = plan.route("pull_request", "", {"scripts/documentation/check.sh"})
         self.assertTrue({"dependencies", "lint", "docs"} <= set(doc_shell["jobs"]))
         self.assertFalse(set(doc_shell["jobs"]) & {"tests", "quality", "e2e", "rust", "kit-build"})
@@ -466,7 +470,7 @@ fi
             self.assertEqual(sum(token in cmd for cmd in commands), 1, token)
         shellcheck_script = Path("docker/scripts/shellcheck-all.sh").read_text()
         self.assertIn("git ls-files -z -- '*.sh'", shellcheck_script)
-        self.assertIn('shellcheck -S warning "${files[@]}"', shellcheck_script)
+        self.assertIn('shellcheck -S warning -- "${files[@]}"', shellcheck_script)
 
     def test_shellcheck_all_checks_nested_paths_with_spaces_and_requires_tool(self):
         script = Path("docker/scripts/shellcheck-all.sh").resolve()
@@ -494,7 +498,14 @@ fi
                 capture_output=True,
                 text=True,
             )
-            self.assertNotEqual(missing.returncode, 0)
+            fake = root / "git"
+            fake.write_text("#!/bin/sh\nprintf 'nested dir/check script.sh\\0'\nexit 42\n")
+            fake.chmod(0o755)
+            failed = subprocess.run(["bash", str(script)], cwd=root, capture_output=True, text=True,
+                                    env={**os.environ, "PATH": folder + ":" + os.environ["PATH"]})
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("Failed to list", failed.stderr)
+            self.assertEqual(missing.returncode, 127)
             self.assertIn("shellcheck is required", missing.stderr)
         # Acceptance includes vendor/axiomasoft/... files from composer install.
         self.assertIn("dependencies", needs(jobs["manifest"]))
