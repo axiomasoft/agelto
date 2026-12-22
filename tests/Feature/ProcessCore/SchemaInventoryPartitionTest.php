@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\DB;
-use PDO;
 use Symfony\Component\Process\Process;
 use Tests\Support\ProcessCore\SchemaInventory;
 

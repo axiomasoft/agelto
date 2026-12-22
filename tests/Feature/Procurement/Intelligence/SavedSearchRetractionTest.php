@@ -47,7 +47,6 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use RuntimeException;
 use Tests\Support\RefreshesIntelDatabase;
 
 uses(RefreshesIntelDatabase::class);
