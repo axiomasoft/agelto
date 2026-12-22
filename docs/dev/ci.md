@@ -219,6 +219,37 @@ gh workflow run deep-checks.yml --ref BRANCH -f check=test-file -f test-file=tes
 `main` или при ручном запуске. Основные проверки используют полный набор выбранной области
 с отключённым TIA.
 
+## Защита ветки `main`
+
+Для `main` требуется слияние через pull request с единственной обязательной проверкой **CI gate**
+(приложение `GitHub Actions`, задача `ci-gate` из `.github/workflows/ci.yml`). Этот итог публикуется
+для `pull_request`, `merge_group` и `push` в `main`.
+
+- Условные задания (`e2e`, `rust`, `schema`, `coverage-shards`) и ручной `tia-baseline` нельзя
+  добавлять в правило защиты отдельно: их выбор определяет `docker/scripts/ci/plan.py`, и пропуск
+  незапланированного задания не должен блокировать PR с документацией.
+- Правило защиты ветки не запускает деплой; доставка в production остаётся привязанной к проверенному
+  SHA по [CD](runbooks/production-deploy.md).
+- Прямой push в обход проверки запрещён. Экстренный доступ допускается только через согласованное
+  временное исключение с последующим аудитом и восстановлением правила.
+
+Проверка и резервная копия текущих настроек перед любым изменением:
+
+```bash
+gh api repos/axiomasoft/agelto/branches/main --jq '{protected, protection}' > main-protection.backup.json
+gh api repos/axiomasoft/agelto/rules/branches/main > main-rules.backup.json
+```
+
+При переименовании workflow или job `ci-gate`: сначала дождитесь нового запуска на PR, сверьте точное
+имя проверки и `app_id` (GitHub Actions), затем обновите правило ветки. Для отката восстановите
+исходное правило из сохранённых JSON-файлов (`gh api -X PUT`/`DELETE` по ID правила).
+
+Если статус `CI gate` отсутствует для текущего SHA:
+1. Проверьте, что запуск относится именно к последнему `head_sha` (смена SHA требует нового результата).
+2. Проверьте, не был ли предыдущий запуск отменён или заблокирован пропуском обязательного задания
+   (отрицательный сценарий регулярно проверяет `ci-canary.yml`).
+3. Убедитесь, что имя workflow/job в правиле ветки совпадает с `name: CI gate` в `.github/workflows/ci.yml`.
+
 ## Передача в production
 
 [Production CD](runbooks/production-deploy.md) публикует в GHCR четыре образа из артефакта

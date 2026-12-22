@@ -138,7 +138,7 @@ status: living
 - [0004: JSONB для результатов «не смета»](adr/0004-jsonb-for-non-estimate-results.md)
 - [0005: защищённые промпты](adr/0005-protected-prompts.md)
 
-## Архитектурные решения 0006–0012
+## Архитектурные решения 0006–0013
 
 - [0006: bounded contexts как каталоги](adr/0006-bounded-contexts-as-folders.md)
 - [0007: OCDS как слой обмена](adr/0007-ocds-as-exchange-layer.md)
@@ -147,3 +147,4 @@ status: living
 - [0010: представление входа](adr/0010-input-representation.md)
 - [0011: позиции сметы и границы окон](adr/0011-position-manifest-and-unified-windowing.md)
 - [0012: партиционирование переходов и checkpoint-снимки проекций](adr/0012-process-transitions-partitioning-and-checkpoints.md)
+- [0013: стратегия хранения попыток и отказов Process Core](adr/0013-process-attempts-retention-strategy.md)
