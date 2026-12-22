@@ -403,7 +403,20 @@ final class SchemaInventory
         $require($catalogEnums === [], 'real PG ENUM types must be empty');
         $require(self::canonicalizeMaps($catalogEnums) === self::canonicalizeMaps($enums), 'real ENUM labels differ from inventory');
         $tables = self::catalogTables($actual);
-        $require(array_diff_key($tables, $baseline) === [] && array_diff_key($baseline, $tables) === [], 'real catalog root table set differs from inventory');
+        $extraTables = array_keys(array_diff_key($tables, $baseline));
+        $missingTables = array_keys(array_diff_key($baseline, $tables));
+        sort($extraTables);
+        sort($missingTables);
+        $require(
+            $extraTables === [] && $missingTables === [],
+            sprintf(
+                'real catalog root table set differs from inventory (catalog=%d, inventory=%d, extra=[%s], missing=[%s])',
+                count($tables),
+                count($baseline),
+                implode(', ', $extraTables),
+                implode(', ', $missingTables),
+            ),
+        );
         foreach ($baseline as $name => $table) {
             foreach (['definition' => 'column/type/nullability/CHECK DDL', 'columns' => 'column inventory',
                 'constraints' => 'FK/CHECK/UNIQUE inventory', 'indexes' => 'index inventory'] as $key => $label) {

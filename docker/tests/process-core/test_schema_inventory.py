@@ -134,13 +134,10 @@ class SchemaInventoryTest(unittest.TestCase):
                 self.assertRejected(error, actual=actual)
 
     def test_complete_inventory_and_full_document_pass(self):
-        # Приложение загружает также таблицы пакета Proxyma.
+        # Приложение загружает также таблицы пакетов; полноту сверяем с миграциями, документом и каталогом, без ручных сумм.
         self.assertEqual(self.inventory["current_item"], "P3.17")
         self.assertEqual([m["path"] for m in self.inventory["migrations"]],
                          sorted(str(p.relative_to(ROOT)) for p in (ROOT / "database/migrations").glob("*.php")))
-        self.assertEqual(len(self.inventory["baseline"]["tables"]), 204)
-        # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
-        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2493)
         self.assertNotIn(
             "recipe_json",
             [c["column_name"] for c in self.inventory["baseline"]["tables"]["prc_analysis_runs"]["columns"]],
@@ -716,7 +713,113 @@ class SchemaInventoryTest(unittest.TestCase):
         self.assertEqual(self.violations(actual=actual), [])
 
         actual["schema"] += "\nCREATE TABLE public.prc_unregistered_ordinary_table (\n    id bigint NOT NULL\n);"
-        self.assertRejected("real catalog root table set differs", actual=actual)
+        self.assertRejected("extra=[prc_unregistered_ordinary_table]", actual=actual)
+
+    def test_same_totals_cannot_mask_substituted_column_type_or_index_order(self):
+        # Подмена имени колонки при неизменном числе таблиц и колонок.
+        actual = self.baseline_actual()
+        target = next(c for c in actual["catalog"]["columns"] if c["table_name"] == "cache" and c["column_name"] == "expiration")
+        target["column_name"] = "expiration_copy"
+        self.assertEqual(len(actual["catalog"]["columns"]), sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()))
+        self.assertRejected("real column inventory differs: cache", actual=actual)
+
+        # Изменение типа колонки при неизменном числе таблиц и колонок.
+        actual = self.baseline_actual()
+        target = next(c for c in actual["catalog"]["columns"] if c["table_name"] == "cache" and c["column_name"] == "expiration")
+        target["data_type"] = "bigint"
+        target["udt_name"] = "int8"
+        self.assertRejected("real column inventory differs: cache", actual=actual)
+
+        # Смена порядка колонок в составном индексе при неизменном числе индексов и колонок.
+        actual = self.baseline_actual()
+        idx = next(i for i in actual["catalog"]["indexes"] if i["tablename"] == "prc_registries" and "(platform_id, code)" in i["indexdef"])
+        idx["indexdef"] = idx["indexdef"].replace("(platform_id, code)", "(code, platform_id)")
+        self.assertRejected("real index inventory differs: prc_registries", actual=actual)
+
+    def test_coordinated_column_addition_passes_without_python_totals_update(self):
+        table = self.inventory["baseline"]["tables"]["cache"]
+        new_col = {
+            "column_default": None,
+            "column_name": "fixture_note",
+            "data_type": "text",
+            "is_nullable": "YES",
+            "ordinal_position": len(table["columns"]) + 1,
+            "table_name": "cache",
+            "table_schema": "public",
+            "udt_name": "text",
+        }
+        table["columns"].append(new_col)
+        table["definition"] = table["definition"].replace(
+            "\n);",
+            ",\n    fixture_note text\n);",
+            1,
+        )
+        render_script = (
+            "require $argv[1].'/tests/Support/ProcessCore/SchemaInventory.php';"
+            "$inv = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);"
+            "$inv['provenance']['current'] = Tests\\Support\\ProcessCore\\SchemaInventory::provenance($inv);"
+            "echo json_encode(['provenance' => $inv['provenance']['current'], 'doc' => Tests\\Support\\ProcessCore\\SchemaInventory::render($inv)], JSON_THROW_ON_ERROR);"
+        )
+        rendered = subprocess.run(
+            ["php", "-r", render_script, str(ROOT)],
+            input=json.dumps(self.inventory),
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+            check=True,
+        )
+        self.assertEqual(rendered.stderr, "")
+        payload = json.loads(rendered.stdout)
+        # Повторный рендер того же снимка обязан быть байт-в-байт идентичным.
+        rendered_again = subprocess.run(
+            ["php", "-r", render_script, str(ROOT)],
+            input=json.dumps(self.inventory),
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+            check=True,
+        )
+        self.assertEqual(payload["doc"], json.loads(rendered_again.stdout)["doc"])
+        self.inventory["provenance"]["current"] = payload["provenance"]
+        # Обновляем только автоблок документа и собираем каталог с новой колонкой.
+        document = (ROOT / "docs/dev/process-schema.md").read_text()
+        begin = document.index("<!-- schema-inventory:begin -->")
+        end = document.index("<!-- schema-inventory:end -->") + len("<!-- schema-inventory:end -->\n")
+        updated_doc = document[:begin] + payload["doc"] + document[end:]
+        tables = self.inventory["baseline"]["tables"]
+        actual = copy.deepcopy({
+            "schema": "\n".join(t["definition"] for t in tables.values()),
+            "catalog": {
+                **self.inventory["baseline"]["installation"],
+                "partitions": [],
+                "enums": self.inventory["baseline"]["enums"],
+                "columns": [c for t in tables.values() for c in t["columns"]],
+                "constraints": [c for t in tables.values() for c in t["constraints"]],
+                "indexes": [c for t in tables.values() for c in t["indexes"]],
+            },
+        })
+        self.assertEqual(self.violations(document=updated_doc, actual=actual), [])
+
+    def test_missing_extra_table_diagnostic_reports_names_and_counts(self):
+        actual = self.baseline_actual()
+        actual["schema"] += "\nCREATE TABLE public.prc_extra_diag_fixture (\n    id uuid NOT NULL\n);"
+        errors = self.violations(actual=actual)
+        self.assertTrue(
+            any("extra=[prc_extra_diag_fixture]" in err and "catalog=" in err and "inventory=" in err for err in errors),
+            errors,
+        )
+        del self.inventory["baseline"]["tables"]["cache"]
+        errors = self.violations(actual=self.baseline_actual())
+        self.assertTrue(any("extra=[cache]" in err for err in errors), errors)
+
+    def test_baseline_table_requires_owner_and_retention_metadata(self):
+        for field in ("owner", "retention"):
+            with self.subTest(field=field):
+                self.inventory = copy.deepcopy(self.original)
+                self.inventory["carriers"]["prc_analysis_windows"].pop(field)
+                self.assertRejected(f"prc_analysis_windows", actual=self.baseline_actual())
+                errors = self.violations(actual=self.baseline_actual())
+                self.assertTrue(any("prc_analysis_windows" in e and field in e for e in errors), errors)
 
 
 if __name__ == "__main__":

@@ -230,7 +230,11 @@ test('AC-1 негатив: дочерняя партиция с локальны
         actual: $actualWithOrdinary,
     );
 
-    expect($violations)->toContain('real catalog root table set differs from inventory');
+    expect(array_values(array_filter(
+        $violations,
+        static fn (string $v): bool => str_contains($v, 'real catalog root table set differs from inventory')
+            && str_contains($v, $unregisteredOrdinary),
+    )))->toHaveCount(1);
 });
 
 test('AC-1 конкурентность: параллельное создание дочерних партиций во время чтения catalog.sql не ломает baseline проверку родителя', function (): void {
