@@ -213,6 +213,17 @@ PHPStan учитывает конфигурацию и lock-файлы. Cargo с
 find ci-artifacts/reports -name 'junit*.xml' -print0 | xargs -0 python3 docker/scripts/pest-shard-timings.py
 ```
 
+Для оценки баланса покрытия на старых JUnit используйте отдельную модель. Укажите два каталога
+с четырьмя файлами `coverage-1.xml` … `coverage-4.xml` в каждом. Необязательный `--serial`
+сверяет имена и количество повторов тестов текущего набора. Без `--previous` все веса равны.
+
+```bash
+python3 docker/scripts/ci/coverage_balance.py current --previous previous --serial current/serial-2.xml
+```
+
+Модель показывает максимум по частям и сумму JUnit при фиксированном времени каждого класса.
+Она не записывает веса Pest и не заменяет проверку суммы `*.milliseconds` и происхождения отчётов.
+
 ## Диагностика
 
 При ошибке откройте Summary задачи. Для завершённых JUnit выводятся количество тестов,
