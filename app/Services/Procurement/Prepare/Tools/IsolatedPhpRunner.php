@@ -43,28 +43,39 @@ final readonly class IsolatedPhpRunner
             static fn (string $dir): bool => $dir !== '' && is_dir($dir),
         )));
 
-        return $this->tools->run(
-            command: [
-                $phpBinary ?? PHP_BINARY,
-                '-d', 'allow_url_fopen=0',
-                '-d', "memory_limit={$memoryLimit}",
-                '-r', $script,
-                '--',
-                base_path('vendor/autoload.php'),
-                ...$arguments,
-            ],
-            directory: $directory,
-            execution: $execution,
-            deadline: $deadline,
-            tmpBytes: $tmpBytes,
-            memoryBytes: $memoryBytes,
-            cpuSeconds: $cpuSeconds,
-            inputPath: $inputPath,
-            maxOutputBytes: $maxOutputBytes,
-            reportStderr: $reportStderr,
-            roDirs: $roDirs,
-            activeDirectory: $activeDirectory,
-        );
+        $coverage = SubprocessCoverageBridge::prepare($directory, $script);
+        $phpArgs = $coverage !== null ? $coverage['php_args'] : [];
+        $effectiveScript = $coverage !== null ? $coverage['script'] : $script;
+
+        try {
+            return $this->tools->run(
+                command: [
+                    $phpBinary ?? PHP_BINARY,
+                    '-d', 'allow_url_fopen=0',
+                    '-d', "memory_limit={$memoryLimit}",
+                    ...$phpArgs,
+                    '-r', $effectiveScript,
+                    '--',
+                    base_path('vendor/autoload.php'),
+                    ...$arguments,
+                ],
+                directory: $directory,
+                execution: $execution,
+                deadline: $deadline,
+                tmpBytes: $tmpBytes,
+                memoryBytes: $memoryBytes,
+                cpuSeconds: $cpuSeconds,
+                inputPath: $inputPath,
+                maxOutputBytes: $maxOutputBytes,
+                reportStderr: $reportStderr,
+                roDirs: $roDirs,
+                activeDirectory: $activeDirectory,
+            );
+        } finally {
+            if ($coverage !== null) {
+                SubprocessCoverageBridge::collect($coverage);
+            }
+        }
     }
 
     /**

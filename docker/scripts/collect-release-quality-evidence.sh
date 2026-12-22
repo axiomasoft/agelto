@@ -52,15 +52,33 @@ run_test() {
     shift
 
     local php=(php -d memory_limit=1G)
+    local subproc_dir=""
+    local subproc_run_id=""
+    local subproc_sha=""
+    local extra_env=()
     if [[ "$name" == coverage || "$name" == coverage-[1-4] ]]; then
         # Coverage retains per-test execution data for the full corpus.
         # Exclude dependency and runtime trees explicitly.
         php+=(-d memory_limit=2G -d pcov.enabled=1 -d "pcov.directory=$app_root" \
               -d 'pcov.exclude=~(vendor|storage|node_modules)~')
+        subproc_run_id="rq-$(date -u +%Y%m%dT%H%M%SZ)-$$-$name"
+        subproc_sha=$(git rev-parse HEAD)
+        subproc_dir="$app_root/storage/app/release-quality/subproc-cov-$name"
+        "${app[@]}" sh -ec 'rm -rf "$1" && mkdir -p "$1"' _ "$subproc_dir"
+        extra_env=(
+            "AGELTO_SUBPROCESS_COVERAGE_DIR=$subproc_dir"
+            "AGELTO_SUBPROCESS_COVERAGE_RUN_ID=$subproc_run_id"
+            "AGELTO_SUBPROCESS_COVERAGE_SHARD=$name"
+            "AGELTO_SUBPROCESS_COVERAGE_SHA=$subproc_sha"
+        )
     fi
     local started finished elapsed
     started=$(date +%s%3N)
-    local pest=("${php[@]}" ./vendor/bin/pest --ci --no-tia --compact --log-junit="storage/app/release-quality/$name.xml" "$@")
+    local pest=()
+    if ((${#extra_env[@]} > 0)); then
+        pest=(env "${extra_env[@]}")
+    fi
+    pest+=("${php[@]}" ./vendor/bin/pest --ci --no-tia --compact --log-junit="storage/app/release-quality/$name.xml" "$@")
     if [[ "$project_name" == agelto_core_test ]]; then
         if ! PYTHONPATH="$root_dir/docker/tests/process-core" python3 -B - "$evidence_dir" "$name" "${pest[@]}" <<'PYTHON'
 from pathlib import Path
@@ -82,6 +100,27 @@ PYTHON
         cat "$evidence_dir/$name.txt" >&2
         exit 1
     fi
+    if [[ "$name" == coverage ]]; then
+        "${app[@]}" php -d memory_limit=3G docker/scripts/merge-subprocess-coverage.php \
+            --base-php="storage/app/release-quality/coverage.raw.php" \
+            --subproc-dir="$subproc_dir" \
+            --run-id="$subproc_run_id" \
+            --shard="$name" \
+            --sha="$subproc_sha" \
+            --app-root="$app_root" \
+            --out-clover="storage/app/release-quality/coverage-clover.xml"
+        "${app[@]}" rm -rf "storage/app/release-quality/coverage.raw.php" "$subproc_dir"
+    elif [[ "$name" == coverage-[1-4] ]]; then
+        "${app[@]}" php -d memory_limit=3G docker/scripts/merge-subprocess-coverage.php \
+            --base-php="storage/app/release-quality/$name.raw.php" \
+            --subproc-dir="$subproc_dir" \
+            --run-id="$subproc_run_id" \
+            --shard="$name" \
+            --sha="$subproc_sha" \
+            --app-root="$app_root" \
+            --out-php="storage/app/release-quality/$name.php"
+        "${app[@]}" rm -rf "storage/app/release-quality/$name.raw.php" "$subproc_dir"
+    fi
     finished=$(date +%s%3N)
     elapsed=$((finished - started))
     printf '%s\n' "$elapsed" >"$evidence_dir/$name.milliseconds"
@@ -97,11 +136,11 @@ if wanted profile; then
     run_test profile --profile
 fi
 if wanted coverage; then
-    run_test coverage --coverage-clover=storage/app/release-quality/coverage-clover.xml
+    run_test coverage --coverage-php=storage/app/release-quality/coverage.raw.php
 fi
 if [[ "$group" == coverage-[1-4] ]]; then
     shard=${group#coverage-}
-    run_test "$group" "--shard=$shard/4" "--coverage-php=storage/app/release-quality/$group.php"
+    run_test "$group" "--shard=$shard/4" "--coverage-php=storage/app/release-quality/$group.raw.php"
 fi
 for seed in 104729 130363 155921; do
     if wanted "random-$seed"; then run_test "random-$seed" --order-by=random --random-order-seed="$seed"; fi

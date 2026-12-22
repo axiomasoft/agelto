@@ -11,7 +11,8 @@ RELEASE = {"load", "release-samples", "coverage-shards", "coverage-merge", "rele
 COVERAGE = {".github/actions/release-sample/action.yml",
             "docker/tests/process-core/rig.py", "phpunit.xml", "docker/scripts/collect-release-quality-evidence.sh",
             "docker/scripts/release-quality-groups.py", "docker/scripts/merge-coverage-shards.py",
-            "docker/scripts/compare-coverage-shards.py"}
+            "docker/scripts/compare-coverage-shards.py", "docker/scripts/merge-subprocess-coverage.php",
+            "app/Services/Procurement/Prepare/Tools/SubprocessCoverageBridge.php"}
 FRONTEND = {"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "vite.config.js"}
 COMPOSER = {"composer.json", "composer.lock", "docker/private-vendors.lock.json"}
 # Last revision before adding the GC/backpressure indexes. Without a previous release
