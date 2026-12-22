@@ -2,7 +2,7 @@
 """Build tests/.pest/shards.json, the timing table Pest uses to balance shards, from JUnit reports.
 
 Pest 5 splits a shard by class using these timings when the file exists and falls back to
-round-robin when it does not. Feed this script the JUnit files of any green sharded run (the CI JUnit artifacts); the per-class sums are written in Pest's own file format.
+round-robin when it does not. Use separate JUnit inputs for routine CI and release coverage. Never seed the routine cache from coverage timings.
 """
 
 import argparse
@@ -67,7 +67,8 @@ def shards_file(timings: dict[str, float], updated_at: datetime) -> str:
 
 def prepare(cache: Path, output: Path, root: Path) -> None:
     """Give every worker identical input to Pest's longest-processing-time partitioner."""
-    source = json.loads((cache if cache.is_file() else output).read_text())
+    fallback_file = root / '.pest/routine.json'
+    source = json.loads((cache if cache.is_file() else fallback_file).read_text())
     known = source['timings']
     if not known or not all(isfinite(weight) and weight >= 0 for weight in known.values()):
         raise ValueError('Invalid shard weights')

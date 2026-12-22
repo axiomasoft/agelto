@@ -211,12 +211,20 @@ PHPStan учитывает конфигурацию и lock-файлы. Cargo с
 При распаковке runtime каждый потребитель проверяет SHA-256 таблицы весов.
 Для release-samples и coverage-shards архивные веса проверяются в RUNNER_TEMP.
 Эти задания используют веса из проверяемого коммита, чтобы кеш обычного CI не менял состав шардов и рабочее дерево.
-Для обновления весов после изменения набора классов выполните `python3 docker/scripts/pest-shard-timings.py --prepare /dev/null`.
-При отсутствии кеша используется `tests/.pest/shards.json`. Новые классы получают медианный вес. Из распакованных
-отчётов одного прогона таблица воспроизводится локально.
+В репозитории `tests/.pest/shards.json` содержит веса покрытия. Если кеш обычного CI пуст,
+`--prepare` читает отдельный `tests/.pest/routine.json`. Новые классы получают медианный вес
+при подготовке runtime, удалённые исключаются. По умолчанию локальный Pest читает файл
+`shards.json`. Воспроизводите обычные веса в отдельном дереве, чтобы не менять входы релизного CI.
+
+Для обновления таблиц используйте раздельные отчёты. Для обычной матрицы берите все JUnit
+одного успешного routine. Для покрытия сначала сверьте четыре полных JUnit с serial того же SHA.
+Флаг `--verify-routine` проверяет совпадение множества классов без Load и отсутствие дубликатов
+между отчётами. Сами отчёты в следующий запуск не переносятся.
 
 ```bash
-find ci-artifacts/reports -name 'junit*.xml' -print0 | xargs -0 python3 docker/scripts/pest-shard-timings.py
+find ci-artifacts/reports -name 'junit*.xml' -print0 | xargs -0 python3 docker/scripts/pest-shard-timings.py --verify-routine --output tests/.pest/routine.json
+python3 docker/scripts/ci/coverage_balance.py current --serial current/serial-1.xml
+python3 docker/scripts/pest-shard-timings.py --verify-routine current/coverage-{1..4}.xml --output tests/.pest/shards.json
 ```
 
 Для оценки баланса покрытия на старых JUnit используйте отдельную модель. Укажите два каталога

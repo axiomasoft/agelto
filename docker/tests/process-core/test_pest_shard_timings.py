@@ -65,7 +65,12 @@ class PestShardTimingsTest(unittest.TestCase):
             (self.directory / 'Unit' / f'{test}Test.php').touch()
         known = 'Tests\\Unit\\KnownTest'
         new = 'Tests\\Unit\\NewTest'
-        for source, value in ((output, 1.0), (cache, 3.0)):
+        fallback = self.directory / '.pest/routine.json'
+        fallback.parent.mkdir()
+        output.write_text(timings.shards_file({known: 99.0}, datetime.now(timezone.utc)))
+        with self.assertRaises(FileNotFoundError):
+            timings.prepare(cache, output, self.directory)
+        for source, value in ((fallback, 1.0), (cache, 3.0)):
             source.write_text(timings.shards_file({known: value, 'Removed': 5.0}, datetime.now(timezone.utc)))
             timings.prepare(cache, output, self.directory)
             self.assertEqual(json.loads(output.read_text())['timings'], {known: value, new: (value + 5.0) / 2})
