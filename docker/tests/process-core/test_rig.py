@@ -1609,6 +1609,39 @@ class VendorDeliveryTest(unittest.TestCase):
             with self.assertRaisesRegex(rig.GuardError, "snapshot"):
                 rig.prepare_metadata(report)
 
+    def test_stopped_rig_refreshes_only_valid_candidate_when_head_changes(self):
+        manifest = self.root / "tests/Fixtures/ProcessCore/runtime-inputs.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        repositories = {r["key"]: {"commit": r["commit"], "packages": self.module.package_hashes(
+                        self.module.package_files(self.root / "local/vendors" / r["key"], r), r)} for r in self.rows}
+        manifest.write_text(json.dumps({"files": [copy_synthetic_gsfx(self.root)], "repositories": repositories}))
+        runtime = self.root / "docker/tests/process-core/runtime-inputs"
+        runtime.parent.mkdir(parents=True)
+        report = self.root / "report"
+        report.mkdir()
+        with patch.object(rig, "ROOT", self.root), patch.object(rig, "RUNTIME_INPUTS", runtime):
+            proof = rig.prepare_metadata(report)
+            self.git(self.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                     "commit", "--allow-empty", "-qm", "next candidate")
+            with self.assertRaisesRegex(rig.GuardError, "stale"):
+                rig.prepare_metadata(report)
+            metadata = runtime / "metadata.json"
+            metadata.write_text("{}")
+            with self.assertRaisesRegex(rig.GuardError, "stale"):
+                rig.prepare_metadata(report, refresh_stale=True)
+            metadata.write_text(json.dumps(proof))
+            extra = runtime / "proxyma/auth.json"
+            extra.write_text("tampered")
+            with self.assertRaisesRegex(rig.GuardError, "credentials"):
+                rig.prepare_metadata(report, refresh_stale=True)
+            extra.unlink()
+            self.assertEqual(self.git(runtime / "candidate.git", "rev-parse", "HEAD"), proof["candidate_head"])
+            inode = (runtime / "proxyma").stat().st_ino
+            refreshed = rig.prepare_metadata(report, refresh_stale=True)
+            self.assertEqual(refreshed["candidate_head"], self.git(self.root, "rev-parse", "HEAD"))
+            self.assertEqual((runtime / "proxyma").stat().st_ino, inode)
+            self.assertEqual(rig.prepare_metadata(report), refreshed)
+
     def test_snapshot_sources_reject_credentials_and_symlinks_inside_package_payload(self):
         checkout = self.root / "local/vendors/proxyma"
         secret = checkout / "packages/core/.env"

@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 import time
@@ -541,24 +542,50 @@ def verify_dependencies():
     return head, dependencies, rows, payloads
 
 
-def prepare_metadata(folder):
+def export_candidate(candidate, head):
+    run(["git", "init", "--bare", "--template=", candidate])
+    run(["git", "--git-dir", candidate, "fetch", "--no-tags", "--depth=1", "--no-write-fetch-head",
+         ROOT, head + ":refs/heads/candidate"])
+    run(["git", "--git-dir", candidate, "symbolic-ref", "HEAD", "refs/heads/candidate"])
+
+
+def prepare_metadata(folder, *, refresh_stale=False):
     """Export real shallow Git objects and only the exact allowlisted package payloads."""
     head, dependencies, rows, payloads = verify_dependencies()
     expected = {"candidate_head": head, "dependencies": dependencies}
     require(not RUNTIME_INPUTS.is_symlink(), "runtime metadata root is a symlink")
     RUNTIME_INPUTS.mkdir(exist_ok=True)
     metadata = RUNTIME_INPUTS / "metadata.json"
+    candidate = RUNTIME_INPUTS / "candidate.git"
+    require(not metadata.is_symlink() and not candidate.is_symlink(), "unsafe runtime Git snapshot")
     if metadata.exists():
-        require(not metadata.is_symlink() and json.loads(metadata.read_text()) == expected,
-                "stale runtime Git snapshot; refresh only through the stopped isolated rig protocol")
+        previous = json.loads(metadata.read_text())
+        if previous != expected:
+            old_head = previous.get("candidate_head") if isinstance(previous, dict) else None
+            require(refresh_stale and isinstance(old_head, str) and re.fullmatch(r"[a-f0-9]{40}", old_head)
+                    and previous == {**expected, "candidate_head": old_head}, "stale runtime Git snapshot")
+            require(run(["git", "--git-dir", candidate, "rev-parse", "HEAD"]).stdout.strip() == old_head,
+                    "candidate Git anchor differs")
+            for row in rows:
+                verify_snapshot(RUNTIME_INPUTS / row["key"], row, payloads[row["key"]])
+            # Replace only the generated bare repository. Never fetch using the old Git config.
+            with tempfile.TemporaryDirectory(dir=RUNTIME_INPUTS) as tmp:
+                stage = Path(tmp)
+                export_candidate(stage / "new.git", head)
+                write_json(stage / "metadata.json", expected)
+                candidate.rename(stage / "old.git")
+                try:
+                    (stage / "new.git").rename(candidate)
+                    (stage / "metadata.json").replace(metadata)
+                except OSError:
+                    if candidate.exists():
+                        candidate.rename(stage / "new.git")
+                    (stage / "old.git").rename(candidate)
+                    raise
     else:
-        candidate = RUNTIME_INPUTS / "candidate.git"
         require(not candidate.exists() and all(not (RUNTIME_INPUTS / r["key"]).exists() for r in rows),
                 "incomplete runtime Git snapshot")
-        run(["git", "init", "--bare", "--template=", candidate])
-        run(["git", "--git-dir", candidate, "fetch", "--no-tags", "--depth=1", "--no-write-fetch-head",
-             ROOT, head + ":refs/heads/candidate"])
-        run(["git", "--git-dir", candidate, "symbolic-ref", "HEAD", "refs/heads/candidate"])
+        export_candidate(candidate, head)
         for row in rows:
             vendor = RUNTIME_INPUTS / row["key"]
             run(["git", "init", "--template=", vendor])
@@ -1344,8 +1371,8 @@ def execute(command, name):
             result["install_clock"] = clock
             write_json(folder / "install-clock.json", clock)
         if name == "up":
-            identity(allow_empty=True)  # Validate all pre-existing resources before mutation.
-            result["runtime_metadata"] = prepare_metadata(folder)
+            existing = identity(allow_empty=True)
+            result["runtime_metadata"] = prepare_metadata(folder, refresh_stale=not existing["services"])
             prebuilt = os.environ.get("CORE_TEST_PREBUILT", "0")
             require(prebuilt in {"0", "1"}, "CORE_TEST_PREBUILT must be 0 or 1")
             if not (ROOT / "vendor/autoload.php").is_file():

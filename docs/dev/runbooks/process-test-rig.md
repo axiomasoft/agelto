@@ -242,8 +242,11 @@ host `.git`, Git config, hooks и credentials не копируются. Каж�
 `runtime-inputs.json.repositories` фиксирует полный source SHA и SHA-256 обоих payload
 для Azguard и Proxyma. Snapshot проверяется по точным pinned Git blobs; missing/changed/extra
 files, credential paths, symlinks, hooks и посторонний Git config отвергаются.
-Compose монтирует оба snapshot только read-only, без host checkout/.git/credentials. Stale/incomplete snapshot отвергается: после
-остановки isolated runtime удалите только этот generated каталог и повторите `core-test-up`.
+Compose монтирует оба snapshot только read-only, без host checkout/.git/credentials. После `core-test-down`, когда у проекта нет контейнеров,
+`core-test-up` обновляет только `candidate.git` и метаданные при смене HEAD, если прежний SHA
+и снимки зависимостей прошли проверку. Даже остановленный контейнер блокирует обновление.
+При смене зависимостей или неполном снимке выполните `core-test-down`, удалите только
+сгенерированный каталог `runtime-inputs/` и повторите `core-test-up`.
 Публичный fixture Redis password соответствует `--requirepass`, doctor выполняет настоящие
 diagnostics без подмены результата.
 
