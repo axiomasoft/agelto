@@ -68,12 +68,10 @@ use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Intelligence\Synthesis\IntelPublicationRepository;
 use App\Repositories\Procurement\Intelligence\Synthesis\IntelSynthesisRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAnalyzer;
 use App\Services\Procurement\Analyzers\TechSpec\Contract\ProposalErrorCode;
 use App\Services\Procurement\Analyzers\TechSpec\Input\FragmentManifest;
 use App\Services\Procurement\Analyzers\TechSpec\Review\TechSpecReviewBuilder;
 use App\Services\Procurement\Analyzers\TechSpec\Specification\SpecificationSectionExtractor;
-use App\Services\Procurement\Analyzers\TechSpec\TechSpecAnalyzer;
 use App\Services\Procurement\Analyzers\TechSpec\Validation\DocumentExtractionSchemaValidator;
 use App\Services\Procurement\Analyzers\TechSpec\Validation\TechSpecProposalValidator;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
@@ -122,10 +120,6 @@ beforeEach(function (): void {
     config()->set('ai.tech_spec.pilot_procurement_ids', []);
     config()->set('ai.tech_spec.pilot_document_ids', []);
     config()->set('ai.tech_spec.max_text_bytes', 262_144);
-    config()->set('ai.analyzers', [
-        AiDocumentType::Estimate->value => EstimateAnalyzer::class,
-        AiDocumentType::TechSpec->value => TechSpecAnalyzer::class,
-    ]);
     app()->forgetInstance(DocumentAnalyzerRegistry::class);
 });
 
