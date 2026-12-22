@@ -81,6 +81,9 @@ run_test() (
             "AGELTO_SUBPROCESS_COVERAGE_SHA=$subproc_sha"
         )
     fi
+    if [[ "$project_name" == agelto_core_test ]]; then
+        extra_env+=(AGELTO_RELEASE_TIMINGS=1)
+    fi
     local started finished elapsed
     started=$(date +%s%3N)
     local pest=()

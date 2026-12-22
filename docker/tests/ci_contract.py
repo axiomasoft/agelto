@@ -68,9 +68,24 @@ class WorkflowContract(unittest.TestCase):
               <testcase file="tests/Unit/Secret;Test.php" time="20"/>
             </testsuite>""")
             text = summary.summarize(path)
+            self.assertIn("Unit — 6.5 с", text)
             self.assertIn("5.5 с  tests/Unit/SlowTest.php", text)
             self.assertLess(text.index("SlowTest"), text.index("FastTest"))
             self.assertNotRegex(text, "InvalidTest|BadTest|Secret|make core-test-file")
+
+    def test_only_numeric_timings_from_a_single_release_process_reach_the_summary(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            (path / "serial-1.xml").write_text('<testsuite><testcase classname="Tests.Unit.OneTest" time="3"/></testsuite>')
+            log = path / "serial-1.txt"
+            line = 'AGELTO_PHASES_NS {"laravel":[2,1250000000],"query":[2,12],"refresh":["secret",0],"begin":[1,-2]}\n'
+            log.write_text("untrusted\n" + line)
+            text = summary.summarize(path)
+            self.assertIn("| Загрузка Laravel | 2 | 1.250 |", text)
+            self.assertNotRegex(text, "untrusted|secret|query|Подготовка БД|Остальные обёртки")
+            for invalid in ("AGELTO_PHASES_NS {", line * 2, "AGELTO_PHASES_NS []"):
+                log.write_text(invalid)
+                self.assertNotIn("Загрузка Laravel", summary.summarize(path))
 
     def test_supply_chain_and_permissions(self):
         for bot in (".github/dependabot.y*ml", ".github/renovate.json*", "renovate.json*"):

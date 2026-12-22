@@ -8,6 +8,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\PostgresConnection;
 use LogicException;
 use Pdo\Pgsql;
+use Tests\Support\ReleaseTimings;
 
 /**
  * Restores a freshly migrated PostgreSQL test database without re-running every migration.
@@ -110,13 +111,17 @@ final class TestDatabaseBaseline
             if ($dirty !== []) {
                 // Keep TRUNCATE (~130 ms for ~30 tables): DELETE leaves dead tuples that slow every later EXISTS probe and
                 // the heap-page filter in nonEmpty().
+                $started = hrtime(true);
                 $connection->statement('TRUNCATE '.implode(', ', array_map(self::quote(...), $dirty)).' CASCADE');
+                ReleaseTimings::record('truncate', $started);
             }
+            $started = hrtime(true);
             foreach ($baseline->seeded as $table => $rows) {
                 if (! $pdo->copyFromArray(self::quote($table), $rows)) {
                     throw new LogicException("Test database baseline could not restore {$table}.");
                 }
             }
+            ReleaseTimings::record('copy', $started);
             // One round trip for all sequence positions, including uncalled sequences.
             if ($baseline->sequences !== []) {
                 $values = [];
@@ -271,7 +276,8 @@ final class TestDatabaseBaseline
      */
     private static function fingerprint(Connection $connection): string
     {
-        return (string) $connection->scalar(<<<'SQL'
+        $started = hrtime(true);
+        $result = (string) $connection->scalar(<<<'SQL'
             WITH relations AS (
                 SELECT oid, relname, relkind, relpersistence, relam, reloptions, relispartition, relpartbound
                 FROM pg_class WHERE relnamespace = current_schema()::regnamespace
@@ -293,6 +299,9 @@ final class TestDatabaseBaseline
                 (SELECT string_agg(s::text, ',' ORDER BY s.seqrelid) FROM pg_sequence s JOIN relations c ON c.oid = s.seqrelid)
             ))
             SQL);
+        ReleaseTimings::record('fingerprint', $started);
+
+        return $result;
     }
 
     /**
