@@ -63,3 +63,11 @@ test('isPristine замечает строки, записанные без за
     DB::table('prc_settings')->where('id', $row->id)->update(['payload' => '"changed"']);
     expect(TestDatabaseBaseline::isPristine(DB::connection()))->toBeFalse();
 });
+
+test('baseline замечает изменение ordinal_position при пересоздании последней колонки', function () {
+    commitOutsideTestTransaction();
+    DB::statement('ALTER TABLE llm_async_operations DROP COLUMN webhook_event_ids');
+    DB::statement("ALTER TABLE llm_async_operations ADD COLUMN webhook_event_ids jsonb NOT NULL DEFAULT '[]'::jsonb");
+
+    expect(TestDatabaseBaseline::restore(DB::connection()))->toBeFalse();
+});

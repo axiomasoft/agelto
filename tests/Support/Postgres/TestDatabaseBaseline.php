@@ -244,7 +244,7 @@ final class TestDatabaseBaseline
             SELECT md5(concat_ws('|',
                 (SELECT string_agg(relname::text || ':' || relkind::text, ',' ORDER BY relname, relkind)
                     FROM pg_class WHERE relnamespace = current_schema()::regnamespace),
-                (SELECT string_agg(c.relname::text || '.' || a.attname::text || ':' || format_type(a.atttypid, a.atttypmod)
+                (SELECT string_agg(c.relname::text || '.' || a.attnum::text || '.' || a.attname::text || ':' || format_type(a.atttypid, a.atttypmod)
                         || ':' || a.attnotnull::text || ':' || coalesce(pg_get_expr(d.adbin, d.adrelid), ''), ',' ORDER BY c.relname, a.attnum)
                     FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
                     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
