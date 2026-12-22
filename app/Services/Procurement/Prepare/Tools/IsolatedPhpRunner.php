@@ -48,7 +48,7 @@ final readonly class IsolatedPhpRunner
         $effectiveScript = $coverage !== null ? $coverage['script'] : $script;
 
         try {
-            return $this->tools->run(
+            $result = $this->tools->run(
                 command: [
                     $phpBinary ?? PHP_BINARY,
                     '-d', 'allow_url_fopen=0',
@@ -73,9 +73,16 @@ final readonly class IsolatedPhpRunner
             );
         } finally {
             if ($coverage !== null) {
-                SubprocessCoverageBridge::collect($coverage);
+                if (isset($result)) {
+                    SubprocessCoverageBridge::collect($coverage);
+                } else {
+                    @unlink($coverage['workspace_file']);
+                }
+                @unlink($coverage['workspace_file'].'.tmp');
             }
         }
+
+        return $result;
     }
 
     /**

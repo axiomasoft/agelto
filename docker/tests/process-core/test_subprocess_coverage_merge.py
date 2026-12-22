@@ -64,6 +64,7 @@ file_put_contents($argv[2], $content);
                     'run_id': 'run-1',
                     'shard': 'coverage-1',
                     'sha': 'a' * 40,
+                    'test_id': 'c' * 64,
                     'pid': 100 + idx,
                     'files': {str(target): lines},
                 }))
@@ -82,6 +83,14 @@ file_put_contents($argv[2], $content);
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertTrue(out_php.is_file())
+            roundtrip = root / 'roundtrip.xml'
+            subprocess.run(['php', '-r', r"""
+require $argv[1].'/vendor/autoload.php';
+$merged = (new SebastianBergmann\CodeCoverage\Serialization\Merger)->merge([$argv[2], $argv[2]]);
+SebastianBergmann\CodeCoverage\Report\Facade::fromSerializedData($merged)->renderClover($argv[3]);
+""", str(ROOT), str(out_php), str(roundtrip)], check=True)
+            self.assertEqual([n.attrib for n in ET.parse(roundtrip).findall('.//file/line')],
+                             [n.attrib for n in ET.parse(out_clover).findall('.//file/line')])
 
             xml = ET.parse(out_clover).getroot()
             counts = {
@@ -106,6 +115,7 @@ file_put_contents($argv[2], $content);
                     'run_id': 'other',
                     'shard': 'coverage-1',
                     'sha': 'a' * 40,
+                    'test_id': 'c' * 64,
                     'pid': 1,
                     'files': {},
                 }),
@@ -114,6 +124,7 @@ file_put_contents($argv[2], $content);
                     'run_id': 'run-1',
                     'shard': 'coverage-1',
                     'sha': 'b' * 40,
+                    'test_id': 'c' * 64,
                     'pid': 1,
                     'files': {},
                 }),
@@ -122,10 +133,16 @@ file_put_contents($argv[2], $content);
                     'run_id': 'run-1',
                     'shard': 'coverage-1',
                     'sha': 'a' * 40,
+                    'test_id': 'c' * 64,
                     'pid': 1,
                     'files': {'/etc/passwd': {'1': 1}},
                 }),
             }
+            sample = json.loads(cases['wrong_sha'])
+            sample['sha'] = 'a' * 40
+            cases['wrong_shard'] = json.dumps(dict(sample, shard='coverage-2'))
+            cases['invalid_line'] = json.dumps(dict(sample, files={str(target): {'181x': 1}}))
+            cases['oversized'] = json.dumps(sample) + ' ' * 8_388_608
             for name, content in cases.items():
                 with self.subTest(case=name):
                     sub_dir = root / f'sub-{name}'

@@ -41,6 +41,7 @@ abstract class TestCase extends BaseTestCase
         $this->app->forgetInstance(ProcessOwnerAuthority::class);
         $this->app->forgetInstance(AdapterSendGuard::class);
         $this->app->forgetInstance(DefinitionRegistry::class);
+        $this->app['config']->set('testing.subprocess_coverage_test', hash('sha256', static::class.'::'.$this->nameWithDataSet()));
         $this->setUpInteractsWithAzGuard();
     }
 

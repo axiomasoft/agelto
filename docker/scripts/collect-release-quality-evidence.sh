@@ -47,7 +47,7 @@ else
 fi
 app_root=$("${compose[@]}" exec -T app pwd)
 
-run_test() {
+run_test() (
     local name=$1
     shift
 
@@ -63,8 +63,13 @@ run_test() {
               -d 'pcov.exclude=~(vendor|storage|node_modules)~')
         subproc_run_id="rq-$(date -u +%Y%m%dT%H%M%SZ)-$$-$name"
         subproc_sha=$(git rev-parse HEAD)
-        subproc_dir="$app_root/storage/app/release-quality/subproc-cov-$name"
-        "${app[@]}" sh -ec 'rm -rf "$1" && mkdir -p "$1"' _ "$subproc_dir"
+        subproc_dir="$app_root/storage/app/release-quality/subproc-cov-$subproc_run_id"
+        cleanup_coverage() {
+            local dir=storage/app/release-quality
+            "${app[@]}" rm -rf -- "$subproc_dir" "$dir/$name.raw.php" "$dir/$name.php.tmp" "$dir/coverage-clover.xml.tmp"
+        }
+        trap cleanup_coverage EXIT
+        "${app[@]}" mkdir -m 0700 "$subproc_dir"
         extra_env=(
             "AGELTO_SUBPROCESS_COVERAGE_DIR=$subproc_dir"
             "AGELTO_SUBPROCESS_COVERAGE_RUN_ID=$subproc_run_id"
@@ -109,7 +114,6 @@ PYTHON
             --sha="$subproc_sha" \
             --app-root="$app_root" \
             --out-clover="storage/app/release-quality/coverage-clover.xml"
-        "${app[@]}" rm -rf "storage/app/release-quality/coverage.raw.php" "$subproc_dir"
     elif [[ "$name" == coverage-[1-4] ]]; then
         "${app[@]}" php -d memory_limit=3G docker/scripts/merge-subprocess-coverage.php \
             --base-php="storage/app/release-quality/$name.raw.php" \
@@ -119,13 +123,12 @@ PYTHON
             --sha="$subproc_sha" \
             --app-root="$app_root" \
             --out-php="storage/app/release-quality/$name.php"
-        "${app[@]}" rm -rf "storage/app/release-quality/$name.raw.php" "$subproc_dir"
     fi
     finished=$(date +%s%3N)
     elapsed=$((finished - started))
     printf '%s\n' "$elapsed" >"$evidence_dir/$name.milliseconds"
     "${compose[@]}" cp "app:$app_root/storage/app/release-quality/$name.xml" "$evidence_dir/$name.xml"
-}
+)
 
 "${app[@]}" sh -ec 'rm -rf storage/app/release-quality && mkdir -p storage/app/release-quality'
 

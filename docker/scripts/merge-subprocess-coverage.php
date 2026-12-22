@@ -46,7 +46,7 @@ function parseOptions(array $argv): array
  * Usage:
  *   php docker/scripts/merge-subprocess-coverage.php \
  *     --base-php <file> --subproc-dir <dir> --run-id <id> --app-root <path> \
- *     [--shard <name>] [--sha <40-hex>] [--out-php <file>] [--out-clover <file>]
+ *     --shard <name> --sha <40-hex> [--out-php <file>] [--out-clover <file>]
  */
 $options = parseOptions($argv);
 $basePhp = $options['base-php'] ?? '';
@@ -58,15 +58,16 @@ $sha = $options['sha'] ?? '';
 $outPhp = $options['out-php'] ?? '';
 $outClover = $options['out-clover'] ?? '';
 
-if ($basePhp === '' || ! is_file($basePhp) || $subprocDir === '' || $runId === '' || $appRoot === '') {
-    fwrite(STDERR, "usage: merge-subprocess-coverage.php --base-php FILE --subproc-dir DIR --run-id ID --app-root PATH [--shard NAME] [--sha HEX] [--out-php FILE] [--out-clover FILE]\n");
+if ($basePhp === '' || ! is_file($basePhp) || $subprocDir === '' || $runId === '' || $appRoot === ''
+    || $shard === '' || preg_match('/^[a-f0-9]{40}$/D', $sha) !== 1) {
+    fwrite(STDERR, "usage: merge-subprocess-coverage.php --base-php FILE --subproc-dir DIR --run-id ID --app-root PATH --shard NAME --sha HEX [--out-php FILE] [--out-clover FILE]\n");
     exit(64);
 }
 if ($outPhp === '' && $outClover === '') {
     fwrite(STDERR, "At least one of --out-php or --out-clover must be specified.\n");
     exit(64);
 }
-if (is_link($subprocDir) || ! is_dir($subprocDir)) {
+if (realpath($subprocDir) !== $subprocDir || ! is_dir($subprocDir)) {
     fwrite(STDERR, "Subprocess coverage directory is missing or a symlink: {$subprocDir}\n");
     exit(1);
 }
@@ -94,7 +95,8 @@ foreach ($entries as $name) {
         continue;
     }
     if (! str_ends_with($name, '.json')) {
-        continue;
+        fwrite(STDERR, "Unexpected or incomplete coverage payload: {$name}\n");
+        exit(1);
     }
 
     $path = $subprocDir.'/'.$name;
@@ -103,7 +105,11 @@ foreach ($entries as $name) {
         exit(1);
     }
 
-    $raw = file_get_contents($path);
+    $raw = file_get_contents($path, length: 8_388_609);
+    if (is_string($raw) && strlen($raw) > 8_388_608) {
+        fwrite(STDERR, "Oversized coverage payload: {$name}\n");
+        exit(1);
+    }
     if (! is_string($raw) || trim($raw) === '') {
         fwrite(STDERR, "Empty subprocess coverage payload: {$name}\n");
         exit(1);
@@ -119,39 +125,39 @@ foreach ($entries as $name) {
     if (! is_array($decoded)
         || ($decoded['format'] ?? null) !== 'agelto-subprocess-coverage/v1'
         || ($decoded['run_id'] ?? null) !== $runId
+        || ! is_int($decoded['pid'] ?? null) || $decoded['pid'] <= 0
+        || ! is_string($decoded['test_id'] ?? null) || preg_match('/^[a-f0-9]{64}$/D', $decoded['test_id']) !== 1
         || ! is_array($decoded['files'] ?? null)) {
         fwrite(STDERR, "Invalid format or mismatched run_id in subprocess coverage payload: {$name}\n");
         exit(1);
     }
-    if ($shard !== '' && ($decoded['shard'] ?? null) !== $shard) {
+    if (($decoded['shard'] ?? null) !== $shard) {
         fwrite(STDERR, "Mismatched shard in subprocess coverage payload: {$name}\n");
         exit(1);
     }
-    if ($sha !== '' && ($decoded['sha'] ?? null) !== $sha) {
+    if (($decoded['sha'] ?? null) !== $sha) {
         fwrite(STDERR, "Mismatched SHA in subprocess coverage payload: {$name}\n");
         exit(1);
     }
 
     foreach ($decoded['files'] as $file => $lines) {
-        if (! is_string($file) || ! str_starts_with($file, $allowedAppPrefix) || str_contains($file, '..') || ! is_array($lines)) {
+        if (! is_string($file) || ! str_starts_with($file, $allowedAppPrefix) || ! str_ends_with($file, '.php') || str_contains($file, "\0") || ! is_array($lines)) {
             fwrite(STDERR, "Disallowed file path in subprocess coverage payload {$name}: ".(is_string($file) ? $file : '<non-string>')."\n");
             exit(1);
         }
 
         $resolvedFile = realpath($file);
-        if ($resolvedFile === false || ! str_starts_with($resolvedFile, $allowedAppPrefix)) {
+        if ($resolvedFile !== $file || ! is_file($file)) {
             fwrite(STDERR, "Unresolvable or escaped file path in subprocess coverage payload {$name}: {$file}\n");
             exit(1);
         }
 
         foreach ($lines as $lineKey => $status) {
-            if (! is_string($lineKey) && ! is_int($lineKey)) {
-                continue;
+            if (! is_int($lineKey) || $lineKey <= 0 || ! in_array($status, [-1, 1], true)) {
+                fwrite(STDERR, "Invalid line coverage in {$name}\n");
+                exit(1);
             }
-            $lineNum = (int) $lineKey;
-            if ($lineNum <= 0 || ! is_int($status)) {
-                continue;
-            }
+            $lineNum = $lineKey;
             if ($status > 0) {
                 $mergedLines[$resolvedFile][$lineNum] = 1;
             } elseif ($status === -1 && ! isset($mergedLines[$resolvedFile][$lineNum])) {
@@ -179,16 +185,21 @@ if ($existingBasePath !== '') {
 }
 
 if ($mergedLines !== []) {
-    ksort($mergedLines);
-    foreach ($mergedLines as &$lines) {
-        ksort($lines);
+    // PCOV also reports lines excluded by PHPUnit. Keep the parent report's executable
+    // line set and only add hits that no parent test has already recorded.
+    $parentLines = $coverageData->lineCoverage();
+    $hits = [];
+    foreach ($mergedLines as $file => $lines) {
+        foreach ($lines as $line => $status) {
+            if ($status === 1 && ($parentLines[$file][$line] ?? null) === []) {
+                $hits[$file][$line] = 1;
+            }
+        }
     }
-    unset($lines);
-
-    // Deduplicate all subprocess line hits under one synthetic test id before metrics calculation.
-    $rawData = RawCodeCoverageData::fromLineCoverage($mergedLines);
-    $coverageData->initializeUnseenData($rawData);
-    $coverageData->markCodeAsExecutedByTestCase('agelto.subprocess', $rawData);
+    unset($parentLines);
+    if ($hits !== []) {
+        $coverageData->markCodeAsExecutedByTestCase('agelto.subprocess', RawCodeCoverageData::fromLineCoverage($hits));
+    }
 }
 
 $updated = $serialized;

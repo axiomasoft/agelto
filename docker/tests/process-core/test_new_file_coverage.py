@@ -151,6 +151,7 @@ file_put_contents($argv[2], $content);
                 'run_id': 'run-1',
                 'shard': 'coverage-1',
                 'sha': sha,
+                'test_id': 'c' * 64,
                 'pid': 42,
                 'files': {str(target): {'181': 1, '184': -1}},
             }))
