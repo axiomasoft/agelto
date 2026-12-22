@@ -757,3 +757,125 @@ test('терминальный вебхук на blocked(provider_result_unknown
         ->and($callState['reference_file_ids'] ?? null)->toBe(['11111111-1111-4111-8111-111111111111'])
         ->and($callState['unknown_reason'] ?? null)->toBe('execution_timeout');
 });
+
+test('подписанный connection_id привязывает доставку к одному подключению даже при совпадающих секретах', function (): void {
+    $period = FinancialFixtures::reset();
+    $sharedSecret = 'shared-synthetic-webhook-secret';
+    config([
+        'llm.agenthub.connections.alpha' => [
+            'origin' => 'http://agenthub-alpha:8080',
+            'credential_key' => 'agenthub_alpha',
+            'webhook_secret_key' => 'shared_hook_secret',
+            'webhook_require_signed_connection' => true,
+            'budget_account' => 'agenthub-alpha',
+        ],
+        'llm.agenthub.connections.beta' => [
+            'origin' => 'http://agenthub-beta:8080',
+            'credential_key' => 'agenthub_beta',
+            'webhook_secret_key' => 'shared_hook_secret',
+            'webhook_require_signed_connection' => true,
+            'budget_account' => 'agenthub-beta',
+        ],
+        'llm.credentials.shared_hook_secret' => $sharedSecret,
+    ]);
+
+    [$work, $lease, , , $authorized] = FinancialFixtures::authorized($period);
+    $physical = $authorized->physicalCallId;
+    $jobId = ProcessUuid::random()->value;
+    $eventId = ProcessUuid::random()->value;
+
+    app(AsyncOperationRepository::class)->create($physical, 'alpha', hash('sha256', 'req-conn-bind'), null, 540);
+    DB::table('llm_async_operations')->where('physical_call_id', $physical)->update([
+        'remote_job_id' => $jobId,
+        'remote_status' => AsyncOperationStatus::Running->value,
+        'next_poll_at' => DB::raw("clock_timestamp() + interval '45 seconds'"),
+    ]);
+    app(WorkFinalizer::class)->finish(
+        $lease,
+        new StageDeferred(DeferralReason::WaitingRemoteJob, new RetryAt(new DateTimeImmutable('+45 seconds'))),
+    );
+
+    $body = json_encode([
+        'event_id' => $eventId,
+        'job_id' => $jobId,
+        'status' => 'COMPLETED',
+        'connection_id' => 'alpha',
+    ], JSON_THROW_ON_ERROR);
+    $sig = signedWebhookHeaders($body, $sharedSecret)['X-AgentHub-Signature-256'];
+
+    // Доставка события alpha на beta с тем же секретом отклоняется до любых записей и пробуждений.
+    $this->call('POST', '/api/agenthub/v1/webhook?connection=beta', [], [], [], [
+        'HTTP_X_AGENTHUB_SIGNATURE_256' => $sig,
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_ACCEPT' => 'application/json',
+    ], $body)->assertStatus(401);
+
+    $opAfterReject = DB::table('llm_async_operations')->where('physical_call_id', $physical)->sole();
+    expect($opAfterReject->webhook_received_at)->toBeNull()
+        ->and($opAfterReject->last_webhook_event_id)->toBeNull()
+        ->and(ExecutionFixtures::work($work)->state)->toBe('deferred');
+
+    // После отказа корректная доставка на alpha принимается штатно.
+    $this->call('POST', '/api/agenthub/v1/webhook?connection=alpha', [], [], [], [
+        'HTTP_X_AGENTHUB_SIGNATURE_256' => $sig,
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_ACCEPT' => 'application/json',
+    ], $body)->assertStatus(200)->assertJson(['ok' => true, 'work_woken' => true]);
+
+    // В строгом режиме старый формат без connection_id отклоняется.
+    $legacyBody = json_encode([
+        'event_id' => ProcessUuid::random()->value,
+        'job_id' => $jobId,
+        'status' => 'COMPLETED',
+    ], JSON_THROW_ON_ERROR);
+    $legacySig = signedWebhookHeaders($legacyBody, $sharedSecret)['X-AgentHub-Signature-256'];
+    $this->call('POST', '/api/agenthub/v1/webhook?connection=alpha', [], [], [], [
+        'HTTP_X_AGENTHUB_SIGNATURE_256' => $legacySig,
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_ACCEPT' => 'application/json',
+    ], $legacyBody)->assertStatus(401);
+
+    // В переходном режиме (webhook_require_signed_connection=false) legacy-формат допускается.
+    config(['llm.agenthub.connections.alpha.webhook_require_signed_connection' => false]);
+    $this->call('POST', '/api/agenthub/v1/webhook?connection=alpha', [], [], [], [
+        'HTTP_X_AGENTHUB_SIGNATURE_256' => $legacySig,
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_ACCEPT' => 'application/json',
+    ], $legacyBody)->assertStatus(200);
+});
+
+test('вебхук различает неявный/явный default и отклоняет пустой, составной, массивный и невалидный connection_id', function (string $query, ?string $payloadConnection, int $expectedStatus): void {
+    $secret = 'test-default-connection-secret';
+    config([
+        'llm.agenthub.connections.default.webhook_secret_key' => 'agenthub_webhook_secret',
+        'llm.agenthub.connections.default.webhook_require_signed_connection' => false,
+        'llm.credentials.agenthub_webhook_secret' => $secret,
+    ]);
+
+    $payload = [
+        'event_id' => ProcessUuid::random()->value,
+        'job_id' => ProcessUuid::random()->value,
+        'status' => 'COMPLETED',
+    ];
+    if ($payloadConnection !== null) {
+        $payload['connection_id'] = $payloadConnection;
+    }
+    $body = json_encode($payload, JSON_THROW_ON_ERROR);
+    $sig = signedWebhookHeaders($body, $secret)['X-AgentHub-Signature-256'];
+
+    $this->call('POST', '/api/agenthub/v1/webhook'.$query, [], [], [], [
+        'HTTP_X_AGENTHUB_SIGNATURE_256' => $sig,
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_ACCEPT' => 'application/json',
+    ], $body)->assertStatus($expectedStatus);
+})->with([
+    'implicit default without field' => ['', null, 200],
+    'implicit default with matching field' => ['', 'default', 200],
+    'explicit default with matching field' => ['?connection=default', 'default', 200],
+    'empty query connection' => ['?connection=', 'default', 401],
+    'composite query connection' => ['?connection=default,other', 'default', 401],
+    'array query connection' => ['?connection[]=default', 'default', 401],
+    'empty payload connection_id' => ['?connection=default', '', 401],
+    'mismatched payload connection_id' => ['?connection=default', 'other', 401],
+    'unknown query connection' => ['?connection=unknown_conn', 'unknown_conn', 401],
+]);

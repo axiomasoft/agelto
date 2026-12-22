@@ -49,7 +49,7 @@ test('llm:agenthub:register-webhook регистрирует endpoint, сохр�
                 return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['data' => []], JSON_THROW_ON_ERROR)));
             }
 
-            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url): Response
+            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url, string $connectionId = 'default'): Response
             {
                 $this->registeredCalls[] = ['origin' => $connection->origin, 'token' => $connection->credential(), 'url' => $url];
 
@@ -124,7 +124,7 @@ test('llm:agenthub:register-webhook идемпотентен при уже за�
                 ], JSON_THROW_ON_ERROR)));
             }
 
-            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url): Response
+            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url, string $connectionId = 'default'): Response
             {
                 $this->registerCalls++;
 
@@ -191,7 +191,7 @@ test('llm:agenthub:register-webhook использует внутренний Do
                 return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['data' => []], JSON_THROW_ON_ERROR)));
             }
 
-            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url): Response
+            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url, string $connectionId = 'default'): Response
             {
                 $this->registered[] = ['origin' => $connection->origin, 'url' => $url];
                 $id = str_contains($connection->origin, 'secondary')
@@ -298,7 +298,7 @@ test('llm:agenthub:register-webhook удерживает advisory lock PostgreSQ
                 return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['data' => $this->endpoints], JSON_THROW_ON_ERROR)));
             }
 
-            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url): Response
+            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url, string $connectionId = 'default'): Response
             {
                 $this->lockHeldDuringCreate = ! $this->tryCompetitorLock();
                 $created = [
@@ -422,7 +422,7 @@ test('llm:agenthub:register-webhook применяет ?connection= к --url, о
                 return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['data' => []], JSON_THROW_ON_ERROR)));
             }
 
-            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url): Response
+            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url, string $connectionId = 'default'): Response
             {
                 $this->calls[] = ['method' => 'POST', 'origin' => $connection->origin, 'url' => $url];
 
@@ -461,6 +461,63 @@ test('llm:agenthub:register-webhook применяет ?connection= к --url, о
     expect($calls)->toBe([
         ['method' => 'GET', 'origin' => 'http://agenthub-secondary:8080', 'url' => null],
         ['method' => 'POST', 'origin' => 'http://agenthub-secondary:8080', 'url' => 'http://agelto/api/agenthub/v1/webhook?connection=secondary'],
+    ]);
+});
+
+test('llm:agenthub:register-webhook передаёт канонический connection_id и отклоняет невалидное имя', function (): void {
+    config([
+        'llm.agenthub.enabled' => true,
+        'llm.agenthub.connections.alpha' => [
+            'origin' => 'http://agenthub-alpha:8080',
+            'credential_key' => 'agenthub_alpha',
+            'webhook_secret_key' => 'agenthub_alpha_webhook_secret',
+            'budget_account' => 'agenthub-alpha',
+        ],
+        'llm.credentials.agenthub_alpha' => 'token-alpha',
+    ]);
+
+    Provider::query()->updateOrCreate(
+        ['code' => 'agenthub'],
+        [
+            'driver' => 'agenthub',
+            'transport_kind' => 'agenthub_gateway',
+            'is_active' => true,
+            'connection_config' => [],
+        ],
+    );
+
+    $registered = [];
+    app()->bind(AgentHubWebhookTransport::class, static function () use (&$registered): AgentHubWebhookTransport {
+        return new class($registered) implements AgentHubWebhookTransport
+        {
+            /** @param list<array{url: string, connection_id: string}> $registered */
+            public function __construct(private array &$registered) {}
+
+            public function listWebhooks(AgeltoAgentHubConnection $connection): Response
+            {
+                return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['data' => []], JSON_THROW_ON_ERROR)));
+            }
+
+            public function registerWebhook(AgeltoAgentHubConnection $connection, string $url, string $connectionId = 'default'): Response
+            {
+                $this->registered[] = ['url' => $url, 'connection_id' => $connectionId];
+
+                return new Response(new PsrResponse(201, ['Content-Type' => 'application/json'], json_encode([
+                    'id' => '66666666-6666-4666-8666-666666666666',
+                    'url' => $url,
+                    'connection_id' => $connectionId,
+                    'enabled' => true,
+                ], JSON_THROW_ON_ERROR)));
+            }
+        };
+    });
+
+    $this->artisan('llm:agenthub:register-webhook', ['--connection' => 'alpha,beta'])->assertExitCode(2);
+    $this->artisan('llm:agenthub:register-webhook', ['--connection' => 'INVALID!'])->assertExitCode(2);
+    $this->artisan('llm:agenthub:register-webhook', ['--connection' => 'alpha'])->assertExitCode(0);
+
+    expect($registered)->toBe([
+        ['url' => 'http://app:8080/api/agenthub/v1/webhook?connection=alpha', 'connection_id' => 'alpha'],
     ]);
 });
 

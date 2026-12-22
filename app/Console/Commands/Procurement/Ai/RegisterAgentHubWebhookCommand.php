@@ -28,7 +28,17 @@ final class RegisterAgentHubWebhookCommand extends Command
     public function handle(AgentHubWebhookTransport $transport, ControLlmOptions $options): int
     {
         $rawConnection = $this->option('connection');
-        $connectionId = is_string($rawConnection) && trim($rawConnection) !== '' ? trim($rawConnection) : 'default';
+        if (! is_string($rawConnection)) {
+            $this->error('Некорректный идентификатор подключения AgentHub.');
+
+            return self::INVALID;
+        }
+        $connectionId = trim($rawConnection);
+        if (! AgentHubWebhookController::isValidConnectionId($connectionId)) {
+            $this->error("Некорректный идентификатор подключения AgentHub '{$connectionId}'. Ожидается формат ^[a-z0-9][a-z0-9_-]{0,63}$.");
+
+            return self::INVALID;
+        }
 
         try {
             $connection = AgeltoAgentHubConnection::configured($connectionId);
@@ -85,7 +95,7 @@ final class RegisterAgentHubWebhookCommand extends Command
 
         $envSecretName = strtoupper($secretKey);
 
-        $existing = $this->findMatchingEndpoint($listResponse->json('data'), $webhookUrl);
+        $existing = $this->findMatchingEndpoint($listResponse->json('data'), $webhookUrl, $connectionId);
         if ($existing !== null) {
             if (! $this->persistEndpointMetadata($options, $connectionId, $existing['id'], $existing['url'], $secretKey)) {
                 return self::FAILURE;
@@ -97,7 +107,7 @@ final class RegisterAgentHubWebhookCommand extends Command
             return self::SUCCESS;
         }
 
-        $createResponse = $transport->registerWebhook($connection, $webhookUrl);
+        $createResponse = $transport->registerWebhook($connection, $webhookUrl, $connectionId);
         if (! in_array($createResponse->status(), [200, 201], true)) {
             $this->error('Не удалось зарегистрировать webhook в AgentHub (HTTP '.$createResponse->status().').');
 
@@ -190,7 +200,7 @@ final class RegisterAgentHubWebhookCommand extends Command
     /**
      * @return array{id: string, url: string}|null
      */
-    private function findMatchingEndpoint(mixed $items, string $targetUrl): ?array
+    private function findMatchingEndpoint(mixed $items, string $targetUrl, string $connectionId): ?array
     {
         if (! is_array($items)) {
             return null;
@@ -205,8 +215,13 @@ final class RegisterAgentHubWebhookCommand extends Command
             $id = $item['id'] ?? null;
             $url = $item['url'] ?? null;
             $enabled = $item['enabled'] ?? true;
+            $itemConnectionId = $item['connection_id'] ?? null;
 
             if (! is_string($id) || $id === '' || ! is_string($url) || $enabled === false) {
+                continue;
+            }
+
+            if ($itemConnectionId !== null && $itemConnectionId !== $connectionId) {
                 continue;
             }
 

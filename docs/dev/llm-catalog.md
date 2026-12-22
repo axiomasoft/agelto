@@ -171,8 +171,16 @@ flowchart LR
   по схеме `resources/ai/schemas/agenthub_catalog.v1.schema.json`; противоречивый или нарушающий
   политику безопасности каталог отвергается целиком или по отдельным целям с предупреждением.
 - **Вебхуки.** `POST /api/agenthub/v1/webhook` проверяет подпись `X-AgentHub-Signature-256`
-  (HMAC-SHA256 от `timestamp.тело` секретом `AGENTHUB_WEBHOOK_SECRET`) и пробуждает ожидающую
-  работу. Регистрирует адрес в шлюзе `php artisan llm:agenthub:register-webhook [--connection=default] [--url=…]`.
+  (HMAC-SHA256 от `timestamp.тело` секретом `AGENTHUB_WEBHOOK_SECRET`), привязывает событие к
+  каноническому `connection_id` (`^[a-z0-9][a-z0-9_-]{0,63}$`) до дедупликации, записи в буфер и
+  пробуждения работы. Регистрирует адрес и `connection_id` в шлюзе
+  `php artisan llm:agenthub:register-webhook [--connection=default] [--url=…]`.
+  Порядок перехода к обязательному подписанному `connection_id`:
+  1. выкатить совместимый приёмник Agelto с `AGENTHUB_WEBHOOK_REQUIRE_SIGNED_CONNECTION=false`;
+  2. обновить отправитель AgentHub, чтобы он подписывал и отправлял `connection_id` в теле события;
+  3. проверить доставку по каждому подключению и дождаться дренирования старых событий из очереди;
+  4. включить `webhook_require_signed_connection` (`AGENTHUB_WEBHOOK_REQUIRE_SIGNED_CONNECTION=true`)
+     для подключения. При откате достаточно выключить строгий режим, штатный polling задания сохраняется.
 - **Статусы операции.** `uploading`, `submitting`, `queued`, `ingesting`, `running`, `validating`,
   `repairing` — в работе; `completed`, `failed`, `validation_failed`, `cancelled` — конечные;
   `unknown_outcome` — исход неизвестен, повторная отправка запрещена до восстановления.

@@ -92,9 +92,9 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
         return $this->serviceOutsideWork($connection, 'GET', '/v1/webhooks', 'agenthub.catalog', 'llm.agenthub.webhooks');
     }
 
-    public function registerWebhook(AgeltoAgentHubConnection $connection, string $url): Response
+    public function registerWebhook(AgeltoAgentHubConnection $connection, string $url, string $connectionId = 'default'): Response
     {
-        $body = json_encode(['url' => $url], JSON_THROW_ON_ERROR);
+        $body = json_encode(['url' => $url, 'connection_id' => $connectionId], JSON_THROW_ON_ERROR);
 
         return $this->serviceOutsideWork($connection, 'POST', '/v1/webhooks', 'agenthub.catalog', 'llm.agenthub.webhooks', $body, 'application/json');
     }

@@ -11,5 +11,5 @@ interface AgentHubWebhookTransport
 {
     public function listWebhooks(AgeltoAgentHubConnection $connection): Response;
 
-    public function registerWebhook(AgeltoAgentHubConnection $connection, string $url): Response;
+    public function registerWebhook(AgeltoAgentHubConnection $connection, string $url, string $connectionId = 'default'): Response;
 }

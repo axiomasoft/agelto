@@ -51,8 +51,10 @@ final readonly class AgentHubWebhookController
             return $this->json(['error' => 'Webhook payload too large.'], 413);
         }
 
-        $rawConnection = $request->query('connection');
-        $connectionId = is_string($rawConnection) && $rawConnection !== '' ? $rawConnection : 'default';
+        $connectionId = $this->resolveRequestConnectionId($request);
+        if ($connectionId === null) {
+            return $this->json(['error' => 'Invalid webhook connection parameter.'], 401);
+        }
 
         $secret = $this->resolveWebhookSecret($connectionId);
         if ($secret === null) {
@@ -80,7 +82,17 @@ final readonly class AgentHubWebhookController
             return $this->json(['error' => 'Invalid webhook payload.'], 422);
         }
 
-        [$eventId, $jobId, $status] = $payload;
+        [$eventId, $jobId, $status, $hasConnectionId, $payloadConnectionId] = $payload;
+
+        if ($hasConnectionId) {
+            if (! is_string($payloadConnectionId)
+                || ! self::isValidConnectionId($payloadConnectionId)
+                || ! hash_equals($connectionId, $payloadConnectionId)) {
+                return $this->json(['error' => 'Webhook connection mismatch.'], 401);
+            }
+        } elseif (self::requireSignedConnection($connectionId)) {
+            return $this->json(['error' => 'Missing signed webhook connection_id.'], 401);
+        }
 
         if (! $status->isTerminal()) {
             return $this->json(['ignored' => true], 200);
@@ -137,6 +149,23 @@ final readonly class AgentHubWebhookController
         return $this->json($response['body'], $response['status'], $response['headers']);
     }
 
+    public static function isValidConnectionId(string $value): bool
+    {
+        return preg_match('/^[a-z0-9][a-z0-9_-]{0,63}$/', $value) === 1;
+    }
+
+    public static function requireSignedConnection(string $connectionId): bool
+    {
+        $connections = config('llm.agenthub.connections');
+        if (! is_array($connections)
+            || ! array_key_exists($connectionId, $connections)
+            || ! is_array($connections[$connectionId])) {
+            return true;
+        }
+
+        return filter_var($connections[$connectionId]['webhook_require_signed_connection'] ?? false, FILTER_VALIDATE_BOOL);
+    }
+
     public static function configuredSecretKey(string $connectionId): ?string
     {
         $connections = config('llm.agenthub.connections');
@@ -152,6 +181,20 @@ final readonly class AgentHubWebhookController
         }
 
         return $connectionId === 'default' ? 'agenthub_webhook_secret' : null;
+    }
+
+    private function resolveRequestConnectionId(Request $request): ?string
+    {
+        if (! $request->query->has('connection')) {
+            return 'default';
+        }
+
+        $rawConnection = $request->query->all()['connection'] ?? null;
+        if (! is_string($rawConnection) || ! self::isValidConnectionId($rawConnection)) {
+            return null;
+        }
+
+        return $rawConnection;
     }
 
     private function resolveWebhookSecret(string $connectionId): ?string
@@ -219,7 +262,7 @@ final readonly class AgentHubWebhookController
         return [$timestamp, $signature];
     }
 
-    /** @return array{0: string, 1: string, 2: AsyncOperationStatus}|null */
+    /** @return array{0: string, 1: string, 2: AsyncOperationStatus, 3: bool, 4: mixed}|null */
     private function decodePayload(string $rawBody): ?array
     {
         if ($rawBody === '') {
@@ -239,6 +282,8 @@ final readonly class AgentHubWebhookController
         $eventId = $decoded['event_id'] ?? null;
         $jobId = $decoded['job_id'] ?? null;
         $status = AsyncOperationStatus::fromHub($decoded['status'] ?? null);
+        $hasConnectionId = array_key_exists('connection_id', $decoded);
+        $payloadConnectionId = $hasConnectionId ? $decoded['connection_id'] : null;
 
         if (! is_string($eventId) || ! Str::isUuid($eventId)
             || ! is_string($jobId) || ! Str::isUuid($jobId)
@@ -246,7 +291,7 @@ final readonly class AgentHubWebhookController
             return null;
         }
 
-        return [strtolower($eventId), strtolower($jobId), $status];
+        return [strtolower($eventId), strtolower($jobId), $status, $hasConnectionId, $payloadConnectionId];
     }
 
     /**
