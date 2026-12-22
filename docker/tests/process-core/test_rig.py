@@ -100,25 +100,22 @@ class RigGuardsTest(unittest.TestCase):
                     self.assertEqual(rig.composer_audit(folder), expected)
                     self.assertEqual(command.call_count, len(attempts))
 
-    def test_номер_шарда_ограничен_матрицей_из_четырёх(self):
-        for index in range(1, 5):
-            with patch.dict(os.environ, {"SHARD": f"{index}/4"}):
-                self.assertEqual(rig.shard_selection(), f"{index}/4")
-        for value in ("", "0/4", "5/4", "1/2", "--no-tia"):
-            with self.subTest(value=value), patch.dict(os.environ, {"SHARD": value}), self.assertRaises(rig.GuardError):
-                rig.shard_selection()
+    def test_shard_selection_matches_routine_matrices(self):
+        for suite, total in (("shard", 6), ("faults", 3)):
+            params = rig.SHARDED_SUITES[suite]
+            for index in range(1, total + 1):
+                value = f"{index}/{total}"
+                with patch.dict(os.environ, {"SHARD": value}):
+                    self.assertEqual(rig.shard_selection(**params), value)
+            for value in (f"0/{total}", f"{total+1}/{total}", "1/4", "1/2", "--no-tia"):
+                with self.subTest(suite=suite, value=value), patch.dict(os.environ, {"SHARD": value}), self.assertRaises(rig.GuardError):
+                    rig.shard_selection(**params)
 
-    def test_шарды_падений_необязательны_и_ограничены_двумя(self):
+    def test_only_faults_can_run_as_a_single_suite(self):
         with patch.dict(os.environ, {"SHARD": ""}):
             self.assertIsNone(rig.shard_selection(**rig.SHARDED_SUITES["faults"]))
             with self.assertRaises(rig.GuardError):
                 rig.shard_selection(**rig.SHARDED_SUITES["shard"])
-        for value in ("1/2", "2/2"):
-            with patch.dict(os.environ, {"SHARD": value}):
-                self.assertEqual(rig.shard_selection(**rig.SHARDED_SUITES["faults"]), value)
-        for value in ("0/2", "3/2", "1/4"):
-            with self.subTest(value=value), patch.dict(os.environ, {"SHARD": value}), self.assertRaises(rig.GuardError):
-                rig.shard_selection(**rig.SHARDED_SUITES["faults"])
 
     def test_auto_берёт_по_процессу_на_ядро_в_допустимых_границах(self):
         for cores, expected in ((None, 2), (1, 2), (4, 4), (64, 16)):
@@ -151,8 +148,8 @@ class RigGuardsTest(unittest.TestCase):
         return command
 
     def test_шард_исключает_падения_и_работает_параллельно(self):
-        pest, _ = self.run_suite_commands("shard", {"SHARD": "2/4", "CORE_TEST_PARALLEL": "4"})
-        for argument in ("--shard=2/4", "--exclude-group=faults", "--parallel", "--processes=4", "--testsuite=Unit,Feature"):
+        pest, _ = self.run_suite_commands("shard", {"SHARD": "2/6", "CORE_TEST_PARALLEL": "4"})
+        for argument in ("--shard=2/6", "--exclude-group=faults", "--parallel", "--processes=4", "--testsuite=Unit,Feature"):
             self.assertIn(argument, pest)
         # The worker memory limit travels as an ini directory: the --shard listing run rejects --passthru-php.
         self.assertIn(rig.WORKER_INI_SCAN_DIR, pest)
@@ -163,7 +160,7 @@ class RigGuardsTest(unittest.TestCase):
         for arg in ("--testsuite=Unit", "--exclude-group=kit-contract", "--exclude-group=docs-integrity"):
             self.assertIn(arg, unit)
         feature, integration = self.run_suite_commands("shard", {
-            "SHARD": "1/4", "CORE_TEST_PARALLEL": "2", "CORE_TEST_SEPARATE_UNIT": "1",
+            "SHARD": "1/6", "CORE_TEST_PARALLEL": "2", "CORE_TEST_SEPARATE_UNIT": "1",
         })
         self.assertIn("--testsuite=Feature", feature)
         self.assertIn("--testsuite=Integration", integration)
@@ -180,21 +177,21 @@ class RigGuardsTest(unittest.TestCase):
 
     def test_integration_шарда_идёт_отдельным_последовательным_проходом(self):
         # Integration tests wipe the serial database and spawn OS processes, so workers must not share them.
-        _, integration = self.run_suite_commands("shard", {"SHARD": "3/4", "CORE_TEST_PARALLEL": "4"})
-        for argument in ("--shard=3/4", "--exclude-group=faults", "--testsuite=Integration"):
+        _, integration = self.run_suite_commands("shard", {"SHARD": "3/6", "CORE_TEST_PARALLEL": "4"})
+        for argument in ("--shard=3/6", "--exclude-group=faults", "--testsuite=Integration"):
             self.assertIn(argument, integration)
         self.assertNotIn("--parallel", integration)
         self.assertNotIn(rig.WORKER_INI_SCAN_DIR, integration)
-        self.assertEqual(self.run_suite_command("shard", {"SHARD": "3/4", "CORE_TEST_PARALLEL": ""}).count("--parallel"), 0)
+        self.assertEqual(self.run_suite_command("shard", {"SHARD": "3/6", "CORE_TEST_PARALLEL": ""}).count("--parallel"), 0)
 
     def test_набор_падений_выполняет_все_свои_файлы_и_делится_только_по_запросу(self):
         whole = self.run_suite_command("faults", {"SHARD": ""})
         self.assertFalse([argument for argument in whole if argument.startswith(("--shard", "--exclude-group"))])
         self.assertEqual(list(whole[-len(rig.SUITE_PATHS["faults"]):]), rig.SUITE_PATHS["faults"])
-        half = self.run_suite_command("faults", {"SHARD": "1/2"})
-        self.assertIn("--shard=1/2", half)
-        self.assertNotIn("--parallel", half)
-        self.assertEqual(list(half[-len(rig.SUITE_PATHS["faults"]):]), rig.SUITE_PATHS["faults"])
+        part = self.run_suite_command("faults", {"SHARD": "1/3"})
+        self.assertIn("--shard=1/3", part)
+        self.assertNotIn("--parallel", part)
+        self.assertEqual(list(part[-len(rig.SUITE_PATHS["faults"]):]), rig.SUITE_PATHS["faults"])
 
     def test_gsfx_отклоняет_локальный_архив_из_манифеста(self):
         with tempfile.TemporaryDirectory() as directory:

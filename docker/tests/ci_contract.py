@@ -343,8 +343,12 @@ class WorkflowContract(unittest.TestCase):
             shutil.copy(duplicate.with_name("junit.xml"), duplicate)
             self.assertIn("more than one routine report", rebuild().stderr)
             duplicate.unlink()
-            (reports / f"faults-2-{sha}").rename(reports / ("faults-2-" + "b" * 40))
-            self.assertIn("Missing JUnit report for faults-2", rebuild().stderr)
+            for producer in ("faults-3", "junit-shard-6"):
+                current = reports / f"{producer}-{sha}"
+                foreign = reports / (producer + "-" + "b" * 40)
+                current.rename(foreign)
+                self.assertIn(f"Missing JUnit report for {producer}", rebuild().stderr)
+                foreign.rename(current)
 
     def test_skip_canary_runs_the_actual_gate(self):
         canary = workflows["ci-canary"]["jobs"]["check"]
@@ -584,6 +588,16 @@ fi
         for job, suite in (("tests", "shard"), ("faults", "faults")):
             total = rig.SHARDED_SUITES[suite]["total"]
             self.assertEqual(list(map(int, jobs[job]["strategy"]["matrix"]["shard"])), list(range(1, total + 1)))
+
+            selectors = [step["env"]["SHARD"] for step in jobs[job]["steps"] if "SHARD" in step.get("env", {})]
+            self.assertEqual(selectors, ["${{ matrix.shard }}/" + str(total)])
+
+    def test_build_uses_its_own_inputs_and_e2e_needs_both_producers(self):
+        self.assertEqual(needs(jobs["build-security"]), {"changes", "preflight"})
+        self.assertNotIn("needs.dependencies", jobs["build-security"]["if"])
+        self.assertEqual(needs(jobs["e2e"]), {"changes", "dependencies", "build-security"})
+        for producer in ("dependencies", "build-security"):
+            self.assertIn(f"needs.{producer}.result == 'success'", jobs["e2e"]["if"])
 
     def test_memory_database_only_for_disposable_matrix_jobs(self):
         enabled = {job for job, spec in jobs.items() if spec.get("env", {}).get("CORE_TEST_PG_TMPFS") == "1"}

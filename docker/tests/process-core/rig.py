@@ -53,7 +53,7 @@ GSFX_FIXTURE = "resources/corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx"
 # database connections. Transport, platform adapters and reconciliation have their own suites.
 # Suites that run one time-balanced slice of their tests: the shard suite always, the faults
 # suite only when SHARD is set.
-SHARDED_SUITES = {"shard": {"total": 4}, "faults": {"total": 2, "required": False}}
+SHARDED_SUITES = {"shard": {"total": 6}, "faults": {"total": 3, "required": False}}
 FAULTS_GROUP = "faults"
 WORKER_INI_SCAN_DIR = "PHP_INI_SCAN_DIR=/usr/local/etc/php/conf.d:/var/www/html/docker/tests/process-core/php.d"
 # One release-quality sample or coverage shard per CI job; docker/scripts/release-quality-groups.py
@@ -921,7 +921,7 @@ def load_width():
     return int(value)
 
 
-def shard_selection(total=4, required=True):
+def shard_selection(total, required=True):
     shard = os.environ.get("SHARD", "")
     if not shard and not required:
         return None
