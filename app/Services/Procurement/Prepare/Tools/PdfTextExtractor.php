@@ -39,6 +39,8 @@ final readonly class PdfTextExtractor
         $pages = $reader->read($pdfPath, $pageCount);
         $pageBatchOcr = $this->pageBatchOcr ?? new PageBatchOcr($this->process, $this->policy);
 
+        $images = $allowOcrFallback && $textStatus === PageTextStatus::NativeText
+            ? $reader->imagePages($pdfPath, $pageCount) : [];
         $pageStatuses = [];
         /** @var array<int, int> $needsOcrFallback */
         $needsOcrFallback = [];
@@ -46,7 +48,12 @@ final readonly class PdfTextExtractor
         foreach ($pages as $index => $pageText) {
             $pageNumber = $index + 1;
             if (trim($pageText) !== '') {
-                $pageStatuses[$index] = new PreparePage($pageNumber, $textStatus);
+                if (isset($images[$pageNumber])) {
+                    $needsOcrFallback[$index] = $pageNumber;
+                    $pageStatuses[$index] = new PreparePage($pageNumber, PageTextStatus::NotAttempted);
+                } else {
+                    $pageStatuses[$index] = new PreparePage($pageNumber, $textStatus);
+                }
 
                 continue;
             }
@@ -65,9 +72,11 @@ final readonly class PdfTextExtractor
             $ocrPages = $this->ocrFallbackPages($pdfPath, implode(',', $selected), $pageCount, $reader, $workspaceDir, $execution, $deadline);
             foreach ($selected as $index => $pageNumber) {
                 $ocrText = $ocrPages[$index] ?? '';
-                if ($this->nonWhitespaceLength($ocrText) >= 3) {
+                if (PdfPageTextReader::preservesLayer($pages[$index], $ocrText)) {
                     $pages[$index] = $ocrText;
                     $pageStatuses[$index] = new PreparePage($pageNumber, PageTextStatus::OcrText);
+                } else {
+                    $pageStatuses[$index] = new PreparePage($pageNumber, PageTextStatus::Unrecognized);
                 }
             }
         }
@@ -100,7 +109,7 @@ final readonly class PdfTextExtractor
             $this->process->run(
                 [
                     TypedConfig::nonEmptyString('ai.tools.ocrmypdf_bin', 'ocrmypdf'),
-                    '--skip-text', '--pages', $selectedPages,
+                    '--force-ocr', '--pages', $selectedPages,
                     '--jobs', '1',
                     '--max-image-mpixels', '250',
                     '--output-type', 'pdf',
@@ -132,10 +141,5 @@ final readonly class PdfTextExtractor
                 @unlink($ocrPdf);
             }
         }
-    }
-
-    private function nonWhitespaceLength(string $text): int
-    {
-        return mb_strlen((string) preg_replace('/\s+/u', '', $text), 'UTF-8');
     }
 }

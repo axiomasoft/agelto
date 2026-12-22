@@ -21,6 +21,7 @@ use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Enums\Procurement\Platform\SnapshotConsistency;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Crawler\DetailSnapshotRepository;
 use App\Services\Procurement\Platform\Contracts\DetailPartsSource;
 use App\Services\Procurement\Platform\FetchOutcomeBridge;
@@ -110,9 +111,28 @@ final readonly class DetailHandler implements StageHandler
         $ordered = [];
         foreach ($parts as $part) {
             $execution->tick();
-            $ordered[] = $snapshots[$part] ?? $this->artifacts->read(
-                $progress->parts[$part] ?? throw new \LogicException("Missing detail part artifact reference for {$part}."),
-            );
+            $ref = $progress->parts[$part] ?? throw new \LogicException("Missing detail part artifact reference for {$part}.");
+            try {
+                $ordered[] = $snapshots[$part] ?? $this->artifacts->read($ref);
+            } catch (DependencyUnavailable $error) {
+                if (! $this->artifacts->missing($ref)) {
+                    throw $error;
+                }
+                if ($progress->pass >= 3) {
+                    return new StageBlocked(BlockedReason::PolicyReview);
+                }
+                $missing = array_keys(array_filter($progress->parts, $this->artifacts->missing(...)));
+                if ($missing === []) {
+                    throw $error;
+                }
+
+                return new StagePartial(new DetailProgress(
+                    parts: array_diff_key($progress->parts, array_flip($missing)),
+                    pass: $progress->pass + 1,
+                    rulesHash: $this->activeRulesHash ?? $progress->rulesHash,
+                    desktopTaskId: $control->desktopTaskId?->value,
+                ), new MissingParts($missing));
+            }
         }
         $snapshots = $ordered;
         $first = $snapshots[0];

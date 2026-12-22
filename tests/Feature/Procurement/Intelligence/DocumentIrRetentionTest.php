@@ -20,6 +20,8 @@ use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Estimate\Item;
 use App\Models\User;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
+use App\Services\Cleanup\CleanupPipeline;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
@@ -49,19 +51,19 @@ beforeEach(function (): void {
         'documents.retention.enabled' => true, 'documents.retention.policy' => 'combined']);
 });
 
-test('30 суток отсчитываются от проверенной публикации всей сметы, каждая позиция требует якоря', function (): void {
+test('проверенная смета освобождает оба объекта сразу после сверки всех якорей', function (): void {
     $text = "[page:1]\nЛокальная смета\n1 Стена 2 м";
-    $then = now()->subDays(32);
-    $f = new BlobRetentionFixture('published', $text, $then, reversible: true);
-    $sha = hash('sha256', $text);
+    $then = now()->subMinute();
+    $f = new BlobRetentionFixture('published', $text, $then);
+    $sha = hash('sha256', $f->original);
     $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text);
-    expect(app(DocumentIrProof::class)->publish($f->version->id, $sha, $sha, $ir))->toBeTrue();
+    expect(app(DocumentIrProof::class)->publish($f->version->id, $sha, hash('sha256', $text), $ir))->toBeTrue();
     $estimate = Estimate::factory()->create([
         'analysis_id' => null, 'analysis_run_id' => $f->run->id->value,
         'document_version_id' => $f->version->id, 'procurement_id' => $f->document->procurement_id,
         'platform_id' => $f->document->platform_id, 'created_at' => $then,
         'validation_status' => 'valid', 'rows_expected' => 1, 'rows_extracted' => 1,
-        'verified_at' => now()->subDays(29), 'verified_by' => User::factory()->create()->id,
+        'verified_at' => now()->addHour(), 'verified_by' => User::factory()->create()->id,
     ]);
     DB::table('prc_analysis_runs')->where('id', $f->run->id->value)->update([
         'publication_status' => 'published', 'publication_digest' => DB::raw("decode(repeat('ab', 32), 'hex')"),
@@ -70,7 +72,7 @@ test('30 суток отсчитываются от проверенной пу�
     $work = DB::transaction(fn () => LedgerFixtures::storeWork(new PublicationInput($f->run->id, $f->run->recipe->hash, 1)));
     DB::table('prc_process_work')->where('id', $work->value->value)->update(['state' => 'succeeded', 'updated_at' => $then]);
     $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=0')->assertSuccessful();
-    DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => now()->subDays(31)]);
+    DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => now()->subSecond()]);
     $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=0')->assertSuccessful();
     $item = Item::factory()->create(['estimate_id' => $estimate->id, 'row_index' => 1]);
     $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=0')->assertSuccessful();
@@ -78,11 +80,23 @@ test('30 суток отсчитываются от проверенной пу�
         'analysis_provenance' => json_encode(['source_anchor' => 'page:0:line:1'], JSON_THROW_ON_ERROR), 'analysis_provenance_schema_version' => 1,
     ]);
     $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=1')->assertSuccessful();
-    DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => now()->subDays(29)]);
+    DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => now()->addHour()]);
     $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=0')->assertSuccessful();
-    DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => now()->subDays(31)]);
+    DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => now()->subSecond()]);
     $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
     Storage::disk($f->version->blob->disk)->assertMissing($f->version->blob->objectKey);
+    config(['documents.retention.representations_enabled' => true]);
+    $cleanup = app(CleanupPipeline::class);
+    $handler = 'documents.non_estimates';
+    expect($cleanup->run(only: [$handler])[$handler]->eligible)->toBe(1);
+    DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => null]);
+    expect($cleanup->run(only: [$handler], dryRun: false)[$handler]->deleted)->toBe(0);
+    DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => now()->subSecond()]);
+    expect($cleanup->run(only: [$handler], dryRun: false)[$handler]->deleted)->toBe(1);
+    $rep = DB::table('prc_document_representations')->where('id', $f->run->representationId)->sole();
+    Storage::disk($rep->disk)->assertMissing($rep->storage_path);
+    Storage::shouldReceive('disk')->never();
+    expect(app(AnalysisRepresentation::class)->text($f->run))->toBe($text);
     $this->assertDatabaseHas('prc_estimates', ['id' => $estimate->id]);
 });
 
@@ -159,3 +173,27 @@ test('prepare подтверждает только прочитанный ар�
     expect($proof->recover($version->id, $version->content_hash, $artifact->hash->hex))->toBe($text)
         ->and($proof->recover($version->id, $version->content_hash, $version->content_hash))->toBeNull();
 });
+
+test('плановый повтор после потери публикации проверяет байты и не дублирует запись', function (): void {
+    $text = "[page:1]\nПротокол приёмки";
+    $f = new BlobRetentionFixture('ignore', $text);
+    $sha = hash('sha256', $f->original);
+    $hash = hash('sha256', $text);
+    $proof = app(DocumentIrProof::class);
+    $command = 'intel:ir:reconcile --pending --limit=5';
+    $this->artisan($command)->expectsOutputToContain('"unresolved":1')->assertFailed();
+    expect($proof->recover($f->version->id, $sha, $hash))->toBeNull();
+    $this->artisan($command.' --apply')->expectsOutputToContain('"repaired":1')->assertSuccessful();
+    expect($proof->recover($f->version->id, $sha, $hash))->toBe($text);
+    $this->artisan($command.' --apply')->expectsOutputToContain('"checked":0')->assertSuccessful();
+    $this->artisan('intel:ir:reconcile')->expectsOutputToContain('"exact":1')->assertSuccessful();
+    $f->assertRetained();
+});
+
+test('пропуск или пустая страница скана запрещает освобождение даже при совпадении хеша текста', function (string $text): void {
+    $f = new BlobRetentionFixture('ignore', $text);
+    $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text, 'pdf', meta: ['ocr_quality' => 'ocr_high', 'page_count' => 3]);
+    expect(app(DocumentIrProof::class)->publish($f->version->id, hash('sha256', $f->original), hash('sha256', $text), $ir))->toBeFalse();
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+    $f->assertRetained();
+})->with(["[page:1]\nАкт\n[page:3]\nПодписи", "[page:1]\nАкт\n[page:2]\n\n[page:3]\nПодписи"]);

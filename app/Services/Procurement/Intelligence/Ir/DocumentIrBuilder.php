@@ -605,24 +605,22 @@ final readonly class DocumentIrBuilder
         ?PrepareOcrCheckpoint $manifest,
         array $layoutBlocks,
     ): int {
+        if ($manifest !== null && ($manifest->pending !== [] || $manifest->truncated()
+            || array_any($manifest->pages(), static fn ($page): bool => ! $page->status->covered()))) {
+            return DocumentIrEnvelope::OCR_LOW;
+        }
         if (array_key_exists('ocr_quality', $meta) && (is_string($meta['ocr_quality']) || is_int($meta['ocr_quality']))) {
             return DocumentIrEnvelope::ocrQualityCode($meta['ocr_quality']);
         }
 
         if ($manifest !== null) {
             $hasOcr = false;
-            $hasLow = false;
             foreach ($manifest->pages() as $page) {
-                if (in_array($page->status, [PageTextStatus::Failed, PageTextStatus::Unrecognized, PageTextStatus::NotAttempted], true)) {
-                    $hasLow = true;
-                } elseif ($page->status === PageTextStatus::OcrText) {
+                if ($page->status === PageTextStatus::OcrText) {
                     $hasOcr = true;
                 }
             }
 
-            if ($hasLow) {
-                return DocumentIrEnvelope::OCR_LOW;
-            }
             if ($hasOcr) {
                 $conf = $meta['ocr_conf'] ?? null;
 

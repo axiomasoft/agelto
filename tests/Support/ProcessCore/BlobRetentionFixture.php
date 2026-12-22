@@ -90,17 +90,17 @@ final readonly class BlobRetentionFixture
 
             return;
         }
-        if ($reversible) {
+        if ($reversible || $scenario === 'published') {
             $domain = DocumentStorageFixtures::domain(prefix: 'representation');
         }
         $text = DocumentStorageFixtures::upload($body ?? "[page:1]\nПротокол {$id}", $domain);
-        $representationId = DB::transaction(function () use ($domain, $text, $reversible): int {
+        $representationId = DB::transaction(function () use ($domain, $text, $reversible, $scenario): int {
             app(StorageCapacityRepository::class)->lockDomains([$domain]);
 
             return app(DocumentRepresentationRepository::class)->storeLocked(
                 $this->version->head, $text, LedgerFixtures::hash('prepare'), RepresentationKind::Text,
                 'complete', 'fixture/1', 'text/plain', new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], []),
-                $reversible ? ['position_manifest' => (new PositionManifest($text->hash->hex, 'exact', [
+                ($reversible || $scenario === 'published') ? ['position_manifest' => (new PositionManifest($text->hash->hex, 'exact', [
                     new PositionManifestEntry(0, 'page:1', 1, 2, 2, '1', null, false, false),
                 ]))->fields()] : [],
             );

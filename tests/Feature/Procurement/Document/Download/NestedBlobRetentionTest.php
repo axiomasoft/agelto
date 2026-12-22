@@ -140,7 +140,7 @@ final readonly class NestedRetentionFixture
                 normalizedEntryPath: 'docs/protocol.pdf', childOrdinal: 0));
         DB::table('prc_document_version_runtime_states')->insert([
             'document_version_id' => $this->archive->id, 'namespace' => 'archive_inventory',
-            'payload' => json_encode(['children' => [$id], 'skipped' => 0, 'complete' => true], JSON_THROW_ON_ERROR),
+            'payload' => json_encode(['children' => [$id], 'skipped' => 0, 'expected' => 1, 'exclusions' => [], 'complete' => true], JSON_THROW_ON_ERROR),
             'created_at' => now(), 'updated_at' => now(),
         ]);
         $text = DocumentStorageFixtures::upload("[page:1]\nПротокол {$id}", $domain);
@@ -386,9 +386,10 @@ test('после отбора архив защищают закрепление
         'pinned' => DB::table('prc_documents')->where('id', $f->parent->id)->update(['retention_pinned_at' => now()]),
         'no_inventory' => DB::table('prc_document_version_runtime_states')->where('document_version_id', $f->archive->id)
             ->where('namespace', 'archive_inventory')->delete(),
-        'skipped', 'missing_child' => DB::table('prc_document_version_runtime_states')->where('document_version_id', $f->archive->id)
+        'skipped', 'missing_child', 'wrong_count', 'excluded' => DB::table('prc_document_version_runtime_states')->where('document_version_id', $f->archive->id)
             ->where('namespace', 'archive_inventory')->update(['payload' => json_encode([
                 'complete' => true, 'children' => $change === 'missing_child' ? [] : [$f->document->id],
+                'expected' => $change === 'wrong_count' ? 2 : 1, 'exclusions' => $change === 'excluded' ? ['missing'] : [],
                 'skipped' => $change === 'skipped' ? 1 : 0,
             ], JSON_THROW_ON_ERROR)]),
         'child_pin' => DB::table('prc_documents')->where('id', $f->document->id)->update(['retention_pinned_at' => now()]),
@@ -396,4 +397,4 @@ test('после отбора архив защищают закрепление
     };
     expect($repo->claim($candidate, $policy))->toBeNull();
     Storage::disk($f->archive->blob->disk)->assertExists($f->archive->blob->objectKey);
-})->with(['pinned', 'child_pin', 'ready', 'no_inventory', 'missing_child', 'skipped']);
+})->with(['pinned', 'child_pin', 'ready', 'no_inventory', 'missing_child', 'skipped', 'wrong_count', 'excluded']);

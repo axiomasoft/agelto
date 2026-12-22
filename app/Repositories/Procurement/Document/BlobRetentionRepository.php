@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Document;
 
-use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Document\Download\DocumentFetchPlan;
 use App\Dto\Procurement\Document\Storage\BlobDeletion;
 use App\Dto\Procurement\Document\Storage\BlobReference;
@@ -17,6 +16,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\RetentionMode;
 use App\Repositories\Procurement\Document\Storage\RetentionStorageSnapshot;
+use App\Repositories\Procurement\Document\Storage\VerifiedPublication;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\CatalogDocumentAccess;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
@@ -87,9 +87,14 @@ final readonly class BlobRetentionRepository
     /** Выдаём разрешение на один DELETE. Повторное получение помеченного объекта запрещено. */
     public function claim(BlobRetentionCandidate $candidate, BlobRetentionPolicy $policy): ?BlobDeletion
     {
-        if (Config::boolean('intel.ir.enabled') && ($candidate->representation === null
-            || app(DocumentIrProof::class)->recover($candidate->versionId, $candidate->blob->hash->hex, $candidate->representation->hash->hex) === null)) {
-            return null;
+        if (Config::boolean('intel.ir.enabled')) {
+            if ($candidate->representation === null) {
+                if (! $this->evicted->archiveReleased($candidate->versionId, $policy, verifyBytes: true)) {
+                    return null;
+                }
+            } elseif (app(DocumentIrProof::class)->recover($candidate->versionId, $candidate->blob->hash->hex, $candidate->representation->hash->hex) === null) {
+                return null;
+            }
         }
 
         return $this->transactions->run(function () use ($candidate, $policy): ?BlobDeletion {
@@ -253,10 +258,10 @@ final readonly class BlobRetentionRepository
         $procurementStatus = $row->string('procurement_status');
         $published = $row->bool('verified_publication');
         $strict = Config::boolean('intel.ir.enabled');
-        if ($published && ! $this->completeAnchors($row)) {
+        if ($published && ! VerifiedPublication::completeAnchors($row)) {
             return null;
         }
-        if ($strict && ! $published && $classification !== RetentionMode::AfterProcessing) {
+        if ($strict && $status === 'prepared' && ! $published && $classification !== RetentionMode::AfterProcessing) {
             return null;
         }
         if ((! $published && ! $policy->due($status, $classification, $procurementStatus, $closed,
@@ -315,42 +320,11 @@ final readonly class BlobRetentionRepository
             $published || (! $strict && $policy->mode !== RetentionMode::AfterAnalysis && $policy->afterClosure($procurementStatus, $closed, $now)));
     }
 
-    private function completeAnchors(LedgerRow $row): bool
-    {
-        $raw = json_decode($row->nullableString('positions') ?? 'null', true);
-        $manifest = PositionManifest::fromMeta(['position_manifest' => $raw], $row->string('repr_hash'));
-        $anchors = json_decode($row->nullableString('anchors') ?? 'null', true);
-        if ($manifest === null || $manifest->confidence !== 'exact' || ! is_array($anchors) || ! array_is_list($anchors)
-            || count($anchors) !== count($manifest->entries)) {
-            return false;
-        }
-
-        $strings = array_values(array_filter($anchors, 'is_string'));
-
-        return count(array_unique($strings)) === count($anchors)
-            && $manifest->missing($strings, windowed: true) === [];
-    }
-
     private function selection(BlobRetentionPolicy $policy): string
     {
         $strict = Config::boolean('intel.ir.enabled') ? 'TRUE' : 'FALSE';
-        $estimateDays = max(30, (int) ceil(($policy->ttlHours ?? 0) / 24));
-        $published = $policy->mode === RetentionMode::Combined ? <<<SQL
-            ({$strict} AND a.id=v.published_analysis_run_id AND a.publication_status='published'
-            AND a.publication_digest IS NOT NULL AND a.screening_disposition='extract'
-            AND rep.meta->'position_manifest'->>'confidence'='exact'
-            AND EXISTS (SELECT FROM prc_estimates e WHERE e.document_version_id=v.id AND e.analysis_run_id=a.id)
-            AND NOT EXISTS (SELECT FROM prc_estimates e WHERE e.document_version_id=v.id AND (
-                e.analysis_run_id IS DISTINCT FROM a.id OR e.validation_status IS DISTINCT FROM 'valid' OR e.duplicate_of_estimate_id IS NOT NULL
-                OR e.verified_at IS NULL OR e.verified_by IS NULL OR e.created_at IS NULL OR e.verified_at<e.created_at
-                OR e.verified_at>statement_timestamp()-make_interval(days => {$estimateDays})
-                OR e.rows_expected IS NULL OR e.rows_expected<=0 OR e.rows_expected IS DISTINCT FROM e.rows_extracted
-                OR e.rows_expected<>(SELECT count(*) FROM prc_estimate_items item WHERE item.estimate_id=e.id)))
-            AND EXISTS (SELECT FROM prc_process_work w WHERE w.analysis_run_id=a.id AND w.stage='publication'
-                AND w.state='succeeded' AND w.updated_at<=statement_timestamp()-make_interval(days => {$estimateDays}))
-            AND NOT EXISTS (SELECT FROM prc_process_work w WHERE w.analysis_run_id=a.id
-                AND (w.state<>'succeeded' OR w.updated_at>statement_timestamp()-make_interval(days => {$estimateDays}))))
-            SQL : 'FALSE';
+        $published = VerifiedPublication::predicate($policy);
+        $fields = VerifiedPublication::FIELDS;
         $noBrowseHubReferences = ArtifactGcRepository::noBrowseHubReferencesSql();
         $noAnalysisReferences = ArtifactGcRepository::NO_ANALYSIS_REFERENCES_SQL;
         $screenings = EvictedDocumentRepository::SCREENINGS_SQL;
@@ -367,10 +341,7 @@ final readonly class BlobRetentionRepository
 
         return <<<SQL
             SELECT d.status AS document_status, COALESCE({$published},false) AS verified_publication, CASE WHEN d.status='expanded' THEN d.updated_at ELSE {$finished} END AS processed_at,
-                   CASE WHEN a.publication_status='published' THEN (rep.meta->'position_manifest')::text END AS positions,
-                   CASE WHEN a.publication_status='published' THEN (SELECT jsonb_agg(item.analysis_provenance->>'source_anchor' ORDER BY e.id,item.row_index)::text
-                       FROM prc_estimates e JOIN prc_estimate_items item ON item.estimate_id=e.id
-                       WHERE e.document_version_id=v.id AND e.analysis_run_id=a.id) END AS anchors,
+                   {$fields},
                    b.*, encode(b.content_hash,'hex') AS hash, d.id AS document_id, p.id AS procurement_id,
                    v.id AS version_id, a.id AS run_id, src.access_descriptor->>'url' AS source,
                    v.normalized_entry_path, v.child_ordinal, src.id AS source_document_id, sv.id AS source_version_id, lower(sv.extension) AS source_format,
@@ -426,10 +397,9 @@ final readonly class BlobRetentionRepository
             JOIN prc_storage_reservations s ON s.id=b.id AND s.status='transferred' AND s.domain_id=b.storage_domain_id
                 AND s.disk=b.disk AND s.object_key=b.object_key AND s.repair_attempt_id IS NULL
             WHERE b.deletion_marked_at IS NULL AND b.evicted_at IS NULL AND b.object_key='documents/uploads/'||b.id||'/object'
-              AND ((NOT {$strict} AND proof.id IS NULL) OR ({$strict} AND d.status='prepared' AND proof.expires_at IS NULL AND proof.payload->'exact'='true'::jsonb
+              AND ((NOT {$strict} AND proof.id IS NULL) OR ({$strict} AND d.status='expanded' AND proof.id IS NULL) OR ({$strict} AND d.status='prepared' AND proof.expires_at IS NULL AND proof.payload->'exact'='true'::jsonb
                    AND proof.payload->>'source'=encode(v.content_hash,'hex')
-                   AND proof.payload->>'prepared'=encode(rep.content_hash,'hex')
-                   AND (v.content_hash=rep.content_hash OR (a.publication_status<>'published' AND lower(v.extension) IN ('txt','csv','tsv','json')))))
+                   AND proof.payload->>'prepared'=encode(rep.content_hash,'hex')))
               AND (rs.id IS NULL OR (rs.status='transferred' AND rs.repair_attempt_id IS NULL
                   AND rs.disk=rb.disk AND rs.object_key=rb.object_key AND rs.domain_id=rb.storage_domain_id))
               AND (

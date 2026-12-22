@@ -7,6 +7,7 @@ use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\PageBatchOcr;
+use App\Services\Procurement\Prepare\Tools\PdfPageTextReader;
 use App\Services\Procurement\Prepare\Tools\PdfTextExtractor;
 use Illuminate\Support\Facades\File;
 use Symfony\Component\Process\Process;
@@ -122,4 +123,36 @@ test('PdfTextExtractor проверяет пустые страницы чере
         ->toBe([PageTextStatus::NativeText, PageTextStatus::OcrText, PageTextStatus::ProvedBlank])
         ->and($extracted['pages'][2]->evidence)->toContain('raster_blank:')
         ->and($extracted['text'])->toContain('[page:1]', 'NATIVE ANCHOR ONE', '[page:2]', 'SCANNED ANCHOR TWO', '[page:3]');
+});
+
+test('длинный текстовый слой не скрывает скриншот на той же странице', function (): void {
+    // Add a native text header to the scanned second page via an incremental PDF revision.
+    $pdf = file_get_contents(resource_path('corpus/estimates/samples/EST-PDF-MIXED-001.pdf'));
+    expect(preg_match('/startxref\s+(\d+)\s+%%EOF\s*$/', $pdf, $previous))->toBe(1);
+    $header = 'BT /F1 14 Tf 40 390 Td (NATIVE HEADER ONE) Tj 0 -18 Td (SECOND LINE) Tj 0 -18 Td (THIRD LINE) Tj 0 -18 Td (FOURTH LINE) Tj ET';
+    $pageOffset = strlen($pdf);
+    $pdf .= "5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 420] /Resources << /Font << /F1 7 0 R >> /XObject << /I1 6 0 R >> >> /Contents [11 0 R 9 0 R] >>\nendobj\n";
+    $streamOffset = strlen($pdf);
+    $pdf .= "11 0 obj\n<< /Length ".strlen($header)." >>\nstream\n".$header."\nendstream\nendobj\n";
+    $xref = strlen($pdf);
+    $pdf .= sprintf("xref\n5 1\n%010d 00000 n \n11 1\n%010d 00000 n \n", $pageOffset, $streamOffset);
+    $pdf .= "trailer\n<< /Size 12 /Root 1 0 R /Prev ".$previous[1]." >>\nstartxref\n".$xref."\n%%EOF\n";
+    $path = $this->dir.'/mixed.pdf';
+    file_put_contents($path, $pdf);
+    $tools = app(PageBatchOcr::class);
+    $deadline = hrtime(true) / 1e9 + 60;
+    $limited = $tools->batch($path, $this->dir, new PrepareRange(1, 2, ocrBudget: 0), ToolContext::make(), $deadline);
+    expect($limited->pages[0]->status)->toBe(PageTextStatus::NotAttempted)
+        ->and($limited->anchoredText)->toContain('NATIVE HEADER ONE')->not->toContain('SCANNED ANCHOR TWO');
+    $full = $tools->batch($path, $this->dir, new PrepareRange(1, 2), ToolContext::make(), $deadline);
+    expect($full->anchoredText)->toContain('[page:2]', 'NATIVE HEADER ONE', 'SCANNED ANCHOR TWO')
+        ->and($full->pages[0]->status)->toBe(PageTextStatus::OcrText);
+    $converted = app(PdfTextExtractor::class)->extractAnchoredPages($path, $this->dir, ToolContext::make(), $deadline);
+    expect($converted['pages'][1]->status)->toBe(PageTextStatus::OcrText)
+        ->and($converted['text'])->toContain('NATIVE HEADER ONE', 'SCANNED ANCHOR TWO');
+});
+
+test('распознавание со сменой цифры в исходном слое не доказывает покрытие', function (): void {
+    expect(PdfPageTextReader::preservesLayer('Цена 150', 'Цена 180 Текст из картинки'))->toBeFalse();
+    expect(PdfPageTextReader::preservesLayer('Цена 150', 'Цена 150'))->toBeFalse();
 });

@@ -42,6 +42,36 @@ final readonly class PdfPageTextReader
         return (int) $match[1];
     }
 
+    /** @return array<int,true> One bounded inventory per batch, including images inside forms. */
+    public function imagePages(string $pdf, int $count): array
+    {
+        $raw = $this->run([TypedConfig::nonEmptyString('ai.tools.pdfimages_bin', 'pdfimages'), '-list', $pdf],
+            $pdf, $this->maxOutputBytes);
+        $lines = explode("\n", trim($raw));
+        if (! preg_match('/^page\s+num\s+type\s+width\s+height\b/', $lines[0]) || ! preg_match('/^-+$/', trim($lines[1] ?? ''))) {
+            throw new ToolFailed('invalid_pdf_image_inventory');
+        }
+        $pages = [];
+        foreach (array_slice($lines, 2) as $line) {
+            if (! preg_match('/^\s*(\d+)\s+\d+\s+\S+\s+\d+\s+\d+\s/', $line, $match)
+                || (int) $match[1] < 1 || (int) $match[1] > $count) {
+                throw new ToolFailed('invalid_pdf_image_inventory');
+            }
+            $pages[(int) $match[1]] = true;
+        }
+
+        return $pages;
+    }
+
+    public static function preservesLayer(string $native, string $ocr): bool
+    {
+        $layer = preg_replace('/\s+/u', '', $native);
+        $recognized = preg_replace('/\s+/u', '', $ocr);
+
+        return is_string($layer) && is_string($recognized) && str_contains($recognized, $layer)
+            && mb_strlen($recognized) >= mb_strlen($layer) + 3;
+    }
+
     /** @return non-empty-list<string> */
     public function read(string $pdf, int $count): array
     {

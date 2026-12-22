@@ -52,7 +52,15 @@ final class PreparedIrBytes
             || count($ir->outline) !== count($ir->parts)) {
             return null;
         }
+        if ($ir->ocrQuality === DocumentIrEnvelope::OCR_HIGH && count($ir->parts) !== ($ir->meta['page_count'] ?? null)) {
+            return null;
+        }
         foreach ($ir->parts as $index => $part) {
+            // A digest of the surviving text alone cannot establish that all scan pages survived.
+            if ($ir->ocrQuality === DocumentIrEnvelope::OCR_HIGH && ($part['kind'] !== 'flow'
+                || ($part['page'] ?? null) !== $index + 1 || empty($part['blocks']))) {
+                return null;
+            }
             if (($ir->outline[$index]['part_index'] ?? null) !== $index
                 || ($ir->outline[$index]['kind'] ?? null) !== ($part['kind'] ?? null)) {
                 return null;

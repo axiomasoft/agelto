@@ -109,12 +109,24 @@ final class PageBatchOcr implements PdfPreparationTools
             $reader = new PdfPageTextReader($this->process, $this->policy, $directory, $execution, $deadline);
             $native = $reader->read($pdf, $range->length());
 
+            // A long text layer can coexist with a scanned table on the very same page.
+            $images = array_any($native, static fn (string $text): bool => trim($text) !== '')
+                ? $reader->imagePages($pdf, $range->length())
+                : [];
             $selected = [];
             $blanks = [];
             $mixed = [];
             $budget = min($range->ocrBudget, $this->policy->maxPages);
             foreach ($native as $i => $nativePageText) {
                 $length = $this->nonWhitespaceLength($nativePageText);
+                if (isset($images[$i + 1]) && $length >= 3) {
+                    $mixed[$i] = true;
+                    if (count($selected) < $budget) {
+                        $selected[$i] = $i + 1;
+                    }
+
+                    continue;
+                }
                 if ($length >= 3 && ($length > 96 || substr_count(trim($nativePageText), "\n") > 2)) {
                     continue;
                 }
@@ -147,8 +159,7 @@ final class PageBatchOcr implements PdfPreparationTools
                 foreach ($selected as $i => $number) {
                     $nativeText = $native[$i] ?? throw new \LogicException("Missing native page text at index {$i}.");
                     $allText = $all[$i] ?? throw new \LogicException("Missing OCR page text at index {$i}.");
-                    $minimum = isset($mixed[$i]) ? $this->nonWhitespaceLength($nativeText) + 3 : 3;
-                    if ($this->nonWhitespaceLength($allText) < $minimum) {
+                    if (isset($mixed[$i]) ? ! PdfPageTextReader::preservesLayer($nativeText, $allText) : $this->nonWhitespaceLength($allText) < 3) {
                         $retry[] = $number;
                     }
                 }
@@ -158,7 +169,8 @@ final class PageBatchOcr implements PdfPreparationTools
                     foreach ($layout as $number => $body) {
                         $i = $number - 1;
                         $currentAll = $all[$i] ?? throw new \LogicException("Missing OCR page text at index {$i}.");
-                        if ($this->nonWhitespaceLength($body) > $this->nonWhitespaceLength($currentAll)) {
+                        if (isset($mixed[$i]) ? PdfPageTextReader::preservesLayer($native[$i], $body)
+                        : $this->nonWhitespaceLength($body) > $this->nonWhitespaceLength($currentAll)) {
                             $all[$i] = $body;
                         }
                     }
@@ -185,9 +197,9 @@ final class PageBatchOcr implements PdfPreparationTools
                     $status = PageTextStatus::NotAttempted;
                     $chosenText = $nativeText;
                 } else {
-                    $minimum = isset($mixed[$i]) ? $nativeNonWs + 3 : 3;
-                    $status = $ocrNonWs >= $minimum ? PageTextStatus::OcrText : PageTextStatus::Unrecognized;
-                    $chosenText = $pageText;
+                    $complete = isset($mixed[$i]) ? PdfPageTextReader::preservesLayer($nativeText, $pageText) : $ocrNonWs >= 3;
+                    $status = $complete ? PageTextStatus::OcrText : PageTextStatus::Unrecognized;
+                    $chosenText = ! $complete && isset($mixed[$i]) ? $nativeText : $pageText;
                 }
 
                 $pages[] = new PreparePage($page, $status, $evidence);
