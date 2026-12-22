@@ -37,7 +37,6 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
@@ -73,9 +72,7 @@ use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\Handlers\DocumentBlobs;
 use App\Services\Cleanup\Handlers\NonEstimateRepresentations;
 use App\Services\Cleanup\Handlers\Representations;
-use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAnalyzer;
 use App\Services\Procurement\Analyzers\TechSpec\Pipeline\TechSpecExtractionHandler;
-use App\Services\Procurement\Analyzers\TechSpec\TechSpecAnalyzer;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
 use App\Services\Procurement\Document\Retention\DocumentBlobEviction;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
@@ -150,10 +147,6 @@ beforeEach(function (): void {
         'ai.tech_spec.pilot_procurement_ids' => [],
         'ai.tech_spec.pilot_document_ids' => [],
         'ai.tech_spec.max_text_bytes' => 262_144,
-        'ai.analyzers' => [
-            AiDocumentType::Estimate->value => EstimateAnalyzer::class,
-            AiDocumentType::TechSpec->value => TechSpecAnalyzer::class,
-        ],
     ]);
     app()->forgetInstance(DocumentAnalyzerRegistry::class);
     app()->forgetInstance(AnalysisPayloadStore::class);

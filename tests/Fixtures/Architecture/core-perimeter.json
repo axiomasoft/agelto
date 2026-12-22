@@ -972,6 +972,10 @@
             "path": "app/Services/Procurement/Screening/ScreeningStageCodec.php"
         },
         {
+            "class": "App\\Services\\Procurement\\Screening\\TechSpecEligibilityPolicy",
+            "path": "app/Services/Procurement/Screening/TechSpecEligibilityPolicy.php"
+        },
+        {
             "class": "App\\Support\\Files\\MimeDetector",
             "path": "app/Support/Files/MimeDetector.php"
         },

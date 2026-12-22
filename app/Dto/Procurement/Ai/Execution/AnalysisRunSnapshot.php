@@ -10,6 +10,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\AnalysisRunRole;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use ControLlm\Application\Schema\CanonicalJson;
 
 final readonly class AnalysisRunSnapshot
@@ -80,6 +81,18 @@ final readonly class AnalysisRunSnapshot
         }
 
         return $ranges;
+    }
+
+    public function techSpecProposalInputHash(): ContentHash
+    {
+        return new ContentHash(CanonicalJson::hash([
+            'version' => 1,
+            'task_purpose' => TaskPurpose::ExtractTechSpecProposal->value,
+            'run_id' => $this->id->value,
+            'document_version_id' => $this->documentVersionId,
+            'representation_hash' => $this->representationHash->hex,
+            'recipe_hash' => $this->recipe->hash->hex,
+        ]));
     }
 
     public function columnMapperInputHash(): ContentHash

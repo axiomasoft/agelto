@@ -59,6 +59,7 @@ use App\Services\Procurement\Intelligence\Storage\PayloadIntegrityException;
 use App\Services\Procurement\Intelligence\Storage\StoredPayloadRef;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
+use App\Services\Procurement\Screening\TechSpecEligibilityPolicy;
 use Carbon\CarbonImmutable;
 use ControLlm\Application\Execution\StructuredCallExecutor;
 use ControLlm\Application\Schema\CanonicalJson;
@@ -106,14 +107,7 @@ final readonly class TechSpecExtractionHandler implements StageHandler
 
     public static function inputHash(AnalysisRunSnapshot $run): ContentHash
     {
-        return new ContentHash(CanonicalJson::hash([
-            'version' => 1,
-            'task_purpose' => TaskPurpose::ExtractTechSpecProposal->value,
-            'run_id' => $run->id->value,
-            'document_version_id' => $run->documentVersionId,
-            'representation_hash' => $run->representationHash->hex,
-            'recipe_hash' => $run->recipe->hash->hex,
-        ]));
+        return $run->techSpecProposalInputHash();
     }
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
@@ -211,7 +205,7 @@ final readonly class TechSpecExtractionHandler implements StageHandler
         try {
             $receipt = $this->generation->techSpecProposalReceipt(
                 run: $run,
-                manifest: $manifest,
+                manifest: $manifest->generationFields(),
                 ordinal: $progress->reaskOrdinal,
                 task: $task,
                 context: $execution,

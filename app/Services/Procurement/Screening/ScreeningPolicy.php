@@ -16,7 +16,6 @@ use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
-use App\Services\Procurement\Analyzers\TechSpec\Pipeline\TechSpecEligibilityPolicy;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
 use App\Services\Procurement\Contracts\SupportsAnalysisPipeline;
 use ControLlm\Application\Routing\SmartTargetResolver;

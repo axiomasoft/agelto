@@ -34,9 +34,6 @@ use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
-use App\Services\Procurement\Analyzers\TechSpec\Input\FragmentManifest;
-use App\Services\Procurement\Analyzers\TechSpec\Input\FragmentPart;
-use App\Services\Procurement\Analyzers\TechSpec\Pipeline\TechSpecExtractionHandler;
 use App\Services\Procurement\Extraction\Batch\DirectBatchCoordinator;
 use App\Services\Procurement\Extraction\Batch\DirectBatchPolicy;
 use App\Services\Procurement\Extraction\Orchestration\Generation\GeminiAssetPreparation;
@@ -291,17 +288,20 @@ final readonly class AnalysisGeneration
         ));
     }
 
-    /** @param StructuredTask<Data> $task */
+    /**
+     * @param  array{fragments: list<array{id: string, kind: string, is_context_only: bool, text: string}>, coverage: array<string, mixed>}  $manifest
+     * @param  StructuredTask<Data>  $task
+     */
     public function techSpecProposalReceipt(
         AnalysisRunSnapshot $run,
-        FragmentManifest $manifest,
+        array $manifest,
         int $ordinal,
         StructuredTask $task,
         ExecutionContext $context,
     ): VerifiedReceipt {
         return $this->operation(new GenerationRequest(
             run: $run,
-            inputHash: TechSpecExtractionHandler::inputHash($run),
+            inputHash: $run->techSpecProposalInputHash(),
             ordinal: $ordinal,
             task: $task,
             context: $context,
@@ -309,16 +309,8 @@ final readonly class AnalysisGeneration
                 'task_purpose' => TaskPurpose::ExtractTechSpecProposal->value,
                 'document_version_id' => $run->documentVersionId,
                 'representation_id' => $run->representationId,
-                'fragments' => array_map(
-                    static fn (FragmentPart $part): array => [
-                        'id' => $part->id,
-                        'kind' => $part->kind->value,
-                        'is_context_only' => $part->isContextOnly,
-                        'text' => $part->text,
-                    ],
-                    $manifest->parts,
-                ),
-                'coverage' => $manifest->coverage->toArray(),
+                'fragments' => $manifest['fragments'],
+                'coverage' => $manifest['coverage'],
             ],
             requiresRawPdfVisionFlag: false,
             taskPurpose: TaskPurpose::ExtractTechSpecProposal->value,

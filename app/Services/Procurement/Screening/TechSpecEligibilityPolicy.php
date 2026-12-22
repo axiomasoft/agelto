@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Services\Procurement\Analyzers\TechSpec\Pipeline;
+namespace App\Services\Procurement\Screening;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;

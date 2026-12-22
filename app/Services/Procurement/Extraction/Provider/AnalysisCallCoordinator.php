@@ -34,7 +34,6 @@ use App\Repositories\Procurement\Process\Support\LockedPrefix;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Analysis\Recovery\LogicalRetry;
 use App\Services\Procurement\Analysis\Recovery\ProviderEvidenceRetention;
-use App\Services\Procurement\Analyzers\TechSpec\Pipeline\TechSpecExtractionHandler;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Network\ProxyPool;
 use App\Services\Procurement\Process\Execution\SubjectLockResolver;
@@ -168,7 +167,7 @@ final readonly class AnalysisCallCoordinator
                             || $blockedReason !== null
                             || $expectedOrdinal < 0
                             || $expectedOrdinal > DocumentExtractionProgress::MAX_REASK_ORDINAL
-                            || $plan->identity->inputHash !== TechSpecExtractionHandler::inputHash($run)->hex
+                            || $plan->identity->inputHash !== $run->techSpecProposalInputHash()->hex
                             || $plan->identity->semanticReaskOrdinal !== $expectedOrdinal
                             || $plan->identity->taskPurpose !== TaskPurpose::ExtractTechSpecProposal->value
                             || $plan->identity->targetIdentity !== null) {

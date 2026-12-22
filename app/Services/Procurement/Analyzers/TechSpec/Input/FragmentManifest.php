@@ -910,4 +910,21 @@ final readonly class FragmentManifest
 
         return $total;
     }
+
+    /** @return array{fragments: list<array{id: string, kind: string, is_context_only: bool, text: string}>, coverage: array<string, mixed>} */
+    public function generationFields(): array
+    {
+        return [
+            'fragments' => array_map(
+                static fn (FragmentPart $part): array => [
+                    'id' => $part->id,
+                    'kind' => $part->kind->value,
+                    'is_context_only' => $part->isContextOnly,
+                    'text' => $part->text,
+                ],
+                $this->parts,
+            ),
+            'coverage' => $this->coverage->toArray(),
+        ];
+    }
 }

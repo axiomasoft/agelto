@@ -61,7 +61,6 @@ use App\Repositories\Procurement\Intelligence\Synthesis\IntelSynthesisRepository
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAnalyzer;
-use App\Services\Procurement\Analyzers\TechSpec\Pipeline\TechSpecEligibilityPolicy;
 use App\Services\Procurement\Analyzers\TechSpec\Pipeline\TechSpecExtractionHandler;
 use App\Services\Procurement\Analyzers\TechSpec\TechSpecAnalyzer;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
@@ -99,6 +98,7 @@ use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Procurement\Screening\ScreeningHandler;
 use App\Services\Procurement\Screening\ScreeningPolicy;
+use App\Services\Procurement\Screening\TechSpecEligibilityPolicy;
 use ControLlm\Application\Execution\ProviderGenerationInput;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Execution\ReceiptStore;
@@ -153,10 +153,6 @@ beforeEach(function (): void {
     config()->set('ai.tech_spec.pilot_procurement_ids', []);
     config()->set('ai.tech_spec.pilot_document_ids', []);
     config()->set('ai.tech_spec.max_text_bytes', 262_144);
-    config()->set('ai.analyzers', [
-        AiDocumentType::Estimate->value => EstimateAnalyzer::class,
-        AiDocumentType::TechSpec->value => TechSpecAnalyzer::class,
-    ]);
     app()->forgetInstance(DocumentAnalyzerRegistry::class);
 });
 
@@ -620,6 +616,7 @@ test('AC-1: полная матрица допуска (9 условий) даё
 
     // 10. нет обработчика в реестре -> Retain(KnownTypeNoAnalyzer)
     config()->set('ai.tech_spec.max_text_bytes', 262_144);
+    $analyzers = config('ai.analyzers');
     config()->set('ai.analyzers', [AiDocumentType::Estimate->value => EstimateAnalyzer::class]);
     app()->forgetInstance(DocumentAnalyzerRegistry::class);
     $noPipelineHandler = new ScreeningHandler(
@@ -639,10 +636,7 @@ test('AC-1: полная матрица допуска (9 условий) даё
         ->toBe(TechSpecEligibilityPolicy::REASON_NO_PIPELINE);
 
     // Восстанавливаем реестр: все 9 условий выполнены -> Extract!
-    config()->set('ai.analyzers', [
-        AiDocumentType::Estimate->value => EstimateAnalyzer::class,
-        AiDocumentType::TechSpec->value => TechSpecAnalyzer::class,
-    ]);
+    config()->set('ai.analyzers', $analyzers);
     app()->forgetInstance(DocumentAnalyzerRegistry::class);
     $freshHandler = app(ScreeningHandler::class);
     $freshFinalizer = app(ScreeningFinalizer::class);
