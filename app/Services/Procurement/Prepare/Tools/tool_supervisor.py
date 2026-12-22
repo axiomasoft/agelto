@@ -54,6 +54,7 @@ def main():
     lock_file = None
     started_file = None
     stop_receipt = None
+    doc_kit = False
     input_files = []
     ro_dirs = []
     args = sys.argv[1:]
@@ -61,6 +62,10 @@ def main():
     pos = []
     while idx < len(args):
         arg = args[idx]
+        if arg == '--doc-kit':
+            doc_kit = True
+            idx += 1
+            continue
         if arg == '--max-procs':
             if idx + 1 >= len(args):
                 raise ValueError('--max-procs requires an integer argument')
@@ -408,6 +413,8 @@ def main():
         'TESSDATA_PREFIX', 'FONTCONFIG_PATH', 'SOURCE_DATE_EPOCH', 'TZ',
     )
     child_env = {k: os.environ[k] for k in allowed_env if k in os.environ}
+    if doc_kit:
+        child_env['DOC_KIT_PDF_TIMEOUT_MS'] = str(max(1, int(seconds * 1000)))
     child_env['LANG'] = 'C.UTF-8'
     child_env['LC_ALL'] = 'C.UTF-8'
     raw_trace_id = os.environ.get('AGELTO_TRACE_ID', '')
@@ -621,7 +628,15 @@ def main():
             if reason is None and max_stderr_bytes is not None and os.fstat(err.fileno()).st_size > max_stderr_bytes:
                 reason = 'tool_stderr_limit'
             clean = not group_alive() and not descendants()
-            write_receipt(clean, child_exit if child_exit is not None else child.returncode, reason, pgid)
+            code = child_exit if child_exit is not None else child.returncode
+            if doc_kit:
+                # A nested supervisor's negative acknowledgement cannot release disk reservations.
+                if code == 22:
+                    clean = False
+                if reason is None:
+                    reason = {4: 'tool_output_limit', 20: 'pdf_timeout', 21: 'pdf_cancelled',
+                              22: 'pdf_stop_unconfirmed', 127: 'converter_unavailable'}.get(code)
+            write_receipt(clean, code, reason, pgid)
     return 0
 
 

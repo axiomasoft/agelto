@@ -60,6 +60,7 @@ final readonly class BoundedToolProcess
         array $roDirs = [],
         ?string $activeDirectory = null,
         array $allowedExitCodes = [0],
+        bool $docKit = false,
     ): string {
         $execution?->tick();
         $seconds = $deadline - Monotonic::seconds();
@@ -120,6 +121,9 @@ final readonly class BoundedToolProcess
         $options[] = "--lock-file={$supervisorLock}";
         $options[] = "--started-file={$startedFile}";
         $options[] = "--stop-receipt={$workspaceStopReceipt}";
+        if ($docKit) {
+            $options[] = '--doc-kit';
+        }
         foreach ($roDirs as $dir) {
             $options[] = "--ro-dir={$dir}";
         }

@@ -23,11 +23,12 @@ dependencies = [
 [[package]]
 name = "agenthub-doc-kit"
 version = "0.1.0"
-source = "git+https://github.com/axiomasoft/agenthub.git?tag=v1.2.0-rc.2#a47e7ee273e24cd92c86d736007f9bbda6175c89"
+source = "git+https://github.com/axiomasoft/agenthub.git?rev=76413ff777a6517f31642fb04b9e210e9c10ac6d#76413ff777a6517f31642fb04b9e210e9c10ac6d"
 dependencies = [
  "calamine",
  "clap",
  "hex",
+ "nix 0.29.0",
  "serde",
  "serde_json",
  "sha2",
@@ -518,6 +519,18 @@ name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
+
+[[package]]
+name = "nix"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71e2746dc3a24dd78b3cfcb7be93368c6de9963d30f43a6a73998a9cf4b17b46"
+dependencies = [
+ "bitflags",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
 
 [[package]]
 name = "nix"
@@ -1091,7 +1104,7 @@ dependencies = [
  "indexmap",
  "libc",
  "memchr",
- "nix",
+ "nix 0.32.0",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",

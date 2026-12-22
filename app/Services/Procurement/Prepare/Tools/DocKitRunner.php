@@ -300,6 +300,7 @@ final readonly class DocKitRunner
                 cpuSeconds: $cpuSeconds,
                 inputPath: $inputPath,
                 maxOutputBytes: $maxOutputBytes,
+                docKit: true,
             ),
         );
     }
@@ -325,7 +326,7 @@ final readonly class DocKitRunner
             return DocKitFailure::Unavailable;
         } catch (ToolFailed $exception) {
             return match ($exception->reason) {
-                'page_timeout' => DocKitFailure::Timeout,
+                'page_timeout', 'pdf_timeout', 'pdf_cancelled' => DocKitFailure::Timeout,
                 'invalid_converter_input' => DocKitFailure::MissingInput,
                 'tool_output_limit', 'invalid_output' => DocKitFailure::MalformedOutput,
                 'converter_unavailable' => DocKitFailure::Unavailable,

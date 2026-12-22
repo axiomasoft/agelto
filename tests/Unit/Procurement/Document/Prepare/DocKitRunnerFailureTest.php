@@ -10,6 +10,7 @@ use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Primitives\DbInstant;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Enums\Procurement\Prepare\DocKitFailure;
+use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Exceptions\Procurement\Process\SliceExhausted;
 use App\Services\Procurement\Prepare\Tools\DocKitRunner;
@@ -64,6 +65,18 @@ test('зависший doc-kit возвращает Timeout вместо неп�
     $runner = new DocKitRunner($fixture->binary('exec sleep 5'), timeoutSeconds: 0.3);
 
     expect($runner->prepareReferenceBundle($fixture->input))->toBe(DocKitFailure::Timeout);
+});
+
+test('doc-kit получает остаток бюджета и отбрасывает частичный вывод', function (int $exit, DocKitFailure $expected): void {
+    $fixture = new DocKitFixture;
+    $binary = $fixture->binary('[ "$DOC_KIT_PDF_TIMEOUT_MS" -gt 0 ] && [ "$DOC_KIT_PDF_TIMEOUT_MS" -le 3000 ] || exit 1; echo partial; exit '.$exit);
+    expect((new DocKitRunner($binary, timeoutSeconds: 3))->prepareReferenceBundle($fixture->input))->toBe($expected);
+})->with([[20, DocKitFailure::Timeout], [21, DocKitFailure::Timeout], [4, DocKitFailure::MalformedOutput], [127, DocKitFailure::Unavailable]]);
+
+test('неподтверждённая остановка Poppler не разрешает очистку рабочего каталога', function (): void {
+    $fixture = new DocKitFixture;
+    $runner = new DocKitRunner($fixture->binary('exit 22'));
+    expect(fn () => $runner->prepareReferenceBundle($fixture->input))->toThrow(ToolCleanupUnconfirmed::class);
 });
 
 test('inspect сохраняет рекомендации для таблицы', function (): void {

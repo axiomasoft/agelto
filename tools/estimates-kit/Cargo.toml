@@ -11,7 +11,7 @@ name = "agelto-estimates-kit"
 path = "src/main.rs"
 
 [dependencies]
-agenthub-doc-kit = { git = "https://github.com/axiomasoft/agenthub.git", tag = "v1.2.0-rc.2", version = "0.1" }
+agenthub-doc-kit = { git = "https://github.com/axiomasoft/agenthub.git", rev = "76413ff777a6517f31642fb04b9e210e9c10ac6d", version = "0.1" }
 anyhow = "1.0"
 calamine = "0.40"
 clap = { version = "4.6", features = ["derive"] }

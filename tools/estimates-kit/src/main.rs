@@ -5,7 +5,7 @@ mod validate;
 
 use std::path::{Path, PathBuf};
 
-use agenthub_doc_kit::{OutputFormat, excel, pdf};
+use agenthub_doc_kit::{DocKitError, OutputFormat, excel, pdf};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
@@ -113,6 +113,20 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let trace_id = cli.trace_id.as_deref().map(validate_trace_id).transpose()?;
     let result = run(cli.command);
+    if let Err(error) = &result
+        && let Some(cause) = error.downcast_ref::<DocKitError>()
+    {
+        match cause {
+            DocKitError::PdfTimeout
+            | DocKitError::PdfCancelled
+            | DocKitError::PdfStopUnconfirmed => {
+                std::process::exit(cause.exit_code());
+            }
+            DocKitError::UnsupportedOrMissingTool(_) => std::process::exit(127),
+            DocKitError::LimitExceeded(_) => std::process::exit(4),
+            _ => {}
+        }
+    }
     match trace_id {
         Some(id) => result.with_context(|| format!("trace_id={id}")),
         None => result,
