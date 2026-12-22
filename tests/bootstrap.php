@@ -4,25 +4,11 @@ declare(strict_types=1);
 use Tests\Support\TestFilesystemIsolation;
 use Tests\Support\TestIdentity;
 
-require_once __DIR__.'/Support/TestFilesystemIsolation.php';
-require_once __DIR__.'/Support/TestIdentity.php';
-
-// ParaTest sets TEST_TOKEN before this bootstrap. PHP caches its temp directory
-// during framework bootstrap, so its process root must be selected before autoload.
+// ParaTest sets TEST_TOKEN before this bootstrap. A discovery process may already
+// have removed its directories, so always prepare this process's root again.
+$testingRoot = require __DIR__.'/prepare-root.php';
 $identity = TestIdentity::fromEnvironment();
 $parallelToken = $identity->filesystemProcess();
-
-$testingRoot = dirname(__DIR__).'/storage/framework/testing/'.$parallelToken;
-TestFilesystemIsolation::assertNoSymlinks(path: $testingRoot);
-
-foreach (['disks', 'logs', 'tmp', 'auth', 'artifacts', 'views'] as $directory) {
-    $path = $testingRoot.'/'.$directory;
-    TestFilesystemIsolation::assertNoSymlinks(path: $path);
-
-    if (! is_dir($path) && ! mkdir(directory: $path, permissions: 0755, recursive: true) && ! is_dir($path)) {
-        throw new RuntimeException("Не удалось создать изолированный testing-root: {$path}");
-    }
-}
 
 /**
  * PHPUnit подключает этот bootstrap ПОСЛЕ применения <php><env> из phpunit.xml,
