@@ -15,6 +15,18 @@ runs:
         path: ${{ runner.temp }}/runtime
     - shell: bash
       run: |
-        zstd -dc "$RUNNER_TEMP/runtime/runtime.tar.zst" | tar -xf -
-        sha256sum --strict --check tests/.pest/shards.sha256
+        archive="$RUNNER_TEMP/runtime/runtime.tar.zst"
+        # Release samples use the candidate's committed weights. Routine weights
+        # can come from a different run and must not modify the release checkout.
+        if [[ "${RELEASE_SAMPLE_RUNTIME:-}" == true ]]; then
+          tar --zstd -xf "$archive" vendor public
+          cd "$RUNNER_TEMP/runtime"
+          tar --zstd -xf "$archive" tests/.pest/shards.json tests/.pest/shards.sha256
+          sha256sum --strict --check tests/.pest/shards.sha256
+          cd "$GITHUB_WORKSPACE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+        else
+          tar --zstd -xf "$archive"
+          sha256sum --strict --check tests/.pest/shards.sha256
+        fi
         PYTHONPATH=docker/tests/process-core python3 -B -c 'import rig; rig.verify_composer_install()'
