@@ -72,7 +72,7 @@
         },
         {
             "path": "app/Dto/Procurement/Ai/Execution/AnalysisRunSnapshot.php",
-            "sha256": "5ca1605d75c5ac7975dca9e3d0ac82fdaf8193f60a9269fb33b5cfbe50e32b5a"
+            "sha256": "8d36b01d98dc3bc6a528874c3efebc9981c69e7bddb7fa449dc34544c44b532a"
         },
         {
             "path": "app/Dto/Procurement/Ai/Planning/AnalysisWindowPlan.php",
@@ -288,11 +288,11 @@
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisCallCoordinator.php",
-            "sha256": "e365c84561290d42e64635715d97284a3359c1939b2ad37fdc7cd560465c03d6"
+            "sha256": "dbb8d7281ffea86de8421815992e9020e954a9228ce925a388d16e75a6291a5d"
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php",
-            "sha256": "7dac97830c2e1ed71d4e2cc597de6cdc9ec28ae4a37fd7e3ad1d3b71f393703c",
+            "sha256": "730cc3f8755f96700b23fc7c044334835eb81927465125f48ad019a2b45f6042",
             "before_proxyma_runtime_removal_sha256": "c7ba0f37f37c8b8651714fd5bcad90489eda8826afeff0459509bf143b792134"
         },
         {
