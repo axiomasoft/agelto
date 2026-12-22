@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 
 /*
  * db:migration-sql feeds Squawk in CI preflight: it must print exactly what up() would run,
@@ -121,3 +122,25 @@ test('исключения при замене таблиц ограничены
     ['2026_12_21_110000_partition_prc_process_outbox.php', ['prc_process_outbox']],
     ['2026_12_21_150000_partition_transitions_and_receipts.php', ['prc_process_projection_receipts', 'prc_process_transitions']],
 ]);
+
+test('сохраняет границы явной транзакции после конкурентной сборки индекса', function (): void {
+    $path = migrationSqlFixture(<<<'PHP'
+return new class extends Migration
+{
+    public $withinTransaction = false;
+
+    public function up(): void
+    {
+        DB::statement('CREATE INDEX CONCURRENTLY sample_id ON sample (id)');
+        DB::transaction(static function (): void {
+            DB::statement('ALTER TABLE sample SET (fillfactor = 80)');
+        });
+    }
+};
+PHP);
+    $connection = DB::connection();
+    $events = $connection->getEventDispatcher();
+    expect(Artisan::call('db:migration-sql', ['paths' => [$path]]))->toBe(0)
+        ->and(Artisan::output())->toBe("-- {$path}\nCREATE INDEX CONCURRENTLY sample_id ON sample (id);\nBEGIN;\nALTER TABLE sample SET (fillfactor = 80);\nCOMMIT;\n")
+        ->and($connection->getEventDispatcher())->toBe($events);
+});
