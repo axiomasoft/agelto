@@ -438,8 +438,12 @@ fi
             self.assertEqual(plan.route(event, "", paths), full)
         for path, required in {"app/Guards/A.php": "e2e", "resources/views/a.blade.php": "e2e",
                                ".squawk.toml": "schema", "pint.json": "lint", "pnpm-lock.yaml": "tests",
+                               "scripts/documentation/check.sh": "lint",
                                "database/migrations/new.php": "schema", "docker/scripts/merge-coverage-shards.py": "coverage-merge"}.items():
             self.assertIn(required, plan.route("pull_request", "", {path})["jobs"])
+        doc_shell = plan.route("pull_request", "", {"scripts/documentation/check.sh"})
+        self.assertTrue({"dependencies", "lint", "docs"} <= set(doc_shell["jobs"]))
+        self.assertFalse(set(doc_shell["jobs"]) & {"tests", "quality", "e2e", "rust", "kit-build"})
         for event, scope in (("release", ""), ("workflow_dispatch", "full"), ("workflow_dispatch", "routine")):
             selected = set(plan.route(event, scope, None)["jobs"])
             self.assertTrue({"quality", "schema", "manifest", "dependencies", "faults", "e2e"} <= selected)
@@ -457,8 +461,41 @@ fi
         self.assertEqual(len(files), 23)
         commands = [s.get("run", "") for job in jobs.values() for s in steps(job)]
         for token in ("pint --test", "make ci-phpstan", "DocsIntegrityTest.php", "make core-manifest-check",
-                      "make ci-kit-contract", "composer audit --locked", "check-domain-boundaries.php"):
+                      "make ci-kit-contract", "composer audit --locked", "check-domain-boundaries.php",
+                      "bash docker/scripts/shellcheck-all.sh"):
             self.assertEqual(sum(token in cmd for cmd in commands), 1, token)
+        shellcheck_script = Path("docker/scripts/shellcheck-all.sh").read_text()
+        self.assertIn("git ls-files -z -- '*.sh'", shellcheck_script)
+        self.assertIn('shellcheck -S warning "${files[@]}"', shellcheck_script)
+
+    def test_shellcheck_all_checks_nested_paths_with_spaces_and_requires_tool(self):
+        script = Path("docker/scripts/shellcheck-all.sh").resolve()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            nested = root / "nested dir"
+            nested.mkdir()
+            target = nested / "check script.sh"
+            target.write_text("#!/usr/bin/env bash\nset -euo pipefail\nreadonly val=\"$(echo hi)\"\necho \"$val\"\n")
+            subprocess.run(["git", "add", "--", "nested dir/check script.sh"], cwd=root, check=True)
+
+            bad = subprocess.run(["bash", str(script)], cwd=root, capture_output=True, text=True)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("SC2155", bad.stdout + bad.stderr)
+
+            target.write_text("#!/usr/bin/env bash\nset -euo pipefail\nval=\"$(echo hi)\"\nreadonly val\necho \"$val\"\n")
+            good = subprocess.run(["bash", str(script)], cwd=root, capture_output=True, text=True)
+            self.assertEqual(good.returncode, 0, good.stderr)
+
+            missing = subprocess.run(
+                [shutil.which("bash"), str(script)],
+                cwd=root,
+                env={"PATH": "/nonexistent"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("shellcheck is required", missing.stderr)
         # Acceptance includes vendor/axiomasoft/... files from composer install.
         self.assertIn("dependencies", needs(jobs["manifest"]))
         self.assertIn("./.github/actions/restore-runtime", str(jobs["manifest"]))

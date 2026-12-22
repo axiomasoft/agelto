@@ -2,7 +2,8 @@
 
 set -euo pipefail
 
-readonly root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+readonly root
 readonly script="$root/docker/scripts/deploy-repositories.sh"
 readonly example="$root/docker/host/production-profile.example"
 

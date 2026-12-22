@@ -164,7 +164,7 @@ jobs:
       - uses: ./.github/actions/restore-runtime
       - uses: ./.github/actions/setup-vendors
       - run: vendor/bin/pint --test --parallel
-      - run: shellcheck -S warning docker/scripts/*.sh scripts/*.sh docker/php/entrypoint.d/*.sh docker/postgres/*.sh docker/tests/ci-contract.sh docker/tests/clean-install-e2e.sh
+      - run: bash docker/scripts/shellcheck-all.sh
       - run: python3 -B -m unittest discover -s docker/tests/process-core -p 'test_*.py'
 
   phpstan:

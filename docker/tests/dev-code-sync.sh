@@ -48,18 +48,17 @@ export CODE_SYNC_SECRET_DIR="$temp_dir/local/secrets"
 
 "${compose[@]}" up --detach --no-deps --build app
 
-for service in app; do
-    container_id=$("${compose[@]}" ps --quiet "$service")
-    [[ -n "$container_id" ]] || { echo "Missing validation service: $service" >&2; exit 1; }
-    for _ in $(seq 1 10); do
-        [[ $(docker inspect --format '{{.State.Running}}' "$container_id") == true ]] && break
-        sleep 1
-    done
-    [[ $(docker inspect --format '{{.State.Running}}' "$container_id") == true ]] || {
-        echo "Validation service is not running: $service" >&2
-        exit 1
-    }
+service=app
+container_id=$("${compose[@]}" ps --quiet "$service")
+[[ -n "$container_id" ]] || { echo "Missing validation service: $service" >&2; exit 1; }
+for _ in $(seq 1 10); do
+    [[ $(docker inspect --format '{{.State.Running}}' "$container_id") == true ]] && break
+    sleep 1
 done
+[[ $(docker inspect --format '{{.State.Running}}' "$container_id") == true ]] || {
+    echo "Validation service is not running: $service" >&2
+    exit 1
+}
 
 image_id_before=$("${compose[@]}" images --quiet app)
 [[ -n "$image_id_before" ]] || { echo 'App image ID is unavailable' >&2; exit 1; }

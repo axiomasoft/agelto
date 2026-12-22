@@ -38,6 +38,7 @@ def route(event, scope, paths):
 
     ci = full or touches("docker/scripts/ci/", "docker/tests/ci-contract.sh", "docker/tests/ci_contract.py")
     docs = ci or touches("docs/", "scripts/documentation/") or any(p.endswith(".md") for p in paths)
+    shell = any(p.endswith(".sh") for p in paths)
     docker = touches("docker/", "docker-compose", ".dockerignore", ".env")
     php = ci or docker or bool(paths & (FRONTEND | COMPOSER)) or touches(
         "app/", "bootstrap/", "config/", "database/", "lang/", "routes/", "resources/", "public/",
@@ -58,8 +59,10 @@ def route(event, scope, paths):
                              "docker/scripts/bootstrap.sh", ".github/actions/setup-node/")
     image = ci or docker or bool(paths & (FRONTEND | COMPOSER)) or touches("resources/", "public/", ".github/trivy/")
     jobs = {"changes", "preflight", "fast-gate"}
-    if php or docs or kit or image or browser:
+    if php or docs or kit or image or browser or shell:
         jobs.add("dependencies")
+    if shell:
+        jobs.add("lint")
     if php:
         jobs.update({"manifest", "lint", "phpstan", "quality", "faults"})
         if not release:

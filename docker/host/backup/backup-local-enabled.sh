@@ -69,7 +69,8 @@ rehearsal_db="agelto_${stamp,,}_rehearsal"
 [[ $rehearsal_db =~ ^agelto_[0-9]{8}t[0-9]{6}z_rehearsal$ ]]
 [[ ! -e $backup_dir ]]
 [[ -z $(docker exec "$source_container" psql -U agelto -d agelto -Atc "SELECT datname FROM pg_database WHERE datname = '$rehearsal_db';" </dev/null) ]]
-mkdir -p -m 0700 "$backup_root"
+mkdir -p "$backup_root"
+chmod 0700 "$backup_root"
 staging=$(mktemp -d "$backup_root/.incomplete-$stamp.XXXXXX")
 export_token=${staging##*.}
 export_container="agelto_prod-backup-objects-$stamp-$export_token"

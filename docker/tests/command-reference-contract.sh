@@ -2,9 +2,11 @@
 
 set -euo pipefail
 
-readonly root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+readonly root
 readonly script="$root/docker/scripts/check-command-reference.py"
-readonly matrix_root="$(mktemp -d)"
+matrix_root="$(mktemp -d)"
+readonly matrix_root
 readonly matrix="$matrix_root/command-matrix.md"
 trap 'find "$matrix_root" -depth -delete' EXIT
 

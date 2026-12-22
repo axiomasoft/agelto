@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+readonly ROOT_DIR
 readonly PROVISIONER="$ROOT_DIR/docker/scripts/host-provision.sh"
 readonly PREFLIGHT="$ROOT_DIR/docker/scripts/host-preflight.sh"
 readonly PROFILE_CHECKER="$ROOT_DIR/docker/scripts/production-profile-check.sh"

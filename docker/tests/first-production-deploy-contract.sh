@@ -2,7 +2,8 @@
 
 set -euo pipefail
 
-readonly root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+readonly root
 readonly script="$root/docker/scripts/first-production-deploy.sh"
 readonly stages=(preflight data migration seed-base initial-admin workers assets readiness doctor browser)
 

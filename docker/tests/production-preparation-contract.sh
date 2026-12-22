@@ -2,7 +2,8 @@
 
 set -euo pipefail
 
-readonly root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+readonly root
 
 # Local fixtures verify the guarded production commands; live deployment evidence is separate.
 for contract in \

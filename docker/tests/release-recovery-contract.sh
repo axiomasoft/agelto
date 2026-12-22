@@ -2,7 +2,8 @@
 
 set -euo pipefail
 
-readonly root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+readonly root
 readonly release="$root/docker/scripts/release-production.sh"
 readonly rollback="$root/docker/scripts/rollback-production.sh"
 readonly restore="$root/docker/scripts/restore-production.sh"

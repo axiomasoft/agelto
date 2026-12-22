@@ -2,7 +2,8 @@
 
 set -euo pipefail
 
-readonly root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+readonly root
 readonly profile_checker="$root/docker/scripts/production-profile-check.sh"
 readonly backup="$root/docker/scripts/backup-production.sh"
 readonly watchdog="$root/docker/scripts/backup-watchdog.sh"
