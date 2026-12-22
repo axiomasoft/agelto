@@ -421,7 +421,7 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "96473604952de0305ae57f4e40ca9e2916f7037882fbec6c51e8ce530c11bb75",
+            "migration_sha256": "057ba70bb5aceadcc7451980e84de7b0c2a824b2ee752f0e9ba114b1eded61d0",
             "ddl_sha256": "24f984bc315af4b7e91c9b8eea5ddc8d85e44e00334ad80d7ee971cd0ae7d7db",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
@@ -1218,7 +1218,7 @@
         },
         {
             "path": "database/migrations/2026_12_20_110000_operational_retention_tuning.php",
-            "sha256": "07c8217e24210d45831cf82572922251c63babbc1c29e2a7bdf67766cc698ba8",
+            "sha256": "976724e8a699891fdb772976af38258cb4f170dce5ec91f32f844e542f9305ce",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Partial TTL-индексы для 4 операционных таблиц (admission_groups, storage_reservations, bh_tasks, detail_snapshots) и параметры хранения prc_admission_groups (fillfactor=75, autovacuum_vacuum_scale_factor=0.01)."
@@ -1260,14 +1260,14 @@
         },
         {
             "path": "database/migrations/2026_12_21_130000_create_projection_checkpoints_and_tune_transition_indexes.php",
-            "sha256": "fa65a5dc17f52cda4360595225571eba909c4b4b63db0db2a402179e8344b1f9",
+            "sha256": "372ba2a447e8b9d0c5f7d7c8be4775b94148d1be413beb1c42b1c6fc5a990afe",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Неизменяемые checkpoint-снимки проекций (prc_process_projection_checkpoints) и перевод prc_process_transitions_run_time_idx / work_time_idx в частичные индексы WHERE run_id/work_id IS NOT NULL по ADR 0012 (M3.1)."
         },
         {
             "path": "database/migrations/2026_12_21_140000_update_prc_bids_lot_unique_indexes.php",
-            "sha256": "258f659d809439fe7b6379147f4a271c7d2f8a7d5b9603066262020b1b96091f",
+            "sha256": "2dc74383491909e5d54e04e7fe846a366e2e8a2ffa200c9547d7e93a50113a5a",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Включение lot_id с NULLS NOT DISTINCT в оба частичных UNIQUE-индекса prc_bids (prc_bids_identified_participant_unique и prc_bids_anonymous_participant_unique) для поддержки подачи одного участника на разные лоты без PG 23505 (H1b.2)."
@@ -1281,14 +1281,14 @@
         },
         {
             "path": "database/migrations/2026_12_21_160000_prc_process_attempts_retention.php",
-            "sha256": "51e5734923c8466e8c01d44d9b2bc74b4e3af51a637965cd42627887744cab25",
+            "sha256": "5a48130f40e7d45405d20fea0eb7b73b07bdb02ce22d218217ea786d15e57161",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "ADR 0013 (Вариант A): компактная сводка сбоев prc_process_failures (PK attempt_id, без FK), тюнинг autovacuum на prc_process_attempts и частичные индексы для FK-safe батч-очистки >30д (M2.3)."
         },
         {
             "path": "database/migrations/2026_12_21_170000_process_work_and_intents_retention.php",
-            "sha256": "e3769a57256774f6f1ae1a303b362192b21cab614676cf0a4abe8116ddab36a9",
+            "sha256": "86f9f2b81dda86e0e51fe9b36898a40912d18986439ff7159cbeecb411cc25bd",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "M1.5b: частичные TTL-индексы на prc_process_work(updated_at, id) и prc_operation_intents(requested_at, id) и недостающие FK-индексы для FK-safe NOT EXISTS очистки при сохранении финансовых RESTRICT FK."
