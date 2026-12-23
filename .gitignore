@@ -141,4 +141,5 @@ project_context.txt
 
 /local/cd/
 /local/eis/
-/local/eis-s3-capacity/
+/local/*-s3-capacity/
+/local/*/first-run.lock

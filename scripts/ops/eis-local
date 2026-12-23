@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/../.."
-# Never pick up the dev .env or an exported CD project name.
-exec env -u IMAGE_REGISTRY -u IMAGE_TAG -u PG_VOLUME_NAME -u COMPOSE_PROJECT_NAME \
-    -u APP_PORT -u APP_BIND_ADDRESS -u APP_URL -u DB_DATABASE -u DB_USERNAME \
-    docker compose --env-file local/eis/.env -p agelto_eis -f docker-compose.prod.yml \
-    -f docker/compose.eis.yml -f docker/compose.eis-local.yml "$@"
+export AGELTO_INSTANCE=eis
+exec "$(dirname "$0")/local-stack" "$@"

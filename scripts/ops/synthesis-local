@@ -3,8 +3,8 @@
 set -euo pipefail
 umask 077
 cd "$(git rev-parse --show-toplevel)"
-image=${1:?Specify a locally built agelto/worker-prepare:local-eis-... image}
-[[ $image == agelto/worker-prepare:local-eis-* ]]
+image=${1:?Specify a locally built agelto/worker-prepare:local-... image}
+[[ $image == agelto/worker-prepare:local-* ]]
 docker image inspect "$image" agelto_postgres:19-partman >/dev/null
 dir=$(mktemp -d)
 echo "Private results in $dir"

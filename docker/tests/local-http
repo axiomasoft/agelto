@@ -2,9 +2,9 @@
 # Check the actual Compose signal and s6 nginx readiness without using the local database or secrets.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-tag=${1:?Specify a locally built local-eis-... tag}
-[[ $tag == local-eis-* ]]
-read -r signal path < <(scripts/ops/eis-local config --format json | python3 -c '
+tag=${1:?Specify a locally built local-... tag}
+[[ $tag == local-* ]]
+read -r signal path < <(scripts/ops/local-stack config --format json | python3 -c '
 import json, sys
 app = json.load(sys.stdin)["services"]["app"]
 print(app["stop_signal"], app["environment"]["HEALTHCHECK_PATH"])')

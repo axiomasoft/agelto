@@ -1,26 +1,4 @@
 #!/usr/bin/env bash
-# Check the files that drive the first run without entering the application or reading secrets.
 set -euo pipefail
-cd "$(git rev-parse --show-toplevel)"
-[[ $# -le 1 ]]
-manifest=$(mktemp)
-trap 'rm -f "$manifest"' EXIT
-git ls-files -z -- app artisan bootstrap/*.php config database routes scripts composer.json composer.lock \
-    ':!routes/console.php' | xargs -0 sha256sum >"$manifest"
-sha256sum docker/eis-local-schedule.php | sed 's@docker/eis-local-schedule.php$@routes/console.php@' >>"$manifest"
-sha256sum public/build/manifest.json >>"$manifest"
-status=0
-if [[ $# == 1 ]]; then
-    [[ $1 == local-eis-* ]]
-    for role in app worker-prepare; do
-        echo "Checking $role:$1"
-        docker run --rm -i --pull never --network none --read-only --entrypoint sha256sum \
-            "agelto/$role:$1" --check --quiet --strict <"$manifest" || status=1
-    done
-else
-    for service in app horizon horizon-prepare scheduler process-feeder process-reconciler process-projector process-relay; do
-        echo "Checking $service"
-        scripts/ops/eis-local exec -T "$service" sha256sum --check --quiet --strict <"$manifest" || status=1
-    done
-fi
-exit "$status"
+export AGELTO_INSTANCE=eis
+exec "$(dirname "$0")/local-verify" "$@"

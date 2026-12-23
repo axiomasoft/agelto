@@ -2,8 +2,8 @@
 # A quiescent restore test on a private Docker network with fresh volumes.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-image=${1:?Specify agelto/app:local-eis-...}
-[[ $image == agelto/app:local-eis-* ]]
+image=${1:?Specify agelto/app:local-...}
+[[ $image == agelto/app:local-* ]]
 redis_image=redis:8.12-alpine
 silo_image=pgsty/silo:RELEASE.2026-12-16T00-00-00Z-distroless@sha256:48f08ae4e9e666cd609b71261c87d339b7f7b05ca9678296f5e19f954cc03cbb
 docker image inspect "$image" "$redis_image" "$silo_image" agelto_postgres:19-partman >/dev/null
