@@ -133,6 +133,13 @@ final class GoldBuildCommand extends Command
         }
 
         foreach ($fixtures as $fixture) {
+            // Ручная разметка синтетики учитывает структуру, которой нет в реестре.
+            if ($fixture->quirks->containsStrict('SYNTHETIC') && is_file("{$goldDir}/{$fixture->code}.screening.json")) {
+                $this->info("{$fixture->code} — сохранена независимая разметка скрининга");
+
+                continue;
+            }
+
             $result = $screeningBuilder->build($fixture);
 
             if ($result['action'] === 'rejected') {

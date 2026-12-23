@@ -521,6 +521,23 @@ final class GgeXmlParser
             'resources' => $this->extractTypedResources($node),
         ];
 
+        // В выгрузке ЛСР один нумерованный Material может сам занимать всю позицию.
+        // Не дублируем его в ресурсах и не повышаем материалы внутри расценки.
+        if (! isset($node->Cost) && isset($node->Material) && count($item['resources']) === 1
+            && $item['num'] === null && $item['code'] === null && $item['name'] === null
+            && $this->nonEmptyField($node, 'Material/Num') !== null
+            && $this->nonEmptyField($node, 'Material/Name') !== null
+            && $this->nonEmptyField($node, 'Material/PriceTotalCur') !== null) {
+            $material = $item['resources'][0];
+            foreach (['num', 'code', 'name', 'unit', 'quantity', 'quantity_formula', 'quantity_total',
+                'price_cur', 'price_base', 'price_per_unit_cur', 'price_per_unit_base', 'transport_cost', 'zsr_cost'] as $field) {
+                $item[$field] ??= $material[$field] ?? null;
+            }
+            $item['quantity'] ??= $this->nonEmptyField($node, 'Material/Consumption');
+            $item['is_deductible'] = $isDeductible || ($material['is_deductible'] ?? false);
+            $item['resources'] = [];
+        }
+
         if ($rawFields !== []) {
             $item['raw_fields'] = $rawFields;
         }

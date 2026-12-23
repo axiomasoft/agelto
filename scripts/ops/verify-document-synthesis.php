@@ -415,7 +415,7 @@ function compareCorpusGold(array $fixture, array $items, array &$result): void
             $result['units'] += (int) ($owned && ($found['unit'] ?? null) === $row['unit']);
         }
         foreach (['quantity', 'unit_price_base', 'unit_price_curr', 'total_price_base', 'total_price_curr'] as $field) {
-            if ($row[$field] === null) {
+            if (! isset($row[$field])) {
                 continue;
             }
             $result['gold_numbers']++;

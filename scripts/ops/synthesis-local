@@ -55,7 +55,7 @@ docker run "${restore_args[@]}" --entrypoint sh "$image" -ec '
     PATH=/none /usr/local/bin/php -d disable_functions=exec,proc_open,shell_exec,passthru,system,popen \
         -d memory_limit=768M scripts/ops/verify-document-synthesis.php --read-only-intel' >"$dir/restore.jsonl" || status=$?
 ((status <= 1))
-python3 scripts/ops/compare-synthesis.py docs/dev/synthesis-phase3.csv "$dir/measurement.jsonl" "$dir/restore.jsonl" "$dir/comparison.csv"
+python3 scripts/ops/compare-synthesis.py --corpus resources/corpus/estimates docs/dev/synthesis-phase4.csv "$dir/measurement.jsonl" "$dir/restore.jsonl" "$dir/comparison.csv"
 docker run "${restore_args[@]}" -v "$PWD/docker/tests/synthesis-codecs.php:/codecs.php:ro" \
     --entrypoint php "$image" -d memory_limit=768M /codecs.php >"$dir/codecs.jsonl"
 [[ $(wc -l <"$dir/codecs.jsonl") == 5 ]]

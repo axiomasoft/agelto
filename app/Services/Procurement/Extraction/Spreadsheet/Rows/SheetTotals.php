@@ -106,6 +106,9 @@ final readonly class SheetTotals
                 || (! $summary && str_contains(mb_strtolower($row->label, 'UTF-8'), 'глав'));
         }
 
+        if ($row->sheet->rim && ($sectionSubtotal || $totalKind === TotalKind::GrandTotal)) {
+            $state->rimSummary = true;
+        }
         $state->totals[] = [
             'sheet' => $row->sheet->sheetName,
             'row' => $row->excelRow,

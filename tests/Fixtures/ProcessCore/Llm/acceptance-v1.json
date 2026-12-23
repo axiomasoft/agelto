@@ -1,8 +1,8 @@
 {
     "format": "structured-ai-acceptance/v1",
     "captured_at": "2026-11-03",
-    "contract_hashes_refreshed_at": "2026-12-22",
-    "provenance": "Synthetic orchestration contracts captured on 2026-11-03. 2026-12-18 inventory follows the checked-in manifest and eval splits. The host now uses the pinned ControLlm core implementations. PromptContextGenerator belongs to the host. Hashes refer to file contents only. Unpacked source sizes and digests match the manifest. Label quality has not been independently verified. No paid model runs.",
+    "contract_hashes_refreshed_at": "2026-12-23",
+    "provenance": "Synthetic orchestration contracts captured on 2026-11-03. 2026-12-23 inventory covers synthetic examples and pilot-derived structures and follows the checked-in manifest and eval splits. The host now uses the pinned ControLlm core implementations. PromptContextGenerator belongs to the host. Hashes refer to file contents only. Unpacked source sizes and digests match the manifest. Label quality has not been independently verified. No paid model runs.",
     "quality": {
         "status": "not_measured",
         "paid_holdout_executed": false,
@@ -223,7 +223,7 @@
         },
         {
             "path": "app/Repositories/Procurement/Ai/PublicationRepository.php",
-            "sha256": "b1c5e11d7caad04d6642fdaa78d28e8972fe40466162ca1b49174b8118897c6d"
+            "sha256": "0b4834f3f41df4ba8594412ba445ac934e23a196229d740dfb99849d26de55e3"
         },
         {
             "path": "vendor/axiomasoft/controllm-core/src/Application/Execution/ReceiptStore.php",
@@ -328,7 +328,7 @@
         },
         {
             "path": "resources/corpus/estimates/eval-splits.json",
-            "sha256": "305bd3f38fc0c72ff07611a314f99631ce75e7f998252f868cdbe7acce739b18"
+            "sha256": "b37c51499ba54e72b06c8758f5288a5b2c9245a31e56e84a078cf9841ef34790"
         },
         {
             "path": "resources/corpus/estimates/gold/EST-GSFX-LSR-001.gold.json",
@@ -575,8 +575,108 @@
             "sha256": "5ec3fdbded00b2e4d52b8bd067872906b36d3c1b5570cd1da493c5ee01da0f45"
         },
         {
+            "path": "resources/corpus/estimates/gold/EST-DOCX-COM-001.gold.json",
+            "sha256": "5f30bb6c5ea7689c200fcd8152ceea8dbaf8a701d19e5d239aa1db77073b9f1f"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-DOCX-COM-001.screening.json",
+            "sha256": "c25e8b143f6707e23ec9d24b995d1d1e28fe935350dfac023d654920706f0ee1"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-KS2-004.gold.json",
+            "sha256": "ff9303abbb9419909da27afd7f582396e08252d2f5e541c61fca6e1adacc0da3"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-KS2-004.profile.json",
+            "sha256": "d84808d932cc9753e884b6292882678a2ec8cc728102a251140fd9c9c915d76f"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-KS2-004.screening.json",
+            "sha256": "859eae91f5656e6856aa44791b329a9596446813791ba266b5fdf76a7ddff6c5"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-KS3-001.gold.json",
+            "sha256": "ea982c6011675cb3e8f983d95200262e23db79287b7677efa0d6de0afce398da"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-KS3-001.profile.json",
+            "sha256": "b3d931d65148eaffd898bdcc636416a2b508ebf8b4c913d98000c1e6a57e1027"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-KS3-001.screening.json",
+            "sha256": "75e29f2e624ca0fbb8f232de34f486cefe6782ca2fc3d077848e582b4616150c"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-LSR-005.gold.json",
+            "sha256": "2d5609b998ac2a27fb28c87f974062a5d9eeea13c67663b212e4b49bc9776e86"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-LSR-005.profile.json",
+            "sha256": "97c5f2905c5bda0eef22cac7096a35f302a44d630acb3235ce7d45f29c9f9424"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-LSR-005.screening.json",
+            "sha256": "0c9e1b815c0cea152537b39867fc3d2c73a30b6684a7c4a312bc873797c9dbdd"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-LSR-006.gold.json",
+            "sha256": "6831ea99ba4cb6ba8f88c29e848eb27da3ff73792d5ec89343ff8f439c27135a"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-LSR-006.profile.json",
+            "sha256": "310f7404c56b95791ecc2b757ec4ace6a46bf5613697b241094769939bf6c233"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-LSR-006.screening.json",
+            "sha256": "2175c13361bbeef7a9947c246a60436be401492d666c24a8ba8741402cdd9105"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-VOR-004.gold.json",
+            "sha256": "979f32c9d334ae550a2c5574e05aef8ebf9468b504cc7b0de6ee671fe8b5254c"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-VOR-004.profile.json",
+            "sha256": "abee6ac957b9ed609fdb0e1ca974bf788cd7fe8cc2f0f37833dd5ce29726fdb5"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-VOR-004.screening.json",
+            "sha256": "9605cfa704395956001237c780059642a8e06c2568f6e3420888dc0fbc422895"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/NEG-DOCX-CONTRACT-002.screening.json",
+            "sha256": "622c4c322c4ae5b7d7effa8e7564f5714fd5f01ffeccd5f79c3a84cbb42f0ba2"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/NEG-XLSX-SPEC-001.screening.json",
+            "sha256": "2f522353f416ca794fbd0c5729f012de0850639deea41ccb9a202a6348c26600"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-COM-002.gold.json",
+            "sha256": "c182cd988eb8aac05c58f0c88547f262295da50d37f77068195767c1465ce728"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-COM-002.profile.json",
+            "sha256": "d058c4c00c47db846100329228890259dc1ed0c43c2d242c58e040230c6b18cf"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-COM-002.screening.json",
+            "sha256": "442449189d5d8fac831cc7d90ae06fd3487c965e556ce7907708cd9d80cc28d9"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-LSR-007.gold.json",
+            "sha256": "a376c2de36ec3378d05d8b95badc9490b9a95822ce47bafb3db18a04474099d7"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-LSR-007.profile.json",
+            "sha256": "3499b27b6d059c2e191f2ebe2736c68e3c4e09f49223a42a610d400e55eab369"
+        },
+        {
+            "path": "resources/corpus/estimates/gold/EST-XLSX-LSR-007.screening.json",
+            "sha256": "c5f6b290f69143c3966293070bec9df3529ae2459cd655cb4a8bcf20302c8ce2"
+        },
+        {
             "path": "resources/corpus/estimates/manifest.json",
-            "sha256": "656927cfe2b223c9b03207ce1fbfc2c73f5f5897a1acd958811da8723e426499"
+            "sha256": "6e36a31e16a61d4ff9ec2a3a75e7d570d1a9396b116768726abc3eba6885ae6f"
         },
         {
             "path": "resources/estimates/ai/prompts/extraction-attached-full/0-extraction-attached-full.md",
@@ -676,7 +776,7 @@
         },
         {
             "path": "tests/Feature/Procurement/Extraction/PageExtractionPublicationTest.php",
-            "sha256": "bca114c1ebe7e07a050c21cd4a15adb2811e58eef5bb425289e60550dbc64ed8",
+            "sha256": "1b404c9f8c4aedeaf1cbb1e34fa70cf59e379b906ac721cb8dafdc2d22007e09",
             "original_path": "tests/Feature/ProcessCore/Llm/T22PageExtractionPublicationTest.php",
             "original_sha256": "663eb8264b341550d087ad05c8cc38eeba333f9118a3f721a9fcdf7c79a1af72",
             "before_polish_sha256": "36125e6a29ea22947578cfdf6d036538543c9ea06d584208be5f9b13b8b5bf2a"
@@ -727,11 +827,11 @@
         }
     ],
     "eval_counts": {
-        "documents": 41,
-        "extraction_gold": 24,
+        "documents": 51,
+        "extraction_gold": 32,
         "human_verified": 18,
-        "tune": 4,
-        "holdout": 20
+        "tune": 7,
+        "holdout": 25
     },
     "eval_inventory": [
         {
@@ -1102,6 +1202,96 @@
             "source_format": "gsfx",
             "gold_path": "resources/corpus/estimates/gold/EST-GSFX-LSR-002.gold.json",
             "human_verified": true
+        },
+        {
+            "code": "EST-XLSX-LSR-005",
+            "family": "SYN-BIM-DOT",
+            "split": "tune",
+            "declared_input_sha256": "ad336311729e16ed178a06ee5692571917749a1016790cb7094add23f14c6c95",
+            "source_format": "xlsx",
+            "gold_path": "resources/corpus/estimates/gold/EST-XLSX-LSR-005.gold.json",
+            "human_verified": false
+        },
+        {
+            "code": "EST-XLSX-VOR-004",
+            "family": "SYN-VOR-41",
+            "split": "tune",
+            "declared_input_sha256": "4b58425bbfb2524106a924a5aae8a2aff8cfefb37e0081ca972c270f770c15f9",
+            "source_format": "xlsx",
+            "gold_path": "resources/corpus/estimates/gold/EST-XLSX-VOR-004.gold.json",
+            "human_verified": false
+        },
+        {
+            "code": "EST-XLSX-LSR-006",
+            "family": "SYN-RESOURCE-RETURN",
+            "split": "holdout",
+            "declared_input_sha256": "baeec7adab30db8dc319e00458db23b0210a0694056dd1d57d50dd6f3440b1de",
+            "source_format": "xlsx",
+            "gold_path": "resources/corpus/estimates/gold/EST-XLSX-LSR-006.gold.json",
+            "human_verified": false
+        },
+        {
+            "code": "EST-XLSX-KS2-004",
+            "family": "SYN-ACT-RESTART",
+            "split": "holdout",
+            "declared_input_sha256": "2453f40b66b2cee861812e659c4a9a70729ad36e4c84f78ae19b19cbcee33210",
+            "source_format": "xlsx",
+            "gold_path": "resources/corpus/estimates/gold/EST-XLSX-KS2-004.gold.json",
+            "human_verified": false
+        },
+        {
+            "code": "EST-XLSX-KS3-001",
+            "family": "SYN-KS3-ZERO",
+            "split": "holdout",
+            "declared_input_sha256": "4036e6580e6d2720af70a4604f3e93e99c5c6171fad275747e2f8754e7a82697",
+            "source_format": "xlsx",
+            "gold_path": "resources/corpus/estimates/gold/EST-XLSX-KS3-001.gold.json",
+            "human_verified": false
+        },
+        {
+            "code": "EST-DOCX-COM-001",
+            "family": "SYN-PAGE-CARRY",
+            "split": "holdout",
+            "declared_input_sha256": "1859dfc70d1d9ee135edb0d27eaae507b2176aef516149f39027546fa5d6d5b2",
+            "source_format": "docx",
+            "gold_path": "resources/corpus/estimates/gold/EST-DOCX-COM-001.gold.json",
+            "human_verified": false
+        },
+        {
+            "code": "NEG-DOCX-CONTRACT-002",
+            "family": "SYN-PENALTY",
+            "split": "unassigned",
+            "declared_input_sha256": "fd8be0d3e14dd9c6a577b5cf40270c44626261f0243b0e3833b7191662d4613f",
+            "source_format": "docx",
+            "gold_path": null,
+            "human_verified": false
+        },
+        {
+            "code": "NEG-XLSX-SPEC-001",
+            "family": "SYN-FIELD-DICTIONARY",
+            "split": "unassigned",
+            "declared_input_sha256": "364f179f747c9aa552bb5c3463209fdae722403a14f0edf691e2f21e4ae60f97",
+            "source_format": "xlsx",
+            "gold_path": null,
+            "human_verified": false
+        },
+        {
+            "code": "EST-XLSX-LSR-007",
+            "family": "SYN-RIM-HIDDEN",
+            "split": "tune",
+            "declared_input_sha256": "6f66ae8c7774ac886339cbb9d3dcd1c30b87aa1a75925566f139812e66290fa2",
+            "source_format": "xlsx",
+            "gold_path": "resources/corpus/estimates/gold/EST-XLSX-LSR-007.gold.json",
+            "human_verified": false
+        },
+        {
+            "code": "EST-XLSX-COM-002",
+            "family": "SYN-CONTRACT-HIDDEN-TOTALS",
+            "split": "holdout",
+            "declared_input_sha256": "04739719209027c94e19dc4818e66ee730ed4bc87a31fae30c7fc5397d9a26aa",
+            "source_format": "xlsx",
+            "gold_path": "resources/corpus/estimates/gold/EST-XLSX-COM-002.gold.json",
+            "human_verified": false
         }
     ]
 }

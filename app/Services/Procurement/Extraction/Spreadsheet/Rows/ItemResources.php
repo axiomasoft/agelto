@@ -60,7 +60,7 @@ final readonly class ItemResources
                     'unit' => $row->rawUnit,
                     'quantity' => $element['quantity'],
                     'price_base' => $row->number($columns->unit_price_base),
-                    'price_curr' => $amount,
+                    'price_curr' => $row->number($columns->unit_price_curr),
                     'amount' => $amount,
                     'index_code' => $row->cell($columns->index_code),
                     'index_value' => $row->number($columns->index_value),
@@ -115,10 +115,11 @@ final readonly class ItemResources
         // иерархическая нумерация самих позиций: без проверки префикса все позиции после
         // первой уходили в resources[] позиции 1.1. Позиция без номера сохраняет прежнее поведение.
         $parentNum = $state->hasActiveItem() ? trim($state->activeItem()['num']) : '';
+        $parentPrefix = str_ends_with($parentNum, '.') ? $parentNum : $parentNum.'.';
         $isChildOrdinal = $row->isSubOrdinal
             && ! in_array($row->sheet->estimateType, [EstimateType::BillOfQuantities, EstimateType::DefectList], true)
             && $row->sheet->formVariant !== EstimateFormVariant::Vor301
-            && ($parentNum === '' || str_starts_with($row->trimmedPosNo, $parentNum.'.'));
+            && ($parentNum === '' || str_starts_with($row->trimmedPosNo, $parentPrefix));
         $isResourceSubRow = $state->hasActiveItem()
             && $row->ordinal === null
             && (
@@ -159,6 +160,13 @@ final readonly class ItemResources
                 || ($resAmount !== null && bccomp($resAmount, '0', 2) < 0);
 
             $item = $state->activeItem();
+            // Учитываем отдельно только явно подчинённый ресурс в текущих ценах ниже ПЗ.
+            // Состав самой расценки выше ПЗ уже включён в напечатанную сумму.
+            if ($row->sheet->rim && $isChildOrdinal && $parentNum !== '' && isset($item['direct_costs_curr'])
+                && ! $resFormulaErr && $resTotalCurr !== null) {
+                $line = $item['row'];
+                $state->resourcesAfterDirectCosts[$line] = bcadd($state->resourcesAfterDirectCosts[$line] ?? '0', $resTotalCurr, 6);
+            }
             $item['resources'][] = [
                 'row' => $row->excelRow,
                 'source_location' => $row->anchor,
@@ -168,7 +176,8 @@ final readonly class ItemResources
                 'unit' => $resQty['unit'] ?? '',
                 'quantity' => $resQty['quantity'],
                 'price_base' => $resUnitBase,
-                'price_curr' => $resUnitCurr ?? $resTotalCurr,
+                // Сумма за весь объём остаётся в amount, даже если нет цены за единицу.
+                'price_curr' => $resUnitCurr,
                 'amount' => $resAmount,
                 'index_code' => $row->cell($columns->index_code),
                 'index_value' => $row->number($columns->index_value),
@@ -188,12 +197,18 @@ final readonly class ItemResources
         if ($state->hasActiveItem()
             && $row->rawPosNo === ''
             && $row->rawCode === ''
-            && $row->rawUnit === ''
             && $row->rawName !== ''
             && ! $row->hasNumericData()
             && ! $row->hasFormulaError()) {
+            // Объединённая ячейка может повториться в графе единицы после развёртки сетки.
+            $note = preg_match('/^примечани[ея](?:[.:№]|\s|$)/iu', $row->rawName) === 1;
+            if ($row->rawUnit !== '' && (! $note || $row->rawUnit !== $row->rawName)) {
+                return false;
+            }
             $item = $state->activeItem();
-            if (preg_match('/^(?:объ[её]м(?:\s+работ)?|количество|V)\s*[:=]\s*(.+)$/isuD', $row->rawName, $matches)
+            if ($note) {
+                $item['notes'][] = ['source_location' => $row->anchor, 'text' => $row->rawName];
+            } elseif (preg_match('/^(?:объ[её]м(?:\s+работ)?|количество|V)\s*[:=]\s*(.+)$/isuD', $row->rawName, $matches)
                 && preg_match('/\d/', $matches[1])) {
                 if ($item['vor_formula'] !== null && $item['vor_formula'] !== $matches[1]) {
                     $state->reportAnomaly($row, 'ambiguous_quantity_formula');

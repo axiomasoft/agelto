@@ -189,7 +189,16 @@ final readonly class SheetParser
 
                     continue;
                 }
-                $inTotalsBlock = $summary;
+                // У РИМ расшифровка подытога часто не имеет отдельного заголовка.
+                // Следующую работу даже без номера отличают единица, количество или цена.
+                $unit = CellValue::cellAt($cells, $columns->unit);
+                $state->rimSummary = $state->rimSummary && $position === '' && $code === ''
+                    && ($unit === '' || $unit === $title)
+                    && CellValue::cellAt($cells, $columns->quantity) === ''
+                    && CellValue::cellAt($cells, $columns->unit_price_curr) === ''
+                    && CellValue::cellAt($cells, $columns->unit_price_base) === ''
+                    && preg_match('/^(?:раздел|подраздел|глава)\b/iu', $title) !== 1;
+                $inTotalsBlock = $summary || $state->rimSummary;
             }
             $sourceRowStart ??= $excelRow;
             $sourceRowEnd = $excelRow;

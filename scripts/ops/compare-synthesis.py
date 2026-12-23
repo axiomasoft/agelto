@@ -14,16 +14,16 @@ def load(path, replay):
     return indexed
 
 
-def compare(old, new, restored):
-    if old.keys() != new.keys() or new.keys() != restored.keys():
+def compare(old, new, restored, additions):
+    if (old.keys() | additions.keys()) != new.keys() or old.keys() & additions.keys() or new.keys() != restored.keys():
         raise ValueError('Input sets differ')
     metrics = ['positions', 'resources', 'matched_names', 'matched_resources', 'numbers', 'units', 'mapped', 'unmapped']
     groups = {}
     for code, row in new.items():
-        previous = old[code]
+        previous = old.get(code)
         replay = restored[code]
         for field in ('detected', 'source_bytes', 'gold_positions', 'gold_numbers', 'gold_resources', 'gold_units'):
-            if str(row.get(field, '')) != previous[field]:
+            if previous and str(row.get(field, '')) != previous[field]:
                 raise ValueError(f'{code} changed {field}')
         if not (row.get('verified') and row.get('db_read') and replay.get('db_read')) or row['restored'] != replay['restored']:
             raise ValueError(f"{code} failed verification: {row.get('gaps')} / {replay.get('gaps')}")
@@ -41,14 +41,16 @@ def compare(old, new, restored):
             row['precision'] = round(tp / row['positions'], 6) if row['positions'] else None
             row['recall'] = round(tp / row['gold_positions'], 6) if row['gold_positions'] else None
         row['restore_ms'] = replay['elapsed_ms']
-        row['split'] = previous['split']
+        row['split'] = previous['split'] if previous else additions[code]
+        row['cohort'] = 'baseline' if previous else 'synthetic'
         row['restore_digest_same'] = True if row['restored'] else None
         row.update(row.pop('page_status', {}))
         row['gaps'] = '|'.join(row['gaps'])
         for field in metrics:
-            if field in row:
+            if previous and field in row:
                 row['delta_' + field] = row[field] - int(previous[field])
         for group in ['all', row['detected'], *filter(None, row['split'].split('/'))]:
+            groups.setdefault(row['cohort'] + '/' + group, []).append(row)
             groups.setdefault(group, []).append(row)
     for group, rows in groups.items():
         gold = [r for r in rows if 'gold_positions' in r]
@@ -56,7 +58,9 @@ def compare(old, new, restored):
             continue
         def score(field, expected):
             total = sum(r[field] for r in gold)
-            delta = sum(r['delta_' + field] for r in gold)
+            delta = sum(r['delta_' + field] for r in gold) if all('delta_' + field in r for r in gold) else None
+            if delta is None:
+                return f"{total}/{sum(r[expected] for r in gold)}"
             return f"{total}/{sum(r[expected] for r in gold)} ({delta:+})"
         tp = sum(r['matched_names'] for r in gold)
         fp = sum(r['false_positions'] for r in gold)
@@ -69,6 +73,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ('baseline', 'measurement', 'restore', 'output'):
         parser.add_argument(arg, type=Path)
+    parser.add_argument('--corpus', type=Path, help='Require the full manifest, including new synthetic families')
     args = parser.parse_args()
     with args.baseline.open() as source:
         reader = csv.DictReader(source)
@@ -80,7 +85,22 @@ if __name__ == '__main__':
     }:
         parser.error('Duplicate baseline or output would overwrite an input')
     results = load(args.measurement, False)
-    compare(baseline, results, load(args.restore, True))
+    additions = {}
+    if args.corpus:
+        fixtures = json.loads((args.corpus / 'manifest.json').read_text())['fixtures']
+        splits = json.loads((args.corpus / 'eval-splits.json').read_text())
+        if {f['code'] for f in fixtures} != results.keys() or len(fixtures) != len(results):
+            parser.error('Incomplete corpus')
+        for fixture in fixtures:
+            code = fixture['code']
+            split = '/'.join(key for key in ('tune', 'holdout', 'hard') if code in splits[key])
+            if code not in baseline:
+                if 'SYNTHETIC' not in fixture['quirks'] or results[code]['source_bytes'] != fixture['size_bytes']:
+                    parser.error(f'Unexpected addition {code}')
+                additions[code] = split
+            elif baseline[code]['split'] != split:
+                parser.error(f'Changed split {code}')
+    compare(baseline, results, load(args.restore, True), additions)
     fields.extend(sorted(set().union(*results.values()) - set(fields) - {'analysis_digest'}))
     with args.output.open('w', newline='') as output:
         writer = csv.DictWriter(output, fieldnames=fields, lineterminator='\n', extrasaction='ignore')

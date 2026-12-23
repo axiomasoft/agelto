@@ -108,6 +108,7 @@ test('разбирает 12-графку БИМ (Прил. 2 421/пр) без PR
             ->and($result['items'][0]['resources'][1]['resource_type'])->toBe('equipment')
             ->and($result['items'][0]['resources'][2]['is_deductible'])->toBeTrue()
             ->and($result['items'][0]['cost_elements'][0]['name'])->toBe('Накладные расходы 85%')
+            ->and($result['items'][0]['resources'][3])->toMatchArray(['price_curr' => null, 'amount' => '4200.00'])
             ->and($result['anomalous_ranges'])->toBe([12])
             ->and($result['totals'])->toHaveCount(5)
             ->and(array_column($result['totals'], 'total_kind'))->toBe([
@@ -1392,4 +1393,76 @@ test('в двухэтажной МДС простые ставки из назв
         'mds_source_name' => "Прокладка (м)\nНР 100%\nСП: 63,25 %",
     ])->not->toHaveKeys(['nr_rate_base', 'sp_coeff'])
         ->and($result['items'][1])->not->toHaveKeys(['nr_rate_applied', 'sp_rate_applied']);
+});
+
+test('точка в конце печатного номера не меняет владельца ресурса и сохраняется у позиции', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: БИМ',
+        "1\t№\tШифр\tНаименование\tЕд.\tНа ед.\tКоэф.\tВсего\tБаз. цена\tКоэфф.\tВсего баз.\tИндекс\tВсего тек.",
+        "2\t".implode("\t", range(1, 12)),
+        "3\t7.\tФЕР01-01\tУстройство основания\tм3\t2\t1\t2\t100\t1\t200\t2\t400",
+        "4\t7.1.\t04.1.02\tПесок\tм3\t\t\t3\t20\t\t60\t2\t120",
+        "5\t7.2\t91.01.01\tКаток\tмаш.-ч\t\t\t2\t25\t\t50\t2\t100",
+        "6\t8\tФЕР02-01\tПрокладка труб\tм\t3\t1\t3\t50\t1\t150\t2\t300",
+        "7\t8.1.\t01.1.01\tТрубы\tм\t\t\t3\t20\t\t60\t2\t120",
+        "8\t8.2.\tГЭСН02-02\tМонтаж\tшт\t2\t1\t2\t30\t1\t60\t2\t120",
+        "9\t8.3.\tСЧЕТ-1\tБлок\tшт\t1\t1\t1\t10\t1\t10\t2\t20",
+    ]);
+    $items = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid)['items'];
+
+    expect(array_column($items, 'num'))->toBe(['7.', '8', '8.2.', '8.3.'])
+        ->and(array_column($items[0]['resources'], 'source_location'))->toBe(['sheet:1:row:4', 'sheet:1:row:5'])
+        ->and(array_column($items[1]['resources'], 'name'))->toBe(['Трубы'])
+        ->and($items[1]['resources'][0]['source_location'])->toBe('sheet:1:row:7');
+});
+
+test('сумма ресурса не заменяет отсутствующую текущую цену за единицу', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: РИМ',
+        "1\t№ п/п\tОбоснование\tНаименование работ\tЕд. изм.\tНа ед.\tКоэфф.\tВсего\tНа ед. в баз. ценах\tИндекс (ГОСР)\tНа ед. в текущем уровне цен\tКоэффициенты\tВсего в текущем уровне цен",
+        "2\t".implode("\t", range(1, 12)),
+        "3\t1\tГЭСН01\tУкладка плитки\tм2\t5\t1\t5\t100\t2\t200\t1\t1000",
+        "4\t1.1\t01.02\tПлитка\tм2\t\t\t5\t40\t2\t\t\t400",
+        "5\t1.2\t01.03\tКлей\tкг\t\t\t3\t20\t2\t40\t\t120",
+    ]);
+    $resources = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid)['items'][0]['resources'];
+
+    expect($resources[0])->toMatchArray(['price_base' => '40', 'price_curr' => null, 'amount' => '400'])
+        ->and($resources[1])->toMatchArray(['price_base' => '20', 'price_curr' => '40', 'amount' => '120']);
+});
+
+test('перенос продолжает название работы, явные примечания с адресами хранятся отдельно', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: БИМ',
+        "1\t№\tШифр\tНаименование\tЕд.\tНа ед.\tКоэф.\tВсего\tБаз. цена\tКоэфф.\tВсего баз.\tИндекс\tВсего тек.",
+        "2\t".implode("\t", range(1, 12)),
+        "3\t7\tФЕР01-01\tУстройство основания\tм3\t2\t1\t2\t100\t1\t200\t2\t400",
+        "4\t\t\tиз песка",
+        "5\t\t\tПримечание: слой 50 мм",
+        "6\t\t\tПРИМЕЧАНИЯ к монтажу\tПРИМЕЧАНИЯ к монтажу",
+    ]);
+    $items = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid)['items'];
+
+    expect($items)->toHaveCount(1)
+        ->and($items[0]['name'])->toBe('Устройство основания из песка')
+        ->and($items[0]['notes'])->toBe([
+            ['source_location' => 'sheet:1:row:5', 'text' => 'Примечание: слой 50 мм'],
+            ['source_location' => 'sheet:1:row:6', 'text' => 'ПРИМЕЧАНИЯ к монтажу'],
+        ]);
+});
+
+test('расшифровка подытога РИМ сохраняет суммы до следующей работы без номера', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: РИМ',
+        "1\t№ п/п\tОбоснование\tНаименование работ\tЕд. изм.\tНа ед.\tКоэфф.\tВсего\tНа ед. в баз. ценах\tИндекс (ГОСР)\tНа ед. в текущем уровне цен\tКоэффициенты\tВсего в текущем уровне цен",
+        "2\t".implode("\t", range(1, 12)),
+        "3\t1\tГЭСН01\tУкладка плитки\tм2\t5\t1\t5\t100\t2\t200\t1\t1000",
+        "4\t\t\tИтого по разделу".str_repeat("\t", 9).'1000',
+        "5\t\t\tСостав затрат",
+        "6\t\t\tДоставка\tДоставка".str_repeat("\t", 8).'500',
+        "7\t\t\tПогрузка\tт\t2\t1\t2\t100\t2\t200\t1\t400",
+    ]);
+    $result = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid);
+    expect(array_column($result['items'], 'row'))->toBe([3, 7])
+        ->and(array_column($result['totals'], 'amount', 'row')[6])->toBe('500');
 });
