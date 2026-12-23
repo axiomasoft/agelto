@@ -94,6 +94,7 @@ def mock(name, args):
                 return 0
             else:
                 assert state["scope"] == "enabled"
+                assert options["--user"] and int(options["--collection-version"]) == state["version"]
                 state["history"].append([int(args[6]), options["--command-id"], "collecting"])
         else:
             assert args[5] in ("app:readiness", "ops:budget")

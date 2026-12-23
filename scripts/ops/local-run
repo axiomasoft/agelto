@@ -181,7 +181,7 @@ fi
 run_app "${preflight[@]}"
 [[ $(run_version enabled) == "$version" ]] || refuse 'Во время проверки изменились условия запуска.'
 if [[ $mode == --start || $mode == --add ]]; then
-    run_app "${plan[@]}"
+    run_app "${plan[@]}" "--user=$operator" "--collection-version=$version"
     # A successful CLI exit alone does not prove that this request reached the ledger.
     committed=$(read_sql "SELECT count(*) FROM prc_process_runs r JOIN prc_crawl_runs c ON c.process_run_id=r.id
         WHERE r.trigger_key='manual:$command_id' AND r.kind='manual'

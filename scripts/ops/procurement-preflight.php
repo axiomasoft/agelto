@@ -172,10 +172,11 @@ if ($annual && ! $collection) {
     $check('analysis consumers', static fn () => app(DocumentBackpressure::class)->consumersReady());
 }
 if ($annual || $request->operator !== null) {
-    $check('operator can pause and resume', static function () use ($request): bool {
+    $check('operator can launch, pause and resume', static function () use ($request): bool {
         $operators = $request->operator === null ? User::query()->lazyById() : [app(AdministratorRepository::class)->actor($request->operator)];
         foreach ($operators as $operator) {
-            if ($operator?->hasPermission(ProcessControlPermission::PauseScope)
+            if ($operator?->hasPermission(ProcessControlPermission::LaunchRun, panelId: 'admin')
+                && $operator->hasPermission(ProcessControlPermission::PauseScope)
                 && $operator->hasPermission(ProcessControlPermission::ResumeScope)) {
                 return true;
             }
