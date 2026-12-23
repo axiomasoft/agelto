@@ -816,8 +816,8 @@ test('проверка переименованной книги из корпу
     PermitFixtures::clean();
     ExecutionFixtures::truncateLedger();
     DocumentStorageFixtures::reset();
-    $fixture = new PrepareFixtures;
     $source = app(LocalEstimateSourcePreparer::class)->resolveSource('EST-XLSX-KS2-003');
+    $fixture = new PrepareFixtures(file_get_contents($source['path']));
     $renamed = sys_get_temp_dir().'/ir-'.bin2hex(random_bytes(8)).'.unknown';
     $reviews = new LocalDocumentReview;
     try {

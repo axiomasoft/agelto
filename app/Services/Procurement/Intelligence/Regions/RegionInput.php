@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Intelligence\Regions;
 
 use App\Repositories\Procurement\Intelligence\Regions\RegionPlanRepository;
+use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 
 final readonly class RegionInput
@@ -18,7 +19,8 @@ final readonly class RegionInput
     public function text(string $run): ?string
     {
         $row = $this->plans->forChild($run);
-        if ($row === null || $row->int('input_bytes') > 262144) {
+        if ($row === null || $row->int('input_bytes') > 262144
+            || app(IntelTakedownRepository::class)->isTakedownActive($row->nullableInt('procurement_id'), $row->int('document_version_id'))) {
             return null;
         }
         $ir = $this->proof->verifiedEnvelope($row->int('document_version_id'), $row->string('source_hash'), $row->string('prepared_hash'));

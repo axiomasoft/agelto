@@ -323,7 +323,7 @@ final readonly class TechSpecExtractionHandler implements StageHandler
         $envelope = new DocumentExtractionEnvelope(
             sections: $sections,
             coverage: $manifest->coverage->toArray(),
-            sourceObservedAt: gmdate('Y-m-d\TH:i:s\Z'),
+            sourceObservedAt: $regional ? $ownership['observed_at'] : gmdate('Y-m-d\TH:i:s\Z'),
         );
 
         $envelopeValidation = $this->extractionSchemaValidator->validateEnvelopeArray($envelope->toArray());
@@ -463,6 +463,7 @@ final readonly class TechSpecExtractionHandler implements StageHandler
      *     subject_ref: SubjectRef,
      *     subject_kind_code: SubjectKindCode,
      *     subject_id: int,
+     *     observed_at: string,
      *     epoch_month: string
      * }|null
      */
@@ -503,6 +504,7 @@ final readonly class TechSpecExtractionHandler implements StageHandler
             'subject_ref' => $subjectRef,
             'subject_kind_code' => $subjectKindCode,
             'subject_id' => $subjectId,
+            'observed_at' => $version->downloaded_at->toImmutable()->utc()->format('Y-m-d\TH:i:s\Z'),
             'epoch_month' => $epochMonth,
         ];
     }

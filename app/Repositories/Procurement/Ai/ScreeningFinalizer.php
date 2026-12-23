@@ -38,6 +38,7 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
+use App\Services\Procurement\Intelligence\Regions\RegionEstimates;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
 use App\Services\Procurement\Process\Diagnostics\AnalysisDiagnosticsSandbox;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
@@ -253,6 +254,9 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         [$regional, $successors] = config()->boolean('intel.ir.enabled') && config()->boolean('intel.ir.region_dispatch')
             ? app(RegionDispatch::class)->schedule($run, $screening->document_type, $decision)
             : [false, []];
+        if ($regional && $screening->document_type === AiDocumentType::Estimate) {
+            $effectiveTrack = RegionEstimates::VERSION;
+        }
         if (! $regional && $decision->disposition === ScreeningDisposition::Extract) {
             $pipeline = $this->policy->pipeline($screening->document_type)
                 ?? throw new PublicationBlocked(BlockedReason::InvalidRecipeConfiguration);

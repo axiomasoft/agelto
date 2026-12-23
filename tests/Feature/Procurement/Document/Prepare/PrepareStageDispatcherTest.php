@@ -203,6 +203,14 @@ test('PrepareStageDispatcher маршрутизирует XLSX через 2-ст
         ->and($coverage['source_units'])->toBe(2)
         ->and($meta['has_smeta_ru_source_sheets'])->toBeTrue()
         ->and($meta['hidden_structured_sheets'])->toBe(['Source'])
+        ->and($meta['workbook_manifest']['sheet_catalog'])->toBe([
+            [hash('sha256', 'Смета'), 'visible', true],
+            [hash('sha256', 'Source'), 'hidden', true],
+            [hash('sha256', 'RV_DATA'), 'visible', true],
+        ])
+        ->and($meta['workbook_manifest']['source_sheets'][0]['row_count'])->toBe(2)
+        ->and($meta['workbook_manifest']['source_sheets'][0]['observations_incomplete'])->toBeFalse()
+        ->and($meta['workbook_manifest']['source_sheets'][0]['observations'][3][5])->toBe('1500')
         ->and($meta['workbook_manifest']['visible_sheets'][0]['name'])->toBe('Смета')
         ->and($textGrid)->toContain('## SHEET: Смета', "2\tМонтаж\t1500")
         ->and($textGrid)->not->toContain('RV_DATA', '## SHEET: Source');

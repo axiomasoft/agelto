@@ -1,0 +1,289 @@
+"""Score only synthetic sources. Extractors never see expected addresses or values."""
+import csv
+import json
+import re
+import shutil
+import sys
+from collections import Counter
+from decimal import Decimal, ROUND_HALF_UP
+from functools import cache
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts/corpus'))
+import universal
+
+
+@cache
+def fixtures():
+    entries = universal.load()
+    qualified = [entry | {'group': 'overlay' if entry['legacy'] else 'common',
+                          'split': 'hard' if entry['hard'] else entry['split']}
+                 for entry in entries.values() if 'structure' in entry]
+    return sorted(qualified, key=lambda f: f['legacy'])
+
+
+def stage(directory):
+    folder = directory / 'inputs'
+    folder.mkdir()
+    folder.chmod(0o755)
+    index = []
+    for item in fixtures():
+        name = item['code'] + '.' + item['source_format']
+        base = universal.ROOT / ('estimates' if item['legacy'] else 'common')
+        source = base / 'sources' / (name + '.gz')
+        if source.is_symlink() or source.stat().st_size > 1024 ** 2:
+            raise ValueError('Invalid corpus member')
+        target = folder / source.name
+        shutil.copyfile(source, target)
+        target.chmod(0o444)
+        index.append({k: item[k] for k in ['code', 'source_format', 'sha256', 'size_bytes']})
+    print(json.dumps(index))
+
+
+def read(path):
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    if not rows or [r['code'] for r in rows] != [f['code'] for f in fixtures()]:
+        raise ValueError('Incomplete corpus report')
+    return rows
+
+
+if __name__ == '__main__' and sys.argv[2:] == ['--inputs']:
+    stage(Path(sys.argv[1]))
+    sys.exit()
+
+
+def cell_match(value, event):
+    if event is None:
+        return False
+    _, _, kind, _, formula, literal, _ = event
+    if isinstance(value, dict):
+        if 'error' in value:
+            return kind == 'e' and literal == value['error'] and formula is None
+        if 'blank' in value:
+            return kind == 'n' and formula is None and literal is None
+        return (kind == 'n' and formula == value['formula']
+                and literal == (None if value['cache'] is None else str(value['cache'])))
+    return kind == ('inlineStr' if isinstance(value, str) else 'n') and literal == str(value) and formula is None
+
+
+def counts(results, name):
+    return {name: sum(results), name + '_expected': len(results)}
+
+
+def structure(source, gold):
+    """Compare physical addresses and their payloads separately, in source order."""
+    ir = source.get('ir', {})
+    parts, values, numbers, geometry, cells_word, outside = [], [], [], [], [], 0
+    inventory = source.get('inventory')
+    records = inventory.get('parts', []) if isinstance(inventory, dict) else ir.get('parts', [])
+    xml = ir.get('xml') or {}
+    for i, part in enumerate(gold['parts']):
+        got = records[i] if i < len(records) else {}
+        address = part['address']
+        present = got.get('address') == address
+        if 'fields' in part:
+            xpath = '/'.join(tag + '[1]' if tag and not tag.endswith(']') else tag for tag in address.split('/'))
+            parts.append(any(key.startswith(xpath + '/') for key in xml))
+            for key, value in part['fields'].items():
+                values.append(xml.get(f'{xpath}/{key}[1]') == value)
+                if key in ('Consumption', 'PriceCur', 'PriceTotalCur'):
+                    numbers.append(values[-1])
+        elif 'rows' in part:
+            sheet = ir['sheets'][i] if i < len(ir.get('sheets', [])) else {}
+            outside += int(not present)
+            present = sheet.get('name') == part['name'] and address == f'sheet:{i+1}'
+            events = sheet.get('observations', [])
+            hidden_rows = [int(e[1]) for e in events if e[0] == 'hidden_row']
+            hidden_cols = [c for e in events if e[0] == 'hidden_columns' for c in range(int(e[1]), int(e[2])+1)]
+            merges = [e[1] for e in events if e[0] == 'merge']
+            parts.append(present and sheet.get('state') == part['visibility']
+                         and merges == part['merged'] and hidden_rows == part.get('hidden_rows', [])
+                         and hidden_cols == part.get('hidden_columns', []))
+            cells = {e[1]: e for e in events if e[0] == 'cell'}
+            for row, columns in part['rows'].items():
+                for column, value in enumerate(columns):
+                    if value is not None:
+                        values.append(present and cell_match(value, cells.get(chr(65+column) + row)))
+                        if isinstance(value, (float, int)) or isinstance(value, dict) and value.get('cache') is not None:
+                            numbers.append(values[-1])
+        elif 'blocks' in part:
+            parts.append(present)
+            geo = got.get('geometry') or {}
+            if 'rotation' in part:
+                _, _, width, height = part['media_box']
+                if part['rotation'] % 180:
+                    width, height = height, width
+                geometry.append((geo.get('rotation'), geo.get('width'), geo.get('height')) == (part['rotation'], width, height))
+            lines = got.get('rows') or {}
+            for table in part.get('tables', []):
+                for number, row in enumerate(table['rows'], table['start_block']):
+                    found = lines.get(str(number), {})
+                    cells_word.extend(present and found.get(str(k)) == v for k, v in enumerate(row, 1))
+            for b, (x, y, text) in enumerate(part['blocks']):
+                line = ' '.join(lines.get(str(b + 1), {}).values())
+                values.append(present and line.split() == text.split())
+                if x is not None:
+                    # A text origin is a baseline, not the top-left corner of the first glyph.
+                    if part['rotation'] == 90:
+                        x, y = y, x
+                    elif part['rotation'] == 0:
+                        y = height - y
+                    else:
+                        raise ValueError('Unknown coordinate frame')
+                    geometry.append(values[-1] and any(w[0] == b and w[1] == 0 and abs(w[3]-x) <= 1
+                                                       and w[4] <= y <= w[6] for w in geo.get('words', [])))
+            geometry.extend(False for _ in part.get('images', []) + part.get('vectors', []))
+        else:
+            parts.append(present and all(k in got and got[k] == v for k, v in part.items()))
+    links = Counter(map(tuple, gold.get('links', [])))
+    found = Counter(map(tuple, ir.get('links', [])))
+    return (counts(parts, 'parts') | counts(values, 'values') | counts(numbers, 'numeric_values')
+            | counts(cells_word, 'word_cells') | counts(geometry, 'geometry')
+            | {'outside_grid': outside, 'links': sum((links & found).values()),
+               'links_expected': sum(links.values()), 'links_fp': sum((found - links).values())})
+
+
+def region_score(plan, gold):
+    # Archives have a member inventory, never a hypothesis to bill.
+    want = Counter((a['analyzer'], tuple(r['addresses'])) for a in gold if a['analyzer'] != 'archive' for r in a['regions'])
+    got = Counter((r['analyzer'], tuple(r['addresses'])) for r in plan if r['analyzer'] != 'unknown')
+    forbidden = {kind for a in gold for kind in a.get('forbid', [])}
+    return {'tp': sum((want & got).values()), 'fp': sum((got - want).values()), 'fn': sum((want - got).values()),
+            'forbidden': sum(n for (kind, _), n in got.items() if kind in forbidden),
+            'unknown': sum(r['analyzer'] == 'unknown' for r in plan)}
+
+
+def normalize_term(term):
+    address = term['address']
+    if address.startswith('sheet:'):
+        sheet, span = address.split('!')
+        left, right = span.split(':')
+        if left == right:
+            address = sheet + '!' + left
+    result = {'address': address, 'term': term['category']}
+    if term['category'] == 'term':
+        result.update(term='deadline', days=term['duration_value'], calendar=term['calendar_kind'] == 'calendar_days')
+    if term['category'] in ('customer', 'contractor'):
+        result['name'] = term.get('party_name')
+    if term['category'] in ('amount', 'security'):
+        result.update(amount=term.get('payment_amount'), unit_address=term.get('unit_address'))
+        if term.get('currency') == 'RUB':
+            result['unit'] = 'руб.'
+    if term['category'] == 'liability':
+        result.update(term='penalty', amount=term.get('payment_amount'))
+        if term.get('currency') == 'RUB' or re.search(r'руб(?:ль|ля|лей)?\b|₽', term.get('action', ''), re.I):
+            result['unit'] = 'руб.'
+    return result
+
+
+def scalar_equal(value, observed):
+    if observed is None:
+        return False
+    if isinstance(value, (float, int)) and not isinstance(value, bool):
+        return Decimal(str(value)) == Decimal(str(observed))
+    return value == observed
+
+
+def facts(ir, gold):
+    """No credit for a correct price in a different row or in a neighbouring hypothesis."""
+    matched, numeric, expected, actual = Counter(), [], Counter(), Counter()
+    sets = {'estimate': ir.get('estimates', []), 'contract_draft': ir.get('contracts', [])}
+    for kind, analyzed in sets.items():
+        actual[kind] = sum(len(table['rows']) for table in analyzed)
+        for a in gold:
+            if a['analyzer'] != kind:
+                continue
+            for i, region in enumerate(a['regions']):
+                table = analyzed[i] if i < len(analyzed) else {}
+                rows = table.get('rows', []) if table.get('addresses') == region['addresses'] else []
+                for j, row in enumerate(region['rows']):
+                    observed = rows[j] if j < len(rows) else {}
+                    if observed and kind == 'contract_draft':
+                        observed = normalize_term(observed)
+                    expected[kind] += 1
+                    same = all(observed.get(key) == row.get(key) for key in ('address', 'name', 'term'))
+                    numeric.extend(same and scalar_equal(value, observed.get(key)) for key, value in row.items()
+                                   if type(value) in (int, float))
+                    matched[kind] += same and all(scalar_equal(v, observed.get(k)) for k, v in row.items())
+    return {k + suffix: count[k] for k in sets for count, suffix in
+            ((matched, ''), (expected, '_expected'), (actual, '_found'))} | counts(numeric, 'numbers')
+
+
+def native_materials(ir, gold):
+    # Separate check by Item ordinal. The native DTO does not carry an XPath.
+    ok = []
+    native = ir.get('native', [])
+    for i, part in enumerate(gold['parts']):
+        if 'fields' not in part:
+            continue
+        material = part['fields']
+        row = native[i] if i < len(native) else {}
+        fields = {'num': 'Num', 'name': 'Name', 'code': 'Code', 'unit': 'Unit', 'quantity': 'Consumption',
+                  'price_per_unit_cur': 'PriceCur', 'price_cur': 'PriceTotalCur'}
+        ok.append(all(row.get(key) == material[field] for key, field in fields.items())
+                  and row.get('is_deductible') is (material['IsReturnMat'] == 'true'))
+    return counts(ok, 'native_materials')
+
+
+def audit_arithmetic(restored):
+    """An additional consumer of replayed values. No source files, formulas or parser gold."""
+    rows = [(r['quantity'], r['price'], r['amount']) for table in restored.get('estimates', []) for r in table['rows']]
+    rows.extend((r['quantity'], r['price_per_unit_cur'], r['price_cur']) for r in restored.get('native', []))
+    checks = [None not in row and (Decimal(row[0]) * Decimal(row[1])).quantize(Decimal('.01'), ROUND_HALF_UP)
+              == Decimal(row[2]) for row in rows]
+    return counts(checks, 'arithmetic')
+
+
+def replay_status(ir, recovered):
+    if ir != recovered:
+        return 'different'
+    if not ir:
+        return 'no_ir'
+    if not any(row for part in ir['parts'] for row in part['rows']) and not ir['native']:
+        return 'empty'
+    return 'same'
+
+
+def score(fixture, source, replay):
+    if any(row['source'] != fixture['sha256'] or row['code'] != fixture['code'] for row in (source, replay)):
+        raise ValueError('Unexpected source')
+    ir = source.get('ir', {})
+    recovered = replay.get('ir', {})
+    gold, analyses = fixture['structure'], fixture['labels']
+    inventory = source.get('inventory')
+    gaps = source['gaps'] + ir.get('gaps', [])
+    if isinstance(inventory, dict):
+        gaps.extend(g['reason'] for g in inventory['gaps'])
+    result = {'code': fixture['code'], 'group': fixture['group'], 'split': fixture['split'],
+              'format': source.get('detected'), 'purposes': '+'.join(a['analyzer'] for a in analyses),
+              'stop': source.get('stop', ''), 'gaps': '|'.join(gaps), 'coverage_gold': gold['coverage']}
+    result.update(structure(source, gold))
+    result.update(region_score(ir.get('plan', []), analyses))
+    result.update(facts(ir, analyses))
+    result.update(native_materials(ir, gold))
+    result.update(audit_arithmetic(recovered))
+    status = replay_status(ir, recovered)
+    result.update(replay=status, empty_plan=int(status == 'same' and not any(r['analyzer'] != 'unknown' for r in ir['plan'])),
+                  bytes_same=int(status == 'same' and recovered['bytes']),
+                  source_bytes=fixture['size_bytes'], inline_bytes=source.get('compressed', 0),
+                  wall_us=source['wall_us'], cpu_us=source['cpu_us'], peak=source['peak'], replay_us=replay['wall_us'])
+    return result
+
+
+def compare(directory):
+    rows = [score(*args) for args in zip(fixtures(), read(directory / 'measurement.jsonl'),
+                                         read(directory / 'restore.jsonl'), strict=True)]
+    with (directory / 'comparison.csv').open('w', newline='') as output:
+        writer = csv.DictWriter(output, fieldnames=list(rows[0]), lineterminator='\n')
+        writer.writeheader()
+        writer.writerows(rows)
+    print(len(rows), 'fixtures,', sum(r['replay'] == 'same' for r in rows), 'identical nonempty IR reads')
+    return int(any(row['replay'] != 'same' or not row['bytes_same'] or row['outside_grid'] or row['fp'] or row['fn'] or row['forbidden']
+                   or row['links_fp'] or any(value != row[key[:-9]] for key, value in row.items() if key.endswith('_expected'))
+                   or any(value != row[key[:-6]] for key, value in row.items() if key.endswith('_found'))
+                   for row in rows))
+
+
+if __name__ == '__main__':
+    sys.exit(compare(Path(sys.argv[1])))

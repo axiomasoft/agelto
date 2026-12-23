@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Intelligence\Ir;
 
 use App\Enums\Procurement\Intelligence\Contract\PiiState;
+use App\Services\Procurement\Prepare\DocxStructure;
 use InvalidArgumentException;
 
 /**
@@ -16,7 +17,7 @@ final readonly class DocumentIrEnvelope
 {
     public const string SCHEMA = 'document-ir/1';
 
-    public const string BUILDER_VERSION = 'ir-builder/1.3';
+    public const string BUILDER_VERSION = 'ir-builder/1.4';
 
     public const int KIND_FLOW = 1;
 
@@ -105,7 +106,9 @@ final readonly class DocumentIrEnvelope
     public function sourceRows(int $partIndex): iterable
     {
         $part = $this->parts[$partIndex] ?? [];
-        if (($part['kind'] ?? null) === 'flow' && is_array($part['blocks'] ?? null)) {
+        if (isset($part['word_rows'])) {
+            yield from DocxStructure::rows($part);
+        } elseif (($part['kind'] ?? null) === 'flow' && is_array($part['blocks'] ?? null)) {
             foreach (array_values($part['blocks']) as $index => $block) {
                 if (is_array($block) && is_string($block['text'] ?? null)) {
                     yield $index + 1 => [1 => $block['text']];
@@ -113,6 +116,38 @@ final readonly class DocumentIrEnvelope
             }
         } elseif (($part['kind'] ?? null) === 'grid' && isset($part['source_sheet'])) {
             yield from GridAddresses::rows($part);
+        }
+    }
+
+    /** @return iterable<string,string> */
+    public function sourceXml(): iterable
+    {
+        $events = $this->meta['xml_events'] ?? [];
+        if (! is_array($events) || ! array_is_list($events)) {
+            throw new InvalidArgumentException('Invalid XML events.');
+        }
+        $paths = [-1 => ''];
+        foreach ($events as $index => $event) {
+            if (! is_array($event) || ! is_int($event[0] ?? null) || ! isset($paths[$event[0]])) {
+                throw new InvalidArgumentException('Invalid XML parent.');
+            }
+            $parent = $paths[$event[0]];
+            if (count($event) === 2 && is_string($event[1])) {
+                yield $parent => $event[1];
+
+                continue;
+            }
+            if (! is_int($event[1] ?? null) || ! is_string($event[2] ?? null) || ! is_array($event[3] ?? null)) {
+                throw new InvalidArgumentException('Invalid XML element.');
+            }
+            $path = $parent.'/'.$event[2].'['.$event[1].']';
+            $paths[$index] = $path;
+            foreach ($event[3] as $attr) {
+                if (! is_array($attr) || ! is_string($attr[0] ?? null) || ! is_string($attr[1] ?? null)) {
+                    throw new InvalidArgumentException('Invalid XML attribute.');
+                }
+                yield $path.'/@'.$attr[0] => $attr[1];
+            }
         }
     }
 

@@ -32,6 +32,7 @@ use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Document\DocumentHeadChanged;
 use App\Exceptions\Procurement\Process\PublicationDeferred;
 use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
+use App\Repositories\Procurement\Intelligence\Ir\DocumentIrIssues;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -114,6 +115,10 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
         }
 
         if ($result instanceof UnprocessableDocumentResult) {
+            if (config()->boolean('intel.ir.enabled')) {
+                DocumentIrIssues::unsupported($input->documentVersionId, $result->reason);
+            }
+
             return $this->storeUnprocessable($input, $result);
         }
 
@@ -297,7 +302,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
             throw new \InvalidArgumentException('Expanded archive version mismatch.');
         }
         $parent = LedgerRow::one(
-            'SELECT id, procurement_id, current_version_id, removed_at FROM prc_documents WHERE id=? FOR UPDATE',
+            'SELECT id, procurement_id, current_version_id, removed_at, archive_depth FROM prc_documents WHERE id=? FOR UPDATE',
             [$result->head->documentId],
         );
         if ($parent === null
@@ -317,7 +322,9 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
                 [$input->documentVersionId, $result->head->documentId]),
         );
         $count = $result->expectedFiles ?? count($expected);
-        $complete = $count > 0 && $count === count($expected) && $stored === $expected
+        $members = ArchiveInventory::describe($result, ($parent->nullableInt('archive_depth') ?? 0) + 1);
+        $complete = $count > 0 && $count === count($expected)
+            && ! in_array('missing', array_column($members, 'status'), true) && $stored === $expected
             && count($result->exclusions) === $result->skippedEntries;
         DB::insert("INSERT INTO prc_document_version_runtime_states
             (document_version_id, namespace, payload, expires_at, created_at, updated_at)
@@ -326,9 +333,13 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
             [$input->documentVersionId, json_encode([
                 'children' => $stored, 'skipped' => $result->skippedEntries, 'exclusions' => $result->exclusions,
                 'expected' => $count, 'complete' => $complete,
+                'members' => $members, 'coverage' => $complete && $result->skippedEntries === 0 && $members !== [] ? 'complete' : 'partial',
                 'members_sha256_v1' => ArchiveInventory::digest($input->documentVersionId),
             ], JSON_THROW_ON_ERROR)]);
 
+        if (config()->boolean('intel.ir.enabled')) {
+            DocumentIrIssues::archive($input->documentVersionId, $members);
+        }
         if (! $complete) {
             return $this->storeUnprocessable($input, new UnprocessableDocumentResult(
                 $result->head, UnprocessableReason::ArchiveUnsupported,

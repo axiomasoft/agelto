@@ -185,6 +185,11 @@ final readonly class TextGridRenderer
 
         if (($result['ok'] ?? false) === true) {
             $normalized = self::normalizeDecodedPayload($result, $artifactMaxBytes);
+            if ($extension === 'xlsx' && $normalized !== null) {
+                $execution?->tick();
+                RawSpreadsheetNumericReader::supplementManifest($realPath, $normalized['workbook_manifest']);
+                $execution?->tick();
+            }
 
             return $normalized !== null
                 ? ['status' => 'ok', 'rendered' => $normalized]
@@ -772,6 +777,7 @@ final readonly class TextGridRenderer
             }
 
             $workbookManifest = [
+                'sheet_catalog' => $observations?->catalog(),
                 'source_sheets' => $sourceSheets,
                 'visible_sheets' => $visibleSheetsMeta,
                 'grid_merges' => $gridMerges,

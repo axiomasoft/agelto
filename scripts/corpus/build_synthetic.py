@@ -47,10 +47,18 @@ def cell(address, value):
         return ''
     if isinstance(value, str):
         return f'<c r="{address}" t="inlineStr"><is><t>{escape(value)}</t></is></c>'
+    if isinstance(value, dict):
+        if value == {'blank': True}:
+            return f'<c r="{address}"/>'
+        if 'error' in value:
+            return f'<c r="{address}" t="e"><v>{escape(value["error"])}</v></c>'
+        raise ValueError('unexpected scalar')
     formula = ''
     if isinstance(value, tuple):
         expr, value = value
         formula = f'<f>{escape(expr)}</f>'
+        if value is None:
+            return f'<c r="{address}">{formula}</c>'
     return f'<c r="{address}">{formula}<v>{value}</v></c>'
 
 
@@ -95,7 +103,7 @@ def workbook(*sheets, hidden_rows=(), hidden_columns=(), default_style=False):
     })
 
 
-def document(*pages):
+def document(*pages, widths=(600, 3300, 1050, 1150, 1400, 1650)):
     def paragraph(content):
         return f'<w:p><w:r><w:t>{escape(str(content))}</w:t></w:r></w:p>'
 
@@ -104,7 +112,7 @@ def document(*pages):
         if i:
             body += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
         body += paragraph(title) + '<w:tbl><w:tblGrid>'
-        body += ''.join(f'<w:gridCol w:w="{width}"/>' for width in (600, 3300, 1050, 1150, 1400, 1650))
+        body += ''.join(f'<w:gridCol w:w="{width}"/>' for width in widths)
         body += '</w:tblGrid>'
         for row in rows:
             body += '<w:tr>' + ''.join(f'<w:tc>{paragraph(v)}</w:tc>' for v in row) + '</w:tr>'

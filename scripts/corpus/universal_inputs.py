@@ -4,7 +4,7 @@ import io
 import zipfile
 from functools import partial
 
-from build_synthetic import workbook as build_workbook
+from build_synthetic import document, workbook as build_workbook
 
 workbook = partial(build_workbook, default_style=True)
 
@@ -147,3 +147,52 @@ def inventory():
         ], [], 'hidden'),
         hidden_rows=(2,), hidden_columns=(5, 5))
     yield 'UNKNOWN-BIN-001.bin', b'\x00\x00\x00\xff\xde\xad\xbe\xef'
+    yield 'TERM-DOCX-001.docx', document((
+        'Проект договора. Заказчик — Учебная лаборатория. Подрядчик — Мастерская макетов.',
+        [['Условие', 'Сумма, руб.'], ['Цена договора', 2400], ['Обеспечение исполнения', 240]],
+        'Срок выполнения работ: 14 календарных дней. Смета приложена отдельным файлом.',
+    ), widths=(4600, 3200))
+    yield 'REQ-TXT-001.txt', (
+        'Техническое задание\n'
+        'Поставка 6 рулонов ленты.\n'
+        'Ширина от 10 до 15 мм, кроме 12 мм.\n'
+    ).encode()
+    yield 'MEETING-TXT-001.txt', (
+        'Протокол рассмотрения заявок\n'
+        'Пункт 1. Отклонить предложение о переносе срока договора на 5 дней.\n'
+        'Пункт 2. Утвердить перечень приложений.\n'
+    ).encode()
+    yield 'SPEC-XLSX-002.xlsx', workbook(
+        ('Заявка', [
+            ['Спецификация'],
+            ['Товар', 'Количество', 'Резерв', 'Цена', 'Сумма', 'Примечание'],
+            ['Гайка', 4, 0, ("'[1]Прайс'!B2", None), {'error': '#N/A'}, {'blank': True}],
+        ], [], 'visible'),
+    )
+    # Retain the first local header and truncate the stored entry before the central directory.
+    yield 'ARC-ZIP-002.zip', archive([('readme.txt', b'first-and-second')])[:45]
+    yield 'MAT-GGE-001.gge', (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Construction xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+        'xsi:noNamespaceSchemaLocation="LocalEstimateResourceIndexMethod-3_01.xsd">'
+        '<Object><Estimate><Sections><Section><Num>1</Num><Name>Учебный возврат</Name><Items>'
+        '<Item><Material><Num>1</Num><Name>Лента</Name><Code>Л-1</Code><Unit>м</Unit>'
+        '<Consumption>1.25</Consumption><PriceCur>2.50</PriceCur><PriceTotalCur>3.13</PriceTotalCur>'
+        '<IsReturnMat>false</IsReturnMat></Material></Item>'
+        '<Item><Material><Num>2</Num><Name>Обрезок</Name><Code>Л-2</Code><Unit>м</Unit>'
+        '<Consumption>-0.25</Consumption><PriceCur>2.50</PriceCur><PriceTotalCur>-0.63</PriceTotalCur>'
+        '<IsReturnMat>true</IsReturnMat></Material></Item>'
+        '</Items></Section></Sections></Estimate></Object></Construction>\n'
+    ).encode()
+
+
+if __name__ == '__main__':
+    import argparse
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description='Write synthetic sources into a new directory')
+    parser.add_argument('output', type=Path)
+    output = parser.parse_args().output
+    output.mkdir(mode=0o700)
+    for key, body in inventory():
+        (output / (key + '.gz')).write_bytes(compress(body))

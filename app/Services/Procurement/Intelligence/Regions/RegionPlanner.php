@@ -15,7 +15,7 @@ use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
  */
 final class RegionPlanner
 {
-    public const string VERSION = 'regions/1';
+    public const string VERSION = 'regions/2';
 
     private const array HEADINGS = [
         'estimate' => '(?:локальн(?:ая|ый)\h+)?(?:смета|сметный расч[её]т|лср)',
@@ -108,6 +108,9 @@ final class RegionPlanner
 
     private function heading(string $line): ?string
     {
+        if (preg_match('/^\h*проект\h+(?:договора|контракта)\.\h+(?:заказчик|исполнитель|подрядчик)\b/iu', $line)) {
+            return 'contract_draft';
+        }
         foreach (self::HEADINGS as $type => $pattern) {
             if (preg_match('/^\h*'.$pattern.'(?:\h*[№#:.-]?\h*\d[\d.\/-]*)?\h*:?\h*$/iuD', $line)) {
                 return $type;

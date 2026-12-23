@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\ContractDraft\Pipeline;
 
+use App\Services\Procurement\Analyzers\ContractDraft\Contract\ExplicitContractTerms;
 use App\Services\Procurement\Analyzers\ContractDraft\Contract\ValidatedContractDraftProposal;
 use App\Services\Procurement\Analyzers\TechSpec\Input\FragmentManifest;
 use App\Services\Procurement\Analyzers\TechSpec\Input\FragmentPart;
@@ -49,6 +50,7 @@ final readonly class ContractDraftDeterministicExtractor
         $review = [];
         $issues = [];
 
+        $explicit = ExplicitContractTerms::read($manifest);
         $termCounter = 0;
         $scheduleCounter = 0;
 
@@ -57,6 +59,9 @@ final readonly class ContractDraftDeterministicExtractor
                 continue;
             }
 
+            foreach ($explicit[$part->id] ?? [] as $term) {
+                $terms[] = ExplicitContractTerms::proposal($term, 'term_'.(++$termCounter));
+            }
             $lines = preg_split('/\R+/u', $part->text) ?: [$part->text];
             foreach ($lines as $rawLine) {
                 $line = trim($rawLine);
@@ -141,6 +146,10 @@ final readonly class ContractDraftDeterministicExtractor
                     }
                 }
             }
+        }
+
+        if ((count($terms) > 64 || count($schedule) > 64) && ($manifest->parts[0]->sourceAddress ?? null) !== null) {
+            throw new \OverflowException('Contract region exceeds the proposal schema limit.');
         }
 
         $terms = array_slice($terms, 0, 64);
@@ -326,6 +335,35 @@ final readonly class ContractDraftDeterministicExtractor
         $result = [];
         $isConditional = $this->isConditionalLine($line);
         $condition = $this->extractConditionText($line);
+
+        // Самостоятельные условия без даты отсчёта. Не приписываем сроку
+        // календарную дату, а фиксированной сумме — процент или базу расчёта.
+        $clause = preg_split('/[.;]\h+(?=\p{Lu})/u', $line, 2)[0] ?? $line;
+        if (preg_match('/^срок\h+(?:поставки|выполнения\h+работ|монтажа|оказания\h+услуг)\h*[:—–-]\h*([1-9]\d{0,3})\h*(календарн\p{L}+|рабоч\p{L}+)?\h*(?:день|дня|дней)\h*[.;]?$/iuD', $clause, $m)
+            && (int) $m[1] <= 3650) {
+            $calendar = mb_strtolower($m[2] ?? '');
+            $result[] = [
+                'id' => 'term_'.(++$counter), 'clause_ref' => $clauseRef,
+                'category' => 'term', 'obligated_party' => 'unknown', 'action' => $clause,
+                'is_conditional' => false, 'duration_value' => (int) $m[1],
+                'calendar_kind' => match (true) {
+                    str_starts_with($calendar, 'рабоч') => 'working_days',
+                    str_starts_with($calendar, 'календарн') => 'calendar_days',
+                    default => 'unspecified',
+                },
+                'polarity' => 'affirmed', 'provenance_tier' => 'text', 'null_reason' => null,
+                'evidence' => [['fragment_id' => $part->id, 'quote' => $quote]],
+            ];
+        }
+        if (preg_match('/^(?:штраф|неустойка)(?:\h+за\h+[\p{L}\h-]{1,100})?\h*[:—–-]\h*((?:0|[1-9]\d{0,11})(?:[,.]\d{1,2})?)\h*(?:руб(?:ль|ля|лей)?|₽)\h*[.;]?$/iuD', $line, $m)) {
+            $result[] = [
+                'id' => 'term_'.(++$counter), 'clause_ref' => $clauseRef,
+                'category' => 'liability', 'obligated_party' => 'unknown', 'action' => $line,
+                'is_conditional' => false, 'payment_amount' => str_replace(',', '.', $m[1]),
+                'polarity' => 'affirmed', 'provenance_tier' => 'text', 'null_reason' => null,
+                'evidence' => [['fragment_id' => $part->id, 'quote' => $quote]],
+            ];
+        }
 
         if (preg_match('/при[её]мк[аи]\s+.*?(КС-2|УПД|акт[а-яё\s]{0,40}при[её]м[а-яё-]*)/iu', $line, $m) === 1) {
             $counter++;

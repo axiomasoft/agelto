@@ -1,12 +1,16 @@
 """Check sources and annotations independently of the application parser."""
 import csv
+from copy import deepcopy
 import hashlib
 import io
 import json
 from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
+import universal
 from universal_inputs import compress, inventory
 from wave2 import COLUMNS, SLOTS
 
@@ -89,3 +93,80 @@ class CommonCorpusTest(unittest.TestCase):
             self.assertIn(row['gap'], SLOTS)
         self.assertEqual([r['id'] for r in rows], [p['id'] for p in plans])
         self.assertEqual({p['status'] for p in plans}, {'planned_offline'})
+
+
+class SourceEvidenceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.corpus = universal.load()
+
+    def test_legacy_index_and_overlays(self):
+        self.assertEqual(len(self.corpus), 65)
+        self.assertEqual(sum(item['legacy'] for item in self.corpus.values()), 51)
+        self.assertEqual(sum('labels' in item for item in self.corpus.values()), 18)
+        self.assertEqual([sum(item['split'] == s for item in self.corpus.values() if item['legacy'])
+                          for s in ('tune', 'holdout', 'unscored')], [7, 25, 19])
+        self.assertEqual(sum(item['hard'] for item in self.corpus.values() if item['legacy']), 22)
+        self.assertEqual(self.corpus['NEG-XLSX-SPEC-001']['labels'][0]['forbid'], ['estimate', 'contract_draft'])
+        self.assertEqual(self.corpus['EST-XLSX-KS2-004']['labels'][0]['total'], 1400)
+
+    def test_damaged_body_and_traversal(self):
+        item = self.corpus['REQ-TXT-001']
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            p = root / 'common' / item['source_path']
+            p.parent.mkdir(parents=True)
+            p.write_bytes(compress(b'!' * item['size_bytes']))
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                universal.load_body(root, item, False)
+            with self.assertRaises(ValueError):
+                universal.load_body(root, {**item, 'source_path': '../outside'}, False)
+
+    def test_family_leak_and_wrong_archive_target(self):
+        def changed(path):
+            data = read(path)
+            if path.name == 'splits.json':
+                data['graphic-scan']['members'].append('MIX-PDF-001')
+            return data
+        with patch.object(universal, 'read', changed), self.assertRaisesRegex(ValueError, 'duplicate split'):
+            universal.load()
+        packages = read(BASE / 'packages.json')
+        packages[0]['sources'][2]['code'] = 'MIX-PDF-001'
+        with self.assertRaisesRegex(ValueError, 'wrong parent'):
+            universal.verify_packages(packages, self.corpus)
+
+    def test_sheet_omission_and_value_kind(self):
+        for code in ('MIX-XLSX-001', 'SPEC-XLSX-002'):
+            entry = self.corpus[code]
+            structure = deepcopy(entry['structure'])
+            if code == 'MIX-XLSX-001':
+                structure['parts'].pop()
+            else:
+                structure['parts'][0]['rows']['3'][3]['cache'] = 0
+            with self.subTest(code=code), self.assertRaisesRegex(ValueError, 'sheet count|D3'):
+                universal.verify_source('xlsx', universal.load_body(CORPUS, entry, False), structure, self.corpus)
+
+    def test_bad_address_wrong_fact_and_empty_region(self):
+        entry = self.corpus['MIX-XLSX-001']
+        for change in ({'address': 'sheet:1!A500'}, {'address': 'sheet:3!A3'}, {'days': 11}):
+            labels = deepcopy(entry['labels'])
+            labels[0]['regions'][0]['rows'][0].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                universal.verify_facts(entry['structure'], labels)
+        labels = deepcopy(entry['labels'])
+        labels[0]['regions'][0]['rows'] = []
+        with self.assertRaisesRegex(ValueError, 'empty region'):
+            universal.verify_facts(entry['structure'], labels)
+
+    def test_signed_rounding_and_equal_totals(self):
+        entry = self.corpus['MAT-GGE-001']
+        labels = deepcopy(entry['labels'])
+        labels[0]['regions'][0]['rows'][1]['amount'] = -0.62
+        structure = deepcopy(entry['structure'])
+        structure['parts'][1]['fields']['PriceTotalCur'] = '-0.62'
+        with self.assertRaisesRegex(ValueError, 'Material'):
+            universal.verify_facts(structure, labels)
+        packages = read(BASE / 'packages.json')
+        packages[1]['expected_total'] = 600
+        with self.assertRaisesRegex(ValueError, 'training-B'):
+            universal.verify_packages(packages, self.corpus)

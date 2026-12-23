@@ -25,6 +25,7 @@ use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
+use App\Services\Procurement\Prepare\DocxStructure;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
 use App\Services\Procurement\Prepare\Tools\LibreOfficeConverter;
 use App\Services\Procurement\Prepare\Tools\PdfTextExtractor;
@@ -94,6 +95,8 @@ final readonly class LibreOfficeTextPreparer
             meta: [
                 'tool' => 'libreoffice+pdftotext',
                 ...$publishMeta,
+                ...(($publishMeta['source_format'] ?? null) === 'docx'
+                    ? ['docx_structure' => DocxStructure::read($conversion['inputPath'])] : []),
                 'page_count' => $extracted['page_count'],
                 'page_geometry' => $extracted['page_geometry'],
                 'geometry_incomplete' => count($extracted['page_geometry']) !== $extracted['page_count']

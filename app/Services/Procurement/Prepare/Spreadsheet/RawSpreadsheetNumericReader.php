@@ -19,6 +19,43 @@ final class RawSpreadsheetNumericReader
     private const int MAX_REPEAT_EXPAND = 1_000;
 
     /**
+     * The optional Rust renderer exposes compact columns but no physical observations.
+     * After its XML preflight, cross-check a bounded amount of source data without
+     * materialising a second grid. Missing evidence stays incomplete.
+     *
+     * @param  array<string,mixed>  $manifest
+     */
+    public static function supplementManifest(string $path, array &$manifest): void
+    {
+        if (! is_array($manifest['source_sheets'] ?? null) || str_contains($path, '://')) {
+            return;
+        }
+        $zip = new ZipArchive;
+        if ($zip->open($path, ZipArchive::CHECKCONS | ZipArchive::RDONLY) !== true) {
+            return;
+        }
+        $observations = new XlsxObservations;
+        try {
+            self::extractFromXlsx($zip, $observations, inventoryOnly: true);
+        } finally {
+            $zip->close();
+        }
+        $manifest['sheet_catalog'] = $observations->catalog();
+        $visible = is_array($manifest['visible_sheets'] ?? null) ? $manifest['visible_sheets'] : [];
+        foreach ($manifest['source_sheets'] as $i => $sheet) {
+            if (! is_array($sheet) || ! is_string($sheet['name'] ?? null)) {
+                continue;
+            }
+            $grid = $sheet['grid'] ?? null;
+            $rendered = is_int($grid) && $grid > 0 ? ($visible[$grid - 1] ?? null) : null;
+            $sheet['row_count'] = is_array($rendered) && is_int($rendered['rows'] ?? null) ? $rendered['rows'] : null;
+            $sheet['observations'] = $observations->sheet($sheet['name']);
+            $sheet['observations_incomplete'] = $observations->incomplete($sheet['name']);
+            $manifest['source_sheets'][$i] = $sheet;
+        }
+    }
+
+    /**
      * @return array<string, array<int, array<int, string>>> map[sheetName][1-basedRow][1-basedCol] => exact numeric string
      */
     public static function extract(string $filePath, string $extension, ?XlsxObservations $observations = null): array
@@ -48,28 +85,32 @@ final class RawSpreadsheetNumericReader
     /**
      * @return array<string, array<int, array<int, string>>>
      */
-    private static function extractFromXlsx(ZipArchive $zip, ?XlsxObservations $observations): array
+    private static function extractFromXlsx(ZipArchive $zip, ?XlsxObservations $observations, bool $inventoryOnly = false): array
     {
-        $workbookXml = $zip->getFromName('xl/workbook.xml');
-        $relsXml = $zip->getFromName('xl/_rels/workbook.xml.rels');
+        $remaining = $inventoryOnly ? 4194304 : null;
+        $workbookXml = self::xmlMember($zip, 'xl/workbook.xml', $remaining);
+        $relsXml = self::xmlMember($zip, 'xl/_rels/workbook.xml.rels', $remaining);
         if (! is_string($workbookXml) || ! is_string($relsXml)) {
             return [];
         }
 
         $rels = self::parseWorkbookRels($relsXml);
-        $sheets = self::parseWorkbookSheets($workbookXml, $rels);
+        $sheets = self::parseWorkbookSheets($workbookXml, $rels, $observations);
         if ($sheets === []) {
             return [];
         }
 
         $result = [];
         foreach ($sheets as $sheetName => $entryPath) {
-            $sheetXml = $zip->getFromName($entryPath);
+            $sheetXml = self::xmlMember($zip, $entryPath, $remaining);
             if (! is_string($sheetXml) || $sheetXml === '') {
                 continue;
             }
 
-            $observations?->inspect($sheetName, $sheetXml);
+            $observations?->inspect((string) $sheetName, $sheetXml);
+            if ($inventoryOnly) {
+                continue;
+            }
             $rows = self::parseXlsxSheetXml($sheetXml);
             if ($rows !== []) {
                 $result[$sheetName] = $rows;
@@ -77,6 +118,21 @@ final class RawSpreadsheetNumericReader
         }
 
         return $result;
+    }
+
+    private static function xmlMember(ZipArchive $zip, string $path, ?int &$remaining): ?string
+    {
+        $stat = $zip->statName($path);
+        if ($stat === false || $stat['size'] < 1 || ($remaining !== null && $stat['size'] > $remaining)) {
+            return null;
+        }
+        if ($remaining !== null) {
+            $remaining -= $stat['size'];
+        }
+        $data = $zip->getFromIndex($stat['index'], $stat['size'] + 1);
+
+        return is_string($data) && strlen($data) === $stat['size'] && crc32($data) === $stat['crc']
+            && ! preg_match('/<!DOCTYPE|<!ENTITY/i', $data) ? $data : null;
     }
 
     /**
@@ -114,7 +170,7 @@ final class RawSpreadsheetNumericReader
      * @param  array<string, string>  $rels
      * @return array<string, string> sheetName => zip entry path
      */
-    private static function parseWorkbookSheets(string $workbookXml, array $rels): array
+    private static function parseWorkbookSheets(string $workbookXml, array $rels, ?XlsxObservations $observations): array
     {
         $reader = new XMLReader;
         if (! @$reader->XML($workbookXml, 'UTF-8', LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)) {
@@ -136,6 +192,8 @@ final class RawSpreadsheetNumericReader
             $path = (is_string($rid) && isset($rels[$rid]))
                 ? $rels[$rid]
                 : "xl/worksheets/sheet{$fallbackIdx}.xml";
+            $observations?->declareSheet($name, $reader->getAttribute('state') ?? 'visible',
+                is_string($rid) && isset($rels[$rid]) && ! isset($sheets[$name]));
             $sheets[$name] = $path;
             $fallbackIdx++;
         }

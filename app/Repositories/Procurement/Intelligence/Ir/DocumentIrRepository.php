@@ -256,7 +256,7 @@ final readonly class DocumentIrRepository
     /**
      * Лёгкая проверка существования без загрузки `ir_zstd_inline` и `outline`.
      *
-     * @return null|array{redacted: bool, ir_storage: int, ir_disk: ?string, ir_ref: ?string, last_seen_month: string}
+     * @return null|array{redacted: bool, ir_sha256: string, ir_storage: int, ir_disk: ?string, ir_ref: ?string, last_seen_month: string}
      */
     public function findMetaBySha256(string $contentSha256): ?array
     {
@@ -264,7 +264,7 @@ final readonly class DocumentIrRepository
 
         $record = DB::connection($this->connection)->selectOne(
             <<<'SQL'
-                SELECT ir_storage, ir_disk, ir_ref, (redacted_at IS NOT NULL) AS is_redacted,
+                SELECT ir_sha256, ir_storage, ir_disk, ir_ref, (redacted_at IS NOT NULL) AS is_redacted,
                        to_char(last_seen_month, 'YYYY-MM-DD') AS last_seen_month
                 FROM intel_document_ir
                 WHERE content_sha256 = ?
@@ -279,6 +279,7 @@ final readonly class DocumentIrRepository
         $vars = get_object_vars($record);
 
         return [
+            'ir_sha256' => trim(self::asString($vars['ir_sha256'] ?? null)),
             'redacted' => (bool) ($vars['is_redacted'] ?? false),
             'last_seen_month' => self::asString($vars['last_seen_month'] ?? null),
             'ir_storage' => self::asInt($vars['ir_storage'] ?? null, 1),

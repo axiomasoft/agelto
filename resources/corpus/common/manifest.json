@@ -14,7 +14,8 @@
         "contracts/MIX-XLSX-001.json",
         "mixed_packages/MIX-XLSX-001.json",
         "technical_specs/MIX-XLSX-001.json"
-      ]
+      ],
+      "family": "mixed-001"
     },
     {
       "code": "MIX-PDF-001",
@@ -27,7 +28,8 @@
         "contracts/MIX-PDF-001.json",
         "mixed_packages/MIX-PDF-001.json",
         "technical_specs/MIX-PDF-001.json"
-      ]
+      ],
+      "family": "mixed-001"
     },
     {
       "code": "MIX-ZIP-001",
@@ -38,7 +40,8 @@
       "gold": "gold/MIX-ZIP-001.json",
       "analyses": [
         "archives/MIX-ZIP-001.json"
-      ]
+      ],
+      "family": "mixed-001"
     },
     {
       "code": "ARC-ZIP-001",
@@ -49,7 +52,8 @@
       "gold": "gold/ARC-ZIP-001.json",
       "analyses": [
         "archives/ARC-ZIP-001.json"
-      ]
+      ],
+      "family": "nested-crc"
     },
     {
       "code": "DRAW-PDF-001",
@@ -60,7 +64,8 @@
       "gold": "gold/DRAW-PDF-001.json",
       "analyses": [
         "drawings/DRAW-PDF-001.json"
-      ]
+      ],
+      "family": "graphic-scan"
     },
     {
       "code": "ACT-XLSX-001",
@@ -71,7 +76,8 @@
       "gold": "gold/ACT-XLSX-001.json",
       "analyses": [
         "acts/ACT-XLSX-001.json"
-      ]
+      ],
+      "family": "act-cumulative"
     },
     {
       "code": "SPEC-XLSX-001",
@@ -83,7 +89,8 @@
       "analyses": [
         "specifications/SPEC-XLSX-001.json",
         "technical_specs/SPEC-XLSX-001.json"
-      ]
+      ],
+      "family": "spec-exclusion"
     },
     {
       "code": "UNKNOWN-BIN-001",
@@ -94,7 +101,121 @@
       "gold": "gold/UNKNOWN-BIN-001.json",
       "analyses": [
         "mixed_packages/UNKNOWN-BIN-001.json"
+      ],
+      "family": "unknown-binary"
+    },
+    {
+      "code": "TERM-DOCX-001",
+      "family": "contract-party",
+      "gold": "gold/TERM-DOCX-001.json",
+      "analyses": [
+        "contracts/TERM-DOCX-001.json"
+      ],
+      "source_path": "sources/TERM-DOCX-001.docx.gz",
+      "source_format": "docx",
+      "sha256": "6ac54fdcc1604a8bd8d7213f225aefc3ad26bda81df9b72fa9aabf919e6e6bf5",
+      "size_bytes": 2101
+    },
+    {
+      "code": "REQ-TXT-001",
+      "family": "tape-exclusion",
+      "gold": "gold/REQ-TXT-001.json",
+      "analyses": [
+        "technical_specs/REQ-TXT-001.json"
+      ],
+      "source_path": "sources/REQ-TXT-001.txt.gz",
+      "source_format": "txt",
+      "sha256": "58a31999f0303ac4410187cc51448fd7901aadf02e233eb65c948c2d330de7d9",
+      "size_bytes": 139
+    },
+    {
+      "code": "MEETING-TXT-001",
+      "family": "rejected-amendment",
+      "gold": "gold/MEETING-TXT-001.json",
+      "analyses": [
+        "mixed_packages/MEETING-TXT-001.json"
+      ],
+      "source_path": "sources/MEETING-TXT-001.txt.gz",
+      "source_format": "txt",
+      "sha256": "ceab914d86271f5aa7a3f829483140c8bf15cf5317b43a1db0931e7d98d4927f",
+      "size_bytes": 248
+    },
+    {
+      "code": "SPEC-XLSX-002",
+      "family": "missing-price",
+      "gold": "gold/SPEC-XLSX-002.json",
+      "analyses": [
+        "specifications/SPEC-XLSX-002.json"
+      ],
+      "source_path": "sources/SPEC-XLSX-002.xlsx.gz",
+      "source_format": "xlsx",
+      "sha256": "2b08a563895b646c4b6c750d30169de62219369a0a5b61987c6462fed758c967",
+      "size_bytes": 3624
+    },
+    {
+      "code": "ARC-ZIP-002",
+      "family": "missing-directory",
+      "gold": "gold/ARC-ZIP-002.json",
+      "analyses": [
+        "archives/ARC-ZIP-002.json"
+      ],
+      "source_path": "sources/ARC-ZIP-002.zip.gz",
+      "source_format": "zip",
+      "sha256": "1d31bf807197a68932b6547ed2cb31b97d50eeda60a4e0fd139487b94a8339f3",
+      "size_bytes": 45
+    },
+    {
+      "code": "MAT-GGE-001",
+      "family": "return-rounding",
+      "gold": "gold/MAT-GGE-001.json",
+      "analyses": [
+        "mixed_packages/MAT-GGE-001.json"
+      ],
+      "source_path": "sources/MAT-GGE-001.gge.gz",
+      "source_format": "gge",
+      "sha256": "3bf5582f364b7d38b395972c4cc8c9361b2717f1f3fd00cc46468f634bec44da",
+      "size_bytes": 797
+    }
+  ],
+  "include": {
+    "manifest": "estimates/manifest.json",
+    "splits": "estimates/eval-splits.json",
+    "rights": "existing_corpus_only"
+  },
+  "rights": "synthetic",
+  "overlays": [
+    {
+      "code": "NEG-DOCX-CONTRACT-002",
+      "family": "SYN-PENALTY",
+      "gold": "gold/NEG-DOCX-CONTRACT-002.json",
+      "analyses": [
+        "contracts/NEG-DOCX-CONTRACT-002.json"
+      ]
+    },
+    {
+      "code": "NEG-XLSX-SPEC-001",
+      "family": "SYN-FIELD-DICTIONARY",
+      "gold": "gold/NEG-XLSX-SPEC-001.json",
+      "analyses": [
+        "technical_specs/NEG-XLSX-SPEC-001.json"
+      ]
+    },
+    {
+      "code": "EST-XLSX-KS2-004",
+      "family": "SYN-ACT-RESTART",
+      "gold": "gold/EST-XLSX-KS2-004.json",
+      "analyses": [
+        "acts/EST-XLSX-KS2-004.json"
+      ]
+    },
+    {
+      "code": "EST-XLSX-KS3-001",
+      "family": "SYN-KS3-ZERO",
+      "gold": "gold/EST-XLSX-KS3-001.json",
+      "analyses": [
+        "acts/EST-XLSX-KS3-001.json"
       ]
     }
-  ]
+  ],
+  "packages": "packages.json"
 }

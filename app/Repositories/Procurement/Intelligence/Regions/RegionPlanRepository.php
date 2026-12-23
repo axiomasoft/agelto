@@ -34,6 +34,9 @@ final readonly class RegionPlanRepository
         }
         if ($rows !== []) {
             DB::table('prc_analysis_regions')->insertOrIgnore($rows);
+            if (in_array('estimate', array_column($rows, 'analyzer'), true)) {
+                app(RegionEstimateBatch::class)->prepare($version, $ir, $digest);
+            }
         }
     }
 
@@ -87,10 +90,12 @@ final readonly class RegionPlanRepository
 
     public function forChild(string $run): ?LedgerRow
     {
-        return LedgerRow::one("SELECT r.*,encode(v.content_hash,'hex') AS source_hash FROM prc_region_runs b
+        return LedgerRow::one("SELECT r.*,d.procurement_id,encode(v.content_hash,'hex') AS source_hash FROM prc_region_runs b
             JOIN prc_analysis_regions r ON r.id=b.region_id
             JOIN prc_document_versions v ON v.id=r.document_version_id AND v.current_analysis_run_id=b.parent_run_id
             JOIN prc_analysis_runs a ON a.id=b.analysis_run_id AND a.basis_run_id=b.parent_run_id
+            JOIN prc_documents d ON d.id=v.document_id AND d.current_version_id=v.id AND d.removed_at IS NULL
+                AND d.head_generation=a.expected_document_head_generation AND v.analysis_generation=a.expected_analysis_generation
             WHERE b.analysis_run_id=? AND r.planner=? AND a.run_role='candidate'
               AND a.requested_reason='ir-region:'||r.input_hash AND a.representation_hash=decode(r.prepared_hash,'hex')
               AND a.screening_result->>'document_type'=r.analyzer AND v.content_hash IS NOT NULL", [$run, RegionPlanner::VERSION]);

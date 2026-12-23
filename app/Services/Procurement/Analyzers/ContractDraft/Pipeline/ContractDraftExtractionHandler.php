@@ -149,7 +149,11 @@ final readonly class ContractDraftExtractionHandler implements StageHandler
             return new StageBlocked(BlockedReason::ExtractionIncomplete);
         }
 
-        $rawProposal = $this->extractor->extract($manifest);
+        try {
+            $rawProposal = $this->extractor->extract($manifest);
+        } catch (\OverflowException) {
+            return new StageBlocked(BlockedReason::ExtractionIncomplete);
+        }
         $validated = $this->validator->validate(
             rawProposal: $rawProposal,
             manifest: $manifest,
@@ -170,6 +174,7 @@ final readonly class ContractDraftExtractionHandler implements StageHandler
             validated: $validated,
             manifest: $manifest,
             promptVersion: $promptVersion,
+            sourceObservedAt: $regional ? $ownership['observed_at'] : null,
         );
 
         $envelopeValidation = $this->extractionSchemaValidator->validateEnvelopeArray($envelope->toArray());
@@ -219,6 +224,7 @@ final readonly class ContractDraftExtractionHandler implements StageHandler
      *     subject_ref: SubjectRef,
      *     subject_kind_code: SubjectKindCode,
      *     subject_id: int,
+     *     observed_at: string,
      *     epoch_month: string
      * }|null
      */
@@ -259,6 +265,7 @@ final readonly class ContractDraftExtractionHandler implements StageHandler
             'subject_ref' => $subjectRef,
             'subject_kind_code' => $subjectKindCode,
             'subject_id' => $subjectId,
+            'observed_at' => $version->downloaded_at->toImmutable()->utc()->format('Y-m-d\TH:i:s\Z'),
             'epoch_month' => $epochMonth,
         ];
     }

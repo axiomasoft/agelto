@@ -116,6 +116,7 @@ final readonly class ArchivePrepareStrategy
                 skippedEntries: $expanded['skippedEntries'],
                 exclusions: $expanded['exclusions'],
                 expectedFiles: $expanded['expectedFiles'],
+                entries: $expanded['entries'],
             ));
         } catch (ArchiveDepthExceededException $exception) {
             if (config()->boolean('documents.backpressure.guard_disk')) {

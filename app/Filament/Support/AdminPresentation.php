@@ -119,6 +119,7 @@ final class AdminPresentation
     public static function analysisTrackLabel(?string $track): string
     {
         return match ($track) {
+            'region_estimates_v1' => 'Таблицы смет по областям',
             'track_1_native' => 'Track 1 · Нативный XML/GSFX ($0)',
             'track_2a_hybrid_excel' => 'Track 2a · Гибридный Excel',
             'track_2a_smeta_ru_structured' => 'Track 2a · Smeta.ru Excel',

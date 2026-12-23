@@ -10,11 +10,13 @@ use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningComplexitySignals;
 use App\Dto\Procurement\Ai\Screening\ScreeningDecision;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
+use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\EstimatedPositionsBucket;
+use App\Enums\Procurement\Ai\EstimateSubtype;
 use App\Enums\Procurement\Ai\ScreeningComplexityTier;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
@@ -24,6 +26,7 @@ use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
+use App\Services\Procurement\Intelligence\Regions\RegionEstimates;
 use App\Services\Procurement\Screening\ScreeningPolicy;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
@@ -41,7 +44,7 @@ final readonly class RegionDispatch
     ) {}
 
     /**
-     * @return array{bool,list<DocumentExtractionInput>}
+     * @return array{bool,list<DocumentExtractionInput|PublicationInput>}
      */
     public function schedule(AnalysisRunSnapshot $parent, AiDocumentType $primary, ScreeningDecision $decision): array
     {
@@ -63,8 +66,22 @@ final readonly class RegionDispatch
         $inputs = [];
         $id = $parent->id->value;
         $regional = false;
+        $estimates = app(RegionEstimateBatch::class);
+        $first = array_find($regions, static fn (array $r) => $r['analyzer'] === 'estimate');
+        $batch = $first !== null ? $estimates->available($parent) : null;
+        if ($primary === AiDocumentType::Estimate && $first !== null && $batch !== null && $decision->disposition === ScreeningDisposition::Extract) {
+            $regional = true;
+            if (! $this->plans->isBound($first['id'], $id)) {
+                $estimates->pin($parent, $batch);
+                $inputs[] = new PublicationInput($parent->id, $parent->recipe->hash, $parent->generation);
+            }
+        }
         foreach ($regions as $region) {
             $type = AiDocumentType::tryFrom($region['analyzer']);
+            // Даже при исчерпании лимита не отправляйте вместо области весь файл.
+            if ($type === $primary && in_array($type, [AiDocumentType::TechSpec, AiDocumentType::ContractDraft], true)) {
+                $regional = true;
+            }
             $key = $region['id'];
             if ($this->plans->isBound($key, $id)) {
                 if ($type === $primary && $this->plans->hasChild($key, $id)) {
@@ -73,7 +90,8 @@ final readonly class RegionDispatch
 
                 continue;
             }
-            if ($type === AiDocumentType::Estimate) {
+            $priced = $type === AiDocumentType::Estimate && $batch !== null && $type !== $primary;
+            if ($type === AiDocumentType::Estimate && ! $priced) {
                 // Одна партия смет с собственным ADR 0011 планом, общие строки не финансируются дважды.
                 if ($type === $primary && $decision->disposition === ScreeningDisposition::Extract) {
                     $this->plans->bind($key, $id, $id);
@@ -83,7 +101,7 @@ final readonly class RegionDispatch
 
                 continue;
             }
-            if ($type !== AiDocumentType::TechSpec && $type !== AiDocumentType::ContractDraft) {
+            if (! $priced && $type !== AiDocumentType::TechSpec && $type !== AiDocumentType::ContractDraft) {
                 $this->plans->skip($key, $id, 'unsupported_role');
 
                 continue;
@@ -95,10 +113,10 @@ final readonly class RegionDispatch
             }
 
             // Отдельное детерминированное решение по заголовку. Ответ модели родителя не изменяется.
-            $screening = new ScreeningOutputV2($type, 1.0, 'Раздел по явному заголовку в IR', EstimateCardinality::None,
+            $screening = new ScreeningOutputV2($type, 1.0, 'Раздел по явному заголовку в IR', $priced ? EstimateCardinality::Single : EstimateCardinality::None,
                 ['ir_region'], ScreeningComplexityTier::Low,
                 new ScreeningComplexitySignals(false, false, false, false, false, EstimatedPositionsBucket::Small),
-                false, ['ir_region_heading']);
+                $priced, ['ir_region_heading'], $priced ? EstimateSubtype::Other : null);
             $evaluation = $this->policy->evaluateForRun($parent, $screening, $owner->nullableInt('procurement_id'),
                 $owner->int('id'), new PrepareRoutingMetrics(estimatedInputTokens: $region['input_bytes']), $region['input_bytes']);
             if ($evaluation['decision']->disposition !== ScreeningDisposition::Extract) {
@@ -119,13 +137,19 @@ final readonly class RegionDispatch
             $this->analyses->startCandidateLocked($owner->int('id'), $child);
             $this->plans->bind($key, $id, $child->id->value);
             DB::update("UPDATE prc_analysis_runs SET screening_result=?::jsonb,screening_result_schema_version=2,
-                screening_disposition='extract',complexity_tier='low',analysis_track='non_estimate'
-                WHERE id=? AND screening_result IS NULL", [CanonicalJson::encode($screening->toArray()), $child->id->value]);
+                screening_disposition='extract',complexity_tier='low',analysis_track=?
+                WHERE id=? AND screening_result IS NULL", [CanonicalJson::encode($screening->toArray()), $priced ? RegionEstimates::VERSION : 'non_estimate', $child->id->value]);
+            if ($priced) {
+                $estimates->pin($child, $batch);
+                $inputs[] = new PublicationInput($child->id, $recipe->hash, $child->generation);
+                $available--;
+
+                continue;
+            }
             if ($evaluation['resolved_target'] instanceof ResolvedExecutionTarget) {
                 $this->mapping->storeExtractionContext($child->id, AnalysisContextFactory::fromTarget($evaluation['resolved_target']));
             }
             $inputs[] = new DocumentExtractionInput($child->id, $recipe->hash);
-            $regional = $regional || $type === $primary;
             $available--;
         }
 

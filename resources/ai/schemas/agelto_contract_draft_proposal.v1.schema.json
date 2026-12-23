@@ -189,8 +189,20 @@
             "location",
             "term",
             "obligation",
-            "liability"
+            "liability",
+            "customer",
+            "contractor",
+            "amount",
+            "security"
           ]
+        },
+        "party_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "currency": {
+          "const": "RUB"
         },
         "obligated_party": {
           "enum": [

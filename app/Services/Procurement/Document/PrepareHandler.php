@@ -779,6 +779,7 @@ final readonly class PrepareHandler implements StageHandler
                 skippedEntries: $expanded['skippedEntries'],
                 exclusions: $expanded['exclusions'],
                 expectedFiles: $expanded['expectedFiles'],
+                entries: $expanded['entries'],
             ));
         } catch (ArchiveDepthExceededException $exception) {
             return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::ArchiveDepthExceeded, $exception->getMessage()));

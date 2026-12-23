@@ -23,6 +23,20 @@ final class XlsxObservations
 
     private int $remaining = 524288;
 
+    /** @var list<array{string,string,bool}> */
+    private array $catalog = [];
+
+    public function declareSheet(string $name, string $state, bool $linked): void
+    {
+        $this->catalog[] = [hash('sha256', $name), $state, $linked];
+    }
+
+    /** @return list<array{string,string,bool}> */
+    public function catalog(): array
+    {
+        return $this->catalog;
+    }
+
     /** @return list<Event> */
     public function sheet(string $name): array
     {
@@ -43,6 +57,7 @@ final class XlsxObservations
         $this->sheets[$name] = [];
         $closed = false;
         $cell = null;
+        $seen = [];
         while (@$reader->read()) {
             $tag = $reader->localName;
             if ($reader->nodeType === XMLReader::DOC_TYPE) {
@@ -63,7 +78,11 @@ final class XlsxObservations
             }
             if ($tag === 'c') {
                 $cell = ['cell', $reader->getAttribute('r'), $reader->getAttribute('t') ?? 'n', $reader->getAttribute('s') ?? '0', null, null, null];
-                if ($cell[1] === null || ($reader->isEmptyElement && ! $this->append($name, $cell))) {
+                if ($cell[1] === null || ! preg_match('/^[A-Z]{1,3}[1-9][0-9]{0,6}$/D', $cell[1]) || isset($seen[$cell[1]])) {
+                    break;
+                }
+                $seen[$cell[1]] = true;
+                if ($reader->isEmptyElement && ! $this->append($name, $cell)) {
                     break;
                 }
                 if ($reader->isEmptyElement) {

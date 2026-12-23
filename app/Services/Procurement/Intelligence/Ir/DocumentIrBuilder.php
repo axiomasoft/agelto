@@ -9,6 +9,8 @@ use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Intelligence\Contract\PiiState;
 use App\Services\Procurement\Intelligence\Contract\PiiRedactor;
+use App\Services\Procurement\Prepare\DocxStructure;
+use App\Services\Procurement\Prepare\Tools\OfficeObjects;
 use DOMDocument;
 use DOMElement;
 
@@ -143,7 +145,8 @@ final readonly class DocumentIrBuilder
         $structuralFingerprint = $this->computeStructuralFingerprint($cleanOutline, $cleanParts);
         $kindFlags = DocumentIrEnvelope::computeKindFlags($cleanParts);
 
-        $piiState = ($meta['inventory_redacted'] ?? false) === true ? PiiState::Redacted : $redaction->piiState;
+        $xml = is_array($meta['xml_inventory'] ?? null) ? $meta['xml_inventory'] : [];
+        $piiState = ($meta['inventory_redacted'] ?? false) === true || ($xml['redacted'] ?? false) === true ? PiiState::Redacted : $redaction->piiState;
         $envelopeMeta = [
             'source_ext' => $ext,
             'mime' => $mime !== '' ? $mime : 'application/octet-stream',
@@ -160,6 +163,24 @@ final readonly class DocumentIrBuilder
 
         $envelopeMeta['source_sheets'] = $redaction->payload['source_sheets'];
         $gaps = $links['gaps'];
+        if ($ext === 'docx' && ! DocxStructure::bind($cleanParts, $meta['docx_structure'] ?? null)) {
+            $gaps[] = 'docx_structure_unverified';
+        }
+        if ($xml !== []) {
+            if (! is_array($xml['events'] ?? null) || ! array_is_list($xml['events'])) {
+                throw new \UnexpectedValueException('Invalid XML inventory.');
+            }
+            $safeXml = $this->redactor->redactPayload($xml['events']);
+            if ($safeXml->piiState !== PiiState::Clean) {
+                throw new \UnexpectedValueException('Unredacted XML inventory.');
+            }
+            $envelopeMeta['xml_events'] = $safeXml->payload;
+            if (($xml['gap'] ?? null) !== null || $safeXml->payload === []) {
+                $gaps[] = ($xml['gap'] ?? null) === 'xml_inventory_limit' ? 'xml_inventory_limit' : 'xml_unavailable';
+            }
+        } elseif (in_array($ext, ['gge', 'gsfx', 'xml'], true) && (! is_array($parts[0]['tree'] ?? null) || ! isset($parts[0]['tree']['tag']))) {
+            $gaps[] = 'xml_unavailable';
+        }
         if (($parts[0]['kind'] ?? null) === 'flow' && preg_match_all('/^\[page:(\d+)\]\h*(?:\n|$)/m', str_replace(["\r\n", "\r"], "\n", $content), $anchors)) {
             if (count($anchors[1]) !== count($flowParts ?? []) || array_map('intval', $anchors[1]) !== range(1, count($anchors[1]))) {
                 $gaps[] = 'ambiguous_page_anchors';
@@ -171,6 +192,11 @@ final readonly class DocumentIrBuilder
         }
         if ($kind === RepresentationKind::TextGrid) {
             array_push($gaps, ...GridAddresses::bind($cleanParts, $inventory));
+            if ($ext === 'xlsx') {
+                $catalog = is_array($workbook) ? ($workbook['sheet_catalog'] ?? null) : null;
+                $envelopeMeta['formula_links'] = WorkbookCoverage::check($inventory, $cleanParts, $catalog, $gaps);
+                $envelopeMeta['declared_sheets'] = is_array($catalog) ? count($catalog) : null;
+            }
             if ($inventory === []) {
                 $gaps[] = 'missing_sheet_inventory';
             }
@@ -191,14 +217,16 @@ final readonly class DocumentIrBuilder
         }
         if (isset($meta['office_objects']) && is_array($meta['office_objects']) && $meta['office_objects'] !== []) {
             $gaps[] = 'embedded_objects';
-            foreach ($meta['office_objects'] as $object) {
-                if (! is_array($object) || ! array_is_list($object) || count($object) !== 4 || ! is_int($object[0])
-                    || ! is_string($object[1]) || ! preg_match('/^(?:media|pictures|embeddings|externallinks|vbaproject\.bin|object [0-9]+|limit|unavailable)$/D', $object[1])
-                    || ! is_int($object[2]) || ! is_int($object[3])) {
-                    throw new \UnexpectedValueException('Invalid Office object.');
-                }
-            }
+            OfficeObjects::validate($meta['office_objects'], false, $gaps);
             $envelopeMeta['office_objects'] = $meta['office_objects'];
+        }
+        if ($ext === 'gsfx') {
+            if (($meta['gsfx_members'] ?? []) === []) {
+                $gaps[] = 'missing_container_inventory';
+            } else {
+                OfficeObjects::validate($meta['gsfx_members'], true, $gaps);
+                $envelopeMeta['gsfx_members'] = $meta['gsfx_members'];
+            }
         }
         if (is_string($meta['tool'] ?? null) && preg_match('/^[a-z0-9+._-]{1,64}$/D', $meta['tool'])) {
             $envelopeMeta['tool'] = $meta['tool'];
@@ -221,7 +249,7 @@ final readonly class DocumentIrBuilder
         if ($ocrQuality === DocumentIrEnvelope::OCR_HIGH) {
             $gaps[] = 'ocr_unverified';
         }
-        $envelopeMeta['gaps'] = $gaps;
+        $envelopeMeta['gaps'] = array_values(array_unique($gaps));
         if ($kind === RepresentationKind::TextGrid && is_array($workbook) && isset($workbook['grid_merges'])) {
             // Copy only the integer coordinates, never the unredacted workbook preview.
             $maps = $workbook['grid_merges'];
@@ -455,7 +483,7 @@ final readonly class DocumentIrBuilder
         $tree = ['raw' => $trimmed];
         $noiseHint = $trimmed === '' ? 'blank' : null;
 
-        if ($trimmed !== '' && str_starts_with($trimmed, '<')) {
+        if ($trimmed !== '' && str_starts_with($trimmed, '<') && ! preg_match('/<!DOCTYPE|<!ENTITY/i', $trimmed)) {
             $dom = new DOMDocument;
             $previousUseErrors = libxml_use_internal_errors(true);
             try {

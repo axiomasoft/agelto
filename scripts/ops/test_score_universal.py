@@ -1,0 +1,46 @@
+import unittest
+
+from score_universal import audit_arithmetic, cell_match, facts, region_score, replay_status, structure
+
+
+class UniversalScoreTest(unittest.TestCase):
+    def test_no_credit_for_empty_or_missing_replay(self):
+        empty = {'parts': [{'rows': {}}], 'native': []}
+        self.assertEqual('empty', replay_status(empty, empty))
+        self.assertEqual('no_ir', replay_status({}, {}))
+        self.assertEqual('different', replay_status(empty, {}))
+
+    def test_wrong_owner_or_cell_is_not_a_match(self):
+        row = {'address': 'sheet:1!A1:C1', 'name': 'item', 'amount': 7}
+        region = {'addresses': ['sheet:1!A1:C1'], 'rows': [row]}
+        gold = [{'analyzer': 'estimate', 'regions': [region], 'forbid': ['contract_draft']}]
+        self.assertEqual(1, facts({'estimates': [region]}, gold)['estimate'])
+        self.assertEqual(0, facts({'estimates': [region | {'addresses': ['sheet:2!A1:C1']}]}, gold)['numbers'])
+        wrong = region | {'rows': [row | {'address': 'sheet:1!A2:C2'}]}
+        self.assertEqual(0, facts({'estimates': [wrong]}, gold)['estimate'])
+        actual = [region | {'analyzer': k} for k in ['estimate', 'estimate', 'contract_draft']]
+        self.assertEqual(2, region_score(actual, gold)['fp'])
+        self.assertEqual(1, region_score(actual, gold)['forbidden'])
+
+    def test_incomplete_source_and_mismatched_cache(self):
+        event = ['cell', 'B1', 'n', '0', 'A1', None, None]
+        self.assertTrue(cell_match({'formula': 'A1', 'cache': None}, event))
+        self.assertFalse(cell_match({'formula': 'A1', 'cache': 0}, event))
+        gold = {'parts': [{'address': 'sheet:1', 'name': 'x', 'visibility': 'visible', 'merged': [], 'rows': {'1': [0]}}]}
+        missing = structure({}, gold)
+        self.assertEqual((0, 1, 1), (missing['parts'], missing['numeric_values_expected'], missing['outside_grid']))
+
+    def test_replay_consumer_preserves_sign_and_rounds_halfway_away_from_zero(self):
+        rows = [{'quantity': '-0.25', 'price': '2.50', 'amount': amount} for amount in ['-0.63', '0.63', '-0.62']]
+        self.assertEqual({'arithmetic': 1, 'arithmetic_expected': 3},
+                         audit_arithmetic({'estimates': [{'rows': rows}]}))
+
+    def test_header_unit_must_retain_its_own_source(self):
+        amount = {'term': 'amount', 'address': 'page:1/block:3', 'amount': 50,
+                  'unit': 'руб.', 'unit_address': 'page:1/block:2'}
+        term = {'category': 'amount', 'address': amount['address'], 'payment_amount': '50.00', 'currency': 'RUB'}
+        region = {'addresses': [amount['address']], 'rows': [amount]}
+        gold = [{'analyzer': 'contract_draft', 'regions': [region]}]
+        self.assertEqual(0, facts({'contracts': [region | {'rows': [term]}]}, gold)['contract_draft'])
+        term['unit_address'] = amount['unit_address']
+        self.assertEqual(1, facts({'contracts': [region | {'rows': [term]}]}, gold)['contract_draft'])

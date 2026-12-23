@@ -133,7 +133,7 @@ final readonly class MultiVolumeArchiveExtractor
      * Entry-by-entry extraction of a complete multi-volume archive group.
      *
      * @param  array<string, string>  $volumePaths  sanitized filename => local staged path
-     * @return array{childDocumentIds: list<int>, skippedEntries: int, exclusions: list<array{path_sha256:string, bytes:int}>, expectedFiles:int}
+     * @return array{childDocumentIds: list<int>, skippedEntries: int, exclusions: list<array{path_sha256:string, bytes:int}>, expectedFiles:int, entries:list<ArchiveEntry>}
      */
     public function expandGroup(
         Document $document,
@@ -267,6 +267,7 @@ final readonly class MultiVolumeArchiveExtractor
             'childDocumentIds' => array_values(array_unique($childDocumentIds)),
             'skippedEntries' => $skippedEntries,
             'exclusions' => $exclusions,
+            'entries' => $validated,
             'expectedFiles' => count($extractable),
         ];
     }

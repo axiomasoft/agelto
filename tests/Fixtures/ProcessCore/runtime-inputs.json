@@ -684,9 +684,9 @@
             "source": "resources/contract_drafts/ai/prompts/extraction-contract-draft/0-extraction-contract-draft.md"
         },
         {
-            "provenance": "versioned contract-draft-proposal/1 schema with schedule section (section_role_id=5)",
+            "provenance": "versioned contract-draft-proposal/1 schema with schedule section (section_role_id=5), parties and amounts",
             "runtime": "resources/ai/schemas/agelto_contract_draft_proposal.v1.schema.json",
-            "sha256": "33eb7e8e5a8158b59ba08585b01d251915a84902bab1592afd839cf184ce479a",
+            "sha256": "b2bb6e2136330bf2a0baccc5507975666278a33cd606cc58a0f1058705ce6671",
             "source": "resources/ai/schemas/agelto_contract_draft_proposal.v1.schema.json"
         }
     ],

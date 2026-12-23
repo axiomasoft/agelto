@@ -200,7 +200,8 @@ final readonly class DocumentFormatInspector
         }
         $detectedEntry = $detectedExtension !== null ? $this->registry->forExtension($detectedExtension) : null;
         if ($detectedEntry !== null
-            && $this->mimeMatchesDetectedExtension($mime, $detectedExtension, $detectedEntry['mimes'])
+            && ($this->mimeMatchesDetectedExtension($mime, $detectedExtension, $detectedEntry['mimes'])
+                || ($detectedExtension === 'zip' && $localPath !== null && self::nestedOfficeHeader($extendedContent, $mime)))
             && $this->probe(extension: $detectedExtension, content: $extendedContent)) {
             return new DocumentFormatEvidence(
                 $detectedEntry['format'],
@@ -234,6 +235,24 @@ final readonly class DocumentFormatInspector
             UnprocessableReason::UnsupportedFormat,
             'формат отсутствует в закрытом registry',
         );
+    }
+
+    // libmagic may see inside an uncompressed first ZIP member. The local
+    // directory must identify the outer archive, and a second ZIP header
+    // must start precisely at the first member's data offset.
+    private static function nestedOfficeHeader(string $content, string $mime): bool
+    {
+        if (! in_array($mime, [
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        ], true) || strlen($content) < 34 || ! str_starts_with($content, "PK\x03\x04")
+            || (ord($content[6]) & 1) !== 0 || substr($content, 8, 2) !== "\0\0") {
+            return false;
+        }
+        $offset = 30 + ord($content[26]) + 256 * ord($content[27]) + ord($content[28]) + 256 * ord($content[29]);
+
+        return substr($content, $offset, 4) === "PK\x03\x04";
     }
 
     /** @param list<string> $allowedMimes */

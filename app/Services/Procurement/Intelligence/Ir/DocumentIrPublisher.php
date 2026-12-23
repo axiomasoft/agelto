@@ -9,6 +9,7 @@ use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Dto\Procurement\Document\Prepare\ReusedPreparedDocument;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Models\Procurement\Document\DocumentVersion;
+use App\Repositories\Procurement\Intelligence\Ir\DocumentIrIssues;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -118,6 +119,11 @@ final readonly class DocumentIrPublisher
 
                 app(DocumentIrProof::class)->publish($version->id, $contentSha256, $prepared->text->hash->hex, $envelope);
             } catch (\Throwable $failure) {
+                try {
+                    DocumentIrIssues::failure($version->id, $failure);
+                } catch (\Throwable $diagnosticFailure) {
+                    ProcessLog::sinkFailed('document_ir_issues', $diagnosticFailure);
+                }
                 ProcessLog::sinkFailed('document_ir', $failure);
             }
         };

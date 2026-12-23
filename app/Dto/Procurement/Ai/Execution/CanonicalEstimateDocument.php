@@ -322,6 +322,15 @@ final readonly class CanonicalEstimateDocument
      * @param  AttachedEstimate  $estimate
      * @param  array<string, mixed>  $source
      */
+    public static function fromRegion(AnalysisRunSnapshot $run, array $estimate, array $source, ?int $procurement, ?int $platform): self
+    {
+        return self::mapEstimateArray($run, $estimate, $source, $procurement, $platform, deterministicNative: false);
+    }
+
+    /**
+     * @param  AttachedEstimate  $estimate
+     * @param  array<string, mixed>  $source
+     */
     public static function fromHybridExcel(AnalysisRunSnapshot $run, array $estimate, array $source, ?int $procurement, ?int $platform): self
     {
         return self::mapEstimateArray(
@@ -422,6 +431,10 @@ final readonly class CanonicalEstimateDocument
 
         $provenance = static function (?string $location, ?int $sliceIndex = null) use ($run, $source, $sliceReceipts): array {
             $effectiveSource = $source;
+            if (isset($source['source_addresses']) && is_array($source['source_addresses'])) {
+                $effectiveSource['source_address'] = $source['source_addresses'][$location ?? ''] ?? null;
+                unset($effectiveSource['source_addresses']);
+            }
             if ($sliceIndex !== null && isset($sliceReceipts[$sliceIndex])) {
                 $sliceReceipt = $sliceReceipts[$sliceIndex];
                 $effectiveSource = [

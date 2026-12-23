@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Intelligence\Ir;
 
-use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
+use App\Repositories\Procurement\Intelligence\Ir\DocumentIrIssues;
+use App\Repositories\Procurement\Intelligence\Ir\IrReceiptRepository;
 use App\Repositories\Procurement\Intelligence\Regions\RegionPlanRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\Database\TransactionGuard;
@@ -16,13 +17,16 @@ final readonly class DocumentIrProof
 {
     public const string KEY = 'document_ir_receipt';
 
-    public function __construct(private DocumentIrStore $store, private PipelineRunStateRepository $states) {}
+    public function __construct(private DocumentIrStore $store, private IrReceiptRepository $receipts) {}
 
     public function publish(int $version, string $sha, string $preparedHash, DocumentIrEnvelope $ir): bool
     {
         TransactionGuard::forbidActive('Document IR verification');
-        if (! $this->store->isEnabled()) {
+        if (! $this->store->isEnabled() || ! $this->receipts->matches($version, $sha)) {
             return false;
+        }
+        if (($ir->meta['prepared_sha256'] ?? $preparedHash) !== $preparedHash) {
+            throw new RuntimeException('Prepared IR input mismatch.');
         }
         $this->store->put($sha, $ir);
 
@@ -32,7 +36,7 @@ final readonly class DocumentIrProof
     public function verifyExisting(int $version, string $sha, string $preparedHash, ?DocumentIrEnvelope $expected = null): bool
     {
         TransactionGuard::forbidActive('Document IR verification');
-        if (! $this->store->isEnabled()) {
+        if (! $this->store->isEnabled() || ! $this->receipts->matches($version, $sha)) {
             return false;
         }
         $read = $this->store->get($sha);
@@ -46,12 +50,14 @@ final readonly class DocumentIrProof
         if (! $exact && ($read->meta['prepared_sha256'] ?? null) !== $preparedHash) {
             return false;
         }
-        $this->states->putDocumentVersionState($version, self::KEY,
-            json_encode($this->receipt($read, $sha, $preparedHash, $exact), JSON_THROW_ON_ERROR), ttlDays: null);
-
+        // Keep the receipt as the final visibility marker. If planning fails,
+        // reconcile can still find the version and repeat the idempotent writes.
         if (config()->boolean('intel.ir.region_dispatch')) {
             app(RegionPlanRepository::class)->record($version, $preparedHash, $read);
         }
+
+        DocumentIrIssues::snapshot($version, $read, $exact);
+        $this->receipts->put($version, $this->receipt($version, $read, $sha, $preparedHash, $exact));
 
         return $exact;
     }
@@ -76,7 +82,7 @@ final readonly class DocumentIrProof
         }
         try {
             TransactionGuard::forbidActive('Document IR recovery');
-            $json = $this->states->getDocumentVersionState($version, self::KEY, permanentOnly: true);
+            $json = $this->receipts->get($version, $sha);
             if ($json === null) {
                 return null;
             }
@@ -93,10 +99,10 @@ final readonly class DocumentIrProof
             if (! $exact && ($requireExact || ($ir->meta['prepared_sha256'] ?? null) !== $preparedHash)) {
                 return null;
             }
-            $expected = $this->receipt($ir, $sha, $preparedHash, $exact);
+            $expected = $this->receipt($version, $ir, $sha, $preparedHash, $exact);
             ksort($expected);
             ksort($proof);
-            if ($proof !== $expected) {
+            if ($proof !== $expected || ($exact && PreparedIrBytes::restore($ir, $preparedHash) === null)) {
                 return null;
             }
 
@@ -109,14 +115,15 @@ final readonly class DocumentIrProof
     }
 
     /** @return array<string,int|string|bool> */
-    private function receipt(DocumentIrEnvelope $ir, string $sha, string $preparedHash, bool $exact): array
+    private function receipt(int $version, DocumentIrEnvelope $ir, string $sha, string $preparedHash, bool $exact): array
     {
         return [
+            ...($ir->builderVersion === DocumentIrEnvelope::BUILDER_VERSION ? ['version' => $version] : []),
             'source' => $sha, 'prepared' => $preparedHash, 'builder' => $ir->builderVersion,
             'digest' => hash('sha256', $ir->toCanonicalJson()), 'parts' => count($ir->parts),
             'quality' => $ir->ocrQuality, 'exact' => $exact,
-            ...($ir->builderVersion === DocumentIrEnvelope::BUILDER_VERSION ? ['schema' => $ir->schema] : []),
-            ...(in_array($ir->builderVersion, [DocumentIrEnvelope::BUILDER_VERSION, 'ir-builder/1.2'], true)
+            ...(in_array($ir->builderVersion, [DocumentIrEnvelope::BUILDER_VERSION, 'ir-builder/1.3'], true) ? ['schema' => $ir->schema] : []),
+            ...(in_array($ir->builderVersion, [DocumentIrEnvelope::BUILDER_VERSION, 'ir-builder/1.3', 'ir-builder/1.2'], true)
                 ? ['structure_checked' => $exact && ($ir->meta['gaps'] ?? null) === []]
                 : []),
         ];

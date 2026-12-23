@@ -16,12 +16,14 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Intelligence\Storage\PayloadStorageCode;
+use App\Enums\Procurement\Intelligence\Storage\SubjectKindCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Exceptions\Procurement\Process\PublicationDeferred;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisResultProjectionRepository;
+use App\Repositories\Procurement\Intelligence\Regions\RegionFacts;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Intelligence\Storage\AnalysisPayloadStore;
@@ -54,7 +56,7 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
 
     private const int MAX_CACHED_POINTERS = 64;
 
-    /** @var array<string, IntelPointerProjection> */
+    /** @var array<string, array{IntelPointerProjection, ?RegionFacts}> */
     private static array $preparedPointers = [];
 
     public function __construct(
@@ -76,8 +78,9 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
         }
 
         $runMeta = LedgerRow::one(<<<'SQL'
-            SELECT r.id, r.document_version_id, r.generation, r.run_role,
+            SELECT r.id, r.document_version_id, r.generation, r.run_role, r.requested_reason, r.representation_id,
                    r.expected_document_head_generation, r.expected_analysis_generation,
+                   d.id AS document_id, d.procurement_id, encode(r.representation_hash, 'hex') AS representation_hash,
                    d.current_version_id, d.head_generation,
                    v.current_analysis_run_id, v.analysis_generation,
                    p.published_at::text AS procurement_published_at,
@@ -127,6 +130,8 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
             $runMeta->nullableString('procurement_created_at'),
         );
 
+        $regional = $runMeta->string('run_role') === 'candidate' && str_starts_with($runMeta->string('requested_reason'), 'ir-region:');
+        $facts = null;
         $candidate = null;
         try {
             $candidate = $this->syntheses->findCandidateForRun(
@@ -142,8 +147,8 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
                 throw new PublicationBlocked(BlockedReason::ChunkConflict);
             }
 
-            if ($candidate['payload_storage'] === PayloadStorageCode::Inline) {
-                $inlinePayload = (new AnalysisPayloadStore)->get(new StoredPayloadRef(
+            if ($regional || $candidate['payload_storage'] === PayloadStorageCode::Inline) {
+                $payload = (new AnalysisPayloadStore)->get(new StoredPayloadRef(
                     storage: $candidate['payload_storage'],
                     inlinePayload: $candidate['payload_inline'],
                     disk: $candidate['payload_disk'],
@@ -153,9 +158,22 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
                     sha256: $candidate['payload_sha256']->hex,
                     bytes: $candidate['payload_bytes'],
                 ));
-                $envelope = DocumentExtractionEnvelope::fromArray($inlinePayload);
+                $envelope = DocumentExtractionEnvelope::fromArray($payload);
                 if ($envelope->sections === []) {
                     throw new PublicationBlocked(BlockedReason::ChunkConflict);
+                }
+                if ($regional) {
+                    $procurement = $runMeta->nullableInt('procurement_id');
+                    $document = $runMeta->int('document_id');
+                    if ($candidate['document_id'] !== $document || $candidate['procurement_id'] !== $procurement
+                        || $candidate['subject_id'] !== ($procurement ?? $document)
+                        || $candidate['subject_kind'] !== ($procurement === null ? SubjectKindCode::WorkspaceProject : SubjectKindCode::Procurement)
+                        || $candidate['recipe_hash'] != $result->recipeHash
+                        || $candidate['content_sha256']->hex !== $runMeta->string('representation_hash')) {
+                        throw new PublicationBlocked(BlockedReason::ChunkConflict);
+                    }
+                    $facts = RegionFacts::prepare($documentType, $result->runId->value, $documentVersionId,
+                        $runMeta->int('representation_id'), $envelope, $document, $procurement);
                 }
             } else {
                 $this->syntheses->verifyExternalPayload($candidate);
@@ -215,7 +233,7 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
             );
         }
 
-        self::rememberPreparedPointer($result, $pointer);
+        self::rememberPreparedPointer($result, $pointer, $facts);
     }
 
     public function storeProgress(WorkInput $input, StageCheckpoint $progress): void
@@ -241,7 +259,7 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
         }
 
         $cacheKey = self::cacheKey($result);
-        $pointer = self::$preparedPointers[$cacheKey] ?? null;
+        [$pointer, $facts] = self::$preparedPointers[$cacheKey] ?? [null, null];
         if ($pointer === null) {
             throw new PublicationBlocked(BlockedReason::ChunkConflict);
         }
@@ -264,7 +282,9 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
             WHERE r.id = ?
               AND d.current_version_id = v.id
               AND d.head_generation = r.expected_document_head_generation
-              AND (r.run_role = 'candidate'
+              AND (r.run_role = 'candidate' AND (r.requested_reason NOT LIKE 'ir-region:%'
+                        OR (d.removed_at IS NULL AND v.current_analysis_run_id = r.basis_run_id
+                            AND v.analysis_generation = r.expected_analysis_generation))
                    OR (v.current_analysis_run_id = r.id AND v.analysis_generation = r.expected_analysis_generation))
             SQL, [$input->analysisRunId->value]);
 
@@ -304,6 +324,12 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
             throw new PublicationBlocked(BlockedReason::ChunkConflict);
         }
 
+        if ($run->string('run_role') === 'candidate' && str_starts_with($run->string('requested_reason'), 'ir-region:')) {
+            if ($facts === null) {
+                throw new PublicationBlocked(BlockedReason::ChunkConflict);
+            }
+            $facts->publish($input->analysisRunId->value, $documentType, $run->nullableInt('procurement_id'));
+        }
         $coreAnalysisId = null;
         if ($run->string('run_role') === 'default') {
             $runSnapshot = $this->analyses->getRun($input->analysisRunId);
@@ -373,12 +399,12 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
         }
     }
 
-    private static function rememberPreparedPointer(PublicationCompleted $result, IntelPointerProjection $pointer): void
+    private static function rememberPreparedPointer(PublicationCompleted $result, IntelPointerProjection $pointer, ?RegionFacts $facts): void
     {
         if (count(self::$preparedPointers) >= self::MAX_CACHED_POINTERS) {
             array_shift(self::$preparedPointers);
         }
-        self::$preparedPointers[self::cacheKey($result)] = $pointer;
+        self::$preparedPointers[self::cacheKey($result)] = [$pointer, $facts];
     }
 
     private static function cacheKey(PublicationCompleted $result): string

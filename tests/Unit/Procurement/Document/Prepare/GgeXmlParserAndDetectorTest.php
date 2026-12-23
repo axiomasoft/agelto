@@ -479,3 +479,23 @@ XML;
         unlink($path);
     }
 });
+
+test('у самостоятельного материала цена единицы не вытесняет напечатанную сумму и знак возврата', function (): void {
+    $path = nativeEstimateFile(gzdecode(file_get_contents(resource_path('corpus/common/sources/MAT-GGE-001.gge.gz'))));
+    try {
+        $payload = (new GgeXmlParser)->parse($path);
+        expect($payload['items'])->toHaveCount(2);
+        $mapped = (new GgeEstimateMapper)->map($payload, [], null);
+        foreach ([['Л-1', '1.25', '3.13', false], ['Л-2', '-0.25', '-0.63', true]] as $i => [$code, $qty, $total, $returned]) {
+            $item = $payload['items'][$i];
+            expect($item)->toMatchArray(['code' => $code, 'quantity' => $qty, 'price_per_unit_cur' => '2.50',
+                'price_cur' => $total, 'is_deductible' => $returned, 'resources' => []]);
+            $row = collect($mapped['rows'])->firstWhere('code', $code);
+            expect($row['total_price_curr'])->toBe($total)
+                ->and(bccomp($row['unit_price_curr'], '2.50', 6))->toBe(0)
+                ->and(bcround(bcmul($qty, $row['unit_price_curr'], 8), 2))->toBe($total);
+        }
+    } finally {
+        unlink($path);
+    }
+});
