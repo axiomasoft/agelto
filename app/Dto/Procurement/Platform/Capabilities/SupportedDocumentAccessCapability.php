@@ -13,7 +13,7 @@ final readonly class SupportedDocumentAccessCapability
     public array $endpoints;
 
     /** @param array<array-key, mixed> $endpoints */
-    public function __construct(public string $implementation, array $endpoints)
+    public function __construct(public string $implementation, array $endpoints, public ?DownloadSettingsFields $settingsFields = null)
     {
         if ($implementation === '' || ! array_is_list($endpoints) || $endpoints === []) {
             throw new InvalidPlatformDefinition('Supported DocumentAccess requires an implementation and endpoints.');

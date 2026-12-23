@@ -8,6 +8,7 @@ use App\Dto\Platforms\Eis\EisDetailExtension;
 use App\Dto\Platforms\Eis\EisPolicy;
 use App\Dto\Platforms\Eis\EisSearchFilter;
 use App\Dto\Procurement\Network\AdapterValidation\AdapterContractRef;
+use App\Dto\Procurement\Platform\Capabilities\DownloadSettingsFields;
 use App\Dto\Procurement\Platform\Capabilities\SupportedDetailCapability;
 use App\Dto\Procurement\Platform\Capabilities\SupportedDocumentAccessCapability;
 use App\Dto\Procurement\Platform\Capabilities\SupportedListingCapability;
@@ -94,7 +95,12 @@ final readonly class EisDefinition implements PlatformDefinitionProvider
             listing: new SupportedListingCapability(EisListingSource::class, ['listing']),
             detail: new SupportedDetailCapability(EisDetailSource::class, ['card']),
             status: new SupportedStatusCapability(EisDetailSource::class, ['card']),
-            documents: new SupportedDocumentAccessCapability($this->policy->documentAccessResolver, ['document']),
+            documents: new SupportedDocumentAccessCapability($this->policy->documentAccessResolver, ['document'], new DownloadSettingsFields(
+                mode: 'eis_download_transport_mode',
+                route: 'eis_download_route_profile',
+                maxFailures: 'eis_http_failures_before_browser_fallback',
+                immediateFallback: 'eis_anubis_immediate_browser_fallback',
+            )),
             checks: new DiagnosticChecks(['listing_filter' => Diagnostics\ListingFilterCheck::class]),
             sourceTargets: $this->targets,
             partitioning: new SupportedListingPartitioningCapability(EisListingPartitioner::class, ['listing']),

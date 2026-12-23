@@ -70,12 +70,14 @@ final readonly class DownloadHandler implements StageHandler
 
     private DownloadTransportRecovery $transport;
 
+    /** @param AcquisitionSettings|null $acquisitionSettings */
     public function __construct(private DocumentAccessResolver $access, private PlatformOutbound $outbound,
         private DownloadStorageRepository $storage, private DocumentVersionRepository $versions,
         private BlobStore $blobs, private ArtifactGarbageCollector $gc, private FetchOutcomeBridge $bridge,
         private DownloadPolicy $policy, ProcessClock $clock,
-        ?PlatformChallengeResolver $challenges = null)
-    {
+        ?PlatformChallengeResolver $challenges = null,
+        private ?array $acquisitionSettings = null,
+    ) {
         $this->context = new DownloadContext($storage, $clock, $challenges);
         $this->desktop = new DesktopDownload($storage, $blobs, $policy, $clock, $this->context);
         $this->fallback = new DownloadFallback($clock, $this->desktop);
@@ -136,7 +138,7 @@ final readonly class DownloadHandler implements StageHandler
         }
         $rawProgress = $execution->lease()->checkpoint?->stageProgress;
         $progress = $rawProgress instanceof DownloadProgress ? $rawProgress : new DownloadProgress;
-        $settings = $this->context->acquisitionSettings();
+        $settings = $this->acquisitionSettings ?? DownloadContext::acquisitionSettings();
 
         $desktopOutcome = $this->desktop->handleDesktopTaskIfPresent($input, $head, $plan, $progress, $execution, $settings);
         if ($desktopOutcome !== null) {

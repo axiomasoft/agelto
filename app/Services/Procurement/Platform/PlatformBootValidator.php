@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Platform;
 
+use App\Dto\Procurement\Platform\Capabilities\SupportedDocumentAccessCapability;
 use App\Dto\Procurement\Platform\Capabilities\UnsupportedCapability;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\EndpointDefinition;
@@ -13,6 +14,7 @@ use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
 use App\Services\Procurement\Network\Contracts\DiagnosticCheck;
 use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
+use App\Settings\DocumentAcquisitionSettings;
 use Illuminate\Contracts\Config\Repository;
 use ReflectionClass;
 
@@ -72,6 +74,14 @@ final class PlatformBootValidator
                 };
                 if ($stage !== null) {
                     $this->requestFit($endpoint, $stage, $key, $process, $outbound);
+                }
+            }
+        }
+        if ($definition->documents instanceof SupportedDocumentAccessCapability && $definition->documents->settingsFields !== null) {
+            $fields = $definition->documents->settingsFields;
+            foreach ([$fields->mode, $fields->route, $fields->maxFailures, $fields->immediateFallback] as $field) {
+                if (! str_starts_with($field, $key.'_') || ! property_exists(DocumentAcquisitionSettings::class, $field)) {
+                    throw new InvalidPlatformDefinition($path.'.documents.settingsFields: invalid platform setting.');
                 }
             }
         }
