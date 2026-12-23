@@ -88,6 +88,9 @@ services:
   minio:
     image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
     ports: !reset []
+volumes:
+  pgsql_data:
+    name: agelto_${AGELTO_INSTANCE:?instance required}_pgsql_data
 secrets:
   local_postgres_password:
     file: ./local/secrets/${AGELTO_INSTANCE:?instance required}_postgres_password

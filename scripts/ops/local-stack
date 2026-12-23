@@ -6,10 +6,9 @@ instance=${AGELTO_INSTANCE:?Set AGELTO_INSTANCE to the local installation name}
 [[ $instance =~ ^[a-z][a-z0-9_-]{0,47}$ && -f local/$instance/.env ]] || { echo 'Invalid or missing local instance' >&2; exit 2; }
 case "$instance" in dev|prod|production|core_test|cd) echo 'Reserved project' >&2; exit 2 ;; esac
 [[ $(docker context show) == default && -z ${DOCKER_HOST:-} ]] || { echo 'Local Docker only' >&2; exit 2; }
-# Never inherit a development env file, CD image, or foreign database volume.
-compose=(env -u IMAGE_REGISTRY -u IMAGE_TAG -u PG_VOLUME_NAME -u COMPOSE_PROJECT_NAME
-    -u APP_PORT -u APP_BIND_ADDRESS -u APP_URL -u DB_DATABASE -u DB_USERNAME
-    -u INTEL_DB_DATABASE -u COMPOSE_PROFILES -u COMPOSE_FILE
+# Only the selected instance may provide application, storage and adapter settings.
+compose=(env -i "PATH=$PATH" "HOME=$HOME" "AGELTO_INSTANCE=$instance" DOCKER_CONTEXT=default
+    "DOCKER_CONFIG=${DOCKER_CONFIG:-$HOME/.docker}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$UID}"
     docker compose --env-file "local/$instance/.env" -p "agelto_$instance"
     -f docker-compose.prod.yml -f docker/compose.local.yml)
 if [[ -f docker/instances/$instance.yml ]]; then compose+=(-f "docker/instances/$instance.yml"); fi

@@ -37,6 +37,7 @@ class LocalStackTest(unittest.TestCase):
 
     def render(self, name, wrapper="local-stack"):
         env = dict(os.environ, AGELTO_INSTANCE=name, PG_VOLUME_NAME="foreign", DB_DATABASE="foreign",
+                   INTEL_DB_HOST="foreign", DOCUMENTS_MIN_FREE_BYTES="0", MINIO_BUCKET="foreign",
                    COMPOSE_PROJECT_NAME="foreign", IMAGE_TAG="foreign", EIS_LISTING_TRANSPORT="foreign")
         return json.loads(subprocess.check_output([self.root / "scripts/ops" / wrapper, "config", "--format", "json"],
                                                  cwd=self.root, env=env, stderr=subprocess.PIPE))
@@ -77,6 +78,17 @@ class LocalStackTest(unittest.TestCase):
             self.assertEqual(env["EIS_LISTING_TRANSPORT"], "desktop_browser")
             self.assertEqual(env["EIS_DETAIL_TRANSPORT"], "desktop_browser")
         self.assertEqual(legacy["services"]["postgres"]["secrets"][0]["source"], "eis_postgres_password")
+
+    def test_isolate_inherited_limits_endpoints_and_volume_overrides(self):
+        with (self.root / "local/trial/.env").open("a") as env:
+            env.write("PG_VOLUME_NAME=other_database\n")
+        config = self.render("trial")
+        self.assertEqual(config["volumes"]["pgsql_data"]["name"], "agelto_trial_pgsql_data")
+        for service in CONSUMERS:
+            env = config["services"][service]["environment"]
+            self.assertEqual(env["INTEL_DB_HOST"], "postgres")
+            self.assertEqual(env["DOCUMENTS_MIN_FREE_BYTES"], "10")
+            self.assertNotIn("foreign", env.values())
 
     def test_refuses_unknown_or_reserved_instances(self):
         for name in ("", "absent", "../trial", "core_test"):
