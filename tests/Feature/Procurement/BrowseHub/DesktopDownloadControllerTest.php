@@ -224,6 +224,25 @@ function seedPendingDesktopTask(
     return $task->id;
 }
 
+test('остановленный профиль и устаревшая станция не дают ёмкость по старому ACK', function (): void {
+    new DownloadFixtures($this->wire);
+    $station = provisionAppliedWorkstation('ws-stop', 'one');
+    $id = $station['workstation_id'];
+    $sync = app(WorkstationSyncService::class);
+    $capacity = fn () => BrowserProfileCapacity::forRoute(app(BrowseHubTaskReadRepository::class), $sync, 'default', 'eis-download', false)->profiles;
+    expect($capacity())->toBe(1);
+    $sync->setProfilesDesiredRunning($id, false);
+    expect($capacity())->toBe(0);
+    $sync->setProfilesDesiredRunning($id, true);
+    expect($capacity())->toBe(1);
+    $stale = now()->subMinutes(10);
+    DB::table(SchemaTables::table('profile_bindings'))->where('workstation_id', $id)->update(['last_seen_at' => $stale]);
+    DB::table(SchemaTables::table('workstations'))->where('id', $id)->update(['last_seen_at' => $stale]);
+    expect($capacity())->toBe(0);
+    $sync->desiredConfigForWorkstation($id);
+    expect($capacity())->toBe(1);
+});
+
 test('один снимок пула на расчёт и пустой опрос без повторного чтения, отзыв действует сразу', function (): void {
     new DownloadFixtures($this->wire);
     $one = provisionAppliedWorkstation('ws-one', 'one');
@@ -282,6 +301,15 @@ test('RPC получает реальную аренду и сохраняет �
         'Authorization' => 'Bearer '.$station['token'],
     ];
     $path = '/api/desktop/v1/centrifugo/rpc';
+    $sync = app(WorkstationSyncService::class);
+    $sync->setProfilesDesiredRunning($station['workstation_id'], false);
+    $this->postJson($path, $request, $headers)->assertOk()->assertJsonPath('result.data.status', 204);
+    $this->postJson('/api/browsehub/v1/tasks/next', [
+        'profile_name' => $station['profile_name'], 'route_pool_key' => 'eis-download',
+    ], $headers)->assertNoContent();
+    $this->postJson('/api/desktop/v1/downloads/next', $request['data'], $headers)->assertNoContent();
+    expect(DB::table(SchemaTables::table('tasks'))->where('id', $task)->value('attempts'))->toBe(0);
+    $sync->setProfilesDesiredRunning($station['workstation_id'], true);
     $this->postJson($path, $request, $headers)->assertOk()
         ->assertJsonPath('result.data.status', 200)
         ->assertJsonPath('result.data.body.task.id', $task)

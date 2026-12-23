@@ -142,6 +142,19 @@ final class AgeltoProcessCoreTaskGate implements TaskLeaseGate
     {
         $query = DB::table(SchemaTables::table('tasks').' as t')->where('t.id', $task->id);
         $this->applyClaimFilter($query, 't');
+        // The package also calls this hook on upload. A profile stop must only bar new leases.
+        // Check the actual assignment while the claim transaction holds the task lock.
+        if (request()->routeIs('browsehub.v1.tasks.next', 'desktop.v1.downloads.next',
+            'browsehub.v1.centrifugo.rpc', 'desktop.v1.centrifugo.rpc')) {
+            $query->whereExists(static function (Builder $binding): void {
+                $binding->selectRaw('1')
+                    ->from(SchemaTables::table('profile_bindings').' as b')
+                    ->join(SchemaTables::table('workstations').' as w', 'w.id', '=', 'b.workstation_id')
+                    ->whereColumn('b.workstation_id', 't.assigned_workstation_id')
+                    ->whereColumn('b.profile_name', 't.assigned_profile_name')
+                    ->whereRaw(BrowseHubTaskReadRepository::AVAILABLE_PROFILE);
+            });
+        }
 
         return $query->exists();
     }

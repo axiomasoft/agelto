@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Dto\Platforms\Eis\EisPolicy;
 use App\Dto\Platforms\Eis\EisSearchFilter;
+use App\Enums\Procurement\Platform\SourceTransport;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\User;
@@ -191,12 +193,30 @@ $check('EIS archive profile 1 and all 365 daily windows', static function (): bo
 
     return true;
 });
+$check('EIS listing and detail use BrowseHub without direct access', static function (): bool {
+    $policy = app(EisPolicy::class);
+
+    return $policy->listingTransport === SourceTransport::DesktopBrowser->value
+        && $policy->detailTransport === SourceTransport::DesktopBrowser->value
+        && ! $policy->listingDesktopAllowDirect && ! $policy->detailDesktopAllowDirect
+        && $policy->listingSourceMode === 'csv' && $policy->detailSourceMode === 'html';
+});
 $check('EIS station and seven distinct pool routes', static function () use ($annual): bool {
+    $policy = app(EisPolicy::class);
     $bindings = DB::selectOne(<<<'SQL'
         SELECT count(*) AS profiles, count(DISTINCT w.id) AS stations,
                count(DISTINCT r.id) FILTER (WHERE w.enabled AND r.enabled AND r.kind='proxy'
                  AND r.retired_at IS NULL AND p.retired_at IS NULL AND m.id IS NOT NULL
-                 AND b.metadata->>'driver_kind' IN ('chromium_cdp','yandex_mv3')) AS routes,
+                 AND b.metadata->>'driver_kind' IN ('chromium_cdp','yandex_mv3')
+                 AND coalesce(b.metadata->'allow_direct','false'::jsonb) = 'false'::jsonb
+                 AND NOT EXISTS (
+                    SELECT FROM (VALUES (?::text), (?::text)) AS stage(pool)
+                    WHERE NOT EXISTS (
+                        SELECT FROM pxm_route_profiles sp JOIN pxm_route_profile_members sm ON sm.profile_id=sp.id
+                        WHERE sp.tenant_key='system' AND sp.profile_key=stage.pool
+                          AND sp.retired_at IS NULL AND sm.route_id=r.id
+                    )
+                 )) AS routes,
                count(*) FILTER (WHERE b.apply_status='applied' AND b.applied_generation=b.desired_generation
                  AND b.metadata->'desired_running' = 'true'::jsonb
                  AND b.last_seen_at >= clock_timestamp() - interval '5 minutes'
@@ -207,7 +227,7 @@ $check('EIS station and seven distinct pool routes', static function () use ($an
         LEFT JOIN pxm_route_profiles p ON p.tenant_key='system' AND p.profile_key=w.route_pool_key
         LEFT JOIN pxm_route_profile_members m ON m.route_id=r.id AND m.profile_id=p.id
         WHERE b.namespace='eis'
-        SQL);
+        SQL, [$policy->listingDesktopRouteProfile, $policy->detailDesktopRouteProfile]);
     printf("INFO BrowseHub synced %d/%d\n", $bindings->synced, $bindings->profiles);
 
     return $bindings->stations === 1 && $bindings->profiles === 7 && $bindings->routes === 7
