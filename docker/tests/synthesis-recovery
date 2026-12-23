@@ -40,6 +40,9 @@ start_trial --network-alias trial-pg --tmpfs /var/lib/postgresql:size=1g \
 pg=${containers[0]}
 start_trial --entrypoint sleep -e SYNTHESIS_FIXTURE=isolated -e APP_ENV=local \
     -e APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= -e CACHE_STORE=array -e LOG_CHANNEL=stderr \
+    -e DB_HOST=trial-pg -e DB_DATABASE=synthesis_receipt -e DB_USERNAME=fixture -e DB_PASSWORD=fixture \
+    -e PROXYMA_WIRE_DIGEST_KEY=core-test-only-deterministic-wire-digest-key \
+    -v "$PWD/docker/tests/synthesis-receipt.php:/receipt.php:ro" \
     -e INTEL_DB_HOST=trial-pg -e INTEL_DB_USERNAME=fixture -e INTEL_DB_PASSWORD=fixture \
     -v "$PWD/docker/tests/synthesis-recovery.php:/trial.php:ro" "$image" infinity
 php=${containers[1]}
@@ -47,6 +50,9 @@ for ((n=0;n<60;n++)); do
     if docker exec "$pg" pg_isready -h 127.0.0.1 -U fixture >/dev/null; then break; fi
     sleep 1
 done
+docker exec "$pg" createdb -U fixture synthesis_receipt
+docker exec "$php" php artisan migrate --force --quiet
+docker exec "$php" php /receipt.php
 for mode in single group; do
     db=intel_synthesis_bench_$mode
     docker exec "$pg" createdb -U fixture "$db"
