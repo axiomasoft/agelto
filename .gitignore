@@ -140,3 +140,5 @@ project_context.txt
 /tools/desktop-worker/*.pem
 
 /local/cd/
+/local/eis/
+/local/eis-s3-capacity/

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+tag=${1:?provide a new local image tag}
+[[ $tag == local-eis-* ]]
+test -s public/build/manifest.json
+test -s vendor/autoload.php
+docker image inspect agelto_core_test_php:local >/dev/null
+for role in app worker-prepare; do
+    base=agelto_dev-app:latest
+    if [[ $role == worker-prepare ]]; then base=agelto_dev-horizon-prepare:latest; fi
+    docker image inspect "$base" >/dev/null
+    {
+        git ls-files -z -- app artisan bootstrap/*.php config database resources routes scripts composer.json composer.lock \
+            docker/php/entrypoint.d/10-secrets.sh docker/php/certs/russian-trusted-ca.pem docker/nginx/default.conf
+        printf '%s\0' public vendor docker/php/Dockerfile.eis-local docker/eis-local-schedule.php
+    } | tar --exclude='.git' --exclude='.env*' --exclude='*.crx' --exclude='auth.json' \
+        --exclude='*.key' --exclude='public/hot' --exclude='public/storage' --exclude='resources/corpus' \
+        --mode='a+rX,go-w' --owner=0 --group=0 -cf - --null -T - |
+        docker build --network=none --pull=false --build-arg BASE="$base" -f docker/php/Dockerfile.eis-local \
+            -t "agelto/$role:$tag" -
+done
