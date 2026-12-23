@@ -141,6 +141,8 @@ export default defineConfig({
                     items: [
                         { text: 'Раздел для разработчиков', link: '/dev/' },
                         { text: 'Локальный запуск', link: '/dev/getting-started' },
+                        { text: 'Локальный режим нескольких площадок', link: '/dev/runbooks/local-stack' },
+                        { text: 'Адаптер площадки', link: '/dev/platform-extension' },
                         { text: 'Обзор в схемах', link: '/dev/architecture-overview' },
                         { text: 'Архитектура', link: '/dev/architecture' },
                         { text: 'Процессы в схемах', link: '/dev/processes' },
@@ -162,6 +164,10 @@ export default defineConfig({
                         { text: 'Форматы и архивы', link: '/dev/parsing/formats-and-archives' },
                         { text: 'Барьеры дедупликации', link: '/dev/parsing/dedup-barriers' },
                         { text: 'Слои хранения', link: '/dev/parsing/storage-layers' },
+                        { text: 'Хранение документов и квитанций', link: '/dev/database' },
+                        { text: 'Повторный анализ по слепку', link: '/dev/document-synthesis' },
+                        { text: 'Допуск и очистка', link: '/dev/runbooks/document-retention' },
+                        { text: 'Приёмка и замеры', link: '/dev/synthesis-phase4' },
                         { text: 'Запуск только с ключом API', link: '/dev/parsing/api-key-only' },
                     ],
                 },
@@ -169,6 +175,7 @@ export default defineConfig({
                     text: 'ЕИС (zakupki.gov.ru)',
                     items: [
                         { text: 'Внутренняя кухня ЕИС', link: '/dev/eis/' },
+                        { text: 'Локальная проверка ЕИС', link: '/dev/runbooks/eis-local' },
                         { text: 'Периметр: TLS, Anubis, Varnish', link: '/dev/eis/perimeter-and-anubis' },
                         { text: 'Каналы, CSV-браузер и переключатели', link: '/dev/eis/channels-and-endpoints' },
                         { text: 'Сеть, прокси и RU VDS', link: '/dev/eis/network-and-proxies' },
