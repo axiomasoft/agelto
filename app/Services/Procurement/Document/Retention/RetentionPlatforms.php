@@ -15,7 +15,7 @@ final readonly class RetentionPlatforms
 
     public static function configured(): self
     {
-        $legacy = Config::string('documents.retention.platform');
+        $legacy = Config::string('documents.retention.platform', Config::string('platforms.legacy_document_platform'));
         $codes = Config::get('documents.retention.platforms') ?? [$legacy];
         if (! is_array($codes) || ! array_is_list($codes)) {
             return new self([]);
@@ -41,7 +41,7 @@ final readonly class RetentionPlatforms
                     || filter_var($host, FILTER_VALIDATE_IP) !== false || $host !== strtolower($host) || str_ends_with($host, '.')) {
                     continue 2;
                 }
-                if ($code !== $legacy || in_array($host, Config::array('documents.allowed_hosts'), true)) {
+                if ($code !== $legacy || in_array($host, Config::array('documents.allowed_hosts', $hosts), true)) {
                     $trusted[] = $host;
                 }
             }

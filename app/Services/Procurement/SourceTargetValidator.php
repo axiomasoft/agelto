@@ -10,6 +10,8 @@ use UnexpectedValueException;
 
 final readonly class SourceTargetValidator implements DocumentUrlPolicy
 {
+    public function __construct(private ?string $platformCode = null) {}
+
     public function assertDocumentUrl(string $url): void
     {
         $parts = parse_url($url);
@@ -53,17 +55,25 @@ final readonly class SourceTargetValidator implements DocumentUrlPolicy
     /** @return list<string> */
     private function allowedHosts(): array
     {
-        $hosts = config('documents.allowed_hosts');
+        $legacy = config()->string('platforms.legacy_document_platform');
+        $code = $this->platformCode ?? $legacy;
+        if (! preg_match('/^[a-z][a-z0-9_-]{0,31}$/D', $code)) {
+            throw new UnexpectedValueException('Invalid document platform.');
+        }
+        $hosts = config("platforms.$code.documents_allowed_hosts");
+        if ($code === $legacy) {
+            $hosts = config('documents.allowed_hosts', $hosts);
+        }
 
         if (! is_array($hosts) || $hosts === []) {
-            throw new UnexpectedValueException('documents.allowed_hosts must be a non-empty array.');
+            throw new UnexpectedValueException('Document hosts must be a non-empty array.');
         }
 
         $normalized = [];
 
         foreach ($hosts as $host) {
             if (! is_string($host) || $host === '') {
-                throw new UnexpectedValueException('documents.allowed_hosts must contain non-empty strings.');
+                throw new UnexpectedValueException('Document hosts must contain non-empty strings.');
             }
 
             $normalized[] = strtolower(rtrim($host, '.'));

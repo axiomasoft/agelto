@@ -422,6 +422,8 @@ test('загрузка двух подписанных частей в изол�
 test('полный цикл claim -> heartbeat -> бинарный upload > 1 MiB (обход EnforceJsonDepthMiddleware) -> 1 S3 PUT -> preCataloguedBlob -> consumed', function (): void {
     $f = new DownloadFixtures($this->wire);
     $ws = provisionAppliedWorkstation('ws-dl-1', 'pxm-dl1', namespace: $f->network->code);
+    // The fixture uses its own random namespace. Only two of the source's hosts belong to it.
+    config()->set('platforms.'.$f->network->code.'.documents_allowed_hosts', ['zakupki.gov.ru', 'filestore.zakupki.gov.ru']);
     config()->set('documents.disk', 's3');
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
@@ -459,7 +461,8 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
         ->assertJsonPath('task.expected_filename', 'Смета_01.pdf');
     $leaseAttempt = (int) $claimResp->json('task.lease_attempt');
     expect($claimResp->headers->get('Cache-Control'))->toContain('no-store')
-        ->and($claimResp->json('task.allowed_redirect_hosts'))->toContain('zakupki.gov.ru', 'filestore.zakupki.gov.ru');
+        ->and($claimResp->json('task.allowed_redirect_hosts'))->toContain('zakupki.gov.ru', 'filestore.zakupki.gov.ru')
+        ->not->toContain('storage.zakupki.gov.ru');
 
     $card = app(AgeltoBrowseHubTasks::class)->enqueueTextTaskForWork(
         workId: DB::transaction(fn () => ExecutionFixtures::detailWork())->value, platformCode: $f->network->code,
