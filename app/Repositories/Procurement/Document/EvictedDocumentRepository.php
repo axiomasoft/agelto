@@ -49,7 +49,7 @@ final readonly class EvictedDocumentRepository
         $rows = LedgerRow::all(<<<SQL
             SELECT d.status, v.id AS version_id, encode(v.content_hash,'hex') AS source_hash,
                 original.evicted_at IS NOT NULL AS evicted, (proof.payload IS NOT NULL OR rep.meta->'ir_required' IS NOT DISTINCT FROM 'true'::jsonb) AS has_proof,
-                COALESCE(proof.expires_at IS NULL AND proof.payload @> '{"exact":true,"structure_checked":true}'::jsonb
+                COALESCE(v.content_hash=rep.content_hash AND proof.expires_at IS NULL AND proof.payload @> '{"exact":true,"structure_checked":true}'::jsonb
                     AND proof.payload->>'prepared'=encode(rep.content_hash,'hex')
                     AND proof.payload->>'source'=encode(v.content_hash,'hex'),false) AS exact,
                 {$decision}

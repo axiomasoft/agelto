@@ -35,6 +35,7 @@ final class DocumentHolds
                       AND p.expires_at IS NULL AND p.payload->>'builder'=?
                       AND p.payload @> '{"exact":true,"structure_checked":true}'::jsonb
                       AND p.payload->>'source'=encode(v.content_hash,'hex')
+                      AND p.payload->>'prepared'=encode(v.content_hash,'hex')
                       AND p.payload->>'prepared'=(
                           SELECT encode(r.content_hash,'hex') FROM prc_document_representations r
                           WHERE r.document_version_id=v.id AND r.range_key='complete'

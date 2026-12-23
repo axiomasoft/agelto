@@ -7,6 +7,7 @@ namespace App\Repositories\Procurement\Document;
 use App\Dto\Procurement\Document\Storage\RepresentationRetentionCandidate;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Repositories\Procurement\Document\Storage\RetentionStorageSnapshot;
+use App\Repositories\Procurement\Estimate\Publication\EstimatePublicationReceipt;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -48,7 +49,8 @@ final readonly class RepresentationRetentionRepository
                 [$id, $candidate->replacementId]);
 
             $row = LedgerRow::one(self::selection().' AND x.id=?', [$days, $id]);
-            if ($row === null || self::candidate($row) != $candidate) {
+            if ($row === null || self::candidate($row) != $candidate
+                || (Config::boolean('intel.ir.enabled') && ! EstimatePublicationReceipt::matches($candidate->runId->value))) {
                 return false;
             }
 
@@ -87,6 +89,7 @@ final readonly class RepresentationRetentionRepository
                    a.id AS run_id, r.id AS replacement_id, rb.*, encode(rb.content_hash,'hex') AS hash,
                    jsonb_build_array({$storageRevision}, proof.payload)::text AS storage_revision
             FROM prc_expirable_representations(?) x
+            JOIN prc_document_representations previous ON previous.id=x.id
             JOIN prc_documents d ON d.id=x.document_id
             JOIN prc_document_versions v ON v.id=x.version_id
             JOIN prc_analysis_runs a ON a.id=v.published_analysis_run_id
@@ -100,7 +103,8 @@ final readonly class RepresentationRetentionRepository
             JOIN prc_document_blobs b ON b.id=x.blob_id
             JOIN prc_storage_reservations s ON s.id=b.id
             LEFT JOIN prc_document_version_runtime_states proof ON proof.document_version_id=v.id AND proof.namespace='document_ir_receipt'
-            WHERE ((NOT {$strict} AND proof.id IS NULL AND r.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb) OR ({$strict} AND proof.expires_at IS NULL AND proof.payload @> '{"exact":true,"structure_checked":true}'::jsonb
+            WHERE ((NOT {$strict} AND proof.id IS NULL AND previous.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb
+                AND r.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb) OR ({$strict} AND proof.expires_at IS NULL AND proof.payload @> '{"exact":true,"structure_checked":true}'::jsonb
                 AND proof.payload->>'source'=encode(v.content_hash,'hex') AND proof.payload->>'prepared'=encode(r.content_hash,'hex')))
               AND (rs.id IS NULL OR (rs.status='transferred' AND rs.repair_attempt_id IS NULL
                 AND rs.disk=rb.disk AND rs.object_key=rb.object_key AND rs.domain_id=rb.storage_domain_id))

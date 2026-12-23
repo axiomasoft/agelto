@@ -52,7 +52,7 @@ final readonly class BlobRetentionFixture
 
     public string $original;
 
-    public function __construct(string $scenario = 'ignore', ?string $body = null, ?Carbon $finished = null, string $summary = 'Протокол', bool $reversible = false)
+    public function __construct(string $scenario = 'ignore', ?string $body = null, ?Carbon $finished = null, string $summary = 'Протокол', bool $reversible = false, bool $sameDomain = false)
     {
         $procurement = Procurement::factory()->create();
         expect(DB::table('prc_platforms')->where('id', $procurement->platform_id)->value('code'))->toBe('eis');
@@ -90,7 +90,7 @@ final readonly class BlobRetentionFixture
 
             return;
         }
-        if ($reversible || $scenario === 'published') {
+        if (! $sameDomain && ($reversible || $scenario === 'published')) {
             $domain = DocumentStorageFixtures::domain(prefix: 'representation');
         }
         $text = DocumentStorageFixtures::upload($body ?? "[page:1]\nПротокол {$id}", $domain);

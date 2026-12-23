@@ -36,6 +36,7 @@ use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\BlobRetentionRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
+use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
 use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -43,6 +44,10 @@ use App\Services\PartitionCoverage;
 use App\Services\Procurement\Document\Retention\ArchiveMemberVerification;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
 use App\Services\Procurement\Document\Retention\DocumentBlobEviction;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Settings\DocumentAcquisitionSettings;
 use App\Support\Files\PipelineTemporaryFile;
@@ -56,6 +61,9 @@ use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\StoredDocumentFixtures;
+use Tests\Support\RefreshesIntelDatabase;
+
+uses(RefreshesIntelDatabase::class);
 
 pest()->group('document-storage-and-references');
 
@@ -106,12 +114,14 @@ final readonly class NestedRetentionFixture
         ));
 
         $domain = DocumentStorageFixtures::domain();
-        $this->original = '%PDF-retention-'.$id;
+        $plain = $scenario === 'plain';
+        $filename = $plain ? 'protocol.txt' : 'protocol.pdf';
+        $this->original = $plain ? "[page:1]\nПротокол приёмки" : '%PDF-retention-'.$id;
         $path = PipelineTemporaryFile::create(prefix: 'retention_', extension: 'zip');
         try {
             $zip = new ZipArchive;
             expect($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE))->toBeTrue();
-            $entry = $scenario === 'missing_path' ? 'docs/another.pdf' : 'docs/protocol.pdf';
+            $entry = $scenario === 'missing_path' ? 'docs/another.pdf' : 'docs/'.$filename;
             $bytes = match ($scenario) {
                 'different_hash' => str_replace('PDF', 'pdf', $this->original),
                 'different_size' => $this->original.'extra',
@@ -131,20 +141,23 @@ final readonly class NestedRetentionFixture
         DB::table('prc_documents')->where('id', $id)->update(['status' => 'expanded']);
         $this->document = Document::factory()->create([
             'procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id,
-            'parent_document_id' => $id, 'archive_depth' => 1, 'source_url' => null, 'title' => 'protocol.pdf',
+            'parent_document_id' => $id, 'archive_depth' => 1, 'source_url' => null, 'title' => $filename,
         ]);
         $id = $this->document->id;
         DB::table('prc_procurement_documents')->insert(['procurement_id' => $procurement->id, 'document_id' => $id, 'observed_at' => now()]);
         $this->version = DocumentStorageFixtures::observe(new DocumentHead($id, 1, null),
             DocumentStorageFixtures::upload($this->original, $domain),
-            new SourceDocumentMetadata('protocol.pdf', 'application/pdf', parentVersionId: $this->archive->id,
-                normalizedEntryPath: 'docs/protocol.pdf', childOrdinal: 0));
+            new SourceDocumentMetadata($filename, $plain ? 'text/plain' : 'application/pdf', parentVersionId: $this->archive->id,
+                normalizedEntryPath: 'docs/'.$filename, childOrdinal: 0));
         DB::table('prc_document_version_runtime_states')->insert([
             'document_version_id' => $this->archive->id, 'namespace' => 'archive_inventory',
-            'payload' => json_encode(['children' => [$id], 'skipped' => 0, 'expected' => 1, 'exclusions' => [], 'complete' => true], JSON_THROW_ON_ERROR),
+            'payload' => json_encode(['members_sha256_v1' => ArchiveInventory::digest($this->archive->id), 'children' => [$id], 'skipped' => 0, 'expected' => 1, 'exclusions' => [], 'complete' => true], JSON_THROW_ON_ERROR),
             'created_at' => now(), 'updated_at' => now(),
         ]);
-        $text = DocumentStorageFixtures::upload("[page:1]\nПротокол {$id}", $domain);
+        if ($plain) {
+            $domain = DocumentStorageFixtures::domain(prefix: 'representation');
+        }
+        $text = DocumentStorageFixtures::upload($plain ? $this->original : "[page:1]\nПротокол {$id}", $domain);
         $representationId = DB::transaction(function () use ($domain, $text): int {
             app(StorageCapacityRepository::class)->lockDomains([$domain]);
 
@@ -387,8 +400,9 @@ test('после отбора архив защищают закрепление
         'pinned' => DB::table('prc_documents')->where('id', $f->parent->id)->update(['retention_pinned_at' => now()]),
         'no_inventory' => DB::table('prc_document_version_runtime_states')->where('document_version_id', $f->archive->id)
             ->where('namespace', 'archive_inventory')->delete(),
-        'skipped', 'missing_child', 'wrong_count', 'excluded' => DB::table('prc_document_version_runtime_states')->where('document_version_id', $f->archive->id)
+        'skipped', 'missing_child', 'wrong_count', 'excluded', 'changed_digest', 'legacy_inventory' => DB::table('prc_document_version_runtime_states')->where('document_version_id', $f->archive->id)
             ->where('namespace', 'archive_inventory')->update(['payload' => json_encode([
+                ...($change === 'legacy_inventory' ? [] : ['members_sha256_v1' => $change === 'changed_digest' ? str_repeat('0', 64) : ArchiveInventory::digest($f->archive->id)]),
                 'complete' => true, 'children' => $change === 'missing_child' ? [] : [$f->document->id],
                 'expected' => $change === 'wrong_count' ? 2 : 1, 'exclusions' => $change === 'excluded' ? ['missing'] : [],
                 'skipped' => $change === 'skipped' ? 1 : 0,
@@ -398,7 +412,36 @@ test('после отбора архив защищают закрепление
     };
     expect($repo->claim($candidate, $policy))->toBeNull();
     Storage::disk($f->archive->blob->disk)->assertExists($f->archive->blob->objectKey);
-    $held = in_array($change, ['no_inventory', 'skipped', 'missing_child', 'wrong_count', 'excluded'], true);
+    $held = in_array($change, ['no_inventory', 'skipped', 'missing_child', 'wrong_count', 'excluded', 'changed_digest', 'legacy_inventory'], true);
     expect(app(DocumentBackpressure::class)->snapshot(report: true)->quarantineBytes)
         ->toBe($held ? $f->archive->blob->sizeBytes : 0);
-})->with(['pinned', 'child_pin', 'ready', 'no_inventory', 'missing_child', 'skipped', 'wrong_count', 'excluded']);
+})->with(['pinned', 'child_pin', 'ready', 'no_inventory', 'missing_child', 'skipped', 'wrong_count', 'excluded', 'changed_digest', 'legacy_inventory']);
+
+test('повтор без ZIP и исходника требует действующую квитанцию каждого вложения', function (bool $revoke): void {
+    config(['intel.ir.enabled' => true, 'documents.retention.enabled' => true,
+        'documents.retention.representations_enabled' => true, 'documents.retention.policy' => 'combined']);
+    $f = new NestedRetentionFixture('plain');
+    $sha = hash('sha256', $f->original);
+    $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $f->original, 'txt');
+    expect(app(DocumentIrProof::class)->publish($f->version->id, $sha, $sha, $ir))->toBeTrue();
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=1')->assertSuccessful();
+    app(DocumentBlobEviction::class)->afterScreening($f->version->id);
+    $rep = DB::table('prc_document_representations')->where('id', $f->run->representationId)->sole();
+    Storage::disk($rep->disk)->assertMissing($rep->storage_path);
+    Storage::disk($f->version->blob->disk)->assertMissing($f->version->blob->objectKey);
+    $archive = $f->archive->blob;
+    Storage::disk($archive->disk)->assertExists($archive->objectKey);
+    $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=1')->assertSuccessful();
+    if ($revoke) {
+        app(DocumentIrStore::class)->redact($sha);
+        $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+        Storage::disk($archive->disk)->assertExists($archive->objectKey);
+
+        return;
+    }
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
+    Storage::disk($archive->disk)->assertMissing($archive->objectKey);
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+    Storage::shouldReceive('disk')->never();
+    expect(app(AnalysisRepresentation::class)->text($f->run))->toBe($f->original);
+})->with([true, false]);

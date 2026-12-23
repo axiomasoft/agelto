@@ -31,6 +31,7 @@ use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Document\DocumentHeadChanged;
 use App\Exceptions\Procurement\Process\PublicationDeferred;
+use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -325,6 +326,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
             [$input->documentVersionId, json_encode([
                 'children' => $stored, 'skipped' => $result->skippedEntries, 'exclusions' => $result->exclusions,
                 'expected' => $count, 'complete' => $complete,
+                'members_sha256_v1' => ArchiveInventory::digest($input->documentVersionId),
             ], JSON_THROW_ON_ERROR)]);
 
         if (! $complete) {

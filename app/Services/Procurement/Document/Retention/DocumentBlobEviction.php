@@ -98,7 +98,9 @@ final readonly class DocumentBlobEviction
                 return false;
             }
         }
-        $this->blobs->verifyBlobReference($blob);
+        if ($candidate->representation != $blob) {
+            $this->blobs->verifyBlobReference($blob);
+        }
         if ($candidate->archive !== null && ! $this->members->verify($candidate)) {
             return false;
         }

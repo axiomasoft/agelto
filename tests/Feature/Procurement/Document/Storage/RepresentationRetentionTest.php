@@ -9,16 +9,21 @@ use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
 use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\DocumentRevision;
 use App\Enums\Procurement\Document\CoverageUnit;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
+use App\Models\Procurement\Estimate\Item;
 use App\Repositories\Procurement\Document\ArtifactGcRepository;
 use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\RepresentationRetentionRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
+use App\Repositories\Procurement\Estimate\Publication\EstimatePublicationReceipt;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\Retention\DocumentRepresentationEviction;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -26,6 +31,9 @@ use Illuminate\Support\Facades\Storage;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\StoredDocumentFixtures;
+use Tests\Support\RefreshesIntelDatabase;
+
+uses(RefreshesIntelDatabase::class);
 
 pest()->group('document-storage-and-references');
 
@@ -238,4 +246,25 @@ test('при обязательном IR прежнее представлени
     expect($repo->candidates(7, 1))->toBe([])
         ->and($repo->retireVerified($candidate, 7))->toBeFalse();
     $this->assertDatabaseHas('prc_document_representations', ['id' => $f->old]);
+});
+
+test('TTL сверяет результат публикации даже при доступном IR замены', function (): void {
+    config(['intel.ir.enabled' => true]);
+    $f = new RepresentationRetentionFixture;
+    $f->publish();
+    $sha = $f->version->blob->hash->hex;
+    $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, 'new', 'txt');
+    expect(app(DocumentIrProof::class)->publish($f->version->id, $sha, $f->live->hash->hex, $ir))->toBeTrue();
+    $this->artisan('documents:representations:gc')->expectsOutputToContain('eligible=1 archived=0')->assertSuccessful();
+    $this->artisan('documents:representations:gc --apply')->expectsOutputToContain('archived=0')->assertSuccessful();
+    $item = Item::factory()->create(['estimate_id' => DB::table('prc_estimates')->soleValue('id'), 'name' => 'Монтаж']);
+    DB::transaction(fn () => EstimatePublicationReceipt::recordLocked($f->run->id->value));
+    $items = DB::table('prc_estimate_items')->where('id', $item->id);
+    $items->update(['name' => 'Утрата']);
+    $this->artisan('documents:representations:gc --apply')->expectsOutputToContain('archived=0')->assertSuccessful();
+    $items->update(['name' => 'Монтаж']);
+    $this->artisan('documents:representations:gc --apply')->expectsOutputToContain('archived=1')->assertSuccessful();
+    $this->artisan('documents:representations:gc --apply')->expectsOutputToContain('archived=0')->assertSuccessful();
+    Storage::disk($f->live->disk)->assertExists($f->live->objectKey);
+    expect(app(DocumentIrProof::class)->recover($f->version->id, $sha, $f->live->hash->hex))->toBe('new');
 });

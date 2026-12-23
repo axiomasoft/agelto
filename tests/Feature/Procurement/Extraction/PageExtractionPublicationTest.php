@@ -15,6 +15,7 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
+use App\Repositories\Procurement\Estimate\Publication\EstimatePublicationReceipt;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
@@ -123,6 +124,7 @@ test('page split сохраняет переменное число строк �
         ->and(DB::table('prc_document_versions')->where('id', $run->documentVersionId)->value('published_analysis_run_id'))->toBe($run->id->value);
     expect(app(WorkFinalizer::class)->finish($lease, $outcome)->status->value)->toBe('lost_ownership')
         ->and(DB::table('prc_estimates')->count())->toBe(2);
+    expect(EstimatePublicationReceipt::matches($run->id->value))->toBe($fromIr);
     Http::assertNothingSent();
 })->with(['обычное чтение' => false, 'оригинал недоступен, восстановление представления из IR' => true]);
 

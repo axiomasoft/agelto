@@ -14,7 +14,9 @@ use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Process\Inputs\DownloadInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Cleanup\CleanupHandlerKey;
 use App\Enums\Procurement\Document\RetentionMode;
+use App\Repositories\Cleanup\CleanupPolicyRepository;
 use App\Repositories\Procurement\Document\Storage\RetentionStorageSnapshot;
 use App\Repositories\Procurement\Document\Storage\VerifiedPublication;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -323,6 +325,15 @@ final readonly class BlobRetentionRepository
     private function selection(BlobRetentionPolicy $policy): string
     {
         $strict = Config::boolean('intel.ir.enabled') ? 'TRUE' : 'FALSE';
+        // Original and prepared text can share the same object in documents.originals.
+        // Both policies must permit immediate release of the single current representation.
+        $jointRelease = 'FALSE';
+        if (Config::boolean('intel.ir.enabled') && Config::boolean('documents.retention.representations_enabled')) {
+            $representations = app(CleanupPolicyRepository::class)->get(CleanupHandlerKey::DocumentsNonEstimates);
+            if ($representations->active() && $representations->hours() === 0) {
+                $jointRelease = 'TRUE';
+            }
+        }
         $published = VerifiedPublication::predicate($policy);
         $fields = VerifiedPublication::FIELDS;
         $noBrowseHubReferences = ArtifactGcRepository::noBrowseHubReferencesSql();
@@ -397,7 +408,7 @@ final readonly class BlobRetentionRepository
             JOIN prc_storage_reservations s ON s.id=b.id AND s.status='transferred' AND s.domain_id=b.storage_domain_id
                 AND s.disk=b.disk AND s.object_key=b.object_key AND s.repair_attempt_id IS NULL
             WHERE b.deletion_marked_at IS NULL AND b.evicted_at IS NULL AND b.object_key='documents/uploads/'||b.id||'/object'
-              AND ((NOT {$strict} AND proof.id IS NULL AND rep.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb) OR ({$strict} AND d.status='expanded' AND proof.id IS NULL) OR ({$strict} AND d.status='prepared' AND proof.expires_at IS NULL AND proof.payload @> '{"exact":true,"structure_checked":true}'::jsonb
+              AND ((NOT {$strict} AND proof.id IS NULL AND rep.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb) OR ({$strict} AND d.status='expanded' AND proof.id IS NULL) OR ({$strict} AND d.status='prepared' AND v.content_hash=rep.content_hash AND proof.expires_at IS NULL AND proof.payload @> '{"exact":true,"structure_checked":true}'::jsonb
                    AND proof.payload->>'source'=encode(v.content_hash,'hex')
                    AND proof.payload->>'prepared'=encode(rep.content_hash,'hex')))
               AND (rs.id IS NULL OR (rs.status='transferred' AND rs.repair_attempt_id IS NULL
@@ -465,7 +476,8 @@ final readonly class BlobRetentionRepository
                   AND NOT EXISTS (SELECT FROM prc_document_versions other WHERE other.content_hash=v.content_hash AND other.id<>v.id)
                   AND NOT EXISTS (SELECT FROM prc_document_versions other WHERE other.blob_id=b.id AND other.id<>v.id)
                   AND (d.status='expanded' OR NOT EXISTS (SELECT FROM prc_document_versions child WHERE child.parent_version_id=v.id))
-                  AND NOT EXISTS (SELECT FROM prc_document_representations r WHERE r.blob_id=b.id)
+                  AND NOT EXISTS (SELECT FROM prc_document_representations r WHERE r.blob_id=b.id
+                      AND (NOT {$jointRelease} OR r.id IS DISTINCT FROM rep.id OR r.document_version_id<>v.id))
                   AND NOT EXISTS (SELECT FROM prc_ai_fixtures f WHERE f.document_id=d.id OR f.sha256=encode(b.content_hash,'hex'))
                   AND NOT EXISTS (SELECT FROM prc_ai_analyses x WHERE x.document_version_id=v.id AND (
                       (x.step<>'screening' AND (a.publication_status<>'published' OR x.analysis_run_id IS DISTINCT FROM a.id)) OR x.status<>'succeeded' OR x.finished_at IS NULL OR x.review_status='rejected'

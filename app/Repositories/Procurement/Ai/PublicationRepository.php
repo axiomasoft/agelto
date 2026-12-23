@@ -14,6 +14,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Estimate\Publication\EstimateMaterializationRepository;
+use App\Repositories\Procurement\Estimate\Publication\EstimatePublicationReceipt;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
@@ -21,6 +22,7 @@ use App\Services\Procurement\Extraction\Publication\EstimatePublisher;
 use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
 use App\Services\Procurement\Process\Diagnostics\AnalysisDiagnosticsSandbox;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 
 /** No transaction of its own. WorkFinalizer owns result, pointer, journal, outbox and slot release. */
@@ -95,6 +97,9 @@ final readonly class PublicationRepository implements StagePublicationPreparatio
         if (DB::update("UPDATE prc_analysis_runs SET publication_status='published',publication_digest=decode(?,'hex') WHERE id=? AND publication_status='unpublished' AND generation=?",
             [$result->digest->hex, $input->analysisRunId->value, $input->resultGeneration]) !== 1) {
             throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
+        if (Config::boolean('intel.ir.enabled')) {
+            EstimatePublicationReceipt::recordLocked($input->analysisRunId->value);
         }
         ($this->diagnosticsSandbox ?? new AnalysisDiagnosticsSandbox)->scheduleCleanupAfterCommit($input->analysisRunId->value);
 

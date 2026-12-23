@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Document\Storage;
 
 use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Enums\Procurement\Document\RetentionMode;
+use App\Repositories\Procurement\Estimate\Publication\EstimatePublicationReceipt;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
 use Illuminate\Support\Facades\Config;
@@ -14,6 +15,7 @@ use Illuminate\Support\Facades\Config;
 final class VerifiedPublication
 {
     public const string FIELDS = <<<'SQL'
+                   a.id AS publication_run_id,
                    CASE WHEN a.publication_status='published' THEN (rep.meta->'position_manifest')::text END AS positions,
                    CASE WHEN a.publication_status='published' THEN (SELECT jsonb_agg(item.analysis_provenance->>'source_anchor' ORDER BY e.id,item.row_index)::text
                        FROM prc_estimates e JOIN prc_estimate_items item ON item.estimate_id=e.id
@@ -33,7 +35,8 @@ final class VerifiedPublication
         $strings = array_values(array_filter($anchors, 'is_string'));
 
         return count(array_unique($strings)) === count($anchors)
-            && $manifest->missing($strings, windowed: true) === [];
+            && $manifest->missing($strings, windowed: true) === []
+            && EstimatePublicationReceipt::matches($row->string('publication_run_id'));
     }
 
     public static function predicate(BlobRetentionPolicy $policy): string
@@ -44,6 +47,12 @@ final class VerifiedPublication
         return $policy->mode === RetentionMode::Combined ? <<<SQL
             ({$strict} AND a.id=v.published_analysis_run_id AND a.publication_status='published'
             AND a.publication_digest IS NOT NULL AND a.screening_disposition='extract'
+            AND (SELECT p.to_run_id=a.id AND p.to_publication_digest=a.publication_digest
+                 FROM prc_analysis_promotions p WHERE p.document_version_id=v.id ORDER BY p.selection_revision DESC LIMIT 1)
+            AND EXISTS (SELECT FROM prc_ai_analyses x WHERE x.document_version_id=v.id AND x.analysis_run_id=a.id
+                AND x.step='extraction' AND x.superseded_at IS NULL AND x.status='succeeded' AND x.document_type='estimate'
+                AND x.result->'schema_version'='3'::jsonb AND x.result->>'analysis_run_id'=a.id::text
+                AND x.result->>'publication_digest'=encode(a.publication_digest,'hex'))
             AND rep.document_version_id=v.id AND rep.id=a.representation_id AND rep.content_hash=a.representation_hash
             AND rep.range_key='complete' AND rep.coverage_manifest_schema_version=1
             AND rep.coverage_manifest->'complete'='true'::jsonb AND rep.coverage_manifest->'missing'='[]'::jsonb

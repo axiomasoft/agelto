@@ -78,6 +78,7 @@ use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Document\PrepareFinalizer;
 use App\Repositories\Procurement\Document\PrepareStorageRepository;
+use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Network\OutboundOperationRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -772,7 +773,8 @@ test('03 §4: 2-уровневый рекурсивный ZIP с Win-1251 «См
 
     $inventory = json_decode(DB::table('prc_document_version_runtime_states')->where('document_version_id', $rootRevision->id)
         ->where('namespace', 'archive_inventory')->soleValue('payload'), true, flags: JSON_THROW_ON_ERROR);
-    expect($inventory['complete'])->toBeTrue()
+    expect($inventory['members_sha256_v1'])->toBe(ArchiveInventory::digest($rootRevision->id))
+        ->and($inventory['complete'])->toBeTrue()
         ->and($inventory['expected'])->toBe(2)
         ->and(array_column($inventory['exclusions'], 'path_sha256'))->toEqualCanonicalizing([
             hash('sha256', 'desktop.ini'), hash('sha256', 'signed.sig'),
