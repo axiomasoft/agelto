@@ -846,7 +846,7 @@ jobs:
         env:
           GOSU_PATH: ${{ steps.gosu.outputs.path }}
           REDIS_IMAGE: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
-          SILO_IMAGE: pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+          SILO_IMAGE: pgsty/silo:RELEASE.2026-12-16T00-00-00Z-distroless@sha256:48f08ae4e9e666cd609b71261c87d339b7f7b05ca9678296f5e19f954cc03cbb
         run: bash docker/scripts/ci-images-check.sh
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.trivy.outputs.cache-hit != 'true'

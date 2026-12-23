@@ -426,8 +426,9 @@ test('параллельный запуск llm:cost:rollup-daily на один 
             );
         }
 
-        $p1 = new Process([PHP_BINARY, base_path('artisan'), 'llm:cost:rollup-daily', '--date=2026-12-18'], base_path());
-        $p2 = new Process([PHP_BINARY, base_path('artisan'), 'llm:cost:rollup-daily', '--date=2026-12-18'], base_path());
+        $env = ['DB_DATABASE' => DB::connection()->getDatabaseName()];
+        $p1 = new Process([PHP_BINARY, base_path('artisan'), 'llm:cost:rollup-daily', '--date=2026-12-18'], base_path(), $env);
+        $p2 = new Process([PHP_BINARY, base_path('artisan'), 'llm:cost:rollup-daily', '--date=2026-12-18'], base_path(), $env);
         $p1->setTimeout(30)->start();
         $p2->setTimeout(30)->start();
         $p1->wait();

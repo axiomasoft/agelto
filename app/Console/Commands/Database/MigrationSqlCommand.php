@@ -9,7 +9,11 @@ use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Database\Events\TransactionCommitted;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Events\Dispatcher;
 use Illuminate\Filesystem\Filesystem;
 use Symfony\Component\Console\Attribute\AsCommand;
 
@@ -65,11 +69,29 @@ final class MigrationSqlCommand extends Command
 
         return $databases->usingConnection($connectionName, function () use ($databases, $migration): array {
             $connection = $databases->connection();
-            $queries = $connection->pretend(static function () use ($migration): void {
-                if (method_exists($migration, 'up')) {
-                    $migration->up();
+            // A migration with raw SQL only never builds a schema grammar; getSchemaBuilder() sets
+            // the default one, as the Migrator does before it decides on the transaction.
+            $grammar = $connection->getSchemaBuilder()->getConnection()->getSchemaGrammar();
+            $transactional = $migration->withinTransaction && $grammar->supportsSchemaTransactions();
+
+            // Inside a framework transaction nested calls only create savepoints.
+            $original = $connection->getEventDispatcher();
+            if (! $transactional) {
+                $connection->setEventDispatcher($this->transactionEvents($connection));
+            }
+            try {
+                $queries = $connection->pretend(static function () use ($migration): void {
+                    if (method_exists($migration, 'up')) {
+                        $migration->up();
+                    }
+                });
+            } finally {
+                if ($original === null) {
+                    $connection->unsetEventDispatcher();
+                } else {
+                    $connection->setEventDispatcher($original);
                 }
-            });
+            }
 
             // Schema reads (Schema::hasColumn and the like) are recorded too; they take no locks
             // and are not part of what the migration changes, so the script leaves them out.
@@ -78,13 +100,29 @@ final class MigrationSqlCommand extends Command
                 fn (array $query): string => $this->terminated($connection, $query['query'], $query['bindings']),
                 $writes,
             ));
-            // A migration with raw SQL only never builds a schema grammar; getSchemaBuilder() sets
-            // the default one, as the Migrator does before it decides on the transaction.
-            $grammar = $connection->getSchemaBuilder()->getConnection()->getSchemaGrammar();
-            $transactional = $migration->withinTransaction && $grammar->supportsSchemaTransactions();
 
             return $transactional && $statements !== [] ? ['BEGIN;', ...$statements, 'COMMIT;'] : $statements;
         });
+    }
+
+    /** PDO transaction boundaries are absent from pretend's query log. */
+    private function transactionEvents(Connection $connection): Dispatcher
+    {
+        $events = new Dispatcher;
+        $level = $connection->transactionLevel();
+        foreach ([
+            TransactionBeginning::class => ['BEGIN', $level + 1],
+            TransactionCommitted::class => ['COMMIT', $level],
+            TransactionRolledBack::class => ['ROLLBACK', $level],
+        ] as $event => [$sql, $boundary]) {
+            $events->listen($event, static function () use ($connection, $boundary, $sql): void {
+                if ($connection->transactionLevel() === $boundary) {
+                    $connection->logQuery($sql, []);
+                }
+            });
+        }
+
+        return $events;
     }
 
     /**

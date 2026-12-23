@@ -1032,7 +1032,6 @@ final readonly class CardDomHelper
 
         /** @var array<int, array{remaining: int, cell: array{text: string, lines: list<string>, isHeader: bool, colspan: int, rowspan: int}}> $activeSpans */
         $activeSpans = [];
-        /** @var array<string, int>|null $headerMap */
         $headerMap = null;
         /** @var array<string, array{code: string|null, name: string, value_type: string|null, values: list<string>, min: string|null, min_inclusive: bool|null, max: string|null, max_inclusive: bool|null, unit: string|null, mandatory: bool|null, filling_instruction: string|null}> $byKey */
         $byKey = [];
@@ -1118,31 +1117,28 @@ final readonly class CardDomHelper
             $codeRaw = $codeCell !== null && $codeCell['text'] !== '' ? $codeCell['text'] : $rowCodeAttr;
             $code = ($codeRaw !== '' && ! in_array($codeRaw, ['-', '—', '–'], true)) ? $codeRaw : null;
 
-            if ($name === '' && $lastKey !== null && $valueCell !== null && $valueCell['lines'] !== []) {
+            if ($name === '' && $lastKey !== null && isset($byKey[$lastKey]) && $valueCell !== null && $valueCell['lines'] !== []) {
                 $key = $lastKey;
+                $entry = $byKey[$lastKey];
             } elseif ($name !== '') {
                 $key = ($code ?? '').'|'.$name;
                 $lastKey = $key;
-                if (! isset($byKey[$key])) {
-                    $byKey[$key] = [
-                        'code' => $code,
-                        'name' => $name,
-                        'value_type' => null,
-                        'values' => [],
-                        'min' => null,
-                        'min_inclusive' => null,
-                        'max' => null,
-                        'max_inclusive' => null,
-                        'unit' => null,
-                        'mandatory' => null,
-                        'filling_instruction' => null,
-                    ];
-                }
+                $entry = $byKey[$key] ?? [
+                    'code' => $code,
+                    'name' => $name,
+                    'value_type' => null,
+                    'values' => [],
+                    'min' => null,
+                    'min_inclusive' => null,
+                    'max' => null,
+                    'max_inclusive' => null,
+                    'unit' => null,
+                    'mandatory' => null,
+                    'filling_instruction' => null,
+                ];
             } else {
                 continue;
             }
-
-            $entry = $byKey[$key];
 
             if ($valueCell !== null) {
                 $bounds = [
@@ -1191,7 +1187,7 @@ final readonly class CardDomHelper
 
     /**
      * @param  array<int, array{text: string, lines: list<string>, isHeader: bool, colspan: int, rowspan: int}>  $gridRow
-     * @return array<string, int>|null
+     * @return array{name: int, value: int, code?: int, unit?: int, value_type?: int, mandatory?: int, filling_instruction?: int}|null
      */
     private static function detectCharacteristicHeaderMap(array $gridRow): ?array
     {

@@ -51,9 +51,15 @@ test('чистая установка задаёт параметры хране
     };
 
     foreach ($expected as $table => $parameters) {
-        $actual = $options($table);
-        ksort($actual);
+        $relations = $table === 'prc_process_outbox'
+            ? array_column(DB::select('SELECT relid::regclass::text AS name FROM pg_partition_tree(?::regclass) WHERE isleaf', [$table]), 'name')
+            : [$table];
+        expect($relations)->not->toBeEmpty();
         ksort($parameters);
-        expect($actual)->toBe($parameters, $table);
+        foreach ($relations as $relation) {
+            $actual = $options($relation);
+            ksort($actual);
+            expect($actual)->toBe($parameters, $relation);
+        }
     }
 });

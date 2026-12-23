@@ -83,6 +83,29 @@ function intelSectionRow(string $synthesisId, string $epochMonth, array $overrid
     ], $overrides);
 }
 
+/** @return list<string> */
+function intelOwnedTables(): array
+{
+    return [
+        'intel_agent_calculations',
+        'intel_agent_selections',
+        'intel_archive_registry',
+        'intel_archive_takedowns',
+        'intel_document_ir',
+        'intel_document_sections',
+        'intel_document_syntheses',
+        'intel_entity_tags',
+        'intel_link_decisions',
+        'intel_lot_profiles',
+        'intel_package_membership_events',
+        'intel_package_reviews',
+        'intel_review_sentences',
+        'intel_saved_searches',
+        'intel_searchable_facts',
+        'intel_taxonomy_terms',
+    ];
+}
+
 test('AC-1: agelto_test и agelto_intel_test полностью изолированы по схемам, конфигу и обычному migrate', function (): void {
     $coreIntelTables = DB::connection('pgsql')->select(
         "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') AND relname LIKE 'intel_%'"
@@ -108,12 +131,7 @@ test('AC-1: agelto_test и agelto_intel_test полностью изолиров
 
     expect($coreIntelTables)->toBe([])
         ->and($intelCoreTables)->toBe([])
-        ->and($intelOwnedTables)->toBe([
-            'intel_archive_registry',
-            'intel_archive_takedowns',
-            'intel_document_sections',
-            'intel_document_syntheses',
-        ])
+        ->and($intelOwnedTables)->toBe(intelOwnedTables())
         ->and($extensions)->toBe(['pg_trgm', 'pgcrypto'])
         ->and(config('intel.payload.storage'))->toBe('inline_only')
         ->and(config('intel.payload.disk'))->toBe('intel_s3')
@@ -133,7 +151,7 @@ test('AC-1: agelto_test и agelto_intel_test полностью изолиров
 test('AC-2: партиционирование PG19, LZ4-сжатие, составной FK ON DELETE CASCADE и unique/check-ограничения работают физически', function (): void {
     $intel = DB::connection('intel');
 
-    // Обе таблицы партиционированы по RANGE (epoch_month).
+    // Все помесячные таблицы партиционированы по RANGE (epoch_month).
     $partitioned = $intel->select(<<<'SQL'
         SELECT c.relname, pt.partstrat, a.attname
         FROM pg_partitioned_table pt
@@ -150,6 +168,10 @@ test('AC-2: партиционирование PG19, LZ4-сжатие, сост�
     ], $partitioned))->toBe([
         ['table' => 'intel_document_sections', 'strategy' => 'r', 'column' => 'epoch_month'],
         ['table' => 'intel_document_syntheses', 'strategy' => 'r', 'column' => 'epoch_month'],
+        ['table' => 'intel_entity_tags', 'strategy' => 'r', 'column' => 'epoch_month'],
+        ['table' => 'intel_package_membership_events', 'strategy' => 'r', 'column' => 'epoch_month'],
+        ['table' => 'intel_review_sentences', 'strategy' => 'r', 'column' => 'epoch_month'],
+        ['table' => 'intel_searchable_facts', 'strategy' => 'r', 'column' => 'epoch_month'],
     ]);
 
     // Стартовые помесячные партиции [current_month - 1 .. +3] созданы миграцией.
@@ -453,7 +475,7 @@ test('AC-4: TestEnvironmentGuard отвергает prod agelto_intel и раз�
     }
 });
 
-test('откат миграции down() чисто удаляет 4 таблицы в правильном порядке и up() восстанавливает схему', function (): void {
+test('откат миграций Intel удаляет все таблицы в правильном порядке и up() восстанавливает схему', function (): void {
     expect(Artisan::call('migrate:rollback', [
         '--database' => 'intel',
         '--path' => 'database/migrations/intel',
@@ -480,5 +502,7 @@ test('откат миграции down() чисто удаляет 4 табли�
            AND c.relname LIKE 'intel_%'
            AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)"
     );
-    expect(count($restored))->toBe(4);
+    $names = array_column($restored, 'relname');
+    sort($names);
+    expect($names)->toBe(intelOwnedTables());
 });

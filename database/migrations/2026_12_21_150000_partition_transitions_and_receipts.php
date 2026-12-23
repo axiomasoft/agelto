@@ -25,31 +25,21 @@ return new class extends Migration
         DB::statement("SET LOCAL lock_timeout = '5s'");
 
         // 1. Освобождаем имена исходных таблиц, ограничений и индексов для cutover.
-        DB::statement('ALTER TABLE prc_process_projection_receipts DROP CONSTRAINT IF EXISTS prc_process_projection_receipts_event_id_fkey');
-        DB::statement('ALTER TABLE prc_process_projection_receipts RENAME TO prc_process_projection_receipts_legacy');
-        DB::statement('ALTER TABLE prc_process_projection_receipts_legacy RENAME CONSTRAINT prc_process_projection_receipts_pkey TO prc_process_projection_receipts_legacy_pkey');
-        DB::statement('ALTER TABLE prc_process_projection_receipts_legacy RENAME CONSTRAINT prc_process_projection_receipts_projector_key_fkey TO prc_process_projection_receipts_legacy_projector_key_fkey');
-        DB::statement('ALTER INDEX IF EXISTS prc_process_projection_receipts_event_idx RENAME TO prc_process_projection_receipts_legacy_event_idx');
+        // ADR 0012: транзакция сохраняет публичные имена при замене на PARTITION BY.
+        // FK и CHECK локальны для исходных таблиц и остаются на них до удаления.
+        DB::statement("-- squawk-ignore renaming-table\nALTER TABLE prc_process_projection_receipts RENAME TO prc_process_projection_receipts_legacy");
+        DB::statement("-- squawk-ignore renaming-object\nALTER TABLE prc_process_projection_receipts_legacy RENAME CONSTRAINT prc_process_projection_receipts_pkey TO prc_process_projection_receipts_legacy_pkey");
+        DB::statement("-- squawk-ignore renaming-object\nALTER INDEX IF EXISTS prc_process_projection_receipts_event_idx RENAME TO prc_process_projection_receipts_legacy_event_idx");
 
-        DB::statement('ALTER TABLE prc_process_transitions RENAME TO prc_process_transitions_legacy');
-        DB::statement('ALTER TABLE prc_process_transitions_legacy RENAME CONSTRAINT prc_process_transitions_pkey TO prc_process_transitions_legacy_pkey');
-        DB::statement('ALTER TABLE prc_process_transitions_legacy RENAME CONSTRAINT prc_process_transitions_work_id_fkey TO prc_process_transitions_legacy_work_id_fkey');
-        DB::statement('ALTER TABLE prc_process_transitions_legacy RENAME CONSTRAINT prc_process_transitions_run_id_fkey TO prc_process_transitions_legacy_run_id_fkey');
-        DB::statement('ALTER TABLE prc_process_transitions_legacy RENAME CONSTRAINT prc_process_transitions_control_id_fkey TO prc_process_transitions_legacy_control_id_fkey');
-        DB::statement('ALTER TABLE prc_process_transitions_legacy RENAME CONSTRAINT prc_process_transitions_incident_id_fkey TO prc_process_transitions_legacy_incident_id_fkey');
-        DB::statement('ALTER TABLE prc_process_transitions_legacy RENAME CONSTRAINT prc_process_transitions_details_schema_check TO prc_process_transitions_legacy_details_schema_check');
-        DB::statement('ALTER TABLE prc_process_transitions_legacy RENAME CONSTRAINT prc_process_transitions_entity_check TO prc_process_transitions_legacy_entity_check');
-        DB::statement('ALTER TABLE prc_process_transitions_legacy RENAME CONSTRAINT prc_process_transitions_entity_seq_check TO prc_process_transitions_legacy_entity_seq_check');
-        DB::statement('ALTER TABLE prc_process_transitions_legacy RENAME CONSTRAINT prc_process_transitions_details_schema_version_check TO prc_process_transitions_legacy_details_schema_version_check');
-        DB::statement('ALTER TABLE prc_process_transitions_legacy RENAME CONSTRAINT prc_process_transitions_schema_version_check TO prc_process_transitions_legacy_schema_version_check');
-        DB::statement('ALTER INDEX IF EXISTS prc_process_transitions_work_state_time_idx RENAME TO prc_process_transitions_legacy_work_state_time_idx');
-        DB::statement('ALTER INDEX IF EXISTS prc_process_transitions_occurred_idx RENAME TO prc_process_transitions_legacy_occurred_idx');
-        DB::statement('ALTER INDEX IF EXISTS prc_process_transitions_work_seq_unique RENAME TO prc_process_transitions_legacy_work_seq_unique');
-        DB::statement('ALTER INDEX IF EXISTS prc_process_transitions_run_seq_unique RENAME TO prc_process_transitions_legacy_run_seq_unique');
-        DB::statement('ALTER INDEX IF EXISTS prc_process_transitions_control_seq_unique RENAME TO prc_process_transitions_legacy_control_seq_unique');
-        DB::statement('ALTER INDEX IF EXISTS prc_process_transitions_incident_seq_unique RENAME TO prc_process_transitions_legacy_incident_seq_unique');
-        DB::statement('ALTER INDEX IF EXISTS prc_process_transitions_work_time_idx RENAME TO prc_process_transitions_legacy_work_time_idx');
-        DB::statement('ALTER INDEX IF EXISTS prc_process_transitions_run_time_idx RENAME TO prc_process_transitions_legacy_run_time_idx');
+        DB::statement("-- squawk-ignore renaming-table\nALTER TABLE prc_process_transitions RENAME TO prc_process_transitions_legacy");
+        DB::statement("-- squawk-ignore renaming-object\nALTER TABLE prc_process_transitions_legacy RENAME CONSTRAINT prc_process_transitions_pkey TO prc_process_transitions_legacy_pkey");
+        DB::statement("-- squawk-ignore renaming-object\nALTER INDEX IF EXISTS prc_process_transitions_work_state_time_idx RENAME TO prc_process_transitions_legacy_work_state_time_idx");
+        DB::statement("-- squawk-ignore renaming-object\nALTER INDEX IF EXISTS prc_process_transitions_work_seq_unique RENAME TO prc_process_transitions_legacy_work_seq_unique");
+        DB::statement("-- squawk-ignore renaming-object\nALTER INDEX IF EXISTS prc_process_transitions_run_seq_unique RENAME TO prc_process_transitions_legacy_run_seq_unique");
+        DB::statement("-- squawk-ignore renaming-object\nALTER INDEX IF EXISTS prc_process_transitions_control_seq_unique RENAME TO prc_process_transitions_legacy_control_seq_unique");
+        DB::statement("-- squawk-ignore renaming-object\nALTER INDEX IF EXISTS prc_process_transitions_incident_seq_unique RENAME TO prc_process_transitions_legacy_incident_seq_unique");
+        DB::statement("-- squawk-ignore renaming-object\nALTER INDEX IF EXISTS prc_process_transitions_work_time_idx RENAME TO prc_process_transitions_legacy_work_time_idx");
+        DB::statement("-- squawk-ignore renaming-object\nALTER INDEX IF EXISTS prc_process_transitions_run_time_idx RENAME TO prc_process_transitions_legacy_run_time_idx");
 
         // 2. Создаём партиционированную prc_process_transitions (месячные партиции по occurred_at).
         // Дублирующий prc_process_transitions_occurred_idx удалён: PK (occurred_at, event_id) покрывает тот же ключ.
@@ -57,10 +47,10 @@ return new class extends Migration
             CREATE TABLE prc_process_transitions (
               event_id uuid NOT NULL,
               entity_kind text NOT NULL,
-              work_id uuid NULL REFERENCES prc_process_work(id),
-              run_id uuid NULL REFERENCES prc_process_runs(id),
-              control_id uuid NULL REFERENCES prc_control_scopes(id),
-              incident_id uuid NULL REFERENCES prc_process_incidents(id),
+              work_id uuid NULL CONSTRAINT prc_process_transitions_work_id_fkey REFERENCES prc_process_work(id),
+              run_id uuid NULL CONSTRAINT prc_process_transitions_run_id_fkey REFERENCES prc_process_runs(id),
+              control_id uuid NULL CONSTRAINT prc_process_transitions_control_id_fkey REFERENCES prc_control_scopes(id),
+              incident_id uuid NULL CONSTRAINT prc_process_transitions_incident_id_fkey REFERENCES prc_process_incidents(id),
               entity_seq bigint NOT NULL,
               previous_state text NULL,
               new_state text NOT NULL,
@@ -96,7 +86,7 @@ return new class extends Migration
         // 3. Создаём партиционированную prc_process_projection_receipts (дневные партиции по event_occurred_at, без FK ON DELETE RESTRICT).
         DB::statement(<<<'SQL'
             CREATE TABLE prc_process_projection_receipts (
-              projector_key text NOT NULL REFERENCES prc_process_projection_states(projector_key),
+              projector_key text NOT NULL CONSTRAINT prc_process_projection_receipts_projector_key_fkey REFERENCES prc_process_projection_states(projector_key),
               event_occurred_at timestamptz NOT NULL,
               event_id uuid NOT NULL,
               applied_generation bigint NOT NULL DEFAULT 1,
@@ -146,7 +136,7 @@ return new class extends Migration
         $legacyMonths = DB::select(<<<'SQL'
             SELECT DISTINCT date_trunc('month', occurred_at AT TIME ZONE 'UTC')::date AS month_utc
             FROM prc_process_transitions_legacy
-            WHERE occurred_at >= clock_timestamp() - interval '90 days'
+            WHERE occurred_at >= transaction_timestamp() - interval '90 days'
             ORDER BY 1
             SQL);
         foreach ($legacyMonths as $row) {
@@ -164,7 +154,7 @@ return new class extends Migration
             SELECT DISTINCT date_trunc('day', t.occurred_at AT TIME ZONE 'UTC')::date AS day_utc
             FROM prc_process_projection_receipts_legacy r
             JOIN prc_process_transitions_legacy t ON t.event_id = r.event_id
-            WHERE t.occurred_at >= clock_timestamp() - interval '7 days'
+            WHERE t.occurred_at >= transaction_timestamp() - interval '7 days'
             ORDER BY 1
             SQL);
         foreach ($legacyDays as $row) {
@@ -193,7 +183,7 @@ return new class extends Migration
               entity_seq, previous_state, new_state, reason_code, actor_kind,
               actor_id, generation, details, details_schema_version, occurred_at, schema_version
             FROM prc_process_transitions_legacy
-            WHERE occurred_at >= clock_timestamp() - interval '90 days'
+            WHERE occurred_at >= transaction_timestamp() - interval '90 days'
             SQL);
 
         DB::statement(<<<'SQL'
@@ -205,12 +195,26 @@ return new class extends Migration
             FROM prc_process_projection_receipts_legacy r
             JOIN prc_process_transitions_legacy t ON t.event_id = r.event_id
             LEFT JOIN prc_process_projection_states s ON s.projector_key = r.projector_key
-            WHERE t.occurred_at >= clock_timestamp() - interval '7 days'
-            ON CONFLICT (projector_key, event_occurred_at, event_id) DO NOTHING
+            WHERE t.occurred_at >= transaction_timestamp() - interval '7 days'
             SQL);
 
-        DB::statement('DROP TABLE prc_process_projection_receipts_legacy');
-        DB::statement('DROP TABLE prc_process_transitions_legacy');
+        // Both source tables remain locked, with their original FK, until both windows reconcile.
+        DB::unprepared(<<<'SQL'
+            DO $$
+            BEGIN
+                IF (SELECT count(*) FROM prc_process_transitions_legacy
+                    WHERE occurred_at >= transaction_timestamp() - interval '90 days')
+                    <> (SELECT count(*) FROM prc_process_transitions)
+                OR (SELECT count(*) FROM prc_process_projection_receipts_legacy r
+                    JOIN prc_process_transitions_legacy t ON t.event_id = r.event_id
+                    WHERE t.occurred_at >= transaction_timestamp() - interval '7 days')
+                    <> (SELECT count(*) FROM prc_process_projection_receipts) THEN
+                    RAISE EXCEPTION 'Incomplete transition or receipt migration';
+                END IF;
+            END $$;
+            SQL);
+        DB::statement("-- squawk-ignore ban-drop-table\nDROP TABLE prc_process_projection_receipts_legacy");
+        DB::statement("-- squawk-ignore ban-drop-table\nDROP TABLE prc_process_transitions_legacy");
     }
 
     public function down(): void

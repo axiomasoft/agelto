@@ -225,7 +225,7 @@ services:
       retries: 30
 
   object-storage:
-    image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+    image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z-distroless@sha256:48f08ae4e9e666cd609b71261c87d339b7f7b05ca9678296f5e19f954cc03cbb
     command: [server, /data]
     environment:
       MINIO_ROOT_USER: core_test
@@ -233,7 +233,7 @@ services:
     volumes: [core-objects:/data]
     networks: [core]
     healthcheck:
-      test: [CMD, curl, -fsS, http://127.0.0.1:9000/minio/health/live]
+      test: [CMD, /usr/bin/silo, healthcheck, live]
       interval: 3s
       timeout: 3s
       retries: 30

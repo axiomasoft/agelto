@@ -81,7 +81,9 @@ trait RefreshesIntelDatabase
         }
 
         if (! TestDatabaseBaseline::isPristine($connection)) {
-            TestDatabaseBaseline::restore($connection);
+            if (! TestDatabaseBaseline::restore($connection)) {
+                unset(self::$intelDatabaseMigrated[$connection->getDatabaseName()]);
+            }
         }
     }
 

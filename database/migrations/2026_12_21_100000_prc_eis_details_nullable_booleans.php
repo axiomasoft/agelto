@@ -13,17 +13,29 @@ return new class extends Migration
 {
     public function up(): void
     {
+        DB::statement("SET LOCAL lock_timeout = '5s'");
         DB::statement(<<<'SQL'
+            -- Preserve existing values. A missing observation must no longer become explicit false.
             ALTER TABLE prc_eis_details
+                -- squawk-ignore ban-drop-default
                 ALTER COLUMN bid_security_required DROP DEFAULT,
+                -- squawk-ignore ban-drop-not-null
                 ALTER COLUMN bid_security_required DROP NOT NULL,
+                -- squawk-ignore ban-drop-default
                 ALTER COLUMN performance_security_required DROP DEFAULT,
+                -- squawk-ignore ban-drop-not-null
                 ALTER COLUMN performance_security_required DROP NOT NULL,
+                -- squawk-ignore ban-drop-default
                 ALTER COLUMN is_smp_only DROP DEFAULT,
+                -- squawk-ignore ban-drop-not-null
                 ALTER COLUMN is_smp_only DROP NOT NULL,
+                -- squawk-ignore ban-drop-default
                 ALTER COLUMN anti_dumping_applied DROP DEFAULT,
+                -- squawk-ignore ban-drop-not-null
                 ALTER COLUMN anti_dumping_applied DROP NOT NULL,
+                -- squawk-ignore ban-drop-default
                 ALTER COLUMN treasury_support DROP DEFAULT,
+                -- squawk-ignore ban-drop-not-null
                 ALTER COLUMN treasury_support DROP NOT NULL
             SQL);
     }

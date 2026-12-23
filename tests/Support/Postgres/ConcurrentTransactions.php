@@ -170,7 +170,12 @@ config(['database.connections.pgsql.database' => 'agelto_test']);
 \Tests\Support\TestEnvironmentGuard::assertBootstrapTestDatabase(\$app);
 \Tests\Support\TestEnvironmentGuard::assertIsolatedTestFilesystem(\$app);
 if ({$tokenExport} !== false) {
-    config(['database.connections.pgsql.database' => {$databaseExport}]);
+    config([
+        'database.connections.pgsql.database' => {$databaseExport},
+        'database.connections.intel.database' => \Tests\Support\TestIdentity::forToken({$tokenExport})->intelDatabase(),
+    ]);
+    \Illuminate\Support\Facades\DB::purge('intel');
+    \Tests\Support\TestEnvironmentGuard::assertActiveIntelDatabase(\$app);
     \Illuminate\Support\Facades\DB::purge('pgsql');
     \Tests\Support\TestEnvironmentGuard::assertParallelTestDatabase(\$app, {$databaseExport}, {$tokenExport});
 }

@@ -113,8 +113,9 @@ dev-данные не являются источником истины.
 Образы `minio/minio` и `minio/mc` пропали с Docker Hub, а `quay.io/minio` не отдаёт их анонимно.
 Стек переведён на Silo (`pgsty/silo`), поддерживаемый форк MinIO community edition. Имя
 сервиса `minio`, переменные `MINIO_*`, секрет `minio_root_password`, порты и volume
-`minio_data` не менялись. Клиент `mc` в PHP-образе берётся из того же образа Silo
-(`/usr/bin/mcli`).
+`minio_data` не менялись. Сервер использует сборку distroless и встроенную проверку
+`silo healthcheck live`. В PHP-образ из обычной сборки того же релиза копируется только
+клиент `mc` (`/usr/bin/mcli`).
 
 1. Сделайте резервную копию объектов (`mc mirror` текущего состояния в отдельное место) по
    [процедуре бэкапа](../../operators/production/backups.md).

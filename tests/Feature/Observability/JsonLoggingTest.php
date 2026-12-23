@@ -5,11 +5,14 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+use Monolog\Handler\RotatingFileHandler;
 use Tests\Support\Doubles\RecordsTraceIdJob;
 
 function jsonLogPath(): string
 {
-    return Log::channel('json_file')->getHandlers()[0]->getUrl();
+    $daily = new RotatingFileHandler(config('logging.channels.json_file.path'));
+
+    return $daily->getUrl() ?? throw new LogicException('Missing daily log path.');
 }
 
 beforeEach(function () {

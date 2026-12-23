@@ -30,10 +30,10 @@ test('список промтов показывает идентифициру�
 
     Livewire::test(ListPrompts::class)
         ->assertCanSeeTableRecords([$prompt])
-        ->assertSee('Scope')
-        ->assertSee('Key')
-        ->assertSee('Step')
-        ->assertSee('Protected');
+        ->assertSee('Область действия')
+        ->assertSee('Ключ')
+        ->assertSee('Шаг')
+        ->assertSee('Защита');
 });
 
 test('список промтов фильтруется по ключу шагу типу и признакам', function (): void {
@@ -94,7 +94,7 @@ test('карточка показывает полное тело и все ве
 
     Livewire::test(ViewPrompt::class, ['record' => $second->getKey()])
         ->assertSee('Полное новое тело промта')
-        ->assertSee('Version History')
-        ->assertSee('Version')
-        ->assertSee('Canonical');
+        ->assertSee('История версий')
+        ->assertSee('Версия')
+        ->assertSee('Каноническая');
 });

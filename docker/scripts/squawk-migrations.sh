@@ -19,7 +19,10 @@ sql_dir=$(mktemp -d)
 trap 'rm -rf "$sql_dir"' EXIT
 
 for migration in "$@"; do
-    php artisan db:migration-sql "$migration" > "$sql_dir/$(basename "$migration" .php).sql"
+    if ! php artisan db:migration-sql "$migration" > "$sql_dir/$(basename "$migration" .php).sql"; then
+        printf 'Failed to render SQL for %s\n' "$migration" >&2
+        exit 1
+    fi
 done
 
 "${SQUAWK:-squawk}" --config .squawk.toml "$sql_dir"/*.sql

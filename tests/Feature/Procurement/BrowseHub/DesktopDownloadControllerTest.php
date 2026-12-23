@@ -1039,6 +1039,10 @@ test('перекрывающийся upload сериализуется в Postgr
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
 
+    // Отдельное соединение должно видеть committed claim во время PUT.
+    while (DB::transactionLevel() > 0) {
+        DB::commit();
+    }
     config(['database.connections.upload_peer' => config('database.connections.pgsql')]);
     $peer = new UploadLockGuard(DB::connection('upload_peer'), app(LocksOptions::class));
 

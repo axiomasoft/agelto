@@ -83,7 +83,7 @@ test('Horizon и издатель сохраняют маршруты, поря�
     }
 
     $groups = ['process-ai-extraction', 'process-ai-lsr_rim', 'process-ai-lsr_bim', 'process-ai-ks2_ks3',
-        'process-ai-vor_p11', 'process-ai-os_ssrss', 'process-ai-kac_comm'];
+        'process-ai-vor_p11', 'process-ai-os_ssrss', 'process-ai-kac_comm', 'process-ai-tech-spec'];
     $ai = $horizon['defaults']['supervisor-process-ai'];
     expect(ExtractionQueueGroup::queues())->toBe($groups)
         ->and($process['queue_groups'])->toBe($enabled ? ['extraction' => ExtractionQueueGroup::class] : [])

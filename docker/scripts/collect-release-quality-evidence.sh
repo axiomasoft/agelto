@@ -51,7 +51,8 @@ run_test() (
     local name=$1
     shift
 
-    local php=(php -d memory_limit=1G)
+    # Select the isolated temp directory before Pest enumerates a large suite.
+    local php=(php -d memory_limit=1G -d "auto_prepend_file=$app_root/tests/prepare-root.php")
     local subproc_dir=""
     local subproc_run_id=""
     local subproc_sha=""

@@ -9,6 +9,7 @@ use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Projection\ProjectionApplyStatus;
 use App\Enums\Procurement\Process\Projection\RebuildStatus;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
+use App\Repositories\Procurement\Process\Projection\TransitionRetentionRepository;
 use App\Repositories\Storage\PartitionRepository;
 use App\Services\PartitionCoverage;
 use App\Services\Procurement\Process\Projection\MetricProjector;
@@ -408,4 +409,13 @@ test('откат: down() возвращает unpartitioned схему с FK ON 
         ->and(DB::selectOne("SELECT relkind FROM pg_class WHERE oid = 'public.prc_process_projection_receipts'::regclass")?->relkind)->toBe('p')
         ->and(DB::selectOne("SELECT confdeltype FROM pg_constraint WHERE conrelid = 'public.prc_process_projection_receipts'::regclass AND confrelid = 'public.prc_process_transitions'::regclass AND contype = 'f'"))->toBeNull()
         ->and(DB::selectOne("SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'prc_process_transitions_occurred_idx'"))->toBeNull();
+});
+
+test('архив принимает имя со схемой и без неё, отклоняет неполные и составные имена', function (): void {
+    $repository = app(TransitionRetentionRepository::class);
+    expect($repository->partitionRowCount('public.prc_process_transitions'))
+        ->toBe($repository->partitionRowCount('prc_process_transitions'));
+    foreach (['', '.part', 'public.', 'a.b.c', 'public."part"', "part\n"] as $invalid) {
+        expect(fn () => $repository->partitionRowCount($invalid))->toThrow(RuntimeException::class, 'Invalid partition identifier');
+    }
 });

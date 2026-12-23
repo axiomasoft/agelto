@@ -97,11 +97,6 @@ return new class extends Migration
                 FOREIGN KEY (recipe_hash) REFERENCES prc_analysis_recipes (recipe_hash)
                 NOT VALID
             SQL);
-
-        DB::statement(<<<'SQL'
-            ALTER TABLE prc_analysis_runs
-                VALIDATE CONSTRAINT prc_analysis_runs_recipe_hash_fkey
-            SQL);
     }
 
     public function down(): void

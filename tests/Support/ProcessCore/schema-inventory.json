@@ -421,7 +421,7 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "1fe43da325ad3bf58c7e3be53aa589fe6c69c14757a4dffa5c6c367cf4f4eb30",
+            "migration_sha256": "41cd5db547b42468ac7e081e98ab516201dbf0518d28bb60941d5a30ef557780",
             "ddl_sha256": "5e60ef2752a4f8d7e5c3c590248d7e51373365ecca93608b5ce14de44a009f9d",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
@@ -1176,7 +1176,7 @@
         },
         {
             "path": "database/migrations/2026_12_18_130000_create_discovery_schema.php",
-            "sha256": "e466bb4e58ed7b847d0eaabb44e99e8d369c1e4860dc2b5ca022dc8a645cb20f",
+            "sha256": "30ae351c997437d7ea95d570e3b05bf9e95462c5cafbb7d85598e8661206b559",
             "action": "keep",
             "owner_item": "W2",
             "reason": "Схема Discovery, история выборок, вызовов и решений."
@@ -1190,7 +1190,7 @@
         },
         {
             "path": "database/migrations/2026_12_18_130100_create_ops_supervisor_settings.php",
-            "sha256": "6c9405ca8e00f3783c100c88abd6eb2055782f28fbed8b42d1235649b697ba0f",
+            "sha256": "869610ad72d0234468c780d47ac0b25c0df5f752566417c4b7badfed3faae29c",
             "action": "keep",
             "owner_item": "W2",
             "reason": "Начальные настройки наблюдения Ops."
@@ -1211,14 +1211,14 @@
         },
         {
             "path": "database/migrations/2026_12_20_100000_analysis_recipes_add_hash.php",
-            "sha256": "66004462d04cc1f0a1881fd1f73849d4bd64cde501a841cea41bbe7e25d51572",
+            "sha256": "15505c3e91305912541c11236220a0ca1bd04a79f97b35718a026c334d92ab45",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Словарь неизменяемых рецептов анализа, backfill по существующему recipe_hash, переходный sync-триггер и внешний ключ."
         },
         {
             "path": "database/migrations/2026_12_20_110000_operational_retention_tuning.php",
-            "sha256": "07c8217e24210d45831cf82572922251c63babbc1c29e2a7bdf67766cc698ba8",
+            "sha256": "976724e8a699891fdb772976af38258cb4f170dce5ec91f32f844e542f9305ce",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Partial TTL-индексы для 4 операционных таблиц (admission_groups, storage_reservations, bh_tasks, detail_snapshots) и параметры хранения prc_admission_groups (fillfactor=75, autovacuum_vacuum_scale_factor=0.01)."
@@ -1232,21 +1232,21 @@
         },
         {
             "path": "database/migrations/2026_12_20_130000_analysis_recipes_drop_json.php",
-            "sha256": "ba8aeaef4fdf816c7b3bd1f066f197be400b86ab26e468237421dffb72db426c",
+            "sha256": "1dd70bcffc2ffe74c33a051ad38d181f42b057e474636618e5ba1aadcdbc34ed",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Удаление дублирующей колонки prc_analysis_runs.recipe_json и переходного sync-триггера после fail-closed проверки 100% соответствия prc_analysis_recipes."
         },
         {
             "path": "database/migrations/2026_12_21_100000_prc_eis_details_nullable_booleans.php",
-            "sha256": "57fb48025ed64babcefdbbd51a35747070af8a767ab89b2174d8d4b5b07545cc",
+            "sha256": "9e9f771827982f1d8d759bead9f8e04236f290ca4bf9c41c840685c3df200b7d",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Снятие NOT NULL и DEFAULT false с 5 булевых флагов prc_eis_details (bid_security_required, performance_security_required, is_smp_only, anti_dumping_applied, treasury_support) для различения NULL (не наблюдалось) и false (явно не требуется)."
         },
         {
             "path": "database/migrations/2026_12_21_110000_partition_prc_process_outbox.php",
-            "sha256": "cf02679cbe98b4052fdfa86fad9eff30b9cdb665a77654b6a49a6afd4d2cd985",
+            "sha256": "282b054c1f0aad12b50066ffe9cc404493fb08846611187ebb09d02c8db543fa",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Дневное партиционирование prc_process_outbox по RANGE (created_at) с PK (created_at, message_id), глобальная таблица идемпотентности prc_process_outbox_dedup, DLQ prc_process_outbox_dead и частичный индекс (dedup_key) WHERE published_at IS NULL."
@@ -1260,35 +1260,35 @@
         },
         {
             "path": "database/migrations/2026_12_21_130000_create_projection_checkpoints_and_tune_transition_indexes.php",
-            "sha256": "fa65a5dc17f52cda4360595225571eba909c4b4b63db0db2a402179e8344b1f9",
+            "sha256": "372ba2a447e8b9d0c5f7d7c8be4775b94148d1be413beb1c42b1c6fc5a990afe",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Неизменяемые checkpoint-снимки проекций (prc_process_projection_checkpoints) и перевод prc_process_transitions_run_time_idx / work_time_idx в частичные индексы WHERE run_id/work_id IS NOT NULL по ADR 0012 (M3.1)."
         },
         {
             "path": "database/migrations/2026_12_21_140000_update_prc_bids_lot_unique_indexes.php",
-            "sha256": "258f659d809439fe7b6379147f4a271c7d2f8a7d5b9603066262020b1b96091f",
+            "sha256": "2dc74383491909e5d54e04e7fe846a366e2e8a2ffa200c9547d7e93a50113a5a",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Включение lot_id с NULLS NOT DISTINCT в оба частичных UNIQUE-индекса prc_bids (prc_bids_identified_participant_unique и prc_bids_anonymous_participant_unique) для поддержки подачи одного участника на разные лоты без PG 23505 (H1b.2)."
         },
         {
             "path": "database/migrations/2026_12_21_150000_partition_transitions_and_receipts.php",
-            "sha256": "02838e6f759367e889477f2fb2734f693ffd7215c2ee4e125cf984069ec4bb21",
+            "sha256": "6ed8ddde73355e58599b7f57a336b4cb5320f0bc8c3d593ff9c8cab15049e873",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Месячное партиционирование prc_process_transitions по occurred_at (PK (occurred_at, event_id), удаление occurred_idx, occurred_at в 4 *_seq_unique) и дневное партиционирование prc_process_projection_receipts по event_occurred_at (PK (projector_key, event_occurred_at, event_id), applied_generation, снятие FK ON DELETE RESTRICT) по ADR 0012 (M3.2)."
         },
         {
             "path": "database/migrations/2026_12_21_160000_prc_process_attempts_retention.php",
-            "sha256": "51e5734923c8466e8c01d44d9b2bc74b4e3af51a637965cd42627887744cab25",
+            "sha256": "5a48130f40e7d45405d20fea0eb7b73b07bdb02ce22d218217ea786d15e57161",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "ADR 0013 (Вариант A): компактная сводка сбоев prc_process_failures (PK attempt_id, без FK), тюнинг autovacuum на prc_process_attempts и частичные индексы для FK-safe батч-очистки >30д (M2.3)."
         },
         {
             "path": "database/migrations/2026_12_21_170000_process_work_and_intents_retention.php",
-            "sha256": "e3769a57256774f6f1ae1a303b362192b21cab614676cf0a4abe8116ddab36a9",
+            "sha256": "86f9f2b81dda86e0e51fe9b36898a40912d18986439ff7159cbeecb411cc25bd",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "M1.5b: частичные TTL-индексы на prc_process_work(updated_at, id) и prc_operation_intents(requested_at, id) и недостающие FK-индексы для FK-safe NOT EXISTS очистки при сохранении финансовых RESTRICT FK."

@@ -484,7 +484,7 @@ test('конкурентная финализация активной попы�
         ->and(DB::table('prc_process_attempts')->where('work_id', $liveWork->value->value)->count())->toBe(1);
 });
 
-test('collectMetrics, CleanupBudget stop, валидация границ и rollback миграции работают корректно', function (): void {
+test('collectMetrics, CleanupBudget stop и валидация границ работают корректно', function (): void {
     $now = new DateTimeImmutable('2026-12-21T12:00:00Z');
     $clock = new readonly class($now) implements ProcessClock
     {
@@ -535,7 +535,14 @@ test('collectMetrics, CleanupBudget stop, валидация границ и rol
         ->and(fn () => $repo->runRetention(new CleanupContext($now, 720, 0, false)))->toThrow(InvalidArgumentException::class)
         ->and(fn () => $repo->runRetention(new CleanupContext($now, 720, 10_001, false)))->toThrow(InvalidArgumentException::class);
 
-    // Откат и повторное применение миграции внутри safe-транзакции (без утечки схемы).
+    // A caller-supplied transaction cannot build indexes concurrently on live data.
+    $migration = require database_path('migrations/2026_12_21_160000_prc_process_attempts_retention.php');
+    expect(fn () => DB::transaction(static fn () => $migration->down()))
+        ->toThrow(LogicException::class, 'must run outside a transaction')
+        ->and(DB::table('prc_process_attempts')->where('id', $oldAttemptId)->exists())->toBeTrue();
+});
+
+test('откат и повторное применение миграции attempts на пустых таблицах атомарны', function (): void {
     $migration = require database_path('migrations/2026_12_21_160000_prc_process_attempts_retention.php');
     expect($migration)->toBeInstanceOf(Migration::class)
         ->and(is_object($migration) && method_exists($migration, 'down') && method_exists($migration, 'up'))->toBeTrue();

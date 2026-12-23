@@ -12,7 +12,6 @@ use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\Barrier;
 use Tests\Support\Postgres\ConcurrentTransactions;
@@ -185,21 +184,12 @@ test('три unexpected faults одного input/version → deferred +60 s, +6
     $first = $finalizer->finishHandlerFault($lease, FinalizeFixtures::fault('a'));
     expect([$first->state, ExecutionFixtures::work($work)->reason_code, $dueIn(), $faults()])->toBe([WorkState::Deferred, 'handler_fault', 60, 1]);
 
-    // ADR 0012 includes occurred_at in the partitioned unique key. Fail this exact
-    // journal write at the database boundary even when the timestamps differ.
     $second = FinalizeFixtures::rerun($work);
-    $seq = ExecutionFixtures::work($work)->transition_seq + 1;
-    DB::statement("ALTER TABLE prc_process_transitions ADD CONSTRAINT fixture_reject_second_fault
-        CHECK (work_id <> '{$id}'::uuid OR entity_seq <> {$seq}) NOT VALID");
-    try {
-        expect(fn () => $finalizer->finishHandlerFault($second, FinalizeFixtures::fault('b')))->toThrow(QueryException::class)
-            ->and([ExecutionFixtures::work($work)->state, ExecutionFixtures::work($work)->generation, $faults()])->toBe(['running', 2, 1])
-            ->and(DB::table('prc_process_attempts')->where('work_id', $id)->whereNull('finished_at')->count())->toBe(1)
-            ->and(DB::table('prc_process_reservations')->count())->toBe(2)
-            ->and(DB::table('prc_process_incidents')->count())->toBe(0);
-    } finally {
-        DB::statement('ALTER TABLE prc_process_transitions DROP CONSTRAINT fixture_reject_second_fault');
-    }
+    FinalizeFixtures::expectJournalRollback($work, fn () => $finalizer->finishHandlerFault($second, FinalizeFixtures::fault('b')));
+    expect([ExecutionFixtures::work($work)->state, ExecutionFixtures::work($work)->generation, $faults()])->toBe(['running', 2, 1])
+        ->and(DB::table('prc_process_attempts')->where('work_id', $id)->whereNull('finished_at')->count())->toBe(1)
+        ->and(DB::table('prc_process_reservations')->count())->toBe(2)
+        ->and(DB::table('prc_process_incidents')->count())->toBe(0);
 
     // Другая signature того же input/version не обнуляет budget.
     expect($finalizer->finishHandlerFault($second, FinalizeFixtures::fault('b'))->state)->toBe(WorkState::Deferred)

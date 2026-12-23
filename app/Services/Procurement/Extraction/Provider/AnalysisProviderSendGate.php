@@ -64,6 +64,7 @@ use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Admission\AuthorityLockTier;
 use Proxyma\Domain\Admission\ReservationDeferred;
 use Proxyma\Domain\Execution\AttemptResult;
+use Proxyma\Domain\Execution\DispatchWindowExpired;
 use Proxyma\Domain\Execution\TransportFailure;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantKey;
@@ -255,7 +256,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             $authorized = true;
             try {
                 $capability = $claims->activate($candidate);
-            } catch (\LogicException $failure) {
+            } catch (DispatchWindowExpired $failure) {
                 // Финансовый claim уже зафиксирован, но ProviderDispatch ещё не получил транспорт.
                 $id = new Uuid($operation->physicalCallId);
                 if (! $candidate->isActivated() || ! $candidate->operationId->equals($id) || ! $candidate->physicalAttemptId->equals($id)

@@ -47,7 +47,6 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use RuntimeException;
 use Tests\Support\RefreshesIntelDatabase;
 
 uses(RefreshesIntelDatabase::class);
@@ -210,19 +209,19 @@ test('AC-1 и откат: intel_saved_searches соблюдает CHECK(tenant_i
     }
 
     // Откат миграции 06.2 чисто удаляет intel_saved_searches без затрагивания других таблиц.
-    $stepsToSavedSearches = (int) $intel->table('migrations')
-        ->where('migration', '>=', '2026_12_21_000006_create_intel_saved_searches_table')
-        ->count();
-    expect($stepsToSavedSearches)->toBe(1);
+    $migration = '2026_12_21_000006_create_intel_saved_searches_table';
+    $steps = $intel->table('migrations')->where('migration', '>=', $migration)->orderBy('migration')->pluck('migration');
+    expect($steps->first())->toBe($migration);
 
     expect(Artisan::call('migrate:rollback', [
         '--database' => 'intel',
-        '--path' => 'database/migrations/intel',
-        '--step' => $stepsToSavedSearches,
+        '--path' => "database/migrations/intel/{$migration}.php",
+        '--step' => $steps->count(),
         '--force' => true,
         '--no-interaction' => true,
     ]))->toBe(0);
 
+    expect($intel->getSchemaBuilder()->hasTable('intel_document_ir'))->toBeTrue();
     $savedAfterRollback = $intel->selectOne("SELECT to_regclass('public.intel_saved_searches') AS t");
     $calcsAfterRollback = $intel->selectOne("SELECT to_regclass('public.intel_agent_calculations') AS t");
     $selectionsAfterRollback = $intel->selectOne("SELECT to_regclass('public.intel_agent_selections') AS t");

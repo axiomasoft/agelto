@@ -82,11 +82,16 @@ test('недоступная БД не роняет загрузку console.php
         ->and($runnableCommands->contains(fn (string $command): bool => str_contains($command, 'process:retention')))->toBeFalse()
         ->and($runnableCommands->contains(fn (string $command): bool => str_contains($command, 'process:health-report')))->toBeFalse();
 
-    Log::shouldHaveReceived('warning')->withArgs(
-        fn (string $message, array $context): bool => ($context['error_code'] ?? null) === 'scheduler_schema_unavailable'
-            && ($context['exception_class'] ?? null) === RuntimeException::class
-            && ! str_contains(json_encode($context, JSON_THROW_ON_ERROR), 'super-secret-dsn'),
-    )->once();
+    expect($runnableCommands->contains(fn (string $command): bool => str_contains($command, 'intel:partitions:ensure')))->toBeFalse();
+    Log::shouldHaveReceived('warning')->twice();
+    foreach ([$defaultConnection, 'intel'] as $connection) {
+        Log::shouldHaveReceived('warning')->withArgs(
+            fn (string $message, array $context): bool => ($context['error_code'] ?? null) === 'scheduler_schema_unavailable'
+                && ($context['connection'] ?? null) === $connection
+                && ($context['exception_class'] ?? null) === RuntimeException::class
+                && ! str_contains(json_encode($context, JSON_THROW_ON_ERROR), 'super-secret-dsn'),
+        )->once();
+    }
 });
 
 test('сбой чтения профилей после успешной проверки схемы не роняет console.php', function (): void {

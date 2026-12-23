@@ -62,6 +62,7 @@ use App\Repositories\Procurement\Process\Projection\RecoveryRepository;
 use App\Repositories\Procurement\Process\Work\AdmissionRepository;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\PartitionCoverage;
 use App\Services\Procurement\Document\DocumentStorageReconciler;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
@@ -521,6 +522,13 @@ test('CapacityWait не ломает projectionLag и RetentionService, огра
     $claimedWorkIds = array_map(static fn ($m): string => (string) (json_decode($m->payload->json, true)['work_id'] ?? ''), $claimedWakes);
     expect($claimedWorkIds)->toContain($detailB->value->value)->toContain($listingB->value->value);
 
+    // Age the fixture before projection. Receipts reference both occurred_at and event_id.
+    $historicalDays = [now('UTC')->subDays(400), now('UTC')->subDays(399)];
+    app(PartitionCoverage::class)->ensureMonths('prc_process_transitions', $historicalDays);
+    app(PartitionCoverage::class)->ensureDays('prc_process_projection_receipts', $historicalDays);
+    DB::table('prc_process_transitions')->where('work_id', $listingA->value->value)
+        ->update(['occurred_at' => DB::raw("clock_timestamp() - interval '400 days'")]);
+
     // Project all real transitions -> projectionLag must be 0 even if a legacy historical capacity_wait row exists without a receipt!
     $projector = app(MetricProjector::class);
     $projector->ensureStates();
@@ -559,8 +567,6 @@ test('CapacityWait не ломает projectionLag и RetentionService, огра
     expect($totalsAfterRebuild)->toBe($totalsBeforeRebuild);
 
     // 3. ProjectionRetention & RetentionService cleanly prune the legacy capacity_wait event without getting stuck!
-    DB::table('prc_process_transitions')->where('work_id', $listingA->value->value)->where('entity_seq', '<', $maxSeq + 101)
-        ->update(['occurred_at' => DB::raw("clock_timestamp() - interval '400 days'")]);
     $pruned = app(RetentionService::class)->prune(new DateTimeImmutable);
     expect($pruned->pruned)->toBeGreaterThanOrEqual(1)
         ->and($pruned->ineligible)->toBe(0)
