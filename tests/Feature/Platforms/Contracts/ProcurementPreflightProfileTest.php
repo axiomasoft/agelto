@@ -79,13 +79,14 @@ test('старый вызов и явный пресет фиксируют од
     $preset = ProcurementPreflightProfile::parse(['--annual', '--collection', '--preset=eis-2025', '--platform=eis',
         '--profile=1', '--kind=archive', '--from=2025-01-01', '--to=2025-12-31', '--expect-profile-version=1', '--browsehub-acks=7']);
     expect($legacy)->toEqual($preset)
-        ->and($legacy->eis2025)->toBeTrue()
+        ->and($legacy->preset)->toBe('eis-2025')
+        ->and(ProcurementPreflightProfile::checks($legacy->platform))->toBeInstanceOf(Closure::class)
         ->and($legacy->paused)->toBeFalse();
 });
 
 test('некорректная или противоречивая команда отклонена до обращения к БД', function (string $arguments): void {
     expect(fn () => ProcurementPreflightProfile::parse(explode(' ', $arguments)))->toThrow(InvalidArgumentException::class);
-})->with(['--platform=json', '--profile=1 --profile=2', '--profile=0', '--profile=1 --from=2024-01-01',
+})->with(['--profile=1 --preset=unknown', '--platform=json', '--profile=1 --profile=2', '--profile=0', '--profile=1 --from=2024-01-01',
     '--profile=1 --from=2025-02-29 --to=2025-03-01', '--profile=1 --from=2026-01-02 --to=2026-01-01',
     '--profile=2 --preset=eis-2025', '--profile=1 --preset=eis-2025 --browsehub-acks=2', '--profile=1 --browsehub-acks=0',
     '--profile=1 --preset=eis-2025 --platform=json', '--profile=1 --preset=eis-2025 --expect-profile-version=2']);
@@ -100,7 +101,8 @@ test('профиль второго адаптера с тем же кодом �
     $args = ['--profile='.$profile->id, '--from=2024-02-28', '--to=2024-03-01', '--expect-profile-version=1'];
     $request = ProcurementPreflightProfile::parse([...$args, '--platform=json', '--collection', '--operator=2', '--paused']);
     [, $definition, $launch] = $request->prepare();
-    expect($request->eis2025)->toBeFalse()
+    expect($request->preset)->toBeNull()
+        ->and(ProcurementPreflightProfile::checks($definition->code->value))->toBeNull()
         ->and($request->operator)->toBe('2')
         ->and($request->paused)->toBeTrue()
         ->and($request->browsehubAcks)->toBeNull()

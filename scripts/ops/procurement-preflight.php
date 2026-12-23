@@ -2,10 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Dto\Platforms\Eis\EisPolicy;
-use App\Dto\Platforms\Eis\EisSearchFilter;
-use App\Enums\Procurement\Platform\SourceTransport;
-use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\User;
@@ -25,7 +21,7 @@ try {
 } catch (Throwable) {
     fwrite(STDERR, "Usage: procurement-preflight.php [--annual] [--collection] [--paused] [--operator=EMAIL_OR_ID]\n".
         "  [--profile=ID [--platform=CODE] [--kind=archive|fresh|delta] [--from=YYYY-MM-DD --to=YYYY-MM-DD]\n".
-        "    [--expect-profile-version=N] [--browsehub-acks=N] [--preset=eis-2025]]\n");
+        "    [--expect-profile-version=N] [--browsehub-acks=N] [--preset=NAME]]\n");
     exit(2);
 }
 $app = require dirname(__DIR__, 2).'/bootstrap/app.php';
@@ -39,7 +35,6 @@ try {
     exit(1);
 }
 $platform = $definition->code->value;
-$eis = $platform === 'eis';
 printf("OK %s profile %d v%d %s, %d windows, continuation=%s\n", $platform, $launch->profileId,
     $launch->profileVersion, $launch->kind->value, count($launch->plan->windows), $launch->plan->continuation ? 'yes' : 'no');
 // This is a data readiness check, independent of daemon liveness.
@@ -97,15 +92,9 @@ $check('collection schema and write privileges', static fn () => DB::connection(
             AND table_name='prc_items' AND column_name='classifier_code' AND is_nullable='YES')
         AND bool_and(has_table_privilege(t, permission))
     FROM unnest(ARRAY['prc_items','prc_procurements','prc_documents','prc_document_versions','prc_process_work',
-        'prc_revisions','prc_lots','prc_procurement_documents','prc_raw_artifacts','bh_tasks']) AS t
+        'prc_revisions','prc_lots','prc_procurement_documents','prc_raw_artifacts']) AS t
     CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE']) AS permission
     SQL, [], false) === true);
-if ($eis) {
-    $check('EIS detail privileges', static fn () => DB::scalar(<<<'SQL'
-        SELECT bool_and(has_table_privilege('prc_eis_details', permission))
-        FROM unnest(ARRAY['SELECT','INSERT','UPDATE']) AS permission
-        SQL) === true);
-}
 if (! $collection) {
     $check('IR enabled', static fn () => config('intel.ir.enabled') === true);
     $check('IR writer', static fn () => app(DocumentIrRepository::class)->acceptsWrites());
@@ -213,47 +202,14 @@ if (! $collection) {
         return true;
     });
 }
-// Preset constraints must never apply to another platform or to an arbitrary profile.
-if ($request->eis2025) {
-    $check('EIS archive profile 1 and all 365 daily windows', static function () use ($profile, $launch): bool {
-        $filter = $profile->filter;
-        if (! $filter instanceof EisSearchFilter || $profile->listing_kind !== AcquisitionKind::Archive
-            || ! $filter->stageCompleted || $filter->stageApplications || $filter->stageCancelled || $filter->stageCommission
-            || $filter->priceFrom !== 100_000 || $filter->priceTo !== null || $filter->searchString !== null
-            || $filter->okpd2Codes !== ['41', '42', '43'] || $filter->publishedFrom?->toDateString() !== '2025-01-01'
-            || $filter->publishedTo?->toDateString() !== '2025-12-31') {
-            return false;
-        }
-        // Same plan as process:run --preview. Never allocate work.
-        $day = new DateTimeImmutable('2025-01-01');
-        if ($launch->registry !== 'fz44' || $profile->registry?->platform?->code !== 'eis'
-            || count($launch->plan->windows) !== 365 || $launch->plan->continuation !== null) {
-            return false;
-        }
-        foreach ($launch->plan->windows as $window) {
-            if ($window->start !== $day->format('Y-m-d') || $window->end !== $window->start) {
-                return false;
-            }
-            $day = $day->modify('+1 day');
-        }
-
-        return true;
-    });
-}
-if ($eis) {
-    $check('EIS listing and detail use BrowseHub without direct access', static function () use ($pools): bool {
-        $policy = app(EisPolicy::class);
-
-        return $policy->listingTransport === SourceTransport::DesktopBrowser->value
-            && $policy->detailTransport === SourceTransport::DesktopBrowser->value
-            && ! $policy->listingDesktopAllowDirect && ! $policy->detailDesktopAllowDirect
-            && $policy->listingSourceMode === 'csv' && $policy->detailSourceMode === 'html'
-            && ($pools['listing'] ?? null) === $policy->listingDesktopRouteProfile
-            && ($pools['detail'] ?? null) === $policy->detailDesktopRouteProfile;
-    });
-}
-if ($eis || $request->browsehubAcks !== null) {
-    $check('BrowseHub station and distinct pool routes', static function () use ($request, $pools, $platform): bool {
+$checks = ProcurementPreflightProfile::checks($platform);
+$requirements = $checks ? $checks($check, $request, $profile, $launch, $pools) : ['browsehub' => false, 'stations' => null];
+if ($requirements['browsehub'] || $request->browsehubAcks !== null) {
+    $check('BrowseHub task privileges', static fn () => DB::connection('pgsql')->scalar(<<<'SQL'
+        SELECT bool_and(has_table_privilege('bh_tasks', permission))
+        FROM unnest(ARRAY['SELECT','INSERT','UPDATE']) AS permission
+        SQL, [], false) === true);
+    $check('BrowseHub station and distinct pool routes', static function () use ($request, $pools, $platform, $requirements): bool {
         if (count($pools) !== 2) {
             return false;
         }
@@ -288,9 +244,9 @@ if ($eis || $request->browsehubAcks !== null) {
 
         $expected = $request->browsehubAcks ?? $bindings->profiles;
 
-        $fresh = ! $request->paused && ($request->annual || (! $request->eis2025 && $request->browsehubAcks !== null));
+        $fresh = ! $request->paused && ($request->annual || ($request->preset === null && $request->browsehubAcks !== null));
 
-        return $expected > 0 && (! $request->eis2025 || $bindings->stations === 1)
+        return $expected > 0 && ($requirements['stations'] === null || $bindings->stations === $requirements['stations'])
             && $bindings->profiles === $expected && $bindings->routes === $expected
             && (! $fresh || $bindings->synced === $expected);
     });
@@ -299,27 +255,5 @@ if ($collection) {
     $check('documents scope paused', static fn () => DB::table('prc_control_scopes')
         ->where('scope_key', 'documents')->where('desired_mode', 'paused')->exists());
     echo "INFO Collection data checks only. Analytics and document processing are not certified.\n";
-}
-if ($eis) {
-    foreach (['okpd2', 'okved2', 'ktru', 'kbk', 'okei', 'oktmo', 'etp', 'eis_doc_kinds',
-        'eis_requirements', 'pp615_work_types', 'budget_levels', 'okopf'] as $classifier) {
-        $table = 'ref_'.$classifier;
-        if ($collection) {
-            $check($table.' readable', static function () use ($table): bool {
-                if (! DB::connection('pgsql')->table($table)->exists()) {
-                    echo "WARN $table empty, enrichment pending\n";
-                }
-
-                return true;
-            });
-
-            continue;
-        }
-        $check($table, static fn () => DB::connection('pgsql')->table($table)->exists());
-        if ($annual && in_array($classifier, ['okpd2', 'okved2'], true)) {
-            $check($table.' known validity', static fn () => DB::connection('pgsql')->table($table)->exists()
-                && ! DB::connection('pgsql')->table($table)->whereNull('valid_from')->exists());
-        }
-    }
 }
 exit($failures === 0 ? 0 : 1);

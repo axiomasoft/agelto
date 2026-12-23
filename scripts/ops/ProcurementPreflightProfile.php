@@ -37,7 +37,7 @@ final readonly class ProcurementPreflightProfile
         public ?DateTimeImmutable $from,
         public ?DateTimeImmutable $to,
         public ?int $browsehubAcks,
-        public bool $eis2025,
+        public ?string $preset,
         public bool $paused,
         public ?string $operator,
     ) {}
@@ -57,8 +57,8 @@ final readonly class ProcurementPreflightProfile
             $options[$key] = $match[3] ?? true;
         }
         $legacy = array_diff_key($options, ['annual' => true, 'collection' => true, 'paused' => true, 'operator' => true]) === [];
-        if ((! $legacy && ! isset($options['profile'])) || (isset($options['preset']) && $options['preset'] !== 'eis-2025')) {
-            throw new InvalidArgumentException('An explicit selection requires a profile ID and a known preset.');
+        if (! $legacy && ! isset($options['profile'])) {
+            throw new InvalidArgumentException('An explicit selection requires a profile ID.');
         }
         foreach (['profile', 'expect-profile-version', 'browsehub-acks'] as $key) {
             if (isset($options[$key]) && (! preg_match('/^[1-9][0-9]*$/D', $options[$key]) || (string) (int) $options[$key] !== $options[$key])) {
@@ -68,12 +68,12 @@ final readonly class ProcurementPreflightProfile
         if (isset($options['operator']) && trim($options['operator']) === '') {
             throw new InvalidArgumentException('An operator is required.');
         }
-        $preset = $legacy || isset($options['preset']);
-        if ($preset) {
-            $defaults = ['platform' => 'eis', 'profile' => '1', 'kind' => 'archive', 'from' => '2025-01-01',
-                'to' => '2025-12-31', 'expect-profile-version' => '1', 'browsehub-acks' => '7'];
-            if (array_diff_assoc(array_intersect_key($options, $defaults), $defaults)) {
-                throw new InvalidArgumentException('Conflicting EIS 2025 preset parameters.');
+        $registry = require __DIR__.'/platforms/preflight.php';
+        $preset = $legacy ? $registry['legacy'] : ($options['preset'] ?? null);
+        if ($preset !== null) {
+            $defaults = $registry['presets'][$preset] ?? throw new InvalidArgumentException('Unknown preset.');
+            if (! isset($registry['checks'][$defaults['platform']]) || array_diff_assoc(array_intersect_key($options, $defaults), $defaults)) {
+                throw new InvalidArgumentException('Unregistered or conflicting preset parameters.');
             }
             $options += $defaults;
         }
@@ -96,6 +96,21 @@ final readonly class ProcurementPreflightProfile
             isset($options['from']) ? $date($options['from']) : null, isset($options['to']) ? $date($options['to']) : null,
             isset($options['browsehub-acks']) ? (int) $options['browsehub-acks'] : null, $preset,
             isset($options['paused']), isset($options['operator']) ? trim($options['operator']) : null);
+    }
+
+    /** @return null|Closure(Closure, self, Crawler, AcquisitionLaunch, array<string, string>): array{browsehub: bool, stations: ?int} */
+    public static function checks(string $platform): ?Closure
+    {
+        $registry = require __DIR__.'/platforms/preflight.php';
+        $file = $registry['checks'][$platform] ?? null;
+
+        if ($file === null) {
+            return null;
+        }
+        $checks = require $file;
+
+        return $checks instanceof Closure ? $checks : throw new LogicException('Invalid platform checks.');
+
     }
 
     /** @return array{Crawler,PlatformDefinition,AcquisitionLaunch} */
