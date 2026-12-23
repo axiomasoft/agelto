@@ -25,8 +25,8 @@ def compare(old, new, restored):
         for field in ('detected', 'source_bytes', 'gold_positions', 'gold_numbers', 'gold_resources', 'gold_units'):
             if str(row.get(field, '')) != previous[field]:
                 raise ValueError(f'{code} changed {field}')
-        if not (row['verified'] and row['db_read'] and replay['db_read']) or row['restored'] != replay['restored']:
-            raise ValueError(f'{code} failed verification')
+        if not (row.get('verified') and row.get('db_read') and replay.get('db_read')) or row['restored'] != replay['restored']:
+            raise ValueError(f"{code} failed verification: {row.get('gaps')} / {replay.get('gaps')}")
         if row['restored']:
             if not row['analysis_same'] or row['analysis_digest'] != replay['analysis_digest']:
                 raise ValueError(f'{code} digest mismatch')

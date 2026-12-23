@@ -46,6 +46,7 @@ eis_app "${plan[@]}" --preview
 count=$(eis_ack_count)
 echo "Recent BrowseHub ACK $count/7"
 if [[ $mode == --check ]]; then exit 0; fi
+scripts/ops/eis-local-verify
 [[ $version == "$2" ]] || { echo 'Pause revision changed.' >&2; exit 1; }
 # The worker acknowledges configuration changes, not every heartbeat.
 if [[ $count != 7 ]]; then
