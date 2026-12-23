@@ -20,6 +20,7 @@ return [
         'enabled' => (bool) env('INTEL_IR_ENABLED', false),
         'storage' => env('INTEL_IR_STORAGE', 'inline_zstd'),
         'disk' => env('INTEL_IR_DISK', 'intel_s3'),
+        'group_frames' => (bool) env('INTEL_IR_GROUP_FRAMES', false),
         'zstd_level' => (int) env('INTEL_IR_ZSTD_LEVEL', 9),
     ],
 ];

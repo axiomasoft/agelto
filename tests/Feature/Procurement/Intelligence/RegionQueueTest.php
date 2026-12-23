@@ -110,3 +110,19 @@ test('отзыв права, неопределённый ответ, перер
     expect(fn () => $processor->run($id, $actor->id))->toThrow(DomainException::class, 'region_source_changed');
     Http::assertNothingSent();
 })->with(['network', 'context', 'foreign']);
+
+test('квитанция не подтверждает выдуманное число, чужой прямоугольник или пустой ответ', function (?string $raw, ?string $value, array $box): void {
+    $send = static fn (RegionReview $region): Receipt => new Receipt($region->key,
+        json_encode(['key' => $region->key, 'cells' => [['column' => 1, 'bbox' => $box, 'raw' => $raw, 'decimal' => $value]]]),
+        100, 20, 'fixture');
+    $id = $this->version->id;
+    $run = fn () => app(RegionProcessor::class)->run($id, $this->actor->id, $send);
+    expect($run)->toThrow(UnexpectedValueException::class)
+        ->and($run()['unresolved'])->toBe(1)
+        ->and(app(RegionQueue::class)->accepted($id, $this->digest))->toBe([]);
+    Http::assertNothingSent();
+})->with([
+    ['1 250,01', '1250.01', [100, 10, 230, 22]],
+    ['1 250,00', '1250.00', [10, 10, 20, 22]],
+    [null, null, [100, 10, 230, 22]],
+]);

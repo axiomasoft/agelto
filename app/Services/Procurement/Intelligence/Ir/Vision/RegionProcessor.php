@@ -92,7 +92,7 @@ final readonly class RegionProcessor
                 || $receipt->promptTokens < 0 || $receipt->promptTokens > 12288 || $receipt->completionTokens < 0 || $receipt->completionTokens > 2048) {
                 throw new DomainException('region_receipt_invalid');
             }
-            $cells = $region->validate($receipt->body);
+            $cells = RegionResponse::anchor($region->validate($receipt->body), $text, $words);
             if ($this->proof->verifiedEnvelope($versionId, $version->content_hash) != $ir) {
                 throw new DomainException('region_ir_unverified');
             }

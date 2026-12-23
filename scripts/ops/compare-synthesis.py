@@ -33,6 +33,14 @@ def compare(old, new, restored):
             for field in metrics[:-2]:
                 if row.get(field) != replay.get(field):
                     raise ValueError(f'{code} replay mismatch for {field}')
+        if 'gold_positions' in row:
+            # Preserve phase3 strict order and ownership. An insertion can shift later matches.
+            tp = row['matched_names']
+            row['false_positions'] = row['positions'] - tp
+            row['missed_positions'] = row['gold_positions'] - tp
+            row['precision'] = round(tp / row['positions'], 6) if row['positions'] else None
+            row['recall'] = round(tp / row['gold_positions'], 6) if row['gold_positions'] else None
+        row['restore_ms'] = replay['elapsed_ms']
         row['split'] = previous['split']
         row['restore_digest_same'] = True if row['restored'] else None
         row.update(row.pop('page_status', {}))
@@ -50,7 +58,10 @@ def compare(old, new, restored):
             total = sum(r[field] for r in gold)
             delta = sum(r['delta_' + field] for r in gold)
             return f"{total}/{sum(r[expected] for r in gold)} ({delta:+})"
-        print(group, len(gold), sum(r['positions'] == 0 for r in gold), score('matched_names', 'gold_positions'),
+        tp = sum(r['matched_names'] for r in gold)
+        fp = sum(r['false_positions'] for r in gold)
+        fn = sum(r['missed_positions'] for r in gold)
+        print(group, f'TP={tp} FP={fp} FN={fn}', len(gold), sum(r['positions'] == 0 for r in gold), score('matched_names', 'gold_positions'),
               score('numbers', 'gold_numbers'), score('matched_resources', 'gold_resources'), score('units', 'gold_units'))
 
 

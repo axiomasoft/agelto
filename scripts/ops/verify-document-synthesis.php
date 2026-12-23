@@ -267,7 +267,8 @@ function verifyCorpusSource(array $fixture, array &$result, ?DocumentIrStore $st
     $hash = hash('sha256', $json);
     $compressed = zstd_compress($json, 9);
     if (count($ir->parts) >= 5) {
-        $frames = IrFrames::pack($ir, static fn (string $data): string => zstd_compress($data, 9));
+        $frames = IrFrames::pack($ir, static fn (string $data): string => zstd_compress($data, 9),
+            strlen($json) <= 262144 && config()->boolean('intel.ir.group_frames'));
         $read = static fn (int $offset, int $len): string => substr($frames, $offset, $len);
         foreach ($ir->parts as $index => $part) {
             $one = IrFrames::read($read, zstd_uncompress(...), strlen($frames), $index);
@@ -509,6 +510,17 @@ $cases = [];
 foreach ($fixtures as $fixture) {
     $code = $fixture['code'];
     $start = hrtime(true);
+    $cpu = static function (): int {
+        $total = 0;
+        foreach ([getrusage(), getrusage(1)] as $usage) {
+            foreach (['ru_utime', 'ru_stime'] as $key) {
+                $total += $usage[$key.'.tv_sec'] * 1000000 + $usage[$key.'.tv_usec'];
+            }
+        }
+
+        return $total;
+    };
+    $cpuStart = $cpu();
     memory_reset_peak_usage();
     $result = ['code' => $code, 'expected_estimates' => $fixture['expected_estimates'], 'source_bytes' => $fixture['size_bytes'], 'gaps' => []];
     $items = [];
@@ -528,6 +540,7 @@ foreach ($fixtures as $fixture) {
     unset($items);
     $result['elapsed_ms'] = (int) round((hrtime(true) - $start) / 1e6);
     $result['php_peak'] = memory_get_peak_usage();
+    $result['cpu_ms'] = (int) round(($cpu() - $cpuStart) / 1000);
     $cases[$code] = $result;
     echo json_encode($result, JSON_THROW_ON_ERROR).PHP_EOL;
 }

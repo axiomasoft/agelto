@@ -6,6 +6,7 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Filament\Resources\Procurement\Documents\Pages\ListDocuments;
 use App\Filament\Resources\Procurement\Documents\Pages\ViewDocument;
 use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
+use App\Guards\Admin\Permissions\Procurement\ControlScopePermission;
 use App\Guards\Admin\Permissions\Procurement\DocumentPermission;
 use App\Guards\Admin\Permissions\Procurement\EstimatePermission;
 use App\Models\Procurement\Ai\Fixture;
@@ -186,4 +187,14 @@ test('разовая загрузка DOCX использует преобраз
     } finally {
         unlink($path);
     }
+});
+
+test('общий расход и карантин видит только оператор с доступом к областям управления', function (): void {
+    $actor = auth()->user();
+    Livewire::test(ListDocuments::class)->assertActionHidden('storageReport');
+    $actor->grantPermission(ControlScopePermission::ViewAny);
+    Livewire::test(ListDocuments::class)->callAction('storageReport')->assertNotified('Хранилище документов');
+    $actor->revokePermission(ControlScopePermission::ViewAny);
+    Livewire::test(ListDocuments::class)->assertActionHidden('storageReport');
+    Http::assertNothingSent();
 });

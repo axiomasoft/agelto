@@ -54,6 +54,7 @@ final class ViewDocument extends ViewRecord
 
         return [
             Action::make('downloadDocument')
+                ->authorize(fn (): bool => DocumentResource::canView($document))
                 ->label(fn (): string => match (true) {
                     DocumentResource::isInheritedSourceDownload($document) => 'Скачать архив с площадки',
                     DocumentResource::sourceDownloadUrl($document) !== null => 'Скачать с площадки',

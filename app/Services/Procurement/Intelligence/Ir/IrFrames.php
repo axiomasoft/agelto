@@ -15,30 +15,44 @@ final class IrFrames
 {
     public const string MAGIC = 'IRF1';
 
+    private const string GROUPED = 'IRF2';
+
+    private const int GROUP_SIZE = 4;
+
     public const int HEADER = 40;
 
     public const int ENTRY = 40;
 
+    public static function recognizes(string $header): bool
+    {
+        return str_starts_with($header, self::MAGIC) || str_starts_with($header, self::GROUPED);
+    }
+
     /** @param Closure(string):string $compress */
-    public static function pack(DocumentIrEnvelope $ir, Closure $compress): string
+    public static function pack(DocumentIrEnvelope $ir, Closure $compress, bool $grouped = false): string
     {
         $body = $directory = '';
         $head = $ir->toArray();
         unset($head['parts']);
-        foreach ([-1 => $head] + $ir->parts as $part) {
+        // Keep the header separate. Bound random access to one group of adjacent parts.
+        $parts = $grouped ? array_chunk($ir->parts, self::GROUP_SIZE) : $ir->parts;
+        foreach ([-1 => $head] + $parts as $part) {
             $json = json_encode($part, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $frame = $compress($json);
             $directory .= pack('NN', strlen($body), strlen($frame)).hash('sha256', $frame, true);
             $body .= $frame;
         }
 
-        return self::MAGIC.pack('N', strlen($directory)).hash('sha256', $directory, true).$directory.$body;
+        return ($grouped ? self::GROUPED : self::MAGIC).pack('N', strlen($directory)).hash('sha256', $directory, true).$directory.$body;
     }
 
     public static function directorySize(string $header): int
     {
+        if (strlen($header) !== self::HEADER) {
+            throw new PayloadIntegrityException('Truncated IR header.');
+        }
         $size = unpack('Nsize', substr($header, 4, 4))['size'] ?? 0;
-        if (! str_starts_with($header, self::MAGIC) || ! is_int($size) || $size < self::ENTRY * 2
+        if (! self::recognizes($header) || ! is_int($size) || $size < self::ENTRY * 2
             || $size > 4_000_000 || $size % self::ENTRY !== 0) {
             throw new PayloadIntegrityException('Invalid IR directory length.');
         }
@@ -54,6 +68,8 @@ final class IrFrames
     {
         $header = $read(0, self::HEADER);
         $size = self::directorySize($header);
+        $grouped = str_starts_with($header, self::GROUPED);
+        $target = $index === null ? null : intdiv($index, $grouped ? self::GROUP_SIZE : 1) + 1;
         $directory = $read(self::HEADER, $size);
         if (strlen($directory) !== $size || ! hash_equals(substr($header, 8), hash('sha256', $directory, true))) {
             throw new PayloadIntegrityException('Invalid IR directory.');
@@ -68,7 +84,7 @@ final class IrFrames
                 throw new PayloadIntegrityException('Invalid IR frame boundaries.');
             }
             $offset += $bytes;
-            if ($index !== null && intdiv($p, self::ENTRY) !== $index + 1) {
+            if ($target !== null && intdiv($p, self::ENTRY) !== $target) {
                 continue;
             }
             $frame = $read($start, $bytes);
@@ -76,6 +92,22 @@ final class IrFrames
                 throw new PayloadIntegrityException('Invalid IR frame checksum.');
             }
             $raw = $decompress($frame);
+            if ($grouped && $p !== 0) {
+                if (! str_starts_with($raw, '[') || ! str_ends_with($raw, ']')) {
+                    throw new PayloadIntegrityException('Invalid IR group.');
+                }
+                if ($index !== null) {
+                    $group = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+                    if (! is_array($group) || ! array_is_list($group) || count($group) > self::GROUP_SIZE) {
+                        throw new PayloadIntegrityException('Invalid IR group size.');
+                    }
+                    $item = $group[$index % self::GROUP_SIZE] ?? null;
+                    $json = $item === null ? '' : json_encode($item, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+                    continue;
+                }
+                $raw = substr($raw, 1, -1);
+            }
             if ($index !== null) {
                 $json = $raw;
             } else {

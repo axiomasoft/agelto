@@ -3,7 +3,9 @@ x-local: &local
   environment:
     EIS_LISTING_TRANSPORT: desktop_browser
     EIS_DETAIL_TRANSPORT: desktop_browser
+    DOCUMENTS_QUARANTINE_STOP_BYTES: ${DOCUMENTS_QUARANTINE_STOP_BYTES:-1073741824}
     DOCUMENTS_LOCAL_VOLUME: /var/www/html/storage/app/private
+    INTEL_IR_GROUP_FRAMES: "true"
     AGENTHUB_ENABLED: "false"
     LLM_DIRECT_BATCH_ENABLED: "false"
     MAIL_MAILER: log

@@ -96,7 +96,7 @@ final readonly class DocumentIrStore
                 }
 
                 return $frame;
-            });
+            }, $irBytesRaw <= 262144 && config()->boolean('intel.ir.group_frames'));
             $extension = '';
         } else {
             [$compressed, $codec, $extension] = $this->compress($rawJson);
@@ -192,7 +192,7 @@ final readonly class DocumentIrStore
         if (strlen($compressed) !== $row['ir_bytes_compressed']) {
             throw PayloadIntegrityException::lengthMismatch($row['ir_bytes_compressed'], strlen($compressed), "document-ir:{$sha}");
         }
-        $rawJson = str_starts_with($compressed, IrFrames::MAGIC)
+        $rawJson = IrFrames::recognizes($compressed)
             ? (string) IrFrames::read(
                 static fn (int $offset, int $length): string => substr($compressed, $offset, $length),
                 fn (string $frame): string => $this->decompress($frame, $row['ir_codec'], $sha),
@@ -243,7 +243,7 @@ final readonly class DocumentIrStore
         }
         $sha = self::normalizeSha256($contentSha256);
         $head = $this->repository->slice($sha, 0, IrFrames::HEADER);
-        if ($head === null || ! str_starts_with($head['data'], IrFrames::MAGIC)) {
+        if ($head === null || ! IrFrames::recognizes($head['data'])) {
             return $this->get($sha)?->parts[$index] ?? null;
         }
         $raw = IrFrames::read(

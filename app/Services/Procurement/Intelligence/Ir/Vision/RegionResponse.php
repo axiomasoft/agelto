@@ -71,4 +71,52 @@ final class RegionResponse
 
         return $cells;
     }
+
+    /**
+     * Require a verbatim reading at the returned coordinates. Never promote one
+     * occurrence of a repeated number to a different cell on the same line.
+     *
+     * @param  list<array<string,mixed>>  $cells
+     * @param  list<list<int>>  $words
+     * @return list<array<string,mixed>>
+     */
+    public static function anchor(array $cells, string $text, array $words): array
+    {
+        $read = false;
+        foreach ($cells as $i => $cell) {
+            if ($cell['raw'] === null) {
+                continue;
+            }
+            /** @var array{int,int,int,int} $box */
+            $box = $cell['bbox'];
+            $spans = [];
+            foreach ($words as $word) {
+                /** @var array{int,int,int,int,int,int} $word */
+                [$offset, $length, $left, $top, $right, $bottom] = $word;
+                if ($left >= $box[0] && $top >= $box[1] && $right <= $box[2] && $bottom <= $box[3]) {
+                    $spans[] = [$offset, $length];
+                }
+            }
+            sort($spans);
+            $start = $spans[0][0] ?? 0;
+            $end = $start;
+            foreach ($spans as [$offset, $length]) {
+                if ($offset < $end || $length > strlen($text) - $offset
+                    || trim(substr($text, $end, $offset - $end)) !== '') {
+                    throw new UnexpectedValueException('Invalid region word spans.');
+                }
+                $end = $offset + $length;
+            }
+            if ($spans === [] || substr($text, $start, $end - $start) !== $cell['raw']) {
+                throw new UnexpectedValueException('Unverified region reading.');
+            }
+            $cells[$i]['spans'] = $spans;
+            $read = true;
+        }
+        if (! $read) {
+            throw new UnexpectedValueException('Empty region reading.');
+        }
+
+        return $cells;
+    }
 }
