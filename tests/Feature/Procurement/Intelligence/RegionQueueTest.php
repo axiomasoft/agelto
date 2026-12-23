@@ -14,6 +14,8 @@ use App\Repositories\Procurement\Intelligence\Ir\RegionQueue;
 use App\Services\Procurement\Discovery\Execution\Receipt;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
+use App\Services\Procurement\Intelligence\Ir\Replay\EstimateIrReplayAdapter;
+use App\Services\Procurement\Intelligence\Ir\Replay\IrReplayCandidate;
 use App\Services\Procurement\Intelligence\Ir\Vision\AgentHubRegion;
 use App\Services\Procurement\Intelligence\Ir\Vision\RegionProcessor;
 use App\Services\Procurement\Intelligence\Ir\Vision\RegionReview;
@@ -69,6 +71,10 @@ test('пауза сохраняет область, повторная дост�
         ->and($processor->run($id, $actor, $send)['planned'])->toBe(0)
         ->and(app(RegionQueue::class)->accepted($id, $this->digest))->toHaveCount(1)
         ->and($sent)->toBe(1);
+    $sha = $this->version->content_hash;
+    $ir = app(DocumentIrProof::class)->verifiedEnvelope($id, $sha);
+    $replay = (new EstimateIrReplayAdapter)->replay($ir, new IrReplayCandidate($id, $this->version->document_id, null, $sha), true);
+    expect($replay->metrics)->toMatchArray(['received_regions' => 1, 'pending_regions' => 0]);
     Http::assertNothingSent();
 });
 

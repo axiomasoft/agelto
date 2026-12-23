@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Intelligence\Ir\Replay;
 
 use App\Enums\Procurement\Intelligence\Contract\PiiState;
+use App\Repositories\Procurement\Intelligence\Ir\RegionQueue;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\LocalDocumentReview;
 use App\Services\Procurement\Intelligence\Ir\Vision\RegionReview;
@@ -86,7 +87,16 @@ final readonly class EstimateIrReplayAdapter implements IrReplayAdapter
         $review = (new LocalDocumentReview)->review($envelope);
         $pending = RegionReview::pending($envelope, $candidate->versionId, $candidate->contentSha256);
 
+        $received = [];
+        if ($pending !== []) {
+            $received = app(RegionQueue::class)->accepted($candidate->versionId, hash('sha256', $envelope->toCanonicalJson()));
+            if ($received !== []) {
+                $pending = RegionReview::pending($envelope, $candidate->versionId, $candidate->contentSha256, $received);
+            }
+        }
+
         return IrReplayOutcome::processed([
+            'received_regions' => count($received),
             'review' => $review,
             'pending_regions' => count($pending),
             'scope' => self::SCOPE,

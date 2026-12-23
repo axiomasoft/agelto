@@ -64,6 +64,7 @@ final class ReplayFromIrCommand extends Command
         $errors = 0;
         $reasons = [];
         $reviews = [];
+        $counts = ['nonempty' => 0, 'empty' => 0, 'unavailable' => 0, 'with_gaps' => 0];
 
         /** @var array<string, int> $scopeProcessed */
         $scopeProcessed = [];
@@ -119,7 +120,7 @@ final class ReplayFromIrCommand extends Command
                 $envelope = $store->get($candidate->contentSha256);
             } catch (Throwable $exception) {
                 $errors++;
-                $this->recordReason($reasons, $candidate->contentSha256, $candidate->versionId, 'error', $exception->getMessage());
+                $this->recordReason($reasons, $candidate->contentSha256, $candidate->versionId, 'error', $exception::class);
 
                 continue;
             }
@@ -155,7 +156,7 @@ final class ReplayFromIrCommand extends Command
                     $errored = true;
                     $errors++;
                     $scopeErrors[$adapterScope] = ($scopeErrors[$adapterScope] ?? 0) + 1;
-                    $this->recordReason($reasons, $candidate->contentSha256, $candidate->versionId, 'error', "{$adapterScope}: {$exception->getMessage()}");
+                    $this->recordReason($reasons, $candidate->contentSha256, $candidate->versionId, 'error', $adapterScope.': '.$exception::class);
 
                     continue;
                 }
@@ -170,9 +171,17 @@ final class ReplayFromIrCommand extends Command
                 }
 
                 if ($outcome->processed) {
-                    if (isset($outcome->metrics['review']) && count($reviews) < 100) {
-                        $reviews[] = ['version_id' => $candidate->versionId, 'review' => $outcome->metrics['review'],
-                            'pending_regions' => $outcome->metrics['pending_regions'] ?? 0];
+                    $review = $outcome->metrics['review'] ?? null;
+                    if (is_array($review)) {
+                        $bucket = ! is_string($review['digest'] ?? null) ? 'unavailable'
+                            : (($review['positions'] ?? 0) > 0 ? 'nonempty' : 'empty');
+                        $counts[$bucket]++;
+                        $counts['with_gaps'] += (int) (($review['gaps'] ?? 0) > 0);
+                        if (count($reviews) < 100) {
+                            $reviews[] = ['version_id' => $candidate->versionId, 'review' => $review,
+                                'received_regions' => $outcome->metrics['received_regions'] ?? 0,
+                                'pending_regions' => $outcome->metrics['pending_regions'] ?? 0];
+                        }
                     }
                     $matchedAny = true;
                     $scopeProcessed[$adapterScope] = ($scopeProcessed[$adapterScope] ?? 0) + 1;
@@ -214,7 +223,7 @@ final class ReplayFromIrCommand extends Command
         );
 
         if ((bool) $this->option('json')) {
-            $this->line(json_encode($report->toArray() + ['estimate_reviews' => $reviews], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            $this->line(json_encode($report->toArray() + ['estimate_reviews' => $reviews, 'estimate_counts' => $counts], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         } else {
             $this->info(sprintf(
                 'scope=%s dry_run=%s candidates=%d processed=%d skipped_ocr_low=%d skipped_redacted=%d skipped_missing_ir=%d skipped_filtered=%d skipped_unmatched=%d errors=%d',
@@ -229,6 +238,11 @@ final class ReplayFromIrCommand extends Command
                 $report->skippedUnmatched,
                 $report->errors,
             ));
+        }
+
+        if (! $this->option('json') && isset($scopeProcessed['estimates'])) {
+            $this->line(sprintf('estimates nonempty=%d empty=%d unavailable=%d with_gaps=%d',
+                $counts['nonempty'], $counts['empty'], $counts['unavailable'], $counts['with_gaps']));
         }
 
         return $report->errors > 0 ? self::FAILURE : self::SUCCESS;

@@ -165,6 +165,7 @@ test('AC-1: replay читает BYTEA content_hash через ReplayCandidateRep
     $onlyEstimates = runReplayCommandJson(['--scope' => 'estimates', '--procurement-id' => (string) $procurement->id]);
     expect($onlyEstimates['_exit_code'])->toBe(0)
         ->and($onlyEstimates['processed'])->toBe(1)
+        ->and(array_sum(array_intersect_key($onlyEstimates['estimate_counts'], array_flip(['empty', 'unavailable', 'nonempty']))))->toBe(1)
         ->and($onlyEstimates['skipped_unmatched'])->toBe(1);
 
     $onlyTz = runReplayCommandJson(['--scope' => 'tech_spec', '--procurement-id' => (string) $procurement->id]);
