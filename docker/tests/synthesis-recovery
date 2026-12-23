@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A quiescent restore test on a private Docker network with fresh volumes.
+# Restore and concurrent revision tests on a private Docker network with fresh volumes.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 image=${1:?Specify agelto/app:local-...}
@@ -50,6 +50,7 @@ start_trial --entrypoint sleep --tmpfs /probe:size=1m,nr_inodes=64 \
     -e PROXYMA_WIRE_DIGEST_KEY=core-test-only-deterministic-wire-digest-key \
     -v "$PWD/docker/tests/synthesis-receipt.php:/receipt.php:ro" \
     -e INTEL_DB_HOST=trial-pg -e INTEL_DB_USERNAME=fixture -e INTEL_DB_PASSWORD=fixture \
+    -v "$PWD/docker/tests/synthesis-skew.php:/skew.php:ro" \
     -v "$PWD/docker/tests/synthesis-recovery.php:/trial.php:ro" "$image" infinity
 php=${containers[1]}
 for ((n=0;n<60;n++)); do
@@ -167,3 +168,32 @@ for stage in fill drain; do
     "${probe[@]}" "$stage"
     measure_db "after-$stage" "$core" "$start"
 done
+
+# All data is disposable. The original, stopped Silo volume predates the new revision.
+copy_trial_db() {
+    docker exec "$pg" createdb -U fixture "$2"
+    docker exec "$pg" pg_dump -U fixture -Fc "$1" |
+        docker exec -i "$pg" pg_restore --exit-on-error -U fixture -d "$2"
+}
+check_revision() {
+    docker exec -e "DB_DATABASE=$1" -e "INTEL_DB_DATABASE=$2" "$php" php /skew.php "$3"
+}
+start_trial --network-alias silo-before -v "${volumes[1]}:/data" -e MINIO_ROOT_USER=core_test \
+    -e MINIO_ROOT_PASSWORD=core-test-only "$silo_image" server /data
+check_revision synthesis_core_restore intel_synthesis_restore write &
+writer=$!
+for ((n=0;n<120;n++)); do
+    if docker exec "$php" test -f /probe/revision-ready; then break; fi
+    kill -0 "$writer"
+    sleep 0.25
+done
+docker exec "$php" test -f /probe/revision-ready
+copy_trial_db synthesis_core_restore synthesis_before
+copy_trial_db intel_synthesis_restore intel_before
+docker exec "$php" touch /probe/revision-commit
+wait "$writer"
+copy_trial_db synthesis_core_restore synthesis_after
+copy_trial_db intel_synthesis_restore intel_after
+check_revision synthesis_before intel_after before
+check_revision synthesis_after intel_before missing
+check_revision synthesis_after intel_after recover

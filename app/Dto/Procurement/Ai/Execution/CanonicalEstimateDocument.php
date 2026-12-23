@@ -324,7 +324,32 @@ final readonly class CanonicalEstimateDocument
      */
     public static function fromRegion(AnalysisRunSnapshot $run, array $estimate, array $source, ?int $procurement, ?int $platform): self
     {
-        return self::mapEstimateArray($run, $estimate, $source, $procurement, $platform, deterministicNative: false);
+        $evidence = $source['resource_evidence'] ?? [];
+        unset($source['resource_evidence']);
+        $document = self::mapEstimateArray($run, $estimate, $source, $procurement, $platform, deterministicNative: false);
+        if ($evidence === [] && $document->resources === []) {
+            return $document;
+        }
+        // В таблице ресурсов есть единичные цены. Напечатанные суммы и номер
+        // относятся к конкретной строке источника и не увеличивают итог сметы.
+        $resources = [];
+        foreach ($document->resources as $resource) {
+            $raw = $resource['analysis_provenance'] ?? null;
+            $provenance = is_string($raw) ? json_decode($raw, true, flags: JSON_THROW_ON_ERROR) : null;
+            $address = is_array($provenance) ? ($provenance['source_address'] ?? null) : null;
+            if (! is_array($provenance) || ! is_string($address) || ! is_array($evidence) || ! is_array($evidence[$address] ?? null)) {
+                throw new \InvalidArgumentException('Missing region resource source.');
+            }
+            $resource['analysis_provenance'] = CanonicalJson::encode($provenance + $evidence[$address]);
+            unset($evidence[$address]);
+            $resources[] = $resource;
+        }
+        if ($evidence !== []) {
+            throw new \InvalidArgumentException('Unbound region resource source.');
+        }
+
+        return new self($document->header, $document->sections, $document->subsections, $document->workTypes,
+            $document->items, $resources, $document->totals, $document->rawResult, $document->verification, $document->positionAnchors);
     }
 
     /**

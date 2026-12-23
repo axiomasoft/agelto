@@ -22,6 +22,8 @@ final class XlsxCellIndex
 
     private int $sheet = 0;
 
+    private int $first = 0;
+
     private int $cells = 0;
 
     private int $formulas = 0;
@@ -38,24 +40,27 @@ final class XlsxCellIndex
     private array $blocks = [];
 
     /** @param (Closure(string):void)|null $sink */
-    private function __construct(private readonly ?Closure $sink)
+    private function __construct(private readonly ?Closure $sink, private readonly ?XlsxCheckpoints $checkpoints)
     {
         $this->hash = hash_init('sha256');
     }
 
     /**
-     * A sink may only stage blocks. Discard the entire staging area on failure.
+     * A sink may only stage blocks. Publish after validation of the complete stream.
      *
      * @param  (Closure(string):void)|null  $sink
      * @return Index
      */
-    public static function build(string $path, ?Closure $sink = null): array
+    public static function build(string $path, ?Closure $sink = null, ?XlsxCheckpoints $checkpoints = null): array
     {
         if (str_contains($path, '://') || ! is_file($path) || filesize($path) > 67108864
             || ! is_string($sha = hash_file('sha256', $path))) {
             throw new UnexpectedValueException('Invalid cell source.');
         }
-        $index = new self($sink);
+        if ($sink !== null && $checkpoints !== null) {
+            throw new UnexpectedValueException('Incompatible cell destinations.');
+        }
+        $index = new self($sink, $checkpoints);
         RawSpreadsheetNumericReader::streamCells($path, $index);
         $index->flush();
         if ($index->sheet < 1 || hash_file('sha256', $path) !== $sha) {
@@ -152,10 +157,48 @@ final class XlsxCellIndex
     }
 
     /** @internal */
-    public function beginSheet(): void
+    public function beginSheet(int $crc, int $size): bool
+    {
+        $this->sheet++;
+        $this->first = count($this->blocks);
+        $checkpoints = $this->checkpoints;
+        if ($checkpoints === null || ($marker = $checkpoints->pending('sheet', $this->sheet)) === null) {
+            return false;
+        }
+        $saved = json_decode($marker, true, 4, JSON_THROW_ON_ERROR);
+        if (! is_array($saved) || ($saved['crc'] ?? null) !== $crc || ($saved['size'] ?? null) !== $size
+            || ($saved['first'] ?? null) !== $this->first || ! is_int($saved['end'] ?? null)
+            || $saved['end'] < $this->first || $saved['end'] > 4096 || ! is_int($saved['formulas'] ?? null)) {
+            throw new UnexpectedValueException('Invalid sheet checkpoint.');
+        }
+        for ($n = $this->first; $n < $saved['end']; $n++) {
+            $data = $checkpoints->pending('cells', $n);
+            if ($data === null || ! str_starts_with($data, '['.$this->sheet.',')
+                || ($count = substr_count($data, "\n")) < 1 || $count > self::BLOCK_CELLS
+                || ($this->bytes += strlen($data)) > 134217728) {
+                throw new UnexpectedValueException('Incomplete sheet checkpoint.');
+            }
+            $this->cells += $count;
+            hash_update($this->hash, $data);
+            $this->blocks[] = [$this->sheet, $count, strlen($data), hash('sha256', $data)];
+        }
+        if ($saved['formulas'] < $this->formulas || $saved['formulas'] > $this->cells
+            || ($saved['digest'] ?? null) !== hash_final(hash_copy($this->hash))) {
+            throw new UnexpectedValueException('Sheet checkpoint mismatch.');
+        }
+        $this->formulas = $saved['formulas'];
+
+        return true;
+    }
+
+    /** @internal */
+    public function endSheet(int $crc, int $size): void
     {
         $this->flush();
-        $this->sheet++;
+        $this->checkpoints?->stage('sheet', $this->sheet, json_encode([
+            'crc' => $crc, 'size' => $size, 'first' => $this->first, 'end' => count($this->blocks),
+            'formulas' => $this->formulas, 'digest' => hash_final(hash_copy($this->hash)),
+        ], JSON_THROW_ON_ERROR));
     }
 
     /** @internal
@@ -189,6 +232,7 @@ final class XlsxCellIndex
         }
         hash_update($this->hash, $this->buffer);
         $this->blocks[] = [$this->sheet, $this->count, strlen($this->buffer), hash('sha256', $this->buffer)];
+        $this->checkpoints?->stage('cells', count($this->blocks) - 1, $this->buffer);
         if ($this->sink !== null) {
             ($this->sink)($this->buffer);
         }

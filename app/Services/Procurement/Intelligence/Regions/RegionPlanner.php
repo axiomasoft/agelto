@@ -15,10 +15,10 @@ use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
  */
 final class RegionPlanner
 {
-    public const string VERSION = 'regions/3';
+    public const string VERSION = 'regions/4';
 
     private const array HEADINGS = [
-        'estimate' => '(?:локальн(?:ая|ый)\h+)?(?:смета|сметный расч[её]т|лср)',
+        'estimate' => '(?:локальн(?:ая|ый)\h+)?(?:смета|сметный расч[её]т(?:\.\h*базисно-индексный метод)?|лср)',
         'tech_spec' => '(?:техническое задание|тз|требования к (?:выполнению работ|товару))',
         'contract_draft' => '(?:проект (?:договора|контракта)|договор|контракт)',
         'specification' => 'спецификация',
@@ -81,6 +81,14 @@ final class RegionPlanner
                 }
                 $rows[] = $row;
             }
+            if ($grid && $active === null && $rows !== [] && str_starts_with($rows[0]['text'], '№')) {
+                $form = CurrentPriceEstimate::read($ir, $i);
+                if ($form !== null) {
+                    $regions[] = $form['region'];
+                    $last = (int) explode(':L', $form['region']['addresses'][1])[1];
+                    $rows = array_values(array_filter($rows, static fn (array $row): bool => $row['index'] > $last));
+                }
+            }
             if ($rows !== []) {
                 $this->append($regions, $active, $partName, $grid, $rows);
             }
@@ -106,7 +114,7 @@ final class RegionPlanner
         return $regions;
     }
 
-    private function heading(string $line): ?string
+    public function heading(string $line): ?string
     {
         if (preg_match('/^\h*проект\h+(?:договора|контракта)\.\h+(?:заказчик|исполнитель|подрядчик)\b/iu', $line)) {
             return 'contract_draft';

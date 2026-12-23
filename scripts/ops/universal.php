@@ -20,7 +20,9 @@ use App\Services\Procurement\Intelligence\Ir\PreparedIrBytes;
 use App\Services\Procurement\Intelligence\Ir\ZipDocumentIr;
 use App\Services\Procurement\Intelligence\Regions\RegionEstimates;
 use App\Services\Procurement\Intelligence\Regions\RegionPlanner;
+use App\Services\Procurement\Intelligence\Regions\RegionRequirements;
 use App\Services\Procurement\Intelligence\Regions\ScheduleIntervals;
+use App\Services\Procurement\Intelligence\Regions\Specification;
 use App\Services\Procurement\Intelligence\Regions\VorDimensions;
 use App\Services\Procurement\Prepare\Archive\ZipInventory;
 use App\Services\Procurement\Prepare\Dispatcher\UnsupportedFormatStrategy;
@@ -57,7 +59,7 @@ function universalPrepare(array $item, array $known, array &$result): ?DocumentI
 
         return null;
     }
-    if (! in_array($format, ['xlsx', 'docx', 'txt', 'pdf', 'gge'], true)) {
+    if (! in_array($format, ['xlsx', 'docx', 'txt', 'pdf', 'rtf', 'gge'], true)) {
         $unsupported = UnsupportedFormatStrategy::outcomeForEvidence(new DocumentHead(1, 1, 1),
             new DocumentFormatEvidence(null, $format ?? '', $mime, null, null, null));
         $result['stop'] = $unsupported->result->reason->value;
@@ -87,7 +89,7 @@ function universalRead(DocumentIrEnvelope $ir, array $known): array
                 'address' => $sheet === null ? "page:$page" : "sheet:$sheet",
                 'rows' => iterator_to_array($ir->sourceRows($i)),
                 'geometry' => $part['geometry'] ?? null,
-                'word_rows' => $part['word_rows'] ?? [],
+                'word_rows' => $part['word_rows_v2'] ?? $part['word_rows'] ?? [],
             ];
         }
     }
@@ -112,6 +114,12 @@ function universalRead(DocumentIrEnvelope $ir, array $known): array
         $contracts[] = ['addresses' => $region['addresses'], 'rows' => $terms];
     }
 
+    $estimates = getenv('UNIVERSAL_BASELINE') ? [] : app(RegionEstimates::class)->parse($ir);
+    $links = $ir->meta['formula_links'] ?? [];
+    foreach ($estimates as $table) {
+        array_push($links, ...($table['continuations'] ?? []));
+    }
+
     return [
         'builder' => $ir->builderVersion,
         'sha' => hash('sha256', $ir->toCanonicalJson()),
@@ -121,15 +129,18 @@ function universalRead(DocumentIrEnvelope $ir, array $known): array
         'bytes' => $ir->sourceExt !== 'zip' && PreparedIrBytes::restore($ir, $ir->meta['prepared_sha256']) !== null,
         'parts' => $parts,
         'plan' => $plan,
-        'flow' => $ir->sourceExt === 'pdf' ? app(FlowEstimateParser::class)->parse($ir) : null,
+        'flow' => in_array($ir->sourceExt, ['pdf', 'doc', 'docx', 'rtf', 'odt'], true) ? app(FlowEstimateParser::class)->parse($ir) : null,
         'contracts' => $contracts,
+        'specifications' => class_exists(Specification::class)
+            ? Specification::inspect($ir) : [],
+        'requirements' => getenv('UNIVERSAL_PREVIOUS') ? [] : RegionRequirements::inspect($ir),
         'supplement' => method_exists($ir, 'supplementalRows') ? $ir->supplementalRows() : [],
         'preview' => method_exists(RegionEstimates::class, 'inspect') ? app(RegionEstimates::class)->inspect($ir) : [],
         'quantities' => getenv('UNIVERSAL_PREVIOUS') ? [] : VorDimensions::inspect($ir),
         'schedules' => class_exists(ScheduleIntervals::class) ? ScheduleIntervals::parse($ir) : [],
         'xml' => method_exists($ir, 'sourceXml') ? iterator_to_array($ir->sourceXml()) : [],
-        'links' => $ir->meta['formula_links'] ?? [],
-        'estimates' => getenv('UNIVERSAL_BASELINE') ? [] : app(RegionEstimates::class)->parse($ir),
+        'links' => $links,
+        'estimates' => $estimates,
         'native' => $ir->sourceExt === 'gge'
             ? json_decode($ir->parts[0]['tree']['raw'], true, flags: JSON_THROW_ON_ERROR)['items'] : [],
     ];

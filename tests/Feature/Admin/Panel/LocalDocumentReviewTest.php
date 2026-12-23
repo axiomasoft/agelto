@@ -70,6 +70,7 @@ test('разовая проверка переименованного доку�
 test('чтение доступно только по квитанции текущей версии из каталога', function (): void {
     $version = DocumentVersion::factory()->create();
     $view = Livewire::test(ViewDocument::class, ['record' => $version->document_id]);
+    $view->assertActionHidden('resumeRegion');
     $view->callAction('reviewStored')->assertNotified('Не удалось проверить документ');
     $text = "[page:1]\n1 | Покрытие | м2 | 12,00";
     $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text);

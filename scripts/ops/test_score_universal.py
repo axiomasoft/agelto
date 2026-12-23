@@ -104,3 +104,88 @@ class UniversalScoreTest(unittest.TestCase):
         self.assertEqual(1, facts({'estimates': [region]}, gold)['resources'])
         wrong = region | {'resources': [resource | {'owner': 'sheet:1!A1'}]}
         self.assertEqual(0, facts({'estimates': [wrong]}, gold)['resources'])
+
+
+class ReaderAcceptanceTest(unittest.TestCase):
+    def test_expected_refusal_is_never_counted_as_recovery(self):
+        from score_universal import acceptance, acceptance_report
+        fixture = {'code': 'x', 'split': 'tune', 'source_format': 'bin', 'labels': [],
+                   'structure': {'coverage': 'unsupported', 'expected_stop': 'unsupported_format',
+                                 'parts': [{'address': 'bytes:0-1', 'hex': 'ffff'}]}}
+        row = dict(replay='no_ir', bytes_same=0, inventory_same=0, outside_grid=0,
+                   fp=0, fn=0, forbidden=0, links_fp=0, gaps='', estimate=0, estimate_found=0,
+                   parts=0, parts_expected=1)
+        case = acceptance(fixture, {'stop': 'unsupported_format'}, {}, row)
+        self.assertEqual('expected_rejection', case['outcome'])
+        report = acceptance_report([case], True)
+        self.assertEqual(0, report['readbacks'])
+        self.assertFalse(report['strict'])
+        self.assertIn('parts_expected', report['strict_losses'])
+        self.assertEqual('incorrect_rejection', acceptance(fixture, {'stop': 'conversion_failed'}, {}, row)['outcome'])
+        self.assertEqual('incorrect_rejection', acceptance(fixture, {'stop': 'unsupported_format'},
+                                                         {'ir': {'native': [1]}}, row)['outcome'])
+
+    def test_partial_is_not_complete_and_gaps_need_address_evidence(self):
+        from score_universal import acceptance
+        gap = {'address': 'member:1', 'reason': 'crc_mismatch'}
+        gold = {'parts': [{'address': 'member:1', 'status': 'crc_mismatch'}], 'coverage': 'partial', 'gaps': [gap]}
+        fixture = {'code': 'x', 'split': 'tune', 'source_format': 'zip', 'structure': gold, 'labels': []}
+        row = dict(replay='same', bytes_same=0, inventory_same=1, outside_grid=0, fp=0,
+                   fn=0, forbidden=0, links_fp=0, gaps='crc_mismatch', estimate=0, estimate_found=0)
+        def record(archive):
+            return {'ir': {'archive': archive, 'sha': 'a'*64}}
+
+        case = acceptance(fixture, record(gold), record(gold), row)
+        self.assertEqual('partial_as_expected', case['outcome'])
+        self.assertTrue(case['readback'])
+        wrong = gold | {'gaps': [gap | {'address': 'member:2'}]}
+        self.assertEqual('missing_gap_evidence', acceptance(fixture, record(wrong), record(wrong), row)['outcome'])
+
+    def test_dimension_bindings_and_unadmitted_rates_are_distinct(self):
+        from score_universal import subject_readback
+        row = {'name': 'pipe', 'address': 'sheet:1!A3:E3', 'quantity': 2, 'unit': 'm'}
+        region = {'addresses': ['sheet:1!A1:E3'], 'rows': [row], 'columns': {'quantity': 'D'}}
+        label = {'regions': [region], 'analyzer': 'estimate', 'reader': 'vor_dimensions'}
+        refs = ['sheet:2!A3', 'sheet:2!B3']
+        fixture = {'labels': [label], 'structure': {'links': [['sheet:1!D3', r] for r in refs]}}
+        for dimensions, expected in [(refs, 1), (refs[::-1], 0), (refs[:1], 0)]:
+            content = {'quantities': [region | {'rows': [row | {'dimensions': dimensions}]}]}
+            self.assertEqual(expected, subject_readback(fixture, content)['vor_dimensions']['matched'])
+        label['reader'] = 'rate_review'
+        self.assertEqual(0, subject_readback(fixture, {'estimates': [region]})['rate_review']['matched'])
+        self.assertEqual(1, subject_readback(fixture, {'preview': [region]})['rate_review']['matched'])
+
+    def test_gge_reads_native_values_only_and_rejects_extra_rows(self):
+        from score_universal import subject_readback
+        fields = {'Num': '1', 'Name': 'item', 'Code': 'X', 'Unit': 'm', 'Consumption': '-1',
+                  'PriceCur': '5', 'PriceTotalCur': '-5', 'IsReturnMat': 'true'}
+        label = {'regions': [{'rows': [{}]}], 'analyzer': 'estimate', 'reader': 'native_materials'}
+        fixture = {'labels': [label], 'structure': {'parts': [{'fields': fields}]}}
+        row = {'num': '1', 'name': 'item', 'code': 'X', 'unit': 'm', 'quantity': '-1', 'price_per_unit_cur': '5',
+               'price_cur': '-5', 'is_deductible': True}
+        for rows, expected in [([row], 'match'), ([row, row], 'mismatch'),
+                               ([row | {'is_deductible': False}], 'mismatch')]:
+            self.assertEqual(expected, subject_readback(fixture, {'native': rows})['native_materials']['status'])
+
+    def test_consumer_drift_does_not_erase_verified_storage(self):
+        from score_universal import acceptance
+        gold = {'parts': [{'address': 'page:1', 'blocks': [[None, None, 'text']]}], 'coverage': 'complete'}
+        fixture = {'code': 'x', 'split': 'tune', 'source_format': 'txt', 'structure': gold, 'labels': []}
+        row = dict(replay='different', bytes_same=0, inventory_same=0, outside_grid=0, fp=0,
+                   fn=0, forbidden=0, links_fp=0, gaps='')
+        ir = {'sha': 'a'*64, 'bytes': True, 'parts': [{'address': 'page:1', 'rows': {'1': {'1': 'text'}}}]}
+        case = acceptance(fixture, {'ir': ir}, {'ir': ir | {'plan': []}}, row)
+        self.assertTrue(case['readback'])
+        self.assertIn('replay.different', case['strict_losses'])
+        self.assertFalse(acceptance(fixture, {'ir': ir}, {'ir': ir | {'sha': 'b'*64}}, row)['readback'])
+
+    def test_flow_addresses_use_logical_tables_and_delimited_cells(self):
+        from score_universal import flow_replay
+        gold = [{'analyzer': 'estimate', 'regions': [{'rows': [
+            {'address': 'page:2/block:3', 'name': 'item', 'unit': 'm', 'quantity': 1, 'price': 2, 'amount': 2}
+        ]}]}]
+        row = dict(name='item', unit='m', quantity='1', unit_price_curr='2', total_price_curr='2')
+        for fmt, fields in [('docx', {'word_cells': {'name': [[1, 2, 1]]}, 'geometry_spans': {'name': [[1, 3, 1]]}}),
+                            ('rtf', {'cells': {'name': [[1, 2, 1]]}})]:
+            with self.subTest(fmt=fmt):
+                self.assertEqual(1, flow_replay({'flow': {'items': [row | fields]}}, gold, fmt)['flow'])

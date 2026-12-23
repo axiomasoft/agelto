@@ -6,6 +6,8 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Repositories\Procurement\Intelligence\Ir\WorkbookBlocks;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
+use App\Services\Procurement\Intelligence\Workbook\WorkbookInspection;
+use App\Services\Procurement\Intelligence\Workbook\WorkbookStrings;
 use App\Services\Procurement\Prepare\Spreadsheet\XlsxCellIndex;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
@@ -23,11 +25,61 @@ if (! app()->environment('testing') || $db->scalar('select current_database()') 
 if ($mode === 'init') {
     (require 'database/migrations/intel/2026_12_21_000007_create_intel_document_ir_table.php')->up();
     (require 'database/migrations/intel/2026_12_23_000001_create_intel_workbook_blocks.php')->up();
-    $db->statement('CREATE TABLE source_proofs (sha char(64) PRIMARY KEY, cells text, xml text)');
+    (require 'database/migrations/intel/2026_12_23_000002_create_intel_workbook_staging.php')->up();
+    $db->statement('CREATE TABLE source_proofs (sha char(64) PRIMARY KEY, cells text, xml text, inspection jsonb NOT NULL)');
 
     exit;
 }
 $store = app(DocumentIrStore::class);
+if (in_array($mode, ['kill-cells', 'kill-xml', 'resume'], true)) {
+    $path = '/tmp/checked.xlsx';
+    file_put_contents($path, stream_get_contents(STDIN, 1048576));
+    $sha = hash_file('sha256', $path);
+    $active = $db->table('intel_workbook_blocks');
+    $pending = $db->table('intel_workbook_staging')->whereIn('stream', ['cells', 'xml']);
+    $prior = $pending->selectRaw("stream || ':' || ordinal AS part, ciphertext")->pluck('ciphertext', 'part')->all();
+    if ($active->exists() || count($prior) !== match ($mode) {
+        'kill-cells' => 0, 'kill-xml' => 6, 'resume' => 11,
+    }) {
+        throw new RuntimeException('Invalid staged workbook.');
+    }
+    if ($mode === 'kill-cells') {
+        $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::TextGrid, '', 'xlsx');
+        $store->put($sha, $ir);
+    }
+    $storage = WorkbookBlocks::forEnvelope($sha, $store->get($sha));
+    $storage->persist($path, null, static function (string $stream, int $ordinal) use ($prior, $mode): void {
+        if (isset($prior["$stream:$ordinal"])) {
+            throw new RuntimeException('A confirmed block was rewritten.');
+        }
+        if (($mode === 'kill-cells' && "$stream:$ordinal" === 'cells:5') || ($mode === 'kill-xml' && "$stream:$ordinal" === 'xml:2')) {
+            fwrite(STDERR, $mode.PHP_EOL);
+            posix_kill(getmypid(), SIGKILL);
+        }
+    });
+    unlink($path);
+    $published = $active->selectRaw("stream || ':' || ordinal AS part, ciphertext")->pluck('ciphertext', 'part')->all();
+    if (array_diff_assoc($prior, $published) !== [] || $pending->exists()) {
+        throw new RuntimeException('Unstable workbook publication.');
+    }
+    $directory = $storage->directory();
+    $hash = hash_init('sha256');
+    foreach ($directory['index']['blocks'] as $n => $block) {
+        hash_update($hash, $storage->cells($n, $block));
+    }
+    $cells = hash_final($hash);
+    $hash = hash_init('sha256');
+    foreach ($directory['parts'] as $part) {
+        $digest = hash_init('sha256');
+        foreach ($storage->xml($part) as $chunk) {
+            hash_update($digest, $chunk);
+        }
+        hash_update($hash, $part['name']."\0".hash_final($digest)."\n");
+    }
+    $xml = hash_final($hash);
+    echo json_encode(compact('sha', 'cells', 'xml'), JSON_THROW_ON_ERROR);
+    exit;
+}
 if ($mode === 'write') {
     $path = '/tmp/checked.xlsx';
     $index = XlsxCellIndex::build($path);
@@ -45,6 +97,7 @@ if ($mode === 'write') {
         throw new RuntimeException('Incomplete IR write.');
     }
     WorkbookBlocks::forEnvelope($sha, $ir)->persist($path, $index);
+    $proof['inspection'] = json_encode($proof['inspection'], JSON_THROW_ON_ERROR);
     $db->table('source_proofs')->insert($proof);
 
     exit;
@@ -54,15 +107,68 @@ if ($mode !== 'restore' || file_exists('/input') || file_exists('/tmp/checked.xl
     throw new RuntimeException('Restore requires an isolated read-only copy.');
 }
 $books = $cells = $bytes = $parts = $formulas = $blocks = 0;
+$empty = ['dictionary' => 0, 'references' => 0, 'cached' => 0, 'uncached' => 0, 'cached_errors' => 0, 'uncached_errors' => 0, 'literal_errors' => 0];
+$totals = $empty;
 foreach ($db->table('source_proofs')->get() as $proof) {
     $ir = $store->get($proof->sha);
     $storage = WorkbookBlocks::forEnvelope($proof->sha, $ir);
     $directory = $storage->directory();
     $index = $directory['index'];
     $hash = hash_init('sha256');
+    $factsHash = hash_init('sha256');
+    $counts = $empty;
+    $dictionary = [];
+    $resolved = hash_init('sha256');
+    foreach ($directory['parts'] as $entry) {
+        if ($entry['name'] !== 'xl/sharedStrings.xml') {
+            continue;
+        }
+        foreach (WorkbookStrings::read($storage->xml($entry)) as $string) {
+            $value = hash('sha256', $string, true);
+            $dictionary[] = $value;
+            hash_update($resolved, $value);
+        }
+    }
+    $counts['dictionary'] = count($dictionary);
     foreach ($index['blocks'] as $n => $block) {
-        hash_update($hash, $storage->cells($n, $block));
+        $data = $storage->cells($n, $block);
+        hash_update($hash, $data);
+        foreach (explode("\n", rtrim($data, "\n")) as $record) {
+            $cell = json_decode($record, true, 4, JSON_THROW_ON_ERROR);
+            if ($cell[2] === 's') {
+                $value = $dictionary[(int) $cell[5]] ?? throw new RuntimeException('Missing dictionary entry.');
+                hash_update($resolved, "sheet:$cell[0]!$cell[1]\0".$value);
+                $counts['references']++;
+            }
+        }
+        $check = WorkbookInspection::inspect($data, 'formula', [], WorkbookInspection::initial(), true);
+        foreach ($check['facts'] as $fact) {
+            $formula = $fact['formula'];
+            $cache = $fact['cache'];
+            $error = (int) ($fact['status'] === 'cell_error');
+            hash_update($factsHash, $fact['address']."\t".$formula.$cache.$error."\n");
+            if ($formula === '1') {
+                $bucket = $cache === '1' ? 'cached' : 'uncached';
+                $counts[$bucket]++;
+                $counts[$bucket.'_errors'] += $error;
+            } else {
+                $counts['literal_errors']++;
+            }
+        }
         $blocks++;
+    }
+    $expected = json_decode($proof->inspection, true, flags: JSON_THROW_ON_ERROR);
+    if (hash_final($resolved) !== $expected['resolved_digest']) {
+        throw new RuntimeException('Dictionary content or cell reference mismatch.');
+    }
+    if (hash_final($factsHash) !== $expected['digest'] || $index['formulas'] !== $counts['cached'] + $counts['uncached']) {
+        throw new RuntimeException('Formula address or count mismatch.');
+    }
+    foreach ($counts as $key => $value) {
+        if ($value !== $expected[$key]) {
+            throw new RuntimeException('Formula cache or cell error mismatch.');
+        }
+        $totals[$key] += $value;
     }
     if ($index !== $ir->meta['cell_index'] || hash_final($hash) !== $proof->cells) {
         throw new RuntimeException('Cell proof failed.');
@@ -87,7 +193,7 @@ foreach ($db->table('source_proofs')->get() as $proof) {
 if ($books !== 32) {
     throw new RuntimeException('Missing private fixtures.');
 }
-echo json_encode(compact('books', 'cells', 'formulas', 'parts', 'bytes', 'blocks') + [
+echo json_encode(compact('books', 'cells', 'formulas', 'parts', 'bytes', 'blocks') + $totals + [
     'storage' => $db->scalar("SELECT pg_total_relation_size('intel_workbook_blocks')"),
     'indexes' => $db->scalar("SELECT pg_indexes_size('intel_workbook_blocks')"),
     'peak' => memory_get_peak_usage(true),

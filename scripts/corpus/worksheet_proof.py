@@ -136,7 +136,7 @@ def xml_proof(archive):
                 xml_merges=merges)
 
 
-def worksheet_proof(archive):
+def worksheet_proof(archive, *, formula_check=False, resolve=False):
     """Return names for the local reader and a proof for in-memory comparison only."""
     raw = bounded_reader(archive)
     unique = set(archive.namelist())
@@ -148,6 +148,22 @@ def worksheet_proof(archive):
     names = []
     digest = hashlib.sha256()
     size = cells = formulas = 0
+    formula_hash = hashlib.sha256()
+    counts = dict(cached=0, uncached=0, literal_errors=0, cached_errors=0, uncached_errors=0)
+    dictionary = []
+    resolved = hashlib.sha256()
+    references = 0
+    if resolve and 'xl/sharedStrings.xml' in unique:
+        for entry in read('xl/sharedStrings.xml').iterfind('{*}si'):
+            # Ignore phonetic annotations. Hash each value once, so repeated
+            # references cannot amplify a long shared string during validation.
+            parts = entry.findall('{*}t') + entry.findall('{*}r/{*}t')
+            value = ''.join(t.text or '' for t in parts).encode('utf-8')
+            if len(dictionary) >= 262144 or len(value) > 131072:
+                raise Unsafe('dictionary_limit')
+            digest_text = hashlib.sha256(value).digest()
+            dictionary.append(digest_text)
+            resolved.update(digest_text)
     for index, (name, path) in enumerate(worksheets(read, paths), 1):
         names.append(name)
         for record in records(read(path), index):
@@ -158,5 +174,27 @@ def worksheet_proof(archive):
             digest.update(encoded)
             cells += 1
             formulas += record[4] is not None
-    return names, dict(frames_cells=cells, frames_formulas=formulas,
-                       frames_bytes=size, frames_digest=digest.hexdigest())
+            if resolve and record[2] == 's':
+                slot = index_value(record[5])
+                if slot >= len(dictionary):
+                    raise Unsafe('dictionary_offset')
+                resolved.update(f'sheet:{index}!{record[1]}\0'.encode('ascii') + dictionary[slot])
+                references += 1
+            if formula_check and (record[4] is not None or record[2] == 'e'):
+                formula = record[4] is not None
+                cache = record[5] not in ('', None)
+                error = record[2] == 'e'
+                formula_hash.update(f'sheet:{index}!{record[1]}\t{int(formula)}{int(cache)}{int(error)}\n'.encode('ascii'))
+                if formula:
+                    bucket = 'cached' if cache else 'uncached'
+                    counts[bucket] += 1
+                    counts[bucket + '_errors'] += error
+                else:
+                    counts['literal_errors'] += 1
+    result = dict(frames_cells=cells, frames_formulas=formulas,
+                  frames_bytes=size, frames_digest=digest.hexdigest())
+    if formula_check:
+        result['inspection'] = dict(**counts, digest=formula_hash.hexdigest())
+    if resolve:
+        result['resolved'] = dict(dictionary=len(dictionary), references=references, resolved_digest=resolved.hexdigest())
+    return names, result

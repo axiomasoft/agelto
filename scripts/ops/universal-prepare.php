@@ -116,10 +116,9 @@ function extractCorpusDocument(string $path, string $format, string $dir, array 
     $result['geometry_pages'] = count($geometry);
     if (count($geometry) !== count($pages)) {
         $result['gaps'][] = 'geometry_missing';
-        $geometry = null;
     }
 
-    $meta = ['page_geometry' => $geometry, 'page_count' => count($pages), 'ocr_quality' => $quality];
+    $meta = ['page_geometry' => $geometry, 'page_count' => $result['pages_expected'], 'ocr_quality' => $quality, 'prepare_pages' => $pages];
     if ($format === 'docx' && ! getenv('UNIVERSAL_BASELINE')) {
         $meta['docx_structure'] = DocxStructure::read($path);
     }

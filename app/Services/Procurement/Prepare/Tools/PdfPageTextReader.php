@@ -15,7 +15,11 @@ use App\Support\Time\Monotonic;
 use Closure;
 use Generator;
 
-/** Извлечение текста с сохранением границ страниц и бюджета одного PDF. */
+/**
+ * Извлечение текста с сохранением границ страниц и бюджета одного PDF.
+ *
+ * @phpstan-import-type PageGeometry from PdfPageGeometry
+ */
 final readonly class PdfPageTextReader
 {
     private int $maxOutputBytes;
@@ -128,9 +132,78 @@ final readonly class PdfPageTextReader
     }
 
     /**
+     * Не используем падение конвертера или пустой выход как доказательство
+     * пустоты. Ошибки среды, лимиты и прерывания остаются у диспетчера.
+     *
+     * @param  Closure():string  $convert
+     * @return non-empty-list<string>|null
+     */
+    public function readOcr(string $output, int $count, Closure $convert): ?array
+    {
+        try {
+            $convert();
+            if (is_link($output) || ! is_file($output) || ! filesize($output)) {
+                return null;
+            }
+
+            return $this->read($output, $count);
+        } catch (ToolFailed $failure) {
+            self::assertRecoverableOcrFailure($failure);
+
+            return null;
+        }
+    }
+
+    public static function assertRecoverableOcrFailure(ToolFailed $failure): void
+    {
+        if (($failure->reason !== null && $failure->reason !== 'invalid_output')
+            || in_array($failure->exitCode, [-9, 137], true)) {
+            throw $failure;
+        }
+    }
+
+    /**
+     * При отклонении распознанной страницы координаты исходных слов тоже
+     * берём из оригинала. OCR мог изменить ориентацию и состав слов.
+     *
      * @param  list<string>  $texts
      * @param  list<string>  $sources
      * @return list<array<string,mixed>>
+     */
+    public function layerGeometry(string $pdf, string $ocr, array $texts, array $sources, int $start = 0): array
+    {
+        $recognized = array_map(static fn (string $source): bool => in_array($source, ['mixed', 'ocr'], true), $sources);
+        if (! in_array(true, $recognized, true)) {
+            return $this->geometry($pdf, $texts, $sources, $start);
+        }
+        $converted = $this->geometry($ocr, $texts, $sources, $start);
+        if (! in_array(false, $recognized, true)) {
+            return $converted;
+        }
+        $native = $this->geometry($pdf, $texts, $sources, $start);
+        $geometry = [];
+        $remaining = PdfPageGeometry::MAX_WORDS;
+        foreach ($recognized as $index => $useOcr) {
+            $page = ($useOcr ? $converted : $native)[$index] ?? null;
+            if ($page === null) {
+                continue;
+            }
+            $count = count($page['words']);
+            if ($count > $remaining) {
+                $page['words'] = array_slice($page['words'], 0, $remaining);
+                $page['unmapped'] += $count - $remaining;
+            }
+            $remaining = max(0, $remaining - $count);
+            $geometry[] = $page;
+        }
+
+        return $geometry;
+    }
+
+    /**
+     * @param  list<string>  $texts
+     * @param  list<string>  $sources
+     * @return list<PageGeometry>
      */
     public function geometry(string $pdf, array $texts, array $sources, int $start = 0): array
     {

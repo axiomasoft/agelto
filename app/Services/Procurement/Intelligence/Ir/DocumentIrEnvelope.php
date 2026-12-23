@@ -106,7 +106,7 @@ final readonly class DocumentIrEnvelope
     public function sourceRows(int $partIndex): iterable
     {
         $part = $this->parts[$partIndex] ?? [];
-        if (isset($part['word_rows'])) {
+        if (isset($part['word_rows_v2']) || isset($part['word_rows'])) {
             yield from DocxStructure::rows($part);
         } elseif (($part['kind'] ?? null) === 'flow' && is_array($part['blocks'] ?? null)) {
             foreach (array_values($part['blocks']) as $index => $block) {

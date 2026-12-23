@@ -13,6 +13,8 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Services\Procurement\Analyzers\Estimate\Eval\LocalEstimateSourcePreparer;
 use App\Services\Procurement\Document\DocumentExtensionDetector;
 use App\Services\Procurement\Extraction\Tracks\NativeEstimateTrack;
+use App\Services\Procurement\Intelligence\Regions\RegionEstimates;
+use App\Services\Procurement\Prepare\DocxStructure;
 use App\Services\Procurement\Prepare\NativeEstimateParser;
 use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
@@ -85,6 +87,7 @@ final readonly class LocalDocumentReview
                 $tools = app(PdfPreparationTools::class);
                 $deadline = Monotonic::seconds() + max(0, $end - microtime(true));
                 $objects = OfficeObjects::inspect($input, $ext);
+                $docx = $ext === 'docx' ? DocxStructure::read($input) : null;
                 if ($ext !== 'pdf') {
                     $input = app(LibreOfficeConverter::class)->toPdf($input, $dir, $end, $ctx);
                 }
@@ -94,7 +97,7 @@ final readonly class LocalDocumentReview
                 }
                 $kind = RepresentationKind::Text;
                 $text = '';
-                $meta = ['office_objects' => $objects, 'page_count' => $count, 'page_geometry' => [], 'ocr_quality' => 'native', 'proved_blank_pages' => []];
+                $meta = ['docx_structure' => $docx, 'office_objects' => $objects, 'page_count' => $count, 'page_geometry' => [], 'ocr_quality' => 'native', 'prepare_pages' => []];
                 $remainingWords = PdfPageGeometry::MAX_WORDS;
                 for ($i = 0; $i < $count; $i += 4) {
                     $batch = $tools->batch($input, $dir, new PrepareRange($i, min($i + 4, $count)), $ctx, $deadline);
@@ -109,16 +112,9 @@ final readonly class LocalDocumentReview
                         throw new RuntimeException('Превышен лимит локального разбора PDF.');
                     }
                     array_push($meta['page_geometry'], ...$batch->pageGeometry);
-                    foreach ($batch->pages as $page) {
-                        if (! $page->status->covered()) {
-                            throw new RuntimeException('Покрытие PDF неполное.');
-                        }
-                        if ($page->status === PageTextStatus::OcrText) {
-                            $meta['ocr_quality'] = 'ocr_high';
-                        }
-                        if ($page->status === PageTextStatus::ProvedBlank && str_starts_with((string) $page->evidence, 'raster_blank:')) {
-                            $meta['proved_blank_pages'][] = $page->page;
-                        }
+                    array_push($meta['prepare_pages'], ...$batch->pages);
+                    if (array_any($batch->pages, static fn ($page) => $page->status === PageTextStatus::OcrText)) {
+                        $meta['ocr_quality'] = 'ocr_high';
                     }
                 }
             } else {
@@ -139,7 +135,7 @@ final readonly class LocalDocumentReview
     /** @return Review */
     public function stored(int $versionId, string $sha): array
     {
-        $ir = app(DocumentIrProof::class)->verifiedEnvelope($versionId, $sha);
+        $ir = app(CurrentDocumentIr::class)->read($versionId, $sha, requireExact: true);
         if ($ir === null) {
             throw new RuntimeException('Нет подтверждённого слепка текущей версии.');
         }
@@ -163,6 +159,20 @@ final readonly class LocalDocumentReview
         $summary['signals'] = (new EstimateCandidateScanner)->summary($text)['regions'];
         $kind = $ir->meta['representation'] ?? null;
         if ($kind === RepresentationKind::TextGrid->value) {
+            if (config()->boolean('intel.ir.region_dispatch')) {
+                $tables = (new RegionEstimates)->parse($ir);
+                if ($tables !== []) {
+                    // Same physical coordinates and resource owners as publication.
+                    // Do not append the general parser's second view of those rows.
+                    foreach ($tables as $table) {
+                        $summary['positions'] += count($table['rows']);
+                        $summary['resources'] += count($table['resources'] ?? []);
+                    }
+                    $summary['digest'] = hash('sha256', json_encode($tables, JSON_THROW_ON_ERROR));
+
+                    return $summary;
+                }
+            }
             $analysis = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($text, deadlineAt: $deadline ?? microtime(true) + 60, gridMerges: $ir->meta['grid_merges'] ?? null);
             $items = is_array($analysis['items'] ?? null) ? $analysis['items'] : [];
             if (($analysis['requires_header_fallback'] ?? true) !== false

@@ -177,6 +177,13 @@ final readonly class PdfPrepareStrategy
             if (count($batch->pages) !== $range->length() || $batch->pages[0]->page !== $range->start + 1) {
                 throw new \LogicException('Tool returned incorrect source page mapping.');
             }
+            // Сохраняем разбиение и повтор при отказе OCR. После последней
+            // попытки фиксируем доступный текст страницы с неполным покрытием.
+            if ((! $before instanceof StalledOcrCheckpoint || $before->consecutive + 1 < StalledOcrCheckpoint::LIMIT)
+                && ($range->length() > 1 || $range->failures === 0)
+                && array_any($batch->pages, static fn (PreparePage $page): bool => $page->evidence === 'ocr_failed')) {
+                throw new ToolFailed('ocr_failed');
+            }
             $maxBytes = min($this->publisher->artifactMaxBytes(), $r->output->byteUpperBound);
             $body = PdfBatchArtifact::encode($batch);
             if (strlen($body) > $maxBytes) {

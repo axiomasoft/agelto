@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Intelligence\Ir;
 
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
+use App\Dto\Procurement\Document\Prepare\PreparePage;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Intelligence\Contract\PiiState;
@@ -127,9 +128,26 @@ final readonly class DocumentIrBuilder
         $links = (new FlowStructure)->annotate($cleanParts, $meta['page_geometry'] ?? null, $parts,
             in_array($delimiter, ["\t", ';', ','], true) ? $delimiter : null);
         $blanks = $meta['proved_blank_pages'] ?? [];
-        if ($manifest !== null) {
+        $pageGaps = [];
+        $evidence = $manifest?->pages() ?? ($meta['prepare_pages'] ?? null);
+        if ($evidence !== null) {
+            if (! is_array($evidence) || ! array_is_list($evidence)) {
+                throw new \UnexpectedValueException('Invalid PDF page evidence.');
+            }
+            if ($manifest === null && (count($evidence) !== $pageCount || array_column($evidence, 'page') !== range(1, $pageCount))) {
+                $ocrQuality = DocumentIrEnvelope::OCR_LOW;
+                $pageGaps[] = 'page_coverage';
+            }
             $blanks = [];
-            foreach ($manifest->pages() as $page) {
+            foreach ($evidence as $page) {
+                if (! $page instanceof PreparePage) {
+                    throw new \UnexpectedValueException('Invalid PDF page status.');
+                }
+                if (! $page->status->covered()) {
+                    $reason = in_array($page->evidence, ['qpdf_warning', 'ocr_failed'], true) ? $page->evidence : $page->status->value;
+                    $pageGaps[] = $reason.':'.$page->page;
+                    $ocrQuality = DocumentIrEnvelope::OCR_LOW;
+                }
                 if ($page->status === PageTextStatus::ProvedBlank && str_starts_with((string) $page->evidence, 'raster_blank:')) {
                     $blanks[] = $page->page;
                 }
@@ -254,6 +272,9 @@ final readonly class DocumentIrBuilder
         }
         if ($ocrQuality === DocumentIrEnvelope::OCR_HIGH) {
             $gaps[] = 'ocr_unverified';
+        } elseif ($ocrQuality === DocumentIrEnvelope::OCR_LOW) {
+            $gaps[] = 'ocr_incomplete';
+            array_push($gaps, ...$pageGaps);
         }
         $envelopeMeta['gaps'] = array_values(array_unique($gaps));
         if ($kind === RepresentationKind::TextGrid && is_array($workbook) && isset($workbook['grid_merges'])) {

@@ -1,4 +1,5 @@
 {
+  "expected_stop":"unsupported_format",
   "id": "UNKNOWN-BIN-001",
   "family": "unknown-binary",
   "coverage": "unsupported",

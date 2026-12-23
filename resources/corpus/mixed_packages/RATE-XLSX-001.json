@@ -1,4 +1,5 @@
 {
+  "reader":"rate_review",
   "id":"RATE-XLSX-001", "family":"shared-rate", "analyzer":"estimate", "table":"prc_estimates",
   "status":"expected", "forbid":["contract_draft","tech_spec"], "total":3,
   "regions":[{

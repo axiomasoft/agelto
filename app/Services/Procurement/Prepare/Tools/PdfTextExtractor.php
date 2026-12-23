@@ -7,8 +7,9 @@ namespace App\Services\Procurement\Prepare\Tools;
 use App\Dto\Procurement\Document\Prepare\PreparePage;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Enums\Procurement\Document\PageTextStatus;
-use App\Exceptions\Procurement\Prepare\ToolFailed;
+use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Services\Procurement\Document\PreparePolicy;
+use App\Services\Procurement\Document\PrepareWorkspace;
 use App\Support\Config\TypedConfig;
 
 /**
@@ -68,23 +69,23 @@ final readonly class PdfTextExtractor
         }
 
         $sources = [];
-        foreach ($pageStatuses as $index => $status) {
+        foreach ($pageStatuses as $status) {
             $sources[] = match ($status->status) {
                 PageTextStatus::ProvedBlank => 'blank',
                 PageTextStatus::OcrText => 'ocr',
-                default => isset($needsOcrFallback[$index]) ? (trim($pages[$index] ?? throw new \LogicException("Missing page text at index {$index}.")) === '' ? 'ocr' : 'mixed') : 'native',
+                default => 'native',
             };
         }
-        if ($needsOcrFallback !== [] && $allowOcrFallback) {
+        if ($needsOcrFallback !== [] && $allowOcrFallback && $this->policy->maxPages > 0) {
             $selected = array_slice($needsOcrFallback, 0, $this->policy->maxPages, true);
-            [$ocrPages, $geometry] = $this->ocrFallbackPages($pdfPath, implode(',', $selected), $pageCount, $reader, $workspaceDir, $execution, $deadline, $sources, $pages);
+            [$ocrPages, $geometry] = $this->ocrFallbackPages($pdfPath, $selected, $pageCount, $reader, $workspaceDir, $execution, $deadline, $sources, $pages);
             foreach ($selected as $index => $pageNumber) {
                 $merged = $ocrPages[$index] ?? null;
                 if ($merged !== null) {
                     $pages[$index] = $merged;
                     $pageStatuses[$index] = new PreparePage($pageNumber, PageTextStatus::OcrText);
                 } else {
-                    $pageStatuses[$index] = new PreparePage($pageNumber, PageTextStatus::Unrecognized);
+                    $pageStatuses[$index] = new PreparePage($pageNumber, PageTextStatus::Unrecognized, $ocrPages === null ? 'ocr_failed' : null);
                 }
             }
         } else {
@@ -106,13 +107,14 @@ final readonly class PdfTextExtractor
     }
 
     /**
+     * @param  array<int,int>  $selectedPages
      * @param  list<string>  $sources
      * @param  list<string>  $native
-     * @return array{array<int,string>, list<array<string,mixed>>}
+     * @return array{array<int,string>|null, list<array<string,mixed>>}
      */
     private function ocrFallbackPages(
         string $pdfPath,
-        string $selectedPages,
+        array $selectedPages,
         int $pageCount,
         PdfPageTextReader $reader,
         string $workspaceDir,
@@ -122,11 +124,12 @@ final readonly class PdfTextExtractor
         array $native,
     ): array {
         $ocrPdf = rtrim($workspaceDir, '/').'/extract-ocr-'.bin2hex(random_bytes(4)).'.pdf';
+        $cleanupConfirmed = true;
         try {
-            $this->process->run(
+            $pages = $reader->readOcr($ocrPdf, $pageCount, fn (): string => $this->process->run(
                 [
                     TypedConfig::nonEmptyString('ai.tools.ocrmypdf_bin', 'ocrmypdf'),
-                    '--force-ocr', '--rotate-pages', '--pages', $selectedPages,
+                    '--force-ocr', '--rotate-pages', '--pages', implode(',', $selectedPages),
                     '--jobs', '1',
                     '--max-image-mpixels', '250',
                     '--output-type', 'pdf',
@@ -140,33 +143,29 @@ final readonly class PdfTextExtractor
                 $deadline,
                 $this->policy->tmpBytes,
                 inputPath: $pdfPath,
-            );
-
-            if (! is_file($ocrPdf)) {
-                return [[], []];
+            ));
+            if ($pages === null) {
+                return [null, $reader->geometry($pdfPath, $native, $sources)];
             }
 
-            $pages = $reader->read($ocrPdf, $pageCount);
             $chosen = $native;
             $recognized = [];
-            foreach ($pages as $index => $text) {
-                if (in_array($sources[$index] ?? throw new \LogicException("Missing source at index {$index}."), ['mixed', 'ocr'], true)) {
-                    $merged = PdfPageTextReader::mixedText($native[$index] ?? throw new \LogicException("Missing native page text at index {$index}."), $text);
-                    if ($merged !== null) {
-                        $chosen[$index] = $recognized[$index] = $merged;
-                    }
+            foreach ($selectedPages as $index => $number) {
+                $layer = $native[$index] ?? throw new \LogicException("Missing native page {$number}.");
+                $merged = PdfPageTextReader::mixedText($layer, $pages[$index] ?? throw new \LogicException("Missing OCR page {$number}."));
+                if ($merged !== null) {
+                    $chosen[$index] = $recognized[$index] = $merged;
+                    $sources[$index] = trim($layer) === '' ? 'ocr' : 'mixed';
                 }
             }
 
-            return [$recognized, $reader->geometry($ocrPdf, array_values($chosen), $sources)];
-        } catch (ToolFailed $failure) {
-            if ($failure->reason !== null || in_array($failure->exitCode, [-9, 137], true)) {
-                throw $failure;
-            }
+            return [$recognized, $reader->layerGeometry($pdfPath, $ocrPdf, array_values($chosen), array_values($sources))];
+        } catch (ToolCleanupUnconfirmed $failure) {
+            $cleanupConfirmed = false;
 
-            return [[], []];
+            throw $failure;
         } finally {
-            if (is_file($ocrPdf)) {
+            if ($cleanupConfirmed && ! PrepareWorkspace::directoryHasActiveTools($workspaceDir) && (is_file($ocrPdf) || is_link($ocrPdf))) {
                 @unlink($ocrPdf);
             }
         }

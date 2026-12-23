@@ -103,18 +103,30 @@ final class RegionCheckpoint
                   AND (a.id=b.parent_run_id OR (a.basis_run_id=b.parent_run_id AND a.requested_reason='ir-region:'||r.input_hash))
                 {$receiptLock}
             ), facts AS (
-                SELECT r.region_id,t.ordinal,t.source_address,t.fact_kind,to_jsonb(t) AS fact
+                SELECT r.region_id,ARRAY[t.ordinal,0,0]::bigint[] AS ordinal,t.source_address,t.fact_kind,to_jsonb(t) AS fact
                 FROM regions r JOIN prc_technical_requirements t ON t.analysis_run_id=r.run WHERE r.analyzer='tech_spec'
                 UNION ALL
-                SELECT r.region_id,t.ordinal,t.source_address,t.fact_kind,to_jsonb(t)
+                SELECT r.region_id,ARRAY[t.ordinal,0,0]::bigint[],t.source_address,t.fact_kind,to_jsonb(t)
                 FROM regions r JOIN prc_contract_terms t ON t.analysis_run_id=r.run WHERE r.analyzer='contract_draft'
                 UNION ALL
-                SELECT r.region_id,i.row_index,i.analysis_provenance->>'source_address','estimate_item',
+                SELECT r.region_id,ARRAY[i.row_index,0,0]::bigint[],i.analysis_provenance->>'source_address','estimate_item',
                     jsonb_build_array(e.document_version_id,e.procurement_id,e.ordinal,e.currency,e.total_amount,
                         e.estimate_number,e.analysis_provenance,to_jsonb(i))
                 FROM regions r JOIN prc_estimates e ON e.analysis_run_id=r.run
                 JOIN prc_estimate_items i ON i.estimate_id=e.id
                 WHERE r.analyzer='estimate' AND i.analysis_provenance->>'region_id'=r.region_id::text
+                UNION ALL
+                SELECT r.region_id,ARRAY[i.row_index,1,x.id],x.analysis_provenance->>'source_address','estimate_resource',to_jsonb(x)
+                FROM regions r JOIN prc_estimates e ON e.analysis_run_id=r.run
+                JOIN prc_estimate_items i ON i.estimate_id=e.id
+                JOIN prc_estimate_resources x ON x.item_id=i.id
+                WHERE r.analyzer='estimate' AND i.analysis_provenance->>'region_id'=r.region_id::text
+                UNION ALL
+                SELECT r.region_id,ARRAY[2147483648,2,t.id],t.analysis_provenance->>'source_address','estimate_total',
+                    jsonb_build_array(e.calc_method,e.passport,to_jsonb(t))
+                FROM regions r JOIN prc_estimates e ON e.analysis_run_id=r.run
+                JOIN prc_estimate_totals t ON t.estimate_id=e.id
+                WHERE r.analyzer='estimate' AND e.analysis_provenance->>'region_id'=r.region_id::text
             ), summaries AS (
                 SELECT region_id, jsonb_agg(source_address ORDER BY ordinal)::text AS sources,
                     jsonb_agg(DISTINCT fact_kind ORDER BY fact_kind)::text AS kinds,

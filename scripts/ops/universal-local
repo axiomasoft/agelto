@@ -34,12 +34,13 @@ common=(--rm --pull never --cpus 2 --memory=1g --tmpfs "/var/www/html/resources/
     -e DB_HOST=/var/run/postgresql -e DB_DATABASE=main_fixture -e DB_USERNAME=fixture -e DB_PASSWORD=fixture
     -e INTEL_DB_HOST=/var/run/postgresql -e INTEL_DB_USERNAME=fixture -e INTEL_DB_PASSWORD=fixture
     -e INTEL_IR_GROUP_FRAMES=true -e HOME=/tmp -e PROXYMA_WIRE_DIGEST_KEY=core-test-only-deterministic-wire-digest-key)
-for path in app vendor config database routes scripts/ops/universal.php scripts/ops/universal-prepare.php; do
+for path in app vendor config database routes; do
     common+=(-v "$PWD/$path:/var/www/html/$path:ro")
 done
 # Optional baseline supplies only changed tracked files, never a second checkout.
 case ${2-} in
     --baseline) base=a5065a85e1d2556938086bd4ba95d18aa7580f41; common+=(-e UNIVERSAL_BASELINE=1) ;;
+    --recovery) base=d94c82de8aa6bfe6aadc756cda506a8004062c9e ;;
     --previous) base=5f788417b7210043c40453155f45340b9b737084 ;;
     '') base= ;;
     *) exit 2 ;;
@@ -52,15 +53,25 @@ if [[ -n $base ]]; then
         chmod 444 "$original"
         common+=(-v "$original:/var/www/html/$path:ro")
     done < <(git diff --name-only --diff-filter=M "$base" -- app)
-    common+=(-e UNIVERSAL_PREVIOUS=1)
+    if [[ ${2-} != --recovery ]]; then common+=(-e UNIVERSAL_PREVIOUS=1); fi
 fi
+for path in scripts/ops/universal.php scripts/ops/universal-prepare.php; do
+    original=$PWD/$path
+    if [[ ${2-} == --recovery ]]; then
+        original=$(mktemp "$dir/previous.XXXXXX")
+        git show "$base:$path" >"$original"
+        chmod 444 "$original"
+    fi
+    common+=(-v "$original:/var/www/html/$path:ro")
+done
 source_args=(-v "$PWD/tests:/var/www/html/tests:ro" "${common[@]}" --network "container:$pg" -e REDIS_HOST=127.0.0.1 -e INTEL_DB_DATABASE=intel_universal_source --entrypoint php "$image")
 docker run "${source_args[@]}" artisan migrate --force --quiet
 docker run "${source_args[@]}" -r '
 require "vendor/autoload.php";
 (require "bootstrap/app.php")->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 (require "database/migrations/intel/2026_12_21_000007_create_intel_document_ir_table.php")->up();
-(require "database/migrations/intel/2026_12_23_000001_create_intel_workbook_blocks.php")->up();'
+(require "database/migrations/intel/2026_12_23_000001_create_intel_workbook_blocks.php")->up();
+(require "database/migrations/intel/2026_12_23_000002_create_intel_workbook_staging.php")->up();'
 python3 -B scripts/ops/score_universal.py "$dir" --inputs >"$dir/index.json"
 docker run -i -v "$dir/inputs:/inputs:ro" "${source_args[@]}" \
     -d memory_limit=512M scripts/ops/universal.php source <"$dir/index.json" >"$dir/measurement.jsonl"

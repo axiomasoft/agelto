@@ -200,6 +200,54 @@
       "source_format": "xlsx",
       "sha256": "926937d43bf64a5ab08ecb9eedeef4aea5faa271a856ea19f1c01468063c4469",
       "size_bytes": 4817
+    },
+    {
+      "code": "CONT-PDF-001",
+      "family": "continued-works",
+      "gold": "gold/CONT-PDF-001.json",
+      "analyses": [
+        "mixed_packages/CONT-PDF-001.json"
+      ],
+      "source_path": "sources/CONT-PDF-001.pdf.gz",
+      "source_format": "pdf",
+      "sha256": "bea82435321b2676cfe53145afa4fe91d99021246cd4fd2cf6fa6e7122c9dc45",
+      "size_bytes": 4178
+    },
+    {
+      "code": "CONT-RTF-001",
+      "family": "continued-works",
+      "gold": "gold/CONT-RTF-001.json",
+      "analyses": [
+        "mixed_packages/CONT-RTF-001.json"
+      ],
+      "source_path": "sources/CONT-RTF-001.rtf.gz",
+      "source_format": "rtf",
+      "sha256": "dc6721e298dc8aa7983bedcf0bd9e3fd9f445e6a67f9c7f600a59abc3ecf60c1",
+      "size_bytes": 900
+    },
+    {
+      "code": "NEG-RTF-001",
+      "family": "rejected-row",
+      "gold": "gold/NEG-RTF-001.json",
+      "analyses": [
+        "technical_specs/NEG-RTF-001.json"
+      ],
+      "source_path": "sources/NEG-RTF-001.rtf.gz",
+      "source_format": "rtf",
+      "sha256": "1967d529f0e25a6f5728b49e0d8800abf1bb4a5cefac02cc7ce4887e13f0c7ca",
+      "size_bytes": 904
+    },
+    {
+      "code": "CONT-DOCX-001",
+      "family": "continued-works",
+      "gold": "gold/CONT-DOCX-001.json",
+      "analyses": [
+        "mixed_packages/CONT-DOCX-001.json"
+      ],
+      "source_path": "sources/CONT-DOCX-001.docx.gz",
+      "source_format": "docx",
+      "sha256": "550c0585ce6b0ef65ebc8fcb59343eb32d62a2d094223fc41c30284dd0cd0103",
+      "size_bytes": 3256
     }
   ],
   "include": {

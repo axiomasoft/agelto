@@ -167,7 +167,48 @@ def shared_book():
     })
 
 
+def rtf(*pages):
+    """Synthetic paragraph subset with explicit page boundaries and CP1251 escapes."""
+    def encode(line):
+        return ''.join(chr(c) if 32 <= c < 127 and c not in b'{}\\' else "\\'%02x" % c
+                       for c in line.encode('cp1251'))
+
+    body = r'\page '.join(r'\par '.join(map(encode, lines)) for lines in pages)
+    return (r'{\rtf1\ansi\ansicpg1251\deff0{\fonttbl{\f0\fmodern\fcharset204 Courier New;}}'
+            r'\paperw11906\paperh16838\margl800\margr800\pard\f0\fs20 ' + body + '}').encode('ascii')
+
+
+def continuation_cases():
+    head = 'Номер  Наименование работ        Ед. изм.  Количество  Цена    Сумма'
+    yield 'CONT-PDF-001.pdf', pdf([
+        (0, [(30, 750, 'Локальная смета'), (30, 715, head),
+             (30, 690, '1      Установка флажков         шт        4           13      52'),
+             (30, 665, 'Перенос 52')], ''),
+        (0, [(30, 750, 'Продолжение сметы'), (30, 715, head),
+             (30, 690, '2      Сборка полки              шт        2           26      52'),
+             (30, 665, 'Итого 104')], ''),
+    ])
+    header = '№ | Наименование работ | Ед. изм. | Количество | Цена | Сумма'
+    yield 'CONT-RTF-001.rtf', rtf(
+        ['Локальная смета', header, '1 | Оклейка стенда | м2 | 1,5 | 60 | 90', 'Перенос 90'],
+        ['Продолжение сметы', header, '2 | Установка таблички | шт | 1 | 40 | 40', 'Итого 130'])
+    yield 'NEG-RTF-001.rtf', rtf([
+        'Техническое задание', 'Сервис проверки смет должен отклонять строку ниже.',
+        'Пример ошибки: сумма не равна произведению количества и цены.', header,
+        '1 | Маркировка образца | шт | 3 | 8 | 25'])
+    yield 'CONT-DOCX-001.docx', document(
+        ('Локальная смета', [
+            ['№', 'Наименование работ', 'Ед. изм.', 'Количество', 'Цена', 'Сумма'],
+            [1, 'Печать плакатов', 'шт', 3, 11, 33],
+        ], 'Перенос 33'),
+        ('Продолжение сметы', [
+            ['№', 'Наименование работ', 'Ед. изм.', 'Количество', 'Цена', 'Сумма'],
+            [2, 'Резка ленты', 'м', 6, 5, 30],
+        ], 'Итого 63'))
+
+
 def inventory():
+    yield from continuation_cases()
     yield 'RATE-XLSX-001.xlsx', shared_book()
     yield 'TIME-XLSX-001.xlsx', workbook(
         ('Календарь', [

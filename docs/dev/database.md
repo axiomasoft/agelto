@@ -6,6 +6,8 @@ status: living
 
 # База данных
 
+[Повторная запись](workbook-write.md) использует промежуточную таблицу intel_workbook_staging в intel. В core таблицы prc_workbook_amount_checks и prc_workbook_formula_checks связаны с курсором версии. Независимые закрытые наблюдения хранятся в prc_vor_observations, prc_requirement_observations и prc_specification_observations с привязкой к версии, хешу слепка, рецепту и адресу. [Условия доступа и восстановления](document-replay.md).
+
 Соответствие статусов площадки имеет ровно одну область: умолчание площадки либо точное
 переопределение реестра; точное переопределение побеждает. У реестра уникальна пара
 `(platform_id, code)`, поэтому один код допустим только на разных площадках. Пошаговое добавление

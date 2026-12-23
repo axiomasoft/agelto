@@ -12,7 +12,7 @@ def docker(*args, **options):
 
 
 @contextmanager
-def fixture():
+def fixture(*, restart_trial=False):
     root = Path(__file__).resolve().parents[2]
     socket = docker('volume', 'create').decode().strip()
     db = None
@@ -43,6 +43,9 @@ def fixture():
                '-d', 'disable_functions=exec,proc_open,shell_exec,passthru,system,popen', 'scripts/corpus/private_workbooks.php']
         source = ['-e', 'INTEL_DB_DATABASE=books_fixture']
         docker(*cmd, *source, *php, 'init')
+        if restart_trial:
+            yield cmd + source + ['-i', '--init'] + php
+            return
         yield args + source
         dump = docker('exec', db, 'pg_dump', '-U', 'trial', '-Fc', 'books_fixture')
         docker('exec', '-i', db, 'pg_restore', '--exit-on-error', '-U', 'trial', '-d', 'books_restored', input=dump)
@@ -51,11 +54,55 @@ def fixture():
                         *php, 'restore')
         import json
         summary = json.loads(result)
-        if set(summary) != {'books', 'cells', 'formulas', 'parts', 'bytes', 'blocks', 'storage', 'indexes', 'peak'} or not all(
-                type(v) is int and v > 0 for v in summary.values()):
+        checks = {'dictionary', 'references', 'cached', 'uncached', 'cached_errors', 'uncached_errors', 'literal_errors'}
+        if set(summary) != {'books', 'cells', 'formulas', 'parts', 'bytes', 'blocks', 'storage', 'indexes', 'peak'} | checks or not all(
+                type(v) is int and (v >= 0 if k in checks else v > 0) for k, v in summary.items()):
             raise ValueError('unexpected restore result')
         print(json.dumps(summary))
     finally:
         if db:
             docker('rm', '-fv', db)
         docker('volume', 'rm', socket)
+
+
+def check_restart():
+    """Kill the isolated writer after two different commits on a generated two-sheet workbook."""
+    import hashlib
+    import io
+    import json
+    import zipfile
+    from worksheet_proof import worksheet_proof, xml_proof
+
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, 'w', compression=zipfile.ZIP_DEFLATED) as book:
+        book.writestr('xl/workbook.xml', '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                      '<sheets><sheet name="One" r:id="r1"/><sheet name="Two" r:id="r2"/></sheets></workbook>')
+        book.writestr('xl/_rels/workbook.xml.rels', '<Relationships>'
+                      '<Relationship Id="r1" Type="test/worksheet" Target="worksheets/sheet1.xml"/>'
+                      '<Relationship Id="r2" Type="test/worksheet" Target="worksheets/sheet2.xml"/></Relationships>')
+        for sheet in (1, 2):
+            rows = ''.join(f'<row r="{n}"><c r="A{n}"><f>{n}*{sheet}</f><v>{n*sheet}</v></c></row>' for n in range(1, 8001))
+            book.writestr(f'xl/worksheets/sheet{sheet}.xml', f'<worksheet><sheetData>{rows}</sheetData></worksheet>')
+    raw = data.getvalue()
+    with zipfile.ZipFile(data) as book:
+        _, cells = worksheet_proof(book)
+        expected = {'cells': cells['frames_digest'], 'xml': xml_proof(book)['xml_digest'], 'sha': hashlib.sha256(raw).hexdigest()}
+    with fixture(restart_trial=True) as command:
+        for mode in ('kill-cells', 'kill-xml', 'resume'):
+            try:
+                output = docker(*command, mode, input=raw)
+            except subprocess.CalledProcessError as failure:
+                if mode == 'resume' or failure.returncode != 137 or mode.encode() not in failure.stderr:
+                    raise RuntimeError('unexpected writer failure') from None
+            else:
+                if mode != 'resume' or json.loads(output) != expected:
+                    raise RuntimeError('unexpected restart result')
+    print(json.dumps(dict(interruptions=2, sheets=2, cells=16000, parts=4, verified=True)))
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--check-restart', action='store_true', required=True)
+    parser.parse_args()
+    check_restart()

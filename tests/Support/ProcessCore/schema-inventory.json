@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "d2389a47be94112c14e5a1b295855c98bf9241b68349633385779dd48c76897b",
-            "ddl_sha256": "bc5a9067bf4dcd6c9415a61386f303e1d633e93a26d957625dd8abe2d9562913",
+            "migration_sha256": "5a15433cb2b0a578b1375806acea591ef64bc1a44db83491291f86955e70c8a2",
+            "ddl_sha256": "adadaa41d44d3a65d5e57041dd8678a3b45dba5547900cd3173276e3cb8c83ba",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -1334,6 +1334,13 @@
             "owner_item": "P0-A",
             "reason": "Проверенные относительные интервалы графика для версии, слепка и рецепта.",
             "sha256": "fa735aeec0b961aba4e3731324b834ab75fccd5b7ec2ead5ae5068d6612c6af8"
+        },
+        {
+            "path": "database/migrations/2026_12_23_130000_create_workbook_checks.php",
+            "action": "keep",
+            "owner_item": "P0-A",
+            "reason": "Независимые проверки книг по блокам и адресные наблюдения ВОР, ТЗ и спецификаций.",
+            "sha256": "1f9721c451b396f2c629fbd008e51a038a152ece41c6ead2a1a6a43ccf2644eb"
         }
     ],
     "baseline": {
@@ -42895,6 +42902,692 @@
                         "indexname": "prc_schedule_intervals_pkey",
                         "schemaname": "public",
                         "tablename": "prc_schedule_intervals"
+                    }
+                ]
+            },
+            "prc_workbook_formula_checks": {
+                "owner": "P0-A / Repositories/Procurement/Intelligence/Ir",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_workbook_formula_checks (\n    document_version_id bigint NOT NULL,\n    receipt_hash character(64) NOT NULL,\n    consumer character varying(128) NOT NULL,\n    ordinal integer NOT NULL,\n    source_sheet integer NOT NULL,\n    first_cell character varying(10) NOT NULL,\n    last_cell character varying(10) NOT NULL,\n    checked integer NOT NULL,\n    issues integer NOT NULL,\n    sealed text NOT NULL,\n    CONSTRAINT prc_workbook_formula_checks_check CHECK (((issues >= 0) AND (issues <= checked))),\n    CONSTRAINT prc_workbook_formula_checks_checked_check CHECK (((checked >= 0) AND (checked <= 2048))),\n    CONSTRAINT prc_workbook_formula_checks_ordinal_check CHECK (((ordinal >= 0) AND (ordinal <= 4095))),\n    CONSTRAINT prc_workbook_formula_checks_sealed_check CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 2097152))),\n    CONSTRAINT prc_workbook_formula_checks_source_sheet_check CHECK (((source_sheet >= 1) AND (source_sheet <= 1024)))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "document_version_id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_workbook_formula_checks",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "receipt_hash",
+                        "data_type": "character",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_workbook_formula_checks",
+                        "table_schema": "public",
+                        "udt_name": "bpchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "consumer",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_workbook_formula_checks",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "ordinal",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_workbook_formula_checks",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "source_sheet",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "prc_workbook_formula_checks",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "first_cell",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 6,
+                        "table_name": "prc_workbook_formula_checks",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "last_cell",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 7,
+                        "table_name": "prc_workbook_formula_checks",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "checked",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 8,
+                        "table_name": "prc_workbook_formula_checks",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "issues",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 9,
+                        "table_name": "prc_workbook_formula_checks",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "sealed",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 10,
+                        "table_name": "prc_workbook_formula_checks",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "CHECK (((issues >= 0) AND (issues <= checked)))",
+                        "name": "prc_workbook_formula_checks_check",
+                        "schema": "public",
+                        "table_name": "prc_workbook_formula_checks",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK (((checked >= 0) AND (checked <= 2048)))",
+                        "name": "prc_workbook_formula_checks_checked_check",
+                        "schema": "public",
+                        "table_name": "prc_workbook_formula_checks",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (document_version_id, receipt_hash, consumer) REFERENCES prc_workbook_cursors(document_version_id, receipt_hash, consumer) ON DELETE CASCADE",
+                        "name": "prc_workbook_formula_checks_document_version_id_receipt_ha_fkey",
+                        "schema": "public",
+                        "table_name": "prc_workbook_formula_checks",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "CHECK (((ordinal >= 0) AND (ordinal <= 4095)))",
+                        "name": "prc_workbook_formula_checks_ordinal_check",
+                        "schema": "public",
+                        "table_name": "prc_workbook_formula_checks",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (document_version_id, receipt_hash, consumer, ordinal)",
+                        "name": "prc_workbook_formula_checks_pkey",
+                        "schema": "public",
+                        "table_name": "prc_workbook_formula_checks",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 2097152)))",
+                        "name": "prc_workbook_formula_checks_sealed_check",
+                        "schema": "public",
+                        "table_name": "prc_workbook_formula_checks",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK (((source_sheet >= 1) AND (source_sheet <= 1024)))",
+                        "name": "prc_workbook_formula_checks_source_sheet_check",
+                        "schema": "public",
+                        "table_name": "prc_workbook_formula_checks",
+                        "type": "c"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_workbook_formula_checks_pkey ON public.prc_workbook_formula_checks USING btree (document_version_id, receipt_hash, consumer, ordinal)",
+                        "indexname": "prc_workbook_formula_checks_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_workbook_formula_checks"
+                    }
+                ]
+            },
+            "prc_workbook_amount_checks": {
+                "owner": "P0-A / Repositories/Procurement/Intelligence/Ir",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_workbook_amount_checks (\n    document_version_id bigint NOT NULL,\n    receipt_hash character(64) NOT NULL,\n    consumer character varying(128) NOT NULL,\n    ordinal integer NOT NULL,\n    source_sheet integer NOT NULL,\n    first_cell character varying(10) NOT NULL,\n    last_cell character varying(10) NOT NULL,\n    checked integer NOT NULL,\n    issues integer NOT NULL,\n    sealed text NOT NULL,\n    CONSTRAINT prc_workbook_amount_checks_check CHECK (((issues >= 0) AND (issues <= checked))),\n    CONSTRAINT prc_workbook_amount_checks_checked_check CHECK (((checked >= 0) AND (checked <= 2048))),\n    CONSTRAINT prc_workbook_amount_checks_ordinal_check CHECK (((ordinal >= 0) AND (ordinal <= 4095))),\n    CONSTRAINT prc_workbook_amount_checks_sealed_check CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 2097152))),\n    CONSTRAINT prc_workbook_amount_checks_source_sheet_check CHECK (((source_sheet >= 1) AND (source_sheet <= 1024)))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "document_version_id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_workbook_amount_checks",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "receipt_hash",
+                        "data_type": "character",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_workbook_amount_checks",
+                        "table_schema": "public",
+                        "udt_name": "bpchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "consumer",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_workbook_amount_checks",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "ordinal",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_workbook_amount_checks",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "source_sheet",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "prc_workbook_amount_checks",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "first_cell",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 6,
+                        "table_name": "prc_workbook_amount_checks",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "last_cell",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 7,
+                        "table_name": "prc_workbook_amount_checks",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "checked",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 8,
+                        "table_name": "prc_workbook_amount_checks",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "issues",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 9,
+                        "table_name": "prc_workbook_amount_checks",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "sealed",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 10,
+                        "table_name": "prc_workbook_amount_checks",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "CHECK (((issues >= 0) AND (issues <= checked)))",
+                        "name": "prc_workbook_amount_checks_check",
+                        "schema": "public",
+                        "table_name": "prc_workbook_amount_checks",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK (((checked >= 0) AND (checked <= 2048)))",
+                        "name": "prc_workbook_amount_checks_checked_check",
+                        "schema": "public",
+                        "table_name": "prc_workbook_amount_checks",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (document_version_id, receipt_hash, consumer) REFERENCES prc_workbook_cursors(document_version_id, receipt_hash, consumer) ON DELETE CASCADE",
+                        "name": "prc_workbook_amount_checks_document_version_id_receipt_has_fkey",
+                        "schema": "public",
+                        "table_name": "prc_workbook_amount_checks",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "CHECK (((ordinal >= 0) AND (ordinal <= 4095)))",
+                        "name": "prc_workbook_amount_checks_ordinal_check",
+                        "schema": "public",
+                        "table_name": "prc_workbook_amount_checks",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (document_version_id, receipt_hash, consumer, ordinal)",
+                        "name": "prc_workbook_amount_checks_pkey",
+                        "schema": "public",
+                        "table_name": "prc_workbook_amount_checks",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 2097152)))",
+                        "name": "prc_workbook_amount_checks_sealed_check",
+                        "schema": "public",
+                        "table_name": "prc_workbook_amount_checks",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK (((source_sheet >= 1) AND (source_sheet <= 1024)))",
+                        "name": "prc_workbook_amount_checks_source_sheet_check",
+                        "schema": "public",
+                        "table_name": "prc_workbook_amount_checks",
+                        "type": "c"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_workbook_amount_checks_pkey ON public.prc_workbook_amount_checks USING btree (document_version_id, receipt_hash, consumer, ordinal)",
+                        "indexname": "prc_workbook_amount_checks_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_workbook_amount_checks"
+                    }
+                ]
+            },
+            "prc_specification_observations": {
+                "owner": "P0-A / Repositories/Procurement/Intelligence/Ir",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_specification_observations (\n    document_version_id bigint NOT NULL,\n    ir_hash character(64) NOT NULL,\n    recipe character varying(80) NOT NULL,\n    source_address character varying(96) NOT NULL,\n    ordinal integer NOT NULL,\n    sealed text NOT NULL,\n    CONSTRAINT prc_specification_observations_ordinal_check CHECK (((ordinal >= 0) AND (ordinal <= 4095))),\n    CONSTRAINT prc_specification_observations_sealed_check CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 65536)))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "document_version_id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_specification_observations",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "ir_hash",
+                        "data_type": "character",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_specification_observations",
+                        "table_schema": "public",
+                        "udt_name": "bpchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "recipe",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_specification_observations",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "source_address",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_specification_observations",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "ordinal",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "prc_specification_observations",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "sealed",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 6,
+                        "table_name": "prc_specification_observations",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "UNIQUE (document_version_id, ir_hash, recipe, source_address)",
+                        "name": "prc_specification_observation_document_version_id_ir_hash_r_key",
+                        "schema": "public",
+                        "table_name": "prc_specification_observations",
+                        "type": "u"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE",
+                        "name": "prc_specification_observations_document_version_id_fkey",
+                        "schema": "public",
+                        "table_name": "prc_specification_observations",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "CHECK (((ordinal >= 0) AND (ordinal <= 4095)))",
+                        "name": "prc_specification_observations_ordinal_check",
+                        "schema": "public",
+                        "table_name": "prc_specification_observations",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (document_version_id, ir_hash, recipe, ordinal)",
+                        "name": "prc_specification_observations_pkey",
+                        "schema": "public",
+                        "table_name": "prc_specification_observations",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 65536)))",
+                        "name": "prc_specification_observations_sealed_check",
+                        "schema": "public",
+                        "table_name": "prc_specification_observations",
+                        "type": "c"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_specification_observation_document_version_id_ir_hash_r_key ON public.prc_specification_observations USING btree (document_version_id, ir_hash, recipe, source_address)",
+                        "indexname": "prc_specification_observation_document_version_id_ir_hash_r_key",
+                        "schemaname": "public",
+                        "tablename": "prc_specification_observations"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_specification_observations_pkey ON public.prc_specification_observations USING btree (document_version_id, ir_hash, recipe, ordinal)",
+                        "indexname": "prc_specification_observations_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_specification_observations"
+                    }
+                ]
+            },
+            "prc_vor_observations": {
+                "owner": "P0-A / Repositories/Procurement/Intelligence/Ir",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_vor_observations (\n    document_version_id bigint NOT NULL,\n    ir_hash character(64) NOT NULL,\n    recipe character varying(80) NOT NULL,\n    source_address character varying(96) NOT NULL,\n    ordinal integer NOT NULL,\n    sealed text NOT NULL,\n    CONSTRAINT prc_vor_observations_ordinal_check CHECK (((ordinal >= 0) AND (ordinal <= 4095))),\n    CONSTRAINT prc_vor_observations_sealed_check CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 65536)))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "document_version_id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_vor_observations",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "ir_hash",
+                        "data_type": "character",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_vor_observations",
+                        "table_schema": "public",
+                        "udt_name": "bpchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "recipe",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_vor_observations",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "source_address",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_vor_observations",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "ordinal",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "prc_vor_observations",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "sealed",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 6,
+                        "table_name": "prc_vor_observations",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE",
+                        "name": "prc_vor_observations_document_version_id_fkey",
+                        "schema": "public",
+                        "table_name": "prc_vor_observations",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "UNIQUE (document_version_id, ir_hash, recipe, source_address)",
+                        "name": "prc_vor_observations_document_version_id_ir_hash_recipe_sou_key",
+                        "schema": "public",
+                        "table_name": "prc_vor_observations",
+                        "type": "u"
+                    },
+                    {
+                        "definition": "CHECK (((ordinal >= 0) AND (ordinal <= 4095)))",
+                        "name": "prc_vor_observations_ordinal_check",
+                        "schema": "public",
+                        "table_name": "prc_vor_observations",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (document_version_id, ir_hash, recipe, ordinal)",
+                        "name": "prc_vor_observations_pkey",
+                        "schema": "public",
+                        "table_name": "prc_vor_observations",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 65536)))",
+                        "name": "prc_vor_observations_sealed_check",
+                        "schema": "public",
+                        "table_name": "prc_vor_observations",
+                        "type": "c"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_vor_observations_document_version_id_ir_hash_recipe_sou_key ON public.prc_vor_observations USING btree (document_version_id, ir_hash, recipe, source_address)",
+                        "indexname": "prc_vor_observations_document_version_id_ir_hash_recipe_sou_key",
+                        "schemaname": "public",
+                        "tablename": "prc_vor_observations"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_vor_observations_pkey ON public.prc_vor_observations USING btree (document_version_id, ir_hash, recipe, ordinal)",
+                        "indexname": "prc_vor_observations_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_vor_observations"
+                    }
+                ]
+            },
+            "prc_requirement_observations": {
+                "owner": "P0-A / Repositories/Procurement/Intelligence/Ir",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_requirement_observations (\n    document_version_id bigint NOT NULL,\n    ir_hash character(64) NOT NULL,\n    recipe character varying(80) NOT NULL,\n    source_address character varying(96) NOT NULL,\n    ordinal integer NOT NULL,\n    sealed text NOT NULL,\n    CONSTRAINT prc_requirement_observations_ordinal_check CHECK (((ordinal >= 0) AND (ordinal <= 4095))),\n    CONSTRAINT prc_requirement_observations_sealed_check CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 65536)))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "document_version_id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_requirement_observations",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "ir_hash",
+                        "data_type": "character",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_requirement_observations",
+                        "table_schema": "public",
+                        "udt_name": "bpchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "recipe",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_requirement_observations",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "source_address",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_requirement_observations",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "ordinal",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "prc_requirement_observations",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "sealed",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 6,
+                        "table_name": "prc_requirement_observations",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE",
+                        "name": "prc_requirement_observations_document_version_id_fkey",
+                        "schema": "public",
+                        "table_name": "prc_requirement_observations",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "UNIQUE (document_version_id, ir_hash, recipe, source_address)",
+                        "name": "prc_requirement_observations_document_version_id_ir_hash_re_key",
+                        "schema": "public",
+                        "table_name": "prc_requirement_observations",
+                        "type": "u"
+                    },
+                    {
+                        "definition": "CHECK (((ordinal >= 0) AND (ordinal <= 4095)))",
+                        "name": "prc_requirement_observations_ordinal_check",
+                        "schema": "public",
+                        "table_name": "prc_requirement_observations",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (document_version_id, ir_hash, recipe, ordinal)",
+                        "name": "prc_requirement_observations_pkey",
+                        "schema": "public",
+                        "table_name": "prc_requirement_observations",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 65536)))",
+                        "name": "prc_requirement_observations_sealed_check",
+                        "schema": "public",
+                        "table_name": "prc_requirement_observations",
+                        "type": "c"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_requirement_observations_document_version_id_ir_hash_re_key ON public.prc_requirement_observations USING btree (document_version_id, ir_hash, recipe, source_address)",
+                        "indexname": "prc_requirement_observations_document_version_id_ir_hash_re_key",
+                        "schemaname": "public",
+                        "tablename": "prc_requirement_observations"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_requirement_observations_pkey ON public.prc_requirement_observations USING btree (document_version_id, ir_hash, recipe, ordinal)",
+                        "indexname": "prc_requirement_observations_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_requirement_observations"
                     }
                 ]
             }

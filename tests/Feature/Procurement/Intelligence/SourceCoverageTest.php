@@ -6,10 +6,13 @@ use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Prepare\ExpandedArchiveResult;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
+use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\Procurement\Document\Document;
+use App\Models\User;
 use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrIssues;
 use App\Repositories\Procurement\Intelligence\Ir\WorkbookBlocks;
+use App\Repositories\Procurement\Intelligence\Ir\WorkbookChecks;
 use App\Repositories\Procurement\Intelligence\Regions\RegionPlanRepository;
 use App\Repositories\Procurement\Intelligence\Regions\RegionReport;
 use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
@@ -21,12 +24,14 @@ use App\Services\Procurement\Intelligence\Ir\PreparedIrBytes;
 use App\Services\Procurement\Intelligence\Ir\ZipDocumentIr;
 use App\Services\Procurement\Intelligence\Ir\ZipTreeReader;
 use App\Services\Procurement\Intelligence\Regions\VorDimensions;
+use App\Services\Procurement\Intelligence\Workbook\WorkbookInspection;
 use App\Services\Procurement\Prepare\Archive\ZipInventory;
 use App\Services\Procurement\Prepare\NativeEstimateParser;
 use App\Services\Procurement\Prepare\Tools\OfficeObjects;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Prepare\XmlInventory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\BlobRetentionFixture;
 use Tests\Support\ProcessCore\PrepareFixtures;
@@ -40,6 +45,7 @@ uses(WithoutTestTransaction::class, RefreshesIntelDatabase::class);
 
 beforeEach(function (): void {
     StoredDocumentFixtures::reset();
+    DB::connection()->setTransactionManager(app('db.transactions'));
     config(['documents.disk' => 'local', 'documents.download.disk' => 'local', 'intel.ir.enabled' => true,
         'intel.ir.region_dispatch' => true, 'documents.retention.enabled' => true, 'documents.retention.policy' => 'combined']);
 });
@@ -436,6 +442,13 @@ test('Prepare сохраняет закрытые словари и оформл
     $version = $fixture->input->documentVersionId;
     $reader = app(CurrentDocumentIr::class);
     $xml = static fn ($part) => implode('', iterator_to_array($reader->workbookXml($version, $sha, $part)));
+    $user = User::factory()->create();
+    $user->assignRole(OperatorRole::class);
+    $actor = $user->id;
+    $checks = app(WorkbookChecks::class);
+    $procurement = Document::where('current_version_id', $version)->sole()->procurement_id;
+    expect($checks->run($actor, $procurement, $version, 'amount', 20)['checked'])->toBe(1)
+        ->and($checks->facts($actor, $procurement, $version, 'amount', 0)[0])->toMatchArray(['amount' => '3.000', 'price' => '1.250', 'quantity' => '2.400']);
     expect($xml('xl/sharedStrings.xml'))->toContain('<si>')
         ->and($xml('xl/styles.xml'))->toContain('cellXfs')
         ->and($xml('xl/worksheets/sheet1.xml'))->toContain('mergeCell');
@@ -505,3 +518,108 @@ test('ВОР сверяет обе размерности со скрытым л
     $grid['workbook_manifest']['source_sheets'][1]['extra'][4][2] = '99';
     expect($inspect($grid))->toBe([]);
 });
+
+test('штатная проверка сумм и формул восстанавливает независимые адреса после остановки и отзыва', function (): void {
+    [$path, $output, $fixture, $version, $sha, $reader, $index, $ir, $store] = largeCoverageWorkbook();
+    try {
+        config(['intel.ir.private_workbooks' => true]);
+        WorkbookBlocks::forEnvelope($sha, $ir)->persist($path, $index);
+        unlink($path);
+        $procurement = $fixture->document->procurement_id;
+        $args = ['--procurement-id' => (string) $procurement, '--version-id' => (string) $version];
+        $user = User::factory()->create();
+        $user->assignRole(OperatorRole::class);
+        $actor = $user->id;
+        $checks = app(WorkbookChecks::class);
+        $this->artisan('intel:workbook:check', $args + ['--scope' => 'formula', '--actor-id' => (string) User::factory()->create()->id])->assertFailed();
+        $args['--actor-id'] = (string) $actor;
+        $this->artisan('intel:workbook:check', $args + ['--scope' => 'amount', '--blocks' => '1'])->assertSuccessful();
+        expect(fn () => $checks->facts($actor, $procurement, $version, 'amount', 0))->toThrow(RuntimeException::class, 'Unfinished workbook checks.');
+        $amount = DB::table('prc_workbook_amount_checks')->where('document_version_id', $version);
+        expect($amount->count())->toBe(1);
+        $this->artisan('intel:workbook:check', $args + ['--scope' => 'formula'])->assertSuccessful();
+        $first = $checks->facts($actor, $procurement, $version, 'formula', 0);
+        expect($first)->toBe([['address' => 'sheet:1!F3', 'status' => 'cached', 'formula' => '1', 'cache' => '1']])
+            ->and($amount->count())->toBe(1)
+            ->and(fn () => $checks->run($actor, $procurement + 1, $version, 'amount', 1))->toThrow(RuntimeException::class);
+        DB::purge('intel');
+        $status = app(WorkbookChecks::class)->run($actor, $procurement, $version, 'amount', 4096);
+        expect($status)->toMatchArray(['complete' => true, 'next' => count($index['blocks']), 'checked' => 3, 'issues' => 0])
+            ->and($checks->facts($actor, $procurement, $version, 'amount', 0)[0]['purpose'])->toBe('tech_spec')
+            ->and($checks->facts($actor, $procurement, $version, 'amount', 1))->toBe([
+                ['address' => 'sheet:2!D3:F3', 'source' => 'sheet:2!A1', 'purpose' => 'estimate', 'quantity' => '5', 'price' => '120', 'amount' => '600', 'status' => 'exact_product'],
+                ['address' => 'sheet:2!D7:F7', 'source' => 'sheet:2!A5', 'purpose' => 'estimate', 'quantity' => '3', 'price' => '200', 'amount' => '600', 'status' => 'exact_product'],
+            ])->and($checks->run($actor, $procurement, $version, 'amount', 1))->toBe($status)
+            ->and($amount->count())->toBe(count($index['blocks']));
+        (clone $amount)->where('ordinal', 0)->update(['sealed' => (clone $amount)->where('ordinal', 1)->value('sealed')]);
+        expect(fn () => $checks->facts($actor, $procurement, $version, 'amount', 0))->toThrow(RuntimeException::class, 'Invalid workbook evidence.');
+        $store->redact($sha);
+        expect(fn () => $checks->facts($actor, $procurement, $version, 'formula', 0))->toThrow(RuntimeException::class);
+        $this->artisan('intel:workbook:check', $args + ['--scope' => 'amount'])->assertFailed();
+    } finally {
+        if (is_file($path)) {
+            unlink($path);
+        }
+        unlink($output);
+    }
+});
+
+test('разрыв строки между блоками сохраняет точные десятичные числа и отдельные ошибки', function (): void {
+    $raw = static fn ($c, $v, $f = null) => json_encode([1, $c, is_string($v) && ! is_numeric($v) ? 'inlineStr' : 'n', '0', $f, $v, null])."\n";
+    $before = $raw('A1', 'Смета').$raw('A2', '№').$raw('D2', 'Количество').$raw('E2', 'Цена').$raw('F2', 'Сумма')
+        .$raw('A3', '1').$raw('D3', '1.00000000000001');
+    $state = WorkbookInspection::inspect($before, 'amount', [], WorkbookInspection::initial(), false);
+    expect($state['facts'])->toBe([]);
+    $after = $raw('E3', '2').$raw('F3', '2').$raw('A4', '2').$raw('D4', '1').$raw('E4', '7').$raw('F4', null, 'D4*E4');
+    $checked = WorkbookInspection::inspect($after, 'amount', [], $state['state'], true);
+    expect(array_column($checked['facts'], 'status'))->toBe(['product_mismatch', 'invalid_number'])
+        ->and(WorkbookInspection::inspect($after, 'formula', [], WorkbookInspection::initial(), true)['facts'])
+        ->toBe([['address' => 'sheet:1!F4', 'status' => 'missing_cache', 'formula' => '1', 'cache' => '0']]);
+});
+
+test('изолированный повтор хранит наблюдения отдельно, сохраняет нулевой резерв и не публикует пробелы', function (string $path, string $scope, string $table, int $count, int $unresolved): void {
+    $source = gzdecode(file_get_contents(resource_path("corpus/$path.xlsx.gz")));
+    $file = tempnam(sys_get_temp_dir(), 'inspection');
+    try {
+        file_put_contents($file, $source);
+        $grid = app(TextGridRenderer::class)->render($file, 'xlsx', execution: ToolContext::make(), allowRust: false);
+        expect($grid)->toBeArray();
+    } finally {
+        unlink($file);
+    }
+    $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::TextGrid, $grid['text'], 'xlsx', meta: $grid);
+    $fixture = new BlobRetentionFixture('ignore', $source, reversible: true);
+    $sha = hash('sha256', $source);
+    $version = $fixture->version->id;
+    app(DocumentIrProof::class)->publish($version, $sha, hash('sha256', $grid['text']), $ir);
+    $user = User::factory()->create();
+    $options = ['--actor-id' => (string) $user->id, '--procurement-id' => (string) $fixture->document->procurement_id, '--version-id' => (string) $version, '--scope' => $scope];
+    $this->artisan('intel:document:inspect', $options)->assertFailed();
+    $stored = DB::table($table)->where('document_version_id', $version);
+    expect($stored->count())->toBe(0);
+    $user->assignRole(OperatorRole::class);
+    foreach ([true, false] as $insert) {
+        $this->artisan('intel:document:inspect', $options)->expectsOutput(json_encode(['checked' => $count, 'gaps' => count($ir->meta['gaps']), 'unresolved' => $unresolved, 'stored' => $insert]))->assertSuccessful();
+        expect($stored->count())->toBe($count);
+    }
+    $report = static fn () => app(RegionReport::class)->read($fixture->document->fresh());
+    expect($report()['observations'][$scope])->toBe(['sources' => (clone $stored)->orderBy('ordinal')->pluck('source_address')->all(), 'unresolved' => $unresolved]);
+    if ($scope === 'specification') {
+        $records = $stored->orderBy('ordinal')->get();
+        $decode = static fn ($r) => json_decode(Crypt::decryptString($r->sealed), true, flags: JSON_THROW_ON_ERROR)[2];
+        expect($decode($records[0]))->toBe(['address' => 'sheet:1!A3:C3', 'name' => 'Гайка', 'quantity' => '4', 'reserve' => '0'])
+            ->and($decode($records[1]))->toBe(['address' => 'sheet:1!D3:E3', 'reason' => 'unresolved_price', 'keep_original' => true]);
+    }
+    $first = (clone $stored)->where('ordinal', 0);
+    $original = $first->value('sealed');
+    $first->update(['sealed' => 'damaged']);
+    expect($report()['observations'])->toBe([]);
+    $this->artisan('intel:document:inspect', $options)->assertFailed();
+    $first->update(['sealed' => $original]);
+    app(DocumentIrStore::class)->redact($sha);
+    $this->artisan('intel:document:inspect', $options)->assertFailed();
+})->with([
+    ['common/sources/SPEC-XLSX-002', 'specification', 'prc_specification_observations', 2, 1],
+    ['estimates/sources/EST-XLSX-VOR-004', 'vor', 'prc_vor_observations', 41, 0],
+    ['common/sources/MIX-XLSX-001', 'tech_spec', 'prc_requirement_observations', 2, 0],
+]);

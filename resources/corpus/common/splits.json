@@ -86,5 +86,19 @@
     "members": [
       "TIME-XLSX-001"
     ]
+  },
+  "continued-works": {
+    "split": "tune",
+    "members": [
+      "CONT-PDF-001",
+      "CONT-RTF-001",
+      "CONT-DOCX-001"
+    ]
+  },
+  "rejected-row": {
+    "split": "tune",
+    "members": [
+      "NEG-RTF-001"
+    ]
   }
 }

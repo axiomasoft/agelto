@@ -1,4 +1,5 @@
 {
+  "reader":"flow",
   "id": "MIX-PDF-001",
   "family": "mixed-001",
   "analyzer": "estimate",

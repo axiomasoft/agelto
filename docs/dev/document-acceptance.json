@@ -1,0 +1,916 @@
+{
+  "schema": "universal-acceptance/1",
+  "packages": true,
+  "strict": false,
+  "readbacks": 27,
+  "outcomes": {
+    "covered": 19,
+    "partial_as_expected": 3,
+    "missing_readback": 1,
+    "incomplete": 5,
+    "expected_rejection": 1
+  },
+  "strict_losses": {
+    "tech_spec_expected": 3,
+    "numbers_expected": 8,
+    "replay_tech_spec_expected": 3,
+    "replay_numbers_expected": 8,
+    "tech_spec_found": 1,
+    "missing_readback": 2,
+    "fn": 12,
+    "geometry_expected": 1,
+    "outside_grid": 3,
+    "links_expected": 2,
+    "specification_expected": 1,
+    "replay_specification_expected": 1,
+    "replay.no_ir": 1,
+    "parts_expected": 1,
+    "estimate_expected": 5,
+    "preview_expected": 4,
+    "replay_preview_expected": 4,
+    "replay_estimate_expected": 5,
+    "fp": 1,
+    "resources_expected": 1,
+    "replay_resources_expected": 1,
+    "values_expected": 1,
+    "word_cells_expected": 1,
+    "contract_draft_expected": 1,
+    "replay_contract_draft_expected": 1
+  },
+  "restored_readers": {
+    "contract_draft": {
+      "match": 4,
+      "matched": 10,
+      "expected": 13,
+      "found": 10,
+      "mismatch": 1
+    },
+    "estimate": {
+      "match": 3,
+      "matched": 9,
+      "expected": 13,
+      "found": 9,
+      "mismatch": 2
+    },
+    "tech_spec": {
+      "match": 3,
+      "matched": 6,
+      "expected": 13,
+      "found": 7,
+      "mismatch": 3
+    },
+    "flow": {
+      "match": 4,
+      "matched": 8,
+      "expected": 8,
+      "found": 8
+    },
+    "drawing": {
+      "unmeasured": 1,
+      "expected": 2
+    },
+    "act": {
+      "unmeasured": 3,
+      "expected": 10
+    },
+    "specification": {
+      "mismatch": 1,
+      "matched": 2,
+      "expected": 3,
+      "found": 2,
+      "match": 1
+    },
+    "protocol": {
+      "unmeasured": 1,
+      "expected": 2
+    },
+    "native_materials": {
+      "match": 1,
+      "matched": 2,
+      "expected": 2,
+      "found": 2
+    },
+    "rate_review": {
+      "match": 1,
+      "matched": 1,
+      "expected": 1,
+      "found": 1
+    },
+    "schedule": {
+      "match": 1,
+      "matched": 2,
+      "expected": 2,
+      "found": 2
+    },
+    "vor_dimensions": {
+      "match": 1,
+      "matched": 41,
+      "expected": 41,
+      "found": 41
+    }
+  },
+  "cases": [
+    {
+      "code": "MIX-XLSX-001",
+      "split": "tune",
+      "format": "xlsx",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [],
+      "restored_readers": {
+        "contract_draft": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        },
+        "estimate": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        },
+        "tech_spec": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 2,
+      "publication": "not_measured"
+    },
+    {
+      "code": "MIX-PDF-001",
+      "split": "tune",
+      "format": "pdf",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [
+        "tech_spec_expected",
+        "numbers_expected",
+        "replay_tech_spec_expected",
+        "replay_numbers_expected",
+        "tech_spec_found"
+      ],
+      "restored_readers": {
+        "contract_draft": {
+          "status": "match",
+          "expected": 1,
+          "matched": 1,
+          "found": 1
+        },
+        "flow": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        },
+        "tech_spec": {
+          "status": "mismatch",
+          "expected": 1,
+          "matched": 0,
+          "found": 1
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 2,
+      "publication": "not_measured"
+    },
+    {
+      "code": "MIX-ZIP-001",
+      "split": "tune",
+      "format": "zip",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [],
+      "restored_readers": {},
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "ARC-ZIP-001",
+      "split": "tune",
+      "format": "zip",
+      "coverage": "partial",
+      "outcome": "partial_as_expected",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "crc_mismatch",
+      "strict_losses": [],
+      "restored_readers": {},
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "DRAW-PDF-001",
+      "split": "hard",
+      "format": "pdf",
+      "coverage": "partial",
+      "outcome": "missing_readback",
+      "readback": false,
+      "expected_rejection": null,
+      "structural_losses": [
+        "geometry"
+      ],
+      "missing_gaps": [
+        {
+          "address": "page:2/image:1",
+          "reason": "image_without_text_layer"
+        }
+      ],
+      "reported_gaps": "page_coverage|ocr_incomplete|ocr_failed:2",
+      "strict_losses": [
+        "missing_readback",
+        "fn",
+        "geometry_expected"
+      ],
+      "restored_readers": {
+        "drawing": {
+          "status": "unmeasured",
+          "expected": 2
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "ACT-XLSX-001",
+      "split": "holdout",
+      "format": "xlsx",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [
+        "fn"
+      ],
+      "restored_readers": {
+        "act": {
+          "status": "unmeasured",
+          "expected": 2
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "SPEC-XLSX-001",
+      "split": "hard",
+      "format": "xlsx",
+      "coverage": "complete",
+      "outcome": "incomplete",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [
+        "links",
+        "outside_grid"
+      ],
+      "missing_gaps": [],
+      "reported_gaps": "supplemental_sheet:2",
+      "strict_losses": [
+        "outside_grid",
+        "fn",
+        "links_expected",
+        "tech_spec_expected",
+        "specification_expected",
+        "numbers_expected",
+        "replay_tech_spec_expected",
+        "replay_specification_expected",
+        "replay_numbers_expected"
+      ],
+      "restored_readers": {
+        "specification": {
+          "status": "mismatch",
+          "expected": 1,
+          "matched": 0,
+          "found": 0
+        },
+        "tech_spec": {
+          "status": "mismatch",
+          "expected": 1,
+          "matched": 0,
+          "found": 0
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "UNKNOWN-BIN-001",
+      "split": "tune",
+      "format": "bin",
+      "coverage": "unsupported",
+      "outcome": "expected_rejection",
+      "readback": false,
+      "expected_rejection": true,
+      "structural_losses": [
+        "parts"
+      ],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [
+        "replay.no_ir",
+        "missing_readback",
+        "parts_expected"
+      ],
+      "restored_readers": {},
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "TERM-DOCX-001",
+      "split": "tune",
+      "format": "docx",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [],
+      "restored_readers": {
+        "contract_draft": {
+          "status": "match",
+          "expected": 5,
+          "matched": 5,
+          "found": 5
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "REQ-TXT-001",
+      "split": "tune",
+      "format": "txt",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [],
+      "restored_readers": {
+        "tech_spec": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "MEETING-TXT-001",
+      "split": "holdout",
+      "format": "txt",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [
+        "fn"
+      ],
+      "restored_readers": {
+        "protocol": {
+          "status": "unmeasured",
+          "expected": 2
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "SPEC-XLSX-002",
+      "split": "tune",
+      "format": "xlsx",
+      "coverage": "partial",
+      "outcome": "partial_as_expected",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "missing_cache:1:D3|unresolved_formula:1:D3|cell_error:1:E3|unresolved_formula:1",
+      "strict_losses": [],
+      "restored_readers": {
+        "specification": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "ARC-ZIP-002",
+      "split": "tune",
+      "format": "zip",
+      "coverage": "partial",
+      "outcome": "partial_as_expected",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "missing_central_directory",
+      "strict_losses": [],
+      "restored_readers": {},
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "MAT-GGE-001",
+      "split": "tune",
+      "format": "gge",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [
+        "fn",
+        "estimate_expected",
+        "numbers_expected",
+        "preview_expected",
+        "replay_preview_expected",
+        "replay_estimate_expected",
+        "replay_numbers_expected"
+      ],
+      "restored_readers": {
+        "native_materials": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "RATE-XLSX-001",
+      "split": "tune",
+      "format": "xlsx",
+      "coverage": "complete",
+      "outcome": "incomplete",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [
+        "outside_grid"
+      ],
+      "missing_gaps": [],
+      "reported_gaps": "supplemental_sheet:2",
+      "strict_losses": [
+        "outside_grid",
+        "estimate_expected",
+        "numbers_expected",
+        "replay_estimate_expected",
+        "replay_numbers_expected"
+      ],
+      "restored_readers": {
+        "rate_review": {
+          "status": "match",
+          "expected": 1,
+          "matched": 1,
+          "found": 1
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "TIME-XLSX-001",
+      "split": "tune",
+      "format": "xlsx",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [],
+      "restored_readers": {
+        "contract_draft": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        },
+        "schedule": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "CONT-PDF-001",
+      "split": "tune",
+      "format": "pdf",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [],
+      "restored_readers": {
+        "flow": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 2,
+      "publication": "not_measured"
+    },
+    {
+      "code": "CONT-RTF-001",
+      "split": "tune",
+      "format": "rtf",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [],
+      "restored_readers": {
+        "flow": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 2,
+      "publication": "not_measured"
+    },
+    {
+      "code": "NEG-RTF-001",
+      "split": "tune",
+      "format": "rtf",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [],
+      "restored_readers": {
+        "tech_spec": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "CONT-DOCX-001",
+      "split": "tune",
+      "format": "docx",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [],
+      "restored_readers": {
+        "flow": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 2,
+      "publication": "not_measured"
+    },
+    {
+      "code": "EST-XLSX-LSR-005",
+      "split": "tune",
+      "format": "xlsx",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [],
+      "restored_readers": {
+        "estimate": {
+          "status": "match",
+          "expected": 2,
+          "matched": 2,
+          "found": 2
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 2,
+      "publication": "not_measured"
+    },
+    {
+      "code": "EST-XLSX-VOR-004",
+      "split": "tune",
+      "format": "xlsx",
+      "coverage": "complete",
+      "outcome": "incomplete",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [
+        "outside_grid"
+      ],
+      "missing_gaps": [],
+      "reported_gaps": "supplemental_sheet:2",
+      "strict_losses": [
+        "outside_grid",
+        "fp",
+        "fn",
+        "estimate_expected",
+        "numbers_expected",
+        "preview_expected",
+        "replay_preview_expected",
+        "replay_estimate_expected",
+        "replay_numbers_expected"
+      ],
+      "restored_readers": {
+        "vor_dimensions": {
+          "status": "match",
+          "expected": 41,
+          "matched": 41,
+          "found": 41
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "EST-XLSX-LSR-006",
+      "split": "hard",
+      "format": "xlsx",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [
+        "fn",
+        "estimate_expected",
+        "numbers_expected",
+        "resources_expected",
+        "preview_expected",
+        "replay_preview_expected",
+        "replay_estimate_expected",
+        "replay_numbers_expected",
+        "replay_resources_expected"
+      ],
+      "restored_readers": {
+        "estimate": {
+          "status": "mismatch",
+          "expected": 2,
+          "matched": 0,
+          "found": 0
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "EST-XLSX-KS2-004",
+      "split": "hard",
+      "format": "xlsx",
+      "coverage": "complete",
+      "outcome": "incomplete",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [
+        "links"
+      ],
+      "missing_gaps": [],
+      "reported_gaps": "unresolved_formula:1:H6",
+      "strict_losses": [
+        "fn",
+        "links_expected"
+      ],
+      "restored_readers": {
+        "act": {
+          "status": "unmeasured",
+          "expected": 5
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "EST-XLSX-KS3-001",
+      "split": "holdout",
+      "format": "xlsx",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [
+        "fn"
+      ],
+      "restored_readers": {
+        "act": {
+          "status": "unmeasured",
+          "expected": 3
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "EST-DOCX-COM-001",
+      "split": "hard",
+      "format": "docx",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [
+        "fn",
+        "estimate_expected",
+        "numbers_expected",
+        "preview_expected",
+        "replay_preview_expected",
+        "replay_estimate_expected",
+        "replay_numbers_expected"
+      ],
+      "restored_readers": {
+        "estimate": {
+          "status": "mismatch",
+          "expected": 2,
+          "matched": 0,
+          "found": 0
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "NEG-DOCX-CONTRACT-002",
+      "split": "unscored",
+      "format": "docx",
+      "coverage": "complete",
+      "outcome": "incomplete",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [
+        "values",
+        "word_cells"
+      ],
+      "missing_gaps": [],
+      "reported_gaps": "docx_structure_unverified",
+      "strict_losses": [
+        "fn",
+        "values_expected",
+        "word_cells_expected",
+        "contract_draft_expected",
+        "numbers_expected",
+        "replay_contract_draft_expected",
+        "replay_numbers_expected"
+      ],
+      "restored_readers": {
+        "contract_draft": {
+          "status": "mismatch",
+          "expected": 3,
+          "matched": 0,
+          "found": 0
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "NEG-XLSX-SPEC-001",
+      "split": "unscored",
+      "format": "xlsx",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [
+        "fn",
+        "tech_spec_expected",
+        "replay_tech_spec_expected"
+      ],
+      "restored_readers": {
+        "tech_spec": {
+          "status": "mismatch",
+          "expected": 5,
+          "matched": 0,
+          "found": 0
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 0,
+      "publication": "not_measured"
+    },
+    {
+      "code": "EST-XLSX-LSR-007",
+      "split": "tune",
+      "format": "xlsx",
+      "coverage": "complete",
+      "outcome": "covered",
+      "readback": true,
+      "expected_rejection": null,
+      "structural_losses": [],
+      "missing_gaps": [],
+      "reported_gaps": "",
+      "strict_losses": [],
+      "restored_readers": {
+        "estimate": {
+          "status": "match",
+          "expected": 5,
+          "matched": 5,
+          "found": 5
+        }
+      },
+      "forbidden_rows": 0,
+      "regional_estimate_rows": 5,
+      "publication": "not_measured"
+    }
+  ]
+}

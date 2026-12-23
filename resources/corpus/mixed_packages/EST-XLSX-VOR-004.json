@@ -1,4 +1,5 @@
-{"id": "EST-XLSX-VOR-004", "family": "SYN-VOR-41", "analyzer": "estimate", "table": "prc_estimates", "status": "expected", "forbid": ["contract_draft", "tech_spec"],
+{
+  "reader":"vor_dimensions","id": "EST-XLSX-VOR-004", "family": "SYN-VOR-41", "analyzer": "estimate", "table": "prc_estimates", "status": "expected", "forbid": ["contract_draft", "tech_spec"],
   "regions":[{
     "columns":{"name":"B","unit":"C","quantity":"D"},
     "addresses":["sheet:1!A1:E43"],

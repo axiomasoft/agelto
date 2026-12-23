@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Documents\DocumentReviewActions;
+use App\Filament\Resources\Procurement\Documents\RegionReplayAction;
 use App\Filament\Support\AnalysisTargetFields;
 use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
 use App\Models\Procurement\Document\Document;
@@ -66,6 +67,7 @@ final class ViewDocument extends ViewRecord
                 ->url(fn (): ?string => DocumentResource::bestDownloadUrl($document))
                 ->openUrlInNewTab(fn (): bool => DocumentResource::sourceDownloadUrl($document) !== null),
             DocumentReviewActions::replay($document),
+            RegionReplayAction::make($document),
             Action::make('launchAnalysis')
                 ->label('Найти сметы в документе')
                 ->authorize(fn (): bool => auth()->user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false)

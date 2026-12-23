@@ -101,9 +101,9 @@ class SourceEvidenceTest(unittest.TestCase):
         cls.corpus = universal.load()
 
     def test_legacy_index_and_overlays(self):
-        self.assertEqual(len(self.corpus), 67)
+        self.assertEqual(len(self.corpus), 71)
         self.assertEqual(sum(item['legacy'] for item in self.corpus.values()), 51)
-        self.assertEqual(sum('labels' in item for item in self.corpus.values()), 25)
+        self.assertEqual(sum('labels' in item for item in self.corpus.values()), 29)
         self.assertEqual([sum(item['split'] == s for item in self.corpus.values() if item['legacy'])
                           for s in ('tune', 'holdout', 'unscored')], [7, 25, 19])
         self.assertEqual(sum(item['hard'] for item in self.corpus.values() if item['legacy']), 22)
@@ -219,3 +219,25 @@ class SourceEvidenceTest(unittest.TestCase):
         row['quantity'], row['price'] = row['price'], row['quantity']
         with self.assertRaisesRegex(ValueError, 'D3'):
             universal.verify_facts(entry['structure'], labels)
+
+    def test_continuations_and_rejected_counterexample(self):
+        for code in ('CONT-PDF-001', 'CONT-RTF-001', 'CONT-DOCX-001'):
+            entry = self.corpus[code]
+            self.assertEqual(('tune', 'continued-works'), (entry['split'], entry['family']))
+            labels = deepcopy(entry['labels'])
+            labels[0]['regions'][0]['carry'] += 1
+            with self.subTest(code=code), self.assertRaisesRegex(ValueError, 'carry'):
+                universal.verify_facts(entry['structure'], labels)
+        entry = self.corpus['NEG-RTF-001']
+        labels = deepcopy(entry['labels'])
+        labels[0]['forbid'].remove('estimate')
+        with self.assertRaisesRegex(ValueError, 'forbidden estimate'):
+            universal.verify_facts(entry['structure'], labels)
+
+    def test_rtf_requires_explicit_page_breaks_and_literal_text(self):
+        entry = self.corpus['CONT-RTF-001']
+        body = universal.load_body(CORPUS, entry, False)
+        for changed in (body.replace(b'\\page ', b'\\par '), body.replace(b'1,5', b'1,6'),
+                        body.replace(b'1,5', b'\\field ')):
+            with self.assertRaisesRegex(ValueError, 'rtf'):
+                universal.verify_source('rtf', changed, entry['structure'], self.corpus)

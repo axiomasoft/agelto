@@ -149,6 +149,21 @@ def verify_pdf(body, parts):
         require(rects == gold.get('vectors', []) and images == gold.get('images', []), 'geometry')
 
 
+def verify_rtf(body, parts):
+    # This checks only the generated subset, never general RTF or external content.
+    header, marker, stream = body.partition(b'\\fs20 ')
+    require(header.startswith(b'{\\rtf1\\ansi\\ansicpg1251') and marker and stream.endswith(b'}'), 'rtf header')
+    pages = stream[:-1].split(b'\\page ')
+    require(len(pages) == len(parts), 'rtf pages')
+    for n, (page, part) in enumerate(zip(pages, parts), 1):
+        blocks = []
+        for paragraph in page.split(b'\\par '):
+            require(re.fullmatch(rb"(?:[ -\[\]-z|~]|\\'[0-9a-f]{2})+", paragraph), 'rtf text')
+            data = re.sub(rb"\\'([0-9a-f]{2})", lambda match: bytes([int(match[1], 16)]), paragraph)
+            blocks.append([None, None, data.decode('cp1251')])
+        require(part['address'] == f'page:{n}' and blocks == part['blocks'], 'rtf blocks')
+
+
 def verify_archive(body, parts, entries):
     if not zipfile.is_zipfile(io.BytesIO(body)):
         size, length, extra = struct.unpack_from('<IHH', body, 22)
@@ -196,6 +211,8 @@ def verify_source(fmt, body, gold, entries):
             verify_sheets(z, gold)
     elif fmt == 'pdf':
         verify_pdf(body, parts)
+    elif fmt == 'rtf':
+        verify_rtf(body, parts)
     elif fmt == 'zip':
         verify_archive(body, parts, entries)
     elif fmt == 'bin':
@@ -372,6 +389,12 @@ def verify_facts(gold, analyses):
         require(not names.intersection(a.get('forbid', [])), 'forbidden analyzer')
         require(a['status'] in {'expected', 'inventory', 'partial', 'unsupported'}, 'status')
         require(a['regions'] or a['status'] == 'unsupported' and a['reason'], 'empty analysis')
+        if 'counterexample' in a:
+            row = a['counterexample']
+            addr = row['address']
+            require('estimate' in a['forbid'] and resolve(addr), 'forbidden estimate')
+            verify_details(row, values[addr])
+            require(row['quantity'] * row['price'] != row['amount'], 'valid counterexample')
         total = Decimal(0)
         for region in a['regions']:
             cells = set().union(*(resolve(address) for address in region['addresses']))
@@ -401,6 +424,13 @@ def verify_facts(gold, analyses):
                 if row.get('summary'):
                     for key in ('cumulative', 'year', 'delta'):
                         require(row[key] == sum(r[key] for r in region['rows'] if not r.get('summary')), addr)
+            if 'carry_address' in region:
+                addr = region['carry_address']
+                require(resolve(addr) <= cells, 'carry address')
+                verify_details({'address': addr, 'carry': region['carry']}, values[addr])
+                before = region['addresses'][:region['addresses'].index(addr)]
+                require(sum(amount(r) for r in region['rows'] if r['address'] in before)
+                        == Decimal(str(region['carry'])), 'wrong carry')
             if 'total_address' in region:
                 addr = region['total_address']
                 require(resolve(addr) <= cells, 'total address')

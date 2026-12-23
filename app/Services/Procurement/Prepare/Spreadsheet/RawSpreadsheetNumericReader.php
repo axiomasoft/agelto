@@ -76,16 +76,24 @@ final class RawSpreadsheetNumericReader
                     throw new \UnexpectedValueException('Unsupported sheet part.');
                 }
                 unset($parts[$part]);
+                if ($stat['size'] < 1 || $stat['size'] > $remaining) {
+                    throw new \UnexpectedValueException('Invalid worksheet size.');
+                }
+                if ($index->beginSheet($stat['crc'], $stat['size'])) {
+                    $remaining -= $stat['size'];
+
+                    continue;
+                }
                 $xml = self::xmlMember($zip, $part, $remaining);
                 if ($xml === null) {
                     throw new \UnexpectedValueException('Invalid worksheet.');
                 }
-                $index->beginSheet();
                 $observations->inspect($name, $xml);
                 unset($xml);
                 if ($observations->incomplete($name)) {
                     throw new \UnexpectedValueException('Incomplete sheet.');
                 }
+                $index->endSheet($stat['crc'], $stat['size']);
             }
             foreach ($parts as $part => $_) {
                 if (preg_match('~^xl/worksheets/[^/]+\.xml$~D', (string) $part)) {

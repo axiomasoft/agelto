@@ -64,12 +64,12 @@ def inspect_book(data, persist=False):
     result = {k: int(stats[k]) for k in allowed}
     result['profiled'] = 1
     with zipfile.ZipFile(io.BytesIO(data)) as z:
-        names, expected = worksheet_proof(z)
+        names, expected = worksheet_proof(z, formula_check=persist, resolve=persist)
         if persist:
             from worksheet_proof import xml_proof
             reference = xml_proof(z)
             receipt = dict(sha=hashlib.sha256(data).hexdigest(), cells=expected['frames_digest'],
-                           xml=reference.pop('xml_digest'))
+                           xml=reference.pop('xml_digest'), inspection=expected.pop('inspection') | expected.pop('resolved'))
             result.update(reference)
     path = Path('/tmp/checked.xlsx')
     if path.exists() or path.with_name('cells.bin').exists():
@@ -125,6 +125,10 @@ def inside():
     return stats
 
 
+class InspectionError(RuntimeError):
+    pass
+
+
 def sandbox(path, *args, trial=()):
     here = Path(__file__).resolve().parent
     mounts = {path: '/input', here / 'rar_review.py': '/review.py', here / 'structure.py': '/structure.py',
@@ -141,7 +145,12 @@ def sandbox(path, *args, trial=()):
     cmd.extend(trial)
     cmd.extend(['--entrypoint', 'timeout', 'agelto/worker-prepare:local-dba6a3545-p4',
                 '110', 'python3', '-IB', '/review.py', *map(str, args)])
-    return json.loads(subprocess.run(cmd, capture_output=True, check=True, timeout=130).stdout)
+    try:
+        return json.loads(subprocess.run(cmd, capture_output=True, check=True, timeout=130).stdout)
+    except subprocess.CalledProcessError as error:
+        # Never stringify the command, environment, paths, input or subprocess output.
+        reason = 'deadline' if error.returncode == 124 or b'TimeoutExpired' in error.stderr else 'failed'
+        raise InspectionError(f'{args[0]} {reason} (exit {error.returncode})') from None
 
 
 def validate_proof(observations, reservation):
@@ -250,5 +259,7 @@ if __name__ == '__main__':
                     run(args.root, True, options)
             else:
                 run(args.root, args.verify_existing)
+        except InspectionError as error:
+            sys.exit('Private inspection failed: ' + str(error))
         except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as error:
             sys.exit('Private inspection failed: ' + type(error).__name__)

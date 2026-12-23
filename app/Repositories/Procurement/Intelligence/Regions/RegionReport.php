@@ -7,6 +7,7 @@ namespace App\Repositories\Procurement\Intelligence\Regions;
 use App\Models\Procurement\Document\Document;
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
+use App\Repositories\Procurement\Intelligence\Ir\InspectionResults;
 use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
@@ -26,7 +27,7 @@ final readonly class RegionReport
 
     /**
      * @return array{version:int,revision:int,bytes:?int,members:list<array<array-key,mixed>>,issues:list<array{code:string,address:string}>,parts:int,
-     *     coverage:string,builder?:?string,exact_replay?:bool,directory_coverage?:string,
+     *     observations?:array<string,array{sources:list<string>,unresolved:int}>,coverage:string,builder?:?string,exact_replay?:bool,directory_coverage?:string,
      *     regions:list<array{analyzer:string,evidence:string,addresses:list<string>,status:string,reason:?string,run:?string,work:?string,last_published:?string,current:bool,sources:list<string>,fact_kinds:list<string>,next_address:?int}>}|null
      */
     public function read(Document $document): ?array
@@ -95,6 +96,9 @@ final readonly class RegionReport
             }
 
             return $report;
+        }
+        if (config()->boolean('intel.ir.region_dispatch') && ($receipt['version'] ?? null) === $id) {
+            $report['observations'] = InspectionResults::addresses($id, $meta['ir_sha256']);
         }
         $regions = LedgerRow::all("SELECT r.id,r.analyzer,r.addresses::text AS addresses,r.evidence,
             b.reason,b.analysis_run_id,a.publication_status,w.id AS work_id,w.state,w.reason_code,p.id AS published

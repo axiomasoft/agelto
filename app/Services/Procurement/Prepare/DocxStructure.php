@@ -13,13 +13,13 @@ use ZipArchive;
  * Logical boundaries only, never a second copy of the source text. A physical
  * PDF line wrap must not turn the second half of a clause into a new paragraph.
  *
- * @phpstan-type Block array{string,int,list<int>}
+ * @phpstan-type Block array{'row'|'heading'|'paragraph',int,list<int>}
  */
 final class DocxStructure
 {
     private const string WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
-    /** @return array{blocks:list<Block>,digest:string}|null */
+    /** @return array{blocks:list<Block>,sizes:list<int>,digest:string}|null */
     public static function read(string $path): ?array
     {
         $zip = new ZipArchive;
@@ -119,7 +119,7 @@ final class DocxStructure
             }
         }
 
-        return $blocks === [] ? null : ['blocks' => $blocks, 'digest' => hash('sha256', implode(' ', $words))];
+        return $blocks === [] ? null : ['blocks' => $blocks, 'sizes' => array_map('strlen', $words), 'digest' => hash('sha256', implode(' ', $words))];
     }
 
     /**
@@ -133,6 +133,16 @@ final class DocxStructure
         if (! is_array($shape) || ! is_array($shape['blocks'] ?? null) || ! array_is_list($shape['blocks'])) {
             return false;
         }
+
+        return self::ordered($parts, $shape) || DocxWordMap::bind($parts, $shape);
+    }
+
+    /**
+     * @param  list<array<string,mixed>>  $parts
+     * @param  array{blocks:list<mixed>,digest?:mixed}  $shape
+     */
+    private static function ordered(array &$parts, array $shape): bool
+    {
         $words = [];
         $mapped = [];
         $offset = 0;
@@ -179,9 +189,29 @@ final class DocxStructure
     public static function rows(array $part): iterable
     {
         $tokens = self::pageTokens($part);
+        if (isset($part['word_rows_v2'])) {
+            $tokens = DocxWordMap::restore($tokens, $part['word_map'] ?? null);
+        }
         $offset = 0;
+        $blocks = $part['word_rows_v2'] ?? $part['word_rows'] ?? throw new \InvalidArgumentException('Missing DOCX structure.');
+        if (! is_array($blocks) || ! array_is_list($blocks) || count($blocks) > 8192) {
+            throw new \UnexpectedValueException('Invalid DOCX rows.');
+        }
+        $remaining = count($tokens);
+        $cellsLeft = 8192;
+        foreach ($blocks as $block) {
+            if (! is_array($block) || ! array_is_list($block) || count($block) !== 3
+                || ! in_array($block[0], ['row', 'paragraph', 'heading'], true) || ! is_int($block[1])
+                || ! is_array($block[2]) || ! array_is_list($block[2]) || ($cellsLeft -= count($block[2])) < 0
+                || ! array_all($block[2], static fn (mixed $n): bool => is_int($n) && $n >= 0 && $n <= 32768)
+                || ($size = array_sum($block[2])) < 1 || ($remaining -= $size) < 0) {
+                throw new \UnexpectedValueException('Invalid DOCX cells.');
+            }
+        }
+        if ($remaining !== 0) {
+            throw new \UnexpectedValueException('Unbound DOCX words.');
+        }
         /** @var list<Block> $blocks */
-        $blocks = $part['word_rows'] ?? throw new \InvalidArgumentException('Missing DOCX structure.');
         foreach ($blocks as $i => [, , $widths]) {
             $cells = [];
             foreach ($widths as $column => $width) {

@@ -10,7 +10,9 @@ use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\Procurement\Document\Document;
@@ -35,6 +37,7 @@ use App\Services\Procurement\Prepare\Tools\PositionManifestBuilder;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\Process\ExecutableFinder;
@@ -158,19 +161,70 @@ test('разделы смешанного документа проходят с
             putenv('PATH=/no-converters');
             expect((new ExecutableFinder)->find('python3'))->toBeNull();
             restoreMixedRegionIr($sha, $digest);
+        } else {
+            expect(app(DocumentIrProof::class)->verifyExisting($run->documentVersionId, $sha, $run->representationHash->hex))->toBeTrue();
         }
-        expect(app(DocumentIrProof::class)->verifyExisting($run->documentVersionId, $sha, $run->representationHash->hex))->toBeTrue();
         $server->respond('/v1beta/models/'.$ctx['llm']->model.':generateContent', geminiEnvelope(regionProposal($pdf)),
             headers: ['Content-Type' => 'application/json'], method: 'POST');
         $ids = DB::table('prc_region_runs as b')->join('prc_analysis_regions as r', 'b.region_id', 'r.id')
             ->where('b.parent_run_id', $run->id->value)->where('r.analyzer', 'estimate')->orderBy('r.id')->pluck('b.analysis_run_id');
         $gold = json_decode(file_get_contents(resource_path("corpus/mixed_packages/$code.json")), true, flags: JSON_THROW_ON_ERROR);
         expect($ids)->toHaveCount(count($gold['regions']));
+        $operator = User::factory()->create();
+        $operator->assignRole(OperatorRole::class);
+        $replay = static function (string $scope, bool $dry = false, int $exit = 0) use ($ctx, $operator): array {
+            $before = DB::table('llm_provider_requests')->count();
+            $attempts = DB::table('prc_process_transitions')->count();
+            $status = Artisan::call('intel:replay:from-ir', ['--publish' => true, '--actor-id' => (string) $operator->id,
+                '--procurement-id' => (string) $ctx['procurement']->id, '--scope' => $scope, '--dry-run' => $dry, '--json' => true]);
+            $report = json_decode(trim(Artisan::output()), true, flags: JSON_THROW_ON_ERROR);
+            expect([$status, $report['errors'] === 0 ? [] : $report['by_scope']])->toBe([$exit, $exit === 0 ? [] : $report['by_scope']])
+                ->and($report['dry_run'])->toBe($dry)
+                ->and(DB::table('llm_provider_requests')->count())->toBe($before)
+                ->and(DB::table('prc_process_work')->where('stage', 'download')->count())->toBe(0);
+            if ($dry) {
+                expect(DB::table('prc_process_transitions')->count())->toBe($attempts);
+            }
+
+            return $report;
+        };
+        if ($restore) {
+            ExecutionFixtures::ensureWorkScopes(StageCode::Publication, 'manual');
+            ExecutionFixtures::setMode('documents:stage:publication', ControlMode::Paused);
+            $paused = $replay('contract_draft', false, 1);
+            expect($paused['by_scope']['contract_draft'])->toBe(['paused' => 1])
+                ->and(DB::table('prc_contract_terms')->count())->toBe(0);
+            ExecutionFixtures::setMode('documents:stage:publication', ControlMode::Enabled);
+            $pins = DB::table('prc_analysis_run_states')->whereIn('analysis_run_id', $ids)
+                ->where('namespace', 'region_estimates_v1');
+            $pinned = (clone $pins)->first()->payload;
+            $pins->update(['payload->hash' => hash('sha256', 'damaged')]);
+            expect($replay('estimates', false, 1)['by_scope']['estimates'])->toBe(['validation_failed' => $ids->unique()->count()])
+                ->and(DB::table('prc_document_version_runtime_states')->where('namespace', 'region_estimates_v1')->count())->toBe(0);
+            $pins->update(['payload' => $pinned]);
+            $preview = $replay('all', true, 1);
+            expect($preview['by_scope']['tech_spec'])->toBe(['inline_candidate_required' => 1])
+                ->and($preview['ready'])->toBe($ids->unique()->count() + 1)
+                ->and(DB::table('prc_document_version_runtime_states')->where('namespace', 'region_estimates_v1')->count())->toBe(0)
+                ->and(DB::table('prc_estimates')->count())->toBe(0);
+            $live = $replay('all', false, 1);
+            expect(DB::table('prc_document_version_runtime_states')->where('namespace', 'region_estimates_v1')->count())->toBe(1);
+            expect($live['by_scope'])->toEqual([
+                'tech_spec' => ['inline_candidate_required' => 1],
+                'estimates' => ['published' => $ids->unique()->count()],
+                'contract_draft' => ['published' => 1],
+            ]);
+        }
         foreach ($ids->unique() as $uuid) {
             $id = new ProcessUuid($uuid);
             $estimate = app(AnalysisRepository::class)->getRun($id);
             $publication = new WorkId(new ProcessUuid(DB::table('prc_process_work')
                 ->where('stage', 'publication')->where('analysis_run_id', $uuid)->sole()->id));
+            if ($restore) {
+                expect(ExecutionFixtures::work($publication)->state)->toBe(WorkState::Succeeded->value);
+
+                continue;
+            }
             $lease = FinalizeFixtures::running($publication);
             $pub = new PublicationInput($id, $estimate->recipe->hash, $estimate->generation);
             $outcome = app(PublicationHandler::class)->execute($pub, app(ExecutionContextFactory::class)->open($lease));
@@ -205,6 +259,12 @@ test('разделы смешанного документа проходят с
             $work = fn (string $stage) => new WorkId(new ProcessUuid(DB::table('prc_process_work')
                 ->where('stage', $stage)->where('analysis_run_id', $id->value)->sole()->id));
             $extraction = $work('extraction');
+            if ($restore && $type === 'contract_draft') {
+                expect(ExecutionFixtures::work($extraction)->state)->toBe(WorkState::Succeeded->value)
+                    ->and(ExecutionFixtures::work($work('publication'))->state)->toBe(WorkState::Succeeded->value);
+
+                continue;
+            }
             $input = new DocumentExtractionInput($id, $child->recipe->hash);
             $lease = FinalizeFixtures::running($extraction);
             $outcome = app(ExtractionHandler::class)->execute($input, app(ExecutionContextFactory::class)->open($lease));
@@ -218,6 +278,13 @@ test('разделы смешанного документа проходят с
             expect($outcome)->toBeInstanceOf(StageSucceeded::class);
             app(WorkFinalizer::class)->finish($lease, $outcome);
             $publication = $work('publication');
+            if ($restore) {
+                expect($replay('tech_spec', true)['ready'])->toBe(1)
+                    ->and($replay('tech_spec')['published'])->toBe(1)
+                    ->and(ExecutionFixtures::work($publication)->state)->toBe(WorkState::Succeeded->value);
+
+                continue;
+            }
             $lease = FinalizeFixtures::running($publication);
             $pub = new PublicationInput($id, $child->recipe->hash, $child->generation);
             $outcome = app(PublicationHandler::class)->execute($pub, app(ExecutionContextFactory::class)->open($lease));
@@ -261,8 +328,9 @@ test('разделы смешанного документа проходят с
         }
         expect(DB::table('prc_document_versions')->where('id', $run->documentVersionId)->value('current_analysis_run_id'))->toBe($run->id->value)
             ->and(DB::table('prc_document_versions')->where('id', $run->documentVersionId)->value('published_analysis_run_id'))->toBe($primary === 'estimate' ? $run->id->value : null);
-        $operator = User::factory()->create();
-        $operator->assignRole(OperatorRole::class);
+        $calls = DB::table('prc_process_transitions')->count();
+        expect($replay('all')['verified'])->toBe($ids->unique()->count() + 2)
+            ->and(DB::table('prc_process_transitions')->count())->toBe($calls);
         $url = route('filament.admin.procurement.documents.regions', ['document' => $ctx['document']->id]);
         $report = $this->actingAs($operator)->getJson($url)->assertOk()->assertJsonCount(4, 'regions')
             ->assertJsonPath('coverage', 'checked')->assertDontSee('Монтаж')->json();
@@ -308,6 +376,10 @@ test('разделы смешанного документа проходят с
         // После потери одной строки восстановленного core старый digest прогона сам по себе не подтверждает факты.
         $tech = $children['tech_spec'];
         expect(DB::table('prc_technical_requirements')->where('analysis_run_id', $tech)->where('ordinal', 0)->delete())->toBe(1);
+        $damagedReplay = $replay('all', false, 1);
+        expect($damagedReplay['by_scope']['tech_spec'])->toBe(['checkpoint_mismatch' => 1])
+            ->and($damagedReplay['verified'])->toBe($ids->unique()->count() + 1)
+            ->and(DB::table('prc_process_transitions')->count())->toBe($calls);
         $this->getJson($search)->assertOk()->assertJsonCount(0, 'documents');
         $this->getJson($url.'?scope=package&fact_kind=estimate_item')->assertOk()->assertJsonCount(1, 'documents');
         $damaged = collect($this->getJson($url)->assertOk()->json('regions'))->firstWhere('run', $tech);

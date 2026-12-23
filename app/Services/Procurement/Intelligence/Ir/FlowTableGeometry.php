@@ -16,6 +16,9 @@ namespace App\Services\Procurement\Intelligence\Ir;
  */
 final class FlowTableGeometry
 {
+    /** @param array<int,array<int,true>> $wordBlocks */
+    public function __construct(private readonly array $wordBlocks = []) {}
+
     /**
      * @param  list<int>  $order
      * @return array<int,array<int,Row>>
@@ -43,6 +46,12 @@ final class FlowTableGeometry
             FlowTextTable::supplement($ir, $fallback, $rows, $issues);
         }
 
+        foreach ($this->wordBlocks as $i => $covered) {
+            if (isset($rows[$i])) {
+                $rows[$i] = array_diff_key($rows[$i], $covered);
+            }
+        }
+
         return $rows;
     }
 
@@ -58,7 +67,7 @@ final class FlowTableGeometry
         $layout = $starts !== null;
         $columns = $previous = $folio = null;
         $labels = [];
-        $width = $scale = null;
+        $width = $scale = $priorPage = $unitStart = null;
         $flow = $ir->meta['flow'] ?? null;
         $complete = is_array($flow) && ($flow['gaps'] ?? null) === [];
         $count = 0;
@@ -84,16 +93,26 @@ final class FlowTableGeometry
 
                 continue;
             }
-            // Наследуем шапку только при явной последовательной нумерации.
             $number = is_array($part['folio'] ?? null) ? ($part['folio']['number'] ?? null) : null;
             $pageWidth = is_array($page) && is_int($page['width'] ?? null) ? $page['width'] : null;
-            if ($layout || $pageWidth === null || ! is_int($number) || $folio === null || $number !== $folio + 1 || $width !== $pageWidth
-                || ! $complete) {
+            $adjacentPage = ! $layout && $complete && $pageWidth !== null && $width === $pageWidth;
+            $numbered = $adjacentPage && is_int($number) && $folio !== null && $number === $folio + 1;
+            // При повороте Poppler уже привёл обе страницы к экранным координатам.
+            // Для ненумерованных страниц нужны явная помета и следующий номер работы.
+            $continued = false;
+            if ($adjacentPage && $priorPage === $i - 1 && $previous !== null && ! empty($bands[1])
+                && preg_match('/^продолжение\h+(?:сметы|таблицы)$/iuD', implode(' ', array_column($bands[0], 'text')))) {
+                $last = $rows[$previous[0]][$previous[1]]['raw']['source_position_number'] ?? null;
+                $next = $bands[1][0]['text'];
+                $continued = $last !== null && preg_match('/^[1-9]\d{0,6}[.)]?$/D', $next) && (int) $next === (int) $last + 1;
+            }
+            if (! $numbered && ! $continued) {
                 $columns = $previous = null;
             }
+            $priorPage = $i;
             $folio = ! $layout && is_int($number) ? $number : null;
             $width = $pageWidth;
-            for ($j = 0; $j < count($bands); $j++) {
+            for ($j = $continued ? 1 : 0; $j < count($bands); $j++) {
                 $band = $bands[$j];
                 if ($band === []) {
                     $columns = $previous = null;
@@ -103,6 +122,7 @@ final class FlowTableGeometry
                 if (count($band) === 8 && ($summary = FlowSummaryHeader::read($bands, $j)) !== null) {
                     $columns = $summary['columns'];
                     $labels = $summary['labels'];
+                    $unitStart = null;
                     $scale = $summary['scale'];
                     $previous = null;
 
@@ -126,6 +146,7 @@ final class FlowTableGeometry
                     $previous = null;
                     $columns = $header['columns'] ?? null;
                     $labels = $header['labels'] ?? [];
+                    $unitStart = $header['unitStart'] ?? null;
                     if ($columns === null && ! $this->hasSummary(array_slice($bands, $j, 11))) {
                         $issues++;
                     }
@@ -140,12 +161,25 @@ final class FlowTableGeometry
 
                     continue;
                 }
+                if (preg_match('/^(?:перенос|итого|всего|раздел|глава|ндс)\b/iu', $band[0]['text'])) {
+                    $columns = $previous = null;
+
+                    continue;
+                }
                 $cells = $this->cells($band, $columns);
-                $raw = $cells['raw'] ?? [];
-                if ($cells === null || preg_match('/^(?:итого|всего|раздел|глава|ндс)\b/iu', $band[0]['text'])) {
-                    if ($cells === null) {
-                        $issues++;
+                // Описание может выйти за середину зазора между подписями.
+                // Уточняем границу только при отдельной подтверждённой единице.
+                if ($cells === null && $unitStart !== null) {
+                    $expanded = $columns;
+                    $expanded['name'] = (float) $unitStart;
+                    $retry = $this->cells($band, $expanded);
+                    if (isset($retry['raw']['unit']) && FlowEstimateParser::isUnit($retry['raw']['unit'])) {
+                        $cells = $retry;
                     }
+                }
+                $raw = $cells['raw'] ?? [];
+                if ($cells === null) {
+                    $issues++;
                     $columns = $previous = null;
 
                     continue;
@@ -253,7 +287,7 @@ final class FlowTableGeometry
                 $line[] = ['text' => $value, 'span' => [$i, $j, $start, $len], 'left' => $left, 'right' => $right, 'top' => $top, 'bottom' => $bottom];
                 $offset = $start + $len;
             }
-            if (isset($block['cells']) || $line === [] || trim(substr($text, $offset)) !== '') {
+            if (isset($this->wordBlocks[$i][$j]) || isset($block['cells']) || $line === [] || trim(substr($text, $offset)) !== '') {
                 $bands[] = [];
 
                 continue;
@@ -310,7 +344,7 @@ final class FlowTableGeometry
 
     /**
      * @param  Band  $words
-     * @return array{columns:Columns,labels:array<string,list<Span>>}|null
+     * @return array{columns:Columns,labels:array<string,list<Span>>,unitStart:?int}|null
      */
     private function header(array $words): ?array
     {
@@ -331,6 +365,7 @@ final class FlowTableGeometry
             $right = max($right, $word['right']);
         }
         $columns = $labels = [];
+        $unitStart = null;
         foreach ($groups as $index => $group) {
             ksort($group);
             $label = implode(' ', array_column($group, 'text'));
@@ -339,6 +374,9 @@ final class FlowTableGeometry
                 return null;
             }
             $labels[$field] = array_column($group, 'span');
+            if ($field === 'unit' && array_key_last($columns) === 'name') {
+                $unitStart = min(array_column($group, 'left'));
+            }
             $columns[$field] = isset($groups[$index + 1])
                 ? (max(array_column($group, 'right')) + min(array_column($groups[$index + 1], 'left'))) / 2
                 : INF;
@@ -346,7 +384,7 @@ final class FlowTableGeometry
 
         return isset($columns['source_position_number'], $columns['name'])
             && (isset($columns['quantity']) || isset($columns['total_price_curr']) || isset($columns['total_price_base']))
-            ? compact('columns', 'labels') : null;
+            ? compact('columns', 'labels', 'unitStart') : null;
     }
 
     /**

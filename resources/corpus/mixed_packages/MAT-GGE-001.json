@@ -1,4 +1,5 @@
 {
+  "reader":"native_materials",
   "id": "MAT-GGE-001",
   "family": "return-rounding",
   "analyzer": "estimate",

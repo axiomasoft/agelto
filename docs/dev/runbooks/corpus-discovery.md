@@ -53,6 +53,9 @@ python3 -B scripts/corpus/rar_review.py --verify-existing "$HOME/.local/share/ag
 
 ## Проверить закрытые книги в PostgreSQL
 
+[Новые результаты и команды анализа](../document-replay.md) · [Остановка записи, проверка и продолжение](../workbook-write.md). Для сравнения с d94c82de8 добавьте к универсальному прогону аргумент `--recovery`. Он монтирует прежние версии изменённых классов и двух сценариев чтения из локального Git. Эталоны и скрипт оценки одинаковы. В `acceptance.json` отдельно проверяйте чтение, потери структуры и каждую предметную ветку. Ожидаемый отказ неизвестного формата не подтверждает полноту.
+
+
 После обновления lock использовать изолированный vendor той же ревизии. На этой машине скрипты универсальной и сметной сверки монтируют его только для чтения поверх локального образа. Не менять каталог при работающем потребителе. [Проверка OpenSpout](../openspout-compatibility.md) · [Размеры и границы повтора](../workbook-recovery.md).
 
 ```bash
@@ -61,6 +64,7 @@ folder="$HOME/.local/share/agelto/corpus-discovery"
 python3 -B scripts/corpus/closed_inventory.py "$folder"
 python3 -B scripts/corpus/rar_review.py --verify-existing --verify-storage "$folder/6c4f66fe79e5"
 python3 -B scripts/corpus/universal.py --inventory
+python3 -B scripts/corpus/universal_profile.py
 python3 -B -m unittest discover -s scripts/corpus -p 'test_*.py'
 python3 -B -m unittest discover -s scripts/ops -p test_score_universal.py
 scripts/ops/universal-local agelto/worker-prepare:local-dba6a3545-p4

@@ -20,10 +20,10 @@ final class XlsxXmlParts
     public const int CHUNK = 262144;
 
     /**
-     * @param  Closure(int,string):void  $sink
+     * @param  (Closure(int,string):void)|XlsxCheckpoints  $sink
      * @return list<Part>
      */
-    public static function capture(string $path, string $sha, Closure $sink): array
+    public static function capture(string $path, string $sha, Closure|XlsxCheckpoints $sink): array
     {
         $zip = new ZipArchive;
         if (str_contains($path, '://') || ! is_file($path) || filesize($path) > 67108864
@@ -53,8 +53,10 @@ final class XlsxXmlParts
                     throw new UnexpectedValueException('Unsupported workbook member.');
                 }
                 $remaining -= $size;
-                $stream = $zip->getStream($name);
-                if (! is_resource($stream)) {
+                $member = count($parts);
+                $checkpoint = $sink instanceof XlsxCheckpoints ? $sink->pending('member', $member) : null;
+                $stream = $checkpoint === null ? $zip->getStream($name) : null;
+                if ($stream === false) {
                     throw new UnexpectedValueException('Missing XML stream.');
                 }
                 $first = $ordinal;
@@ -63,22 +65,42 @@ final class XlsxXmlParts
                 try {
                     for ($left = $size; $left > 0; $left -= self::CHUNK) {
                         $length = min(self::CHUNK, $left);
-                        $data = stream_get_contents($stream, $length);
+                        if (is_resource($stream)) {
+                            $data = stream_get_contents($stream, $length);
+                        } else {
+                            $data = $sink instanceof XlsxCheckpoints ? $sink->pending('xml', $ordinal) : null;
+                        }
                         if (! is_string($data) || strlen($data) !== $length) {
                             throw new UnexpectedValueException('Short XML stream.');
                         }
                         hash_update($hash, $data);
                         hash_update($crc, $data);
-                        $sink($ordinal++, $data);
+                        if ($sink instanceof Closure) {
+                            $sink($ordinal, $data);
+                        } elseif ($checkpoint === null) {
+                            $sink->stage('xml', $ordinal, $data);
+                        }
+                        $ordinal++;
                     }
-                    if (fread($stream, 1) !== '' || hash_final($crc) !== sprintf('%08x', $stat['crc'])) {
+                    if ((is_resource($stream) && fread($stream, 1) !== '') || hash_final($crc) !== sprintf('%08x', $stat['crc'])) {
                         throw new UnexpectedValueException('Corrupt XML stream.');
                     }
                 } finally {
-                    fclose($stream);
+                    if (is_resource($stream)) {
+                        fclose($stream);
+                    }
                 }
                 $parts[$name] = ['name' => $name, 'first' => $first, 'count' => $ordinal - $first,
                     'size' => $size, 'sha256' => hash_final($hash)];
+                if ($sink instanceof XlsxCheckpoints) {
+                    $marker = json_encode($parts[$name], JSON_THROW_ON_ERROR);
+                    if ($checkpoint !== null && $marker !== $checkpoint) {
+                        throw new UnexpectedValueException('Invalid XML checkpoint.');
+                    }
+                    if ($checkpoint === null) {
+                        $sink->stage('member', $member, $marker);
+                    }
+                }
             }
             if (! isset($parts['xl/workbook.xml'], $parts['xl/_rels/workbook.xml.rels'])
                 || hash_file('sha256', $path) !== $sha) {

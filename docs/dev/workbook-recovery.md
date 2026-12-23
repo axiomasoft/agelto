@@ -6,6 +6,8 @@ status: living
 
 # Хранение и повторный анализ документов · 23 декабря 2026
 
+[Повторный анализ и приёмка 29 документов](document-replay.md) · [Прерывание записи XLSX](workbook-write.md) · [Word и PDF](text-recovery.md)
+
 Начало локального этапа `ab92307e018615e031ec2dfd7edf89e14e49425e`. База для ревью всей ветки по `git merge-base HEAD origin/main` на машине владельца — `474d34cdbd37a7a7c042ea755d8958738ae115dc`. Сеть ЕИС, рабочая очистка, модели и развёртывание в проверке не участвовали.
 
 [Изменения публикации](region-checkpoints.md) · [OpenSpout и Filament](openspout-compatibility.md) · [Предыдущие измерения](universal-measurement.md) · [Порядок запуска](runbooks/corpus-discovery.md)

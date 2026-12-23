@@ -6,6 +6,8 @@ status: living
 
 # Несколько назначений одного документа · 23.12.2026
 
+[Повторный анализ и приёмка 29 документов](document-replay.md) · [Прерывание записи XLSX](workbook-write.md) · [Word и PDF](text-recovery.md)
+
 [Новый прогон и ограничения](workbook-recovery.md) · [Публикация и повтор](region-checkpoints.md) · [Совместимость OpenSpout](openspout-compatibility.md)
 
 ## Предыдущий прогон до обновления зависимостей

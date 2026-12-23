@@ -257,6 +257,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_23_100000_create_document_analysis_regions.php` | keep | Области общего IR, дочерние прогоны и предметные результаты. |
 | `2026_12_23_110000_create_workbook_cursors.php` | keep | Атомарное продолжение обработки блоков книги для версии и потребителя. |
 | `2026_12_23_120000_create_schedule_intervals.php` | keep | Проверенные относительные интервалы графика для версии, слепка и рецепта. |
+| `2026_12_23_130000_create_workbook_checks.php` | keep | Независимые проверки книг по блокам и адресные наблюдения ВОР, ТЗ и спецификаций. |
 
 Параметры Process Outbox — `PARTITION BY RANGE (created_at);`
 
@@ -8788,5 +8789,135 @@ Constraints:
 
 Indexes:
 - `prc_schedule_intervals_pkey`: `CREATE UNIQUE INDEX prc_schedule_intervals_pkey ON public.prc_schedule_intervals USING btree (document_version_id, ir_hash, recipe, source_address)`
+
+#### prc_workbook_formula_checks
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| receipt_hash | character / bpchar | NO | character(64) NOT NULL |
+| consumer | character varying / varchar | NO | character varying(128) NOT NULL |
+| ordinal | integer / int4 | NO | integer NOT NULL |
+| source_sheet | integer / int4 | NO | integer NOT NULL |
+| first_cell | character varying / varchar | NO | character varying(10) NOT NULL |
+| last_cell | character varying / varchar | NO | character varying(10) NOT NULL |
+| checked | integer / int4 | NO | integer NOT NULL |
+| issues | integer / int4 | NO | integer NOT NULL |
+| sealed | text / text | NO | text NOT NULL |
+
+Constraints:
+- `prc_workbook_formula_checks_check`: `CHECK (((issues >= 0) AND (issues <= checked)))`
+- `prc_workbook_formula_checks_checked_check`: `CHECK (((checked >= 0) AND (checked <= 2048)))`
+- `prc_workbook_formula_checks_document_version_id_receipt_ha_fkey`: `FOREIGN KEY (document_version_id, receipt_hash, consumer) REFERENCES prc_workbook_cursors(document_version_id, receipt_hash, consumer) ON DELETE CASCADE`
+- `prc_workbook_formula_checks_ordinal_check`: `CHECK (((ordinal >= 0) AND (ordinal <= 4095)))`
+- `prc_workbook_formula_checks_pkey`: `PRIMARY KEY (document_version_id, receipt_hash, consumer, ordinal)`
+- `prc_workbook_formula_checks_sealed_check`: `CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 2097152)))`
+- `prc_workbook_formula_checks_source_sheet_check`: `CHECK (((source_sheet >= 1) AND (source_sheet <= 1024)))`
+
+Indexes:
+- `prc_workbook_formula_checks_pkey`: `CREATE UNIQUE INDEX prc_workbook_formula_checks_pkey ON public.prc_workbook_formula_checks USING btree (document_version_id, receipt_hash, consumer, ordinal)`
+
+#### prc_workbook_amount_checks
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| receipt_hash | character / bpchar | NO | character(64) NOT NULL |
+| consumer | character varying / varchar | NO | character varying(128) NOT NULL |
+| ordinal | integer / int4 | NO | integer NOT NULL |
+| source_sheet | integer / int4 | NO | integer NOT NULL |
+| first_cell | character varying / varchar | NO | character varying(10) NOT NULL |
+| last_cell | character varying / varchar | NO | character varying(10) NOT NULL |
+| checked | integer / int4 | NO | integer NOT NULL |
+| issues | integer / int4 | NO | integer NOT NULL |
+| sealed | text / text | NO | text NOT NULL |
+
+Constraints:
+- `prc_workbook_amount_checks_check`: `CHECK (((issues >= 0) AND (issues <= checked)))`
+- `prc_workbook_amount_checks_checked_check`: `CHECK (((checked >= 0) AND (checked <= 2048)))`
+- `prc_workbook_amount_checks_document_version_id_receipt_has_fkey`: `FOREIGN KEY (document_version_id, receipt_hash, consumer) REFERENCES prc_workbook_cursors(document_version_id, receipt_hash, consumer) ON DELETE CASCADE`
+- `prc_workbook_amount_checks_ordinal_check`: `CHECK (((ordinal >= 0) AND (ordinal <= 4095)))`
+- `prc_workbook_amount_checks_pkey`: `PRIMARY KEY (document_version_id, receipt_hash, consumer, ordinal)`
+- `prc_workbook_amount_checks_sealed_check`: `CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 2097152)))`
+- `prc_workbook_amount_checks_source_sheet_check`: `CHECK (((source_sheet >= 1) AND (source_sheet <= 1024)))`
+
+Indexes:
+- `prc_workbook_amount_checks_pkey`: `CREATE UNIQUE INDEX prc_workbook_amount_checks_pkey ON public.prc_workbook_amount_checks USING btree (document_version_id, receipt_hash, consumer, ordinal)`
+
+#### prc_specification_observations
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| ir_hash | character / bpchar | NO | character(64) NOT NULL |
+| recipe | character varying / varchar | NO | character varying(80) NOT NULL |
+| source_address | character varying / varchar | NO | character varying(96) NOT NULL |
+| ordinal | integer / int4 | NO | integer NOT NULL |
+| sealed | text / text | NO | text NOT NULL |
+
+Constraints:
+- `prc_specification_observation_document_version_id_ir_hash_r_key`: `UNIQUE (document_version_id, ir_hash, recipe, source_address)`
+- `prc_specification_observations_document_version_id_fkey`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE`
+- `prc_specification_observations_ordinal_check`: `CHECK (((ordinal >= 0) AND (ordinal <= 4095)))`
+- `prc_specification_observations_pkey`: `PRIMARY KEY (document_version_id, ir_hash, recipe, ordinal)`
+- `prc_specification_observations_sealed_check`: `CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 65536)))`
+
+Indexes:
+- `prc_specification_observation_document_version_id_ir_hash_r_key`: `CREATE UNIQUE INDEX prc_specification_observation_document_version_id_ir_hash_r_key ON public.prc_specification_observations USING btree (document_version_id, ir_hash, recipe, source_address)`
+- `prc_specification_observations_pkey`: `CREATE UNIQUE INDEX prc_specification_observations_pkey ON public.prc_specification_observations USING btree (document_version_id, ir_hash, recipe, ordinal)`
+
+#### prc_vor_observations
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| ir_hash | character / bpchar | NO | character(64) NOT NULL |
+| recipe | character varying / varchar | NO | character varying(80) NOT NULL |
+| source_address | character varying / varchar | NO | character varying(96) NOT NULL |
+| ordinal | integer / int4 | NO | integer NOT NULL |
+| sealed | text / text | NO | text NOT NULL |
+
+Constraints:
+- `prc_vor_observations_document_version_id_fkey`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE`
+- `prc_vor_observations_document_version_id_ir_hash_recipe_sou_key`: `UNIQUE (document_version_id, ir_hash, recipe, source_address)`
+- `prc_vor_observations_ordinal_check`: `CHECK (((ordinal >= 0) AND (ordinal <= 4095)))`
+- `prc_vor_observations_pkey`: `PRIMARY KEY (document_version_id, ir_hash, recipe, ordinal)`
+- `prc_vor_observations_sealed_check`: `CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 65536)))`
+
+Indexes:
+- `prc_vor_observations_document_version_id_ir_hash_recipe_sou_key`: `CREATE UNIQUE INDEX prc_vor_observations_document_version_id_ir_hash_recipe_sou_key ON public.prc_vor_observations USING btree (document_version_id, ir_hash, recipe, source_address)`
+- `prc_vor_observations_pkey`: `CREATE UNIQUE INDEX prc_vor_observations_pkey ON public.prc_vor_observations USING btree (document_version_id, ir_hash, recipe, ordinal)`
+
+#### prc_requirement_observations
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| ir_hash | character / bpchar | NO | character(64) NOT NULL |
+| recipe | character varying / varchar | NO | character varying(80) NOT NULL |
+| source_address | character varying / varchar | NO | character varying(96) NOT NULL |
+| ordinal | integer / int4 | NO | integer NOT NULL |
+| sealed | text / text | NO | text NOT NULL |
+
+Constraints:
+- `prc_requirement_observations_document_version_id_fkey`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE`
+- `prc_requirement_observations_document_version_id_ir_hash_re_key`: `UNIQUE (document_version_id, ir_hash, recipe, source_address)`
+- `prc_requirement_observations_ordinal_check`: `CHECK (((ordinal >= 0) AND (ordinal <= 4095)))`
+- `prc_requirement_observations_pkey`: `PRIMARY KEY (document_version_id, ir_hash, recipe, ordinal)`
+- `prc_requirement_observations_sealed_check`: `CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 65536)))`
+
+Indexes:
+- `prc_requirement_observations_document_version_id_ir_hash_re_key`: `CREATE UNIQUE INDEX prc_requirement_observations_document_version_id_ir_hash_re_key ON public.prc_requirement_observations USING btree (document_version_id, ir_hash, recipe, source_address)`
+- `prc_requirement_observations_pkey`: `CREATE UNIQUE INDEX prc_requirement_observations_pkey ON public.prc_requirement_observations USING btree (document_version_id, ir_hash, recipe, ordinal)`
 
 <!-- schema-inventory:end -->

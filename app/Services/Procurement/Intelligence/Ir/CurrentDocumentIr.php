@@ -22,10 +22,10 @@ final readonly class CurrentDocumentIr
         private IrReceiptRepository $receipts,
     ) {}
 
-    public function read(int $version, string $sha): ?DocumentIrEnvelope
+    public function read(int $version, string $sha, bool $requireExact = false): ?DocumentIrEnvelope
     {
         try {
-            return $this->visible($version) ? $this->proof->readableEnvelope($version, $sha) : null;
+            return $this->visible($version) ? $this->proof->readableEnvelope($version, $sha, requireExact: $requireExact) : null;
         } catch (\Throwable) {
             return null;
         }
@@ -51,23 +51,43 @@ final readonly class CurrentDocumentIr
         });
     }
 
-    /** Commit one block and the consumer's core writes together. Returns true at EOF.
-     *
-     * @param  Closure(int,string):void  $writeFacts
-     */
-    public function consumeWorkbook(int $version, string $sha, string $consumer, Closure $writeFacts): bool
+    /** @return array{receipt:string,index:array{blocks:list<array{int,int,int,string}>,cells:int},strings:bool} */
+    public function workbookPlan(int $version, string $sha): array
     {
         [$receipt, $storage] = $this->workbook($version, $sha);
+        $directory = $storage->directory();
+
+        return ['receipt' => hash('sha256', $receipt), 'index' => $directory['index'],
+            'strings' => in_array('xl/sharedStrings.xml', array_column($directory['parts'], 'name'), true)];
+    }
+
+    /** Each block commits independently with the consumer's core writes. Returns true at EOF.
+     *
+     * @param  (Closure():bool)|null  $authorize
+     * @param  Closure(int,string):void  $writeFacts
+     */
+    public function consumeWorkbook(int $version, string $sha, string $consumer, Closure $writeFacts, int $budget = 1, ?string $expectedReceipt = null, ?Closure $authorize = null): bool
+    {
+        [$receipt, $storage] = $this->workbook($version, $sha);
+        if ($budget < 1 || $budget > 4096 || ($expectedReceipt !== null && hash('sha256', $receipt) !== $expectedReceipt)) {
+            throw new RuntimeException('Invalid workbook plan.');
+        }
         $blocks = $storage->directory()['index']['blocks'];
         $count = count($blocks);
-        $next = WorkbookCursor::advance($version, $receipt, $consumer, $count,
-            function (int $number) use ($version, $sha, $receipt, $storage, $blocks, $writeFacts): void {
-                $bytes = $storage->cells($number, $blocks[$number]);
-                $this->checkReceipt($version, $sha, $receipt);
-                $writeFacts($number, $bytes);
-                $storage->assertActive();
-                $this->checkReceipt($version, $sha, $receipt);
-            });
+        do {
+            // AzGuard must evaluate the actor outside the cursor transaction.
+            if ($authorize !== null && ! $authorize()) {
+                throw new RuntimeException('Access revoked.');
+            }
+            $next = WorkbookCursor::advance($version, $receipt, $consumer, $count,
+                function (int $number) use ($version, $sha, $receipt, $storage, $blocks, $writeFacts): void {
+                    $bytes = $storage->cells($number, $blocks[$number]);
+                    $this->checkReceipt($version, $sha, $receipt);
+                    $writeFacts($number, $bytes);
+                    $storage->assertActive();
+                    $this->checkReceipt($version, $sha, $receipt);
+                });
+        } while ($next < $count && --$budget > 0);
 
         return $next === $count;
     }

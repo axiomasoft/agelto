@@ -13,11 +13,19 @@ use App\Enums\Procurement\Intelligence\Contract\PiiState;
  * @phpstan-import-type Row from FlowTableGeometry
  *
  * @phpstan-type Address array{int,int}
- * @phpstan-type Block array{text:string,line:int,role?:string,cells?:list<array{raw:string}>,header?:Address,continuation_of?:Address,continues_at?:Address}
+ * @phpstan-type Block array{text:string,line:int,word_row?:int,role?:string,cells?:list<array{raw:string}>,header?:Address,continuation_of?:Address,continues_at?:Address}
  * @phpstan-type Item array<string,mixed>
  */
 final class FlowEstimateParser
 {
+    /** @param list<Block> $page */
+    private function negativeExample(array $page, int $header): bool
+    {
+        $caption = $page[$header - 1]['text'] ?? '';
+
+        return preg_match('/^(?:(?:пример|образец)\h+(?:ошибк\pL*|неверн\pL*|некорректн\pL*|отклон[её]нн\pL*)|(?:ошибочн\pL*|неверн\pL*|некорректн\pL*)\h+(?:пример|образец))\b/iu', $caption) === 1;
+    }
+
     private const string UNIT = '(?:1000?\h*)?(?:[мm][23²³]?|шт|ед|кг|т|км|л|компл(?:ект)?|чел[-.]ч|маш[-.]ч)\.?';
 
     /** @return array{items:list<Item>,issues:int} */
@@ -51,7 +59,8 @@ final class FlowEstimateParser
             }
             $seen[$i] = true;
         }
-        $tables = (new FlowTableGeometry)->rows($ir, array_keys($seen), $issues);
+        $wordBlocks = $ir->sourceExt === 'docx' ? FlowWordTable::apply($ir, $pages) : [];
+        $tables = (new FlowTableGeometry($wordBlocks))->rows($ir, array_keys($seen), $issues);
         foreach (array_keys($seen) as $i) {
             foreach ($pages[$i] as $j => $block) {
                 if (isset($block['continuation_of'])) {
@@ -88,6 +97,12 @@ final class FlowEstimateParser
                     }
                     $issues++;
                 }
+                $anchor = $tables[$i][$j]['geometry_header']['source_position_number'][0] ?? $block['header'] ?? [$i, $j];
+                if ($this->negativeExample($pages[$anchor[0]] ?? [], $anchor[1])) {
+                    $issues++;
+
+                    continue;
+                }
                 if (! is_string($item['name']) || ! is_string($item['source_position_number'])
                     || ! preg_match('/\pL{2}/u', $item['name'])
                     || preg_match('/^(?:итого|всего|раздел|глава|ндс|нр|сп)\b/iu', $item['name'])
@@ -101,7 +116,8 @@ final class FlowEstimateParser
                     $issues++;
                 }
                 $last = $number;
-                $items[] = $item + ['source_location' => 'page:'.($i + 1).':line:'.$block['line'], 'resources' => []];
+                $locator = isset($block['word_row']) ? ':row:'.($block['word_row'] + 1) : ':line:'.$block['line'];
+                $items[] = $item + ['source_location' => 'page:'.($i + 1).$locator, 'resources' => []];
             }
         }
 
@@ -136,7 +152,7 @@ final class FlowEstimateParser
             }
             $value = $block['cells'][$k]['raw'] ?? '';
             if ($value !== '') {
-                $sources[$field][] = [$i, $j, $k];
+                $sources[$field][] = [$i, $block['word_row'] ?? $j, $k];
             }
             $extra = $tail['cells'][$k]['raw'] ?? '';
             if ($next !== null && $extra !== '') {
@@ -159,6 +175,11 @@ final class FlowEstimateParser
         if (! isset($fields['source_position_number'], $fields['name'])
             || ! isset($fields['quantity']) && ! isset($fields['total_price_curr']) && ! isset($fields['total_price_base'])) {
             return null;
+        }
+
+        if (isset($block['word_row'], $pages[$header[0]][$header[1]]['word_row'])) {
+            return $fields + ['header' => $header, 'raw' => $raw, 'word_cells' => $sources,
+                'word_header' => [$header[0], $pages[$header[0]][$header[1]]['word_row']], 'column_source' => 'word'];
         }
 
         return $fields + ['header' => $header, 'raw' => $raw, 'cells' => $sources];
@@ -184,6 +205,11 @@ final class FlowEstimateParser
 
         return isset($item['name'], $item['source_position_number'])
             && (isset($item['quantity']) || isset($item['total_price_curr']) || isset($item['total_price_base'])) ? $item : null;
+    }
+
+    public static function isUnit(string $value): bool
+    {
+        return preg_match('/^'.self::UNIT.'$/iuD', $value) === 1;
     }
 
     public static function field(string $label): ?string
@@ -216,7 +242,7 @@ final class FlowEstimateParser
     {
         if (isset($block['cells'])) {
             $cells = array_column($block['cells'], 'raw');
-            if (count($cells) < 4 || ! preg_match('/^'.self::UNIT.'$/iuD', $cells[2])) {
+            if (count($cells) < 4 || ! self::isUnit($cells[2])) {
                 return null;
             }
             $item = [];

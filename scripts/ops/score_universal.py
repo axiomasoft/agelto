@@ -201,6 +201,8 @@ def normalize_term(term):
 def scalar_equal(value, observed):
     if observed is None:
         return False
+    if isinstance(value, list):
+        return isinstance(observed, list) and len(value) == len(observed) and all(scalar_equal(v, w) for v, w in zip(value, observed))
     if isinstance(value, (float, int)) and not isinstance(value, bool):
         return Decimal(str(value)) == Decimal(str(observed))
     return value == observed
@@ -210,7 +212,8 @@ def facts(ir, gold):
     """No credit for a correct price in a different row or in a neighbouring hypothesis."""
     matched, numeric, expected, actual = Counter(), [], Counter(), Counter()
     resources = []
-    sets = {'estimate': ir.get('estimates', []), 'contract_draft': ir.get('contracts', []), 'schedule': ir.get('schedules', [])}
+    sets = {'estimate': ir.get('estimates', []), 'contract_draft': ir.get('contracts', []), 'schedule': ir.get('schedules', []),
+            'tech_spec': ir.get('requirements', []), 'specification': ir.get('specifications', [])}
     for kind, analyzed in sets.items():
         actual[kind] = sum(len(table['rows']) for table in analyzed)
         for a in gold:
@@ -256,7 +259,13 @@ def native_materials(ir, gold):
 
 def audit_arithmetic(restored):
     """An additional consumer of replayed values. No source files, formulas or parser gold."""
-    rows = [(r['quantity'], r['price'], r['amount']) for table in restored.get('estimates', []) for r in table['rows']]
+    rows = []
+    for table in restored.get('estimates', []):
+        for r in [*table['rows'], *table.get('resources', [])]:
+            if 'base_price' in r:
+                rows.extend([(r['quantity'], r['base_price'], r['base_amount']), (r['base_amount'], r['index'], r['amount'])])
+            else:
+                rows.append((r['quantity'], r['price'], r['amount']))
     rows.extend((r['quantity'], r['price_per_unit_cur'], r['price_cur']) for r in restored.get('native', []))
     checks = [None not in row and (Decimal(row[0]) * Decimal(row[1])).quantize(Decimal('.01'), ROUND_HALF_UP)
               == Decimal(row[2]) for row in rows]
@@ -266,13 +275,16 @@ def audit_arithmetic(restored):
 def flow_replay(recovered, analyses, source_format):
     """Track the independent flow parser, distinct from the regional extractors."""
     items = (recovered.get('flow') or {}).get('items', [])
-    expected = [row for a in analyses if source_format == 'pdf' and a['analyzer'] == 'estimate'
+    expected = [row for a in analyses if source_format in ('pdf', 'doc', 'docx', 'rtf', 'odt') and a['analyzer'] == 'estimate'
                 for region in a['regions'] for row in region['rows']]
     fields = {'quantity': 'quantity', 'price': 'unit_price_curr', 'amount': 'total_price_curr'}
     checks, numbers = [], []
     for i, gold in enumerate(expected):
         row = items[i] if i < len(items) else {}
-        span = (row.get('geometry_spans', {}).get('name') or [row.get('spans', {}).get('name')])[0]
+        # DOCX gold follows the native table, before a converter wraps header lines.
+        logical = row.get('word_cells', {}).get('name') if source_format == 'docx' else None
+        span = (logical or row.get('geometry_spans', {}).get('name') or row.get('cells', {}).get('name')
+                or [row.get('spans', {}).get('name')])[0]
         address = f'page:{span[0]+1}/block:{span[1]+1}' if span else None
         match = address == gold['address'] and all(row.get(k) == gold[k] for k in ('name', 'unit'))
         ok = [match and scalar_equal(gold[k], row.get(v)) for k, v in fields.items()]
@@ -384,7 +396,7 @@ def score(fixture, source, replay):
     result.update(archive_replay(source, recovered, gold, fixture['source_format']))
     result.update(flow_replay(recovered, analyses, fixture['source_format']))
     replayed = facts(recovered, analyses)
-    for key in ('estimate', 'contract_draft', 'schedule', 'numbers', 'resources'):
+    for key in ('estimate', 'contract_draft', 'schedule', 'tech_spec', 'specification', 'numbers', 'resources'):
         result['replay_' + key] = replayed[key]
         result['replay_' + key + '_expected'] = replayed[key + '_expected']
     if source.get('workbook') != replay.get('workbook'):
@@ -397,20 +409,157 @@ def score(fixture, source, replay):
     return result
 
 
+def strict_losses(row):
+    """Retain the original exhaustive comparison, including intentionally unsupported cases."""
+    reasons = []
+    if row['replay'] != 'same':
+        reasons.append('replay.' + row['replay'])
+    if not (row['bytes_same'] or row['inventory_same']):
+        reasons.append('missing_readback')
+    for name in ('outside_grid', 'fp', 'fn', 'forbidden', 'links_fp'):
+        if row[name]:
+            reasons.append(name)
+    for suffix in ('_expected', '_found'):
+        reasons.extend(name for name, n in row.items() if name.endswith(suffix) and row[name[:-len(suffix)]] != n)
+    return reasons
+
+
+def gap_observed(gap, content):
+    """A gap must be evidenced at its own address, independently of the top-level status."""
+    if gap in (content.get('archive') or {}).get('gaps', []):
+        return True
+    m = re.fullmatch(r'sheet:([1-9][0-9]*)!([A-Z]+[1-9][0-9]*)', gap['address'])
+    if not m or len(content.get('sheets', [])) < int(m[1]):
+        return False
+    events = content['sheets'][int(m[1])-1].get('observations', [])
+    cells = [e for e in events if e[0] == 'cell' and e[1] == m[2]]
+    if len(cells) != 1:
+        return False
+    _, _, kind, _, formula, value, _ = cells[0]
+    if gap['reason'] == 'cell_error':
+        return kind == 'e' and bool(value)
+    return (gap['reason'] == 'external_reference_without_cache' and value is None
+            and bool(re.search(r'\[[0-9]+\]', formula or '')))
+
+
+def quantity_evidence(content, structure_gold, label):
+    # A numerically correct quantity is insufficient when it used a different pair of dimensions.
+    tables = content.get('quantities', [])
+    for i, region in enumerate(label['regions']):
+        rows = tables[i]['rows'] if i < len(tables) and tables[i]['addresses'] == region['addresses'] else []
+        for j, row in enumerate(region['rows']):
+            sheet, address = row['address'].split('!')
+            number = re.match(r'[A-Z]+([0-9]+)', address)[1]
+            formula = sheet + '!' + region['columns']['quantity'] + number
+            refs = [b for a, b in structure_gold['links'] if a == formula]
+            yield (len(refs) == 2 and j < len(rows) and rows[j].get('dimensions') == refs
+                   and all(scalar_equal(value, rows[j].get(key)) for key, value in row.items()))
+
+
+def subject_readback(fixture, content):
+    """Choose the declared consumer before examining its output. No fallback to a better score."""
+    gold = fixture['structure']
+    checks = {}
+    for label in fixture['labels']:
+        kind = label['analyzer']
+        if kind in ('archive', 'unknown'):
+            continue
+        reader = label.get('reader', kind)
+        expected = sum(len(r['rows']) for r in label['regions'])
+        if reader == 'vor_dimensions':
+            matched = sum(quantity_evidence(content, gold, label))
+            found = sum(len(t['rows']) for t in content.get('quantities', []))
+        elif reader == 'native_materials':
+            matched = native_materials(content, gold)['native_materials']
+            found = len(content.get('native', []))
+        elif reader == 'flow':
+            metrics = flow_replay(content, [label], fixture['source_format'])
+            matched, found = metrics['flow'], metrics['flow_found']
+        elif reader in ('estimate', 'rate_review', 'contract_draft', 'schedule', 'tech_spec', 'specification'):
+            evidence = content if reader != 'rate_review' else content | {'estimates': content.get('preview', [])}
+            metrics = facts(evidence, [label])
+            matched, found = metrics[kind], metrics[kind + '_found']
+        else:
+            checks[reader] = dict(status='unmeasured', expected=expected)
+            continue
+        checks[reader] = dict(status='match' if expected and expected == matched == found else 'mismatch',
+                              expected=expected, matched=matched, found=found)
+    return checks
+
+
+def acceptance(fixture, source, replay, row):
+    """Separate restored evidence, structural completeness, negative controls and consumer results."""
+    gold = fixture['structure']
+    recovered = replay.get('ir', {})
+    actual = source.get('ir', {})
+    stop = gold.get('expected_stop')
+    rejected = (source.get('stop') == stop and not actual and not recovered
+                and not replay.get('stop') and not replay.get('workbook')) if stop else None
+    # A consumer regression can change its rows while the canonical IR is unchanged.
+    canonical = bool(re.fullmatch('[0-9a-f]{64}', actual.get('sha', '')) and actual['sha'] == recovered.get('sha'))
+    if fixture['source_format'] == 'zip':
+        stored = canonical and bool(recovered.get('archive')) and actual.get('archive') == recovered['archive']
+    else:
+        stored = canonical and bool(actual.get('bytes')) and bool(recovered.get('bytes'))
+    if fixture['source_format'] == 'xlsx':
+        stored = stored and bool(source.get('workbook')) and source['workbook'] == replay.get('workbook')
+    evidence = structure({'ir': recovered, 'inventory': recovered.get('archive')}, gold)
+    structural_losses = [k[:-9] for k, v in evidence.items() if k.endswith('_expected') and v != evidence[k[:-9]]]
+    structural_losses.extend(k for k in ('links_fp', 'outside_grid') if evidence[k])
+    missing_gaps = [g for g in gold.get('gaps', []) if not gap_observed(g, recovered)] if not stop else []
+    partial = gold['coverage'] == 'partial'
+    if stop:
+        status = 'expected_rejection' if rejected else 'incorrect_rejection'
+    elif not stored:
+        status = 'missing_readback'
+    elif missing_gaps:
+        status = 'missing_gap_evidence'
+    elif not gold['parts'] or structural_losses or (row['gaps'] and not partial) or row['replay'] == 'empty':
+        status = 'incomplete'
+    else:
+        status = 'partial_as_expected' if partial else 'covered'
+    checks = subject_readback(fixture, recovered)
+    forbidden = {k for a in fixture['labels'] for k in a.get('forbid', [])}
+    banned_rows = sum(row[k + '_found'] for k in ('estimate', 'schedule', 'contract_draft', 'tech_spec', 'specification') if k in forbidden)
+    if 'estimate' in forbidden:
+        banned_rows += row['flow_found'] + sum(len(t['rows']) for t in recovered.get('preview', []))
+    return dict(code=fixture['code'], split=fixture['split'], format=fixture['source_format'],
+                coverage=gold['coverage'], outcome=status, readback=stored, expected_rejection=rejected,
+                structural_losses=structural_losses, missing_gaps=missing_gaps, reported_gaps=row['gaps'],
+                strict_losses=strict_losses(row), restored_readers=checks, forbidden_rows=banned_rows,
+                regional_estimate_rows=sum(len(t['rows']) for t in recovered.get('estimates', [])),
+                publication='not_measured')
+
+
+def acceptance_report(cases, packages_ok):
+    reasons = Counter(r for case in cases for r in case['strict_losses'])
+    outcomes = Counter(case['outcome'] for case in cases)
+    readers = {}
+    for case in cases:
+        for name, result in case['restored_readers'].items():
+            totals = readers.setdefault(name, Counter())
+            totals[result['status']] += 1
+            totals.update({k: result[k] for k in ('matched', 'expected', 'found') if k in result})
+    return dict(schema='universal-acceptance/1', packages=packages_ok, strict=packages_ok and not reasons,
+                readbacks=sum(c['readback'] for c in cases), outcomes=outcomes, strict_losses=reasons,
+                restored_readers=readers, cases=cases)
+
+
 def compare(directory):
     restored = read(directory / 'restore.jsonl')
-    rows = [score(*args) for args in zip(fixtures(), read(directory / 'measurement.jsonl'), restored, strict=True)]
+    inputs = list(zip(fixtures(), read(directory / 'measurement.jsonl'), restored, strict=True))
+    rows = [score(*args) for args in inputs]
     with (directory / 'comparison.csv').open('w', newline='') as output:
         writer = csv.DictWriter(output, fieldnames=list(rows[0]), lineterminator='\n')
         writer.writeheader()
         writer.writerows(rows)
     print(len(rows), 'fixtures,', sum(r['replay'] == 'same' for r in rows), 'identical nonempty IR reads')
     packages_ok = check_packages(restored)
-    return int(not packages_ok or any(
-                   row['replay'] != 'same' or not (row['bytes_same'] or row['inventory_same']) or row['outside_grid'] or row['fp'] or row['fn'] or row['forbidden']
-                   or row['links_fp'] or any(value != row[key[:-9]] for key, value in row.items() if key.endswith('_expected'))
-                   or any(value != row[key[:-6]] for key, value in row.items() if key.endswith('_found'))
-                   for row in rows))
+    cases = [acceptance(*args, row) for args, row in zip(inputs, rows, strict=True)]
+    report = acceptance_report(cases, packages_ok)
+    (directory / 'acceptance.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
+    print('Structural outcomes', dict(report['outcomes']))
+    return int(not report['strict'])
 
 
 if __name__ == '__main__':

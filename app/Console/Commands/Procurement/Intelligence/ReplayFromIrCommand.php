@@ -10,6 +10,7 @@ use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
 use App\Services\Procurement\Intelligence\Ir\Replay\IrReplayRegistry;
 use App\Services\Procurement\Intelligence\Ir\Replay\IrReplayReport;
+use App\Services\Procurement\Intelligence\Ir\Replay\RegionReplayPublication;
 use App\Services\Procurement\Intelligence\Ir\Replay\ScheduleReplayAdapter;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -25,7 +26,9 @@ use Throwable;
 #[Description('Воспроизводимый replay документов из intel_document_ir (document-ir/1) без повторного скачивания')]
 #[AsCommand(name: 'intel:replay:from-ir')]
 #[Signature('intel:replay:from-ir
-        {--scope=all : область replay (estimates|tech_spec|schedule|all)}
+        {--scope=all : область replay (estimates|tech_spec|schedule|all, для --publish также contract_draft)}
+        {--publish : выполнить локальные работы текущего проверенного плана регионов}
+        {--actor-id= : оператор, от имени которого разрешена публикация}
         {--procurement-id= : ограничить одной закупкой (целое > 0)}
         {--kind-hint= : фильтр по kind_hint в outline}
         {--builder-version= : фильтр по builder_version в intel_document_ir}
@@ -43,14 +46,33 @@ final class ReplayFromIrCommand extends Command
     ): int {
         try {
             $scope = strtolower(trim((string) ($this->option('scope') ?? IrReplayRegistry::SCOPE_ALL)));
-            $adapters = $scope === 'schedule' && config()->boolean('intel.ir.schedule_replay')
-                ? [new ScheduleReplayAdapter] : $registry->resolve($scope);
+            $actor = $this->parseOptionalPositiveInt('actor-id');
             $procurementId = $this->parseOptionalPositiveInt('procurement-id');
             $limit = $this->parseOptionalPositiveInt('limit');
             $kindHint = $this->parseOptionalString('kind-hint');
             $kindHint = $kindHint !== null ? strtolower($kindHint) : null;
             $builderVersion = $this->parseOptionalString('builder-version');
             $dryRun = (bool) $this->option('dry-run');
+            if ($this->option('publish')) {
+                if ($procurementId === null || $actor === null || $builderVersion !== null || $kindHint !== null
+                    || ! in_array($scope, ['all', 'estimates', 'tech_spec', 'contract_draft'], true)) {
+                    throw new InvalidArgumentException('Для --publish укажите одну закупку --procurement-id и оператора --actor-id. Допустимы --scope=all|estimates|tech_spec|contract_draft, --limit, --dry-run и --json.');
+                }
+                if (! $store->isEnabled() || ! config()->boolean('intel.ir.region_dispatch') || ! RegionReplayPublication::allowed($actor)) {
+                    $this->error('Публикация областей недоступна.');
+
+                    return self::FAILURE;
+                }
+                $result = app(RegionReplayPublication::class)->replay($actor, $procurementId, $scope, $limit ?? PHP_INT_MAX, $dryRun);
+                $this->line(json_encode($result, JSON_THROW_ON_ERROR | ($this->option('json') ? 0 : JSON_PRETTY_PRINT)));
+
+                return $result['errors'] === 0 ? self::SUCCESS : self::FAILURE;
+            }
+            if ($actor !== null) {
+                throw new InvalidArgumentException('--actor-id применяется только вместе с --publish.');
+            }
+            $adapters = $scope === 'schedule' && config()->boolean('intel.ir.schedule_replay')
+                ? [new ScheduleReplayAdapter] : $registry->resolve($scope);
         } catch (InvalidArgumentException $exception) {
             $this->error($exception->getMessage());
 
@@ -301,7 +323,7 @@ final class ReplayFromIrCommand extends Command
             return null;
         }
 
-        if (! is_string($raw) || preg_match('/^[1-9]\d*$/D', $raw) !== 1) {
+        if (! is_string($raw) || preg_match('/^[1-9]\d*$/D', $raw) !== 1 || (string) (int) $raw !== $raw) {
             throw new InvalidArgumentException("Опция --{$optionName} должна быть положительным целым числом.");
         }
 

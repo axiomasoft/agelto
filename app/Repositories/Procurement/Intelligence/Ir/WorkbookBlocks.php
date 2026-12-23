@@ -32,29 +32,71 @@ final readonly class WorkbookBlocks
         return new self($sha, hash('sha256', $ir->toCanonicalJson()));
     }
 
-    /** No network or object store access under this lock. A crash rolls back the entire replacement. */
-    public function persist(string $path, mixed $expected): void
+    /**
+     * Commit each block separately. A fresh process may resume only the identical source.
+     * Set restart to discard a damaged *pending* copy and rebuild behind the active one.
+     *
+     * @param  (\Closure(string,int):void)|null  $committed
+     */
+    public function persist(string $path, mixed $expected, ?\Closure $committed = null, bool $restart = false): void
     {
         $db = DB::connection('intel');
-        $db->transaction(function () use ($db, $path, $expected): void {
-            $parent = $db->table('intel_document_ir')->where('content_sha256', $this->sha)
-                ->where('ir_sha256', $this->irHash)->whereNull('redacted_at')->lockForUpdate()->first(['ir_sha256']);
-            if (! $parent) {
-                throw new RuntimeException('Stale workbook snapshot.');
+        if ($db->transactionLevel() !== 0 || str_contains($path, '://') || ! is_file($path)
+            || filesize($path) > 67108864 || hash_file('sha256', $path) !== $this->sha) {
+            throw new RuntimeException('Workbook source mismatch.');
+        }
+        if ($expected !== null && (XlsxCellIndex::normalize($expected) !== $expected || $expected['source'] !== $this->sha)) {
+            throw new RuntimeException('Workbook index conflict.');
+        }
+        $key = ['xlsx-private/1:'.$this->sha];
+        if ($db->scalar('SELECT pg_try_advisory_lock(hashtextextended(?,0))', $key, false) !== true) {
+            throw new RuntimeException('Workbook write already in progress.');
+        }
+        try {
+            $this->assertActive();
+            $write = new WorkbookWrite($this->sha, $this->irHash, $this->encrypt(...), $this->decrypt(...), $committed);
+            if ($restart) {
+                $write->discard();
+            } elseif (! $write->hasPending() && $db->table(self::TABLE)->useWritePdo()->where('content_sha256', $this->sha)->where('stream', 'directory')->exists()) {
+                $directory = $this->directory();
+                if ($expected !== null && $expected !== $directory['index']) {
+                    throw new RuntimeException('Workbook index conflict.');
+                }
+                foreach ($directory['index']['blocks'] as $n => $block) {
+                    $this->cells($n, $block);
+                }
+                foreach ($directory['parts'] as $part) {
+                    foreach ($this->xml($part) as $_) {
+                        // Drain all authenticated XML chunks through the final hash check.
+                    }
+                }
+
+                return;
             }
-            $db->table(self::TABLE)->where('content_sha256', $this->sha)->delete();
-            $number = 0;
-            $index = XlsxCellIndex::build($path, function (string $data) use (&$number): void {
-                $this->write('cells', $number++, $data);
-            });
+            $index = XlsxCellIndex::build($path, checkpoints: $write);
             if ($index['source'] !== $this->sha || ($expected !== null && $expected !== $index)) {
                 throw new RuntimeException('Workbook index conflict.');
             }
-            $parts = XlsxXmlParts::capture($path, $this->sha, function (int $n, string $data): void {
-                $this->write('xml', $n, $data);
-            });
-            $this->write('directory', 0, json_encode(compact('index', 'parts'), JSON_THROW_ON_ERROR));
-        });
+            $parts = XlsxXmlParts::capture($path, $this->sha, $write);
+            $directory = json_encode(compact('index', 'parts'), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            if (strlen($directory) > XlsxXmlParts::CHUNK) {
+                $chunks = str_split($directory, XlsxXmlParts::CHUNK);
+                if (count($chunks) > 16) {
+                    throw new RuntimeException('Workbook directory limit.');
+                }
+                foreach ($chunks as $n => $chunk) {
+                    $write->stage('directory', $n + 1, $chunk);
+                }
+                $directory = json_encode(['chunks' => count($chunks), 'sha256' => hash('sha256', $directory)], JSON_THROW_ON_ERROR);
+            }
+            $write->stage('directory', 0, $directory);
+            if (hash_file('sha256', $path) !== $this->sha) {
+                throw new RuntimeException('Workbook source mismatch.');
+            }
+            $write->publish();
+        } finally {
+            $db->scalar('SELECT pg_advisory_unlock(hashtextextended(?,0))', $key, false);
+        }
     }
 
     public function assertActive(): void
@@ -68,8 +110,21 @@ final readonly class WorkbookBlocks
     /** @return Directory */
     public function directory(): array
     {
-        /** @var Directory $directory */
         $directory = json_decode($this->read('directory', 0), true, 12, JSON_THROW_ON_ERROR);
+        if (is_array($directory) && isset($directory['chunks'])) {
+            if (! is_int($directory['chunks']) || $directory['chunks'] < 2 || $directory['chunks'] > 16) {
+                throw new RuntimeException('Workbook directory limit.');
+            }
+            $json = '';
+            for ($n = 1; $n <= $directory['chunks']; $n++) {
+                $json .= $this->read('directory', $n);
+            }
+            if (hash('sha256', $json) !== ($directory['sha256'] ?? null)) {
+                throw new RuntimeException('Workbook directory mismatch.');
+            }
+            $directory = json_decode($json, true, 12, JSON_THROW_ON_ERROR);
+        }
+        /** @var Directory $directory */
         if (XlsxCellIndex::normalize($directory['index']) !== $directory['index'] || $directory['index']['source'] !== $this->sha) {
             throw new RuntimeException('Invalid private workbook index.');
         }
@@ -112,19 +167,14 @@ final readonly class WorkbookBlocks
         return "xlsx-private/1:{$this->sha}:{$this->irHash}:$stream:$number:";
     }
 
-    private function write(string $stream, int $number, string $data): void
+    private function encrypt(string $stream, int $number, string $data): string
     {
         $packed = gzencode($data, 4);
         if (strlen($data) > XlsxXmlParts::CHUNK || $packed === false) {
             throw new RuntimeException('Workbook block limit.');
         }
-        DB::connection('intel')->table(self::TABLE)->insert([
-            'content_sha256' => $this->sha, 'stream' => $stream, 'ordinal' => $number,
-            'ciphertext' => Crypt::encryptString($this->binding($stream, $number).$packed),
-        ]);
-        if ($this->read($stream, $number) !== $data) {
-            throw new RuntimeException('Workbook readback failed.');
-        }
+
+        return Crypt::encryptString($this->binding($stream, $number).$packed);
     }
 
     private function read(string $stream, int $number): string
@@ -136,6 +186,12 @@ final readonly class WorkbookBlocks
         if (! is_string($cipher)) {
             throw new RuntimeException('Workbook block unavailable.');
         }
+
+        return $this->decrypt($stream, $number, $cipher);
+    }
+
+    private function decrypt(string $stream, int $number, string $cipher): string
+    {
         $prefix = $this->binding($stream, $number);
         $raw = Crypt::decryptString($cipher);
         if (! str_starts_with($raw, $prefix) || ! is_string($bytes = gzdecode(substr($raw, strlen($prefix)), XlsxXmlParts::CHUNK))) {

@@ -75,6 +75,12 @@ final class DocumentInfolist
                                 $lines[] = 'В очереди задач · '.$region['work'];
                             }
                         }
+                        foreach ($report['observations'] ?? [] as $kind => $observations) {
+                            $label = match ($kind) {
+                                'tech_spec' => 'ТЗ','vor' => 'ВОР',default => 'Спецификация'
+                            };
+                            $lines[] = sprintf('%s · предварительная проверка · записей %d · пропусков %d · %s', $label, count($observations['sources']), $observations['unresolved'], implode(', ', array_slice($observations['sources'], 0, 3)));
+                        }
                         foreach ($report['issues'] as $issue) {
                             $lines[] = $issue['code'].' · '.$issue['address'];
                         }

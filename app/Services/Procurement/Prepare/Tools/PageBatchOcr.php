@@ -159,6 +159,7 @@ final class PageBatchOcr implements PdfPreparationTools
             }
 
             $all = $native;
+            $ocrFailed = [];
             $rotationEvidence = [];
             if ($selected !== []) {
                 $ocrInput = $pdf;
@@ -181,13 +182,17 @@ final class PageBatchOcr implements PdfPreparationTools
                     $this->run([$this->toolBin('qpdf_bin', 'qpdf'), $pdf, ...$corrections, $upright], $directory, $execution, $deadline);
                     $ocrInput = $upright;
                 }
-                $this->run([$this->toolBin('ocrmypdf_bin', 'ocrmypdf'), '--force-ocr', '--rotate-pages', '--pages', implode(',', $selected),
+                $recognized = $reader->readOcr($ocr, $range->length(), fn (): string => $this->run([$this->toolBin('ocrmypdf_bin', 'ocrmypdf'), '--force-ocr', '--rotate-pages', '--pages', implode(',', $selected),
                     '--jobs', '1', '--max-image-mpixels', '250', '--output-type', 'pdf', '--language', $this->policy->languages,
-                    '--tesseract-timeout', (string) $this->policy->tesseractTimeout, '--sidecar', $sidecar, $ocrInput, $ocr], $directory, $execution, $deadline);
-                $all = $reader->read($ocr, $range->length());
+                    '--tesseract-timeout', (string) $this->policy->tesseractTimeout, '--sidecar', $sidecar, $ocrInput, $ocr], $directory, $execution, $deadline));
+                if ($recognized === null) {
+                    $ocrFailed = $selected;
+                } else {
+                    $all = $recognized;
+                }
             }
 
-            if ($this->policy->paddleBundle !== null) {
+            if ($this->policy->paddleBundle !== null && $ocrFailed === []) {
                 $retry = [];
                 foreach ($selected as $i => $number) {
                     $nativeText = $native[$i] ?? throw new \LogicException("Missing native page text at index {$i}.");
@@ -197,8 +202,16 @@ final class PageBatchOcr implements PdfPreparationTools
                     }
                 }
                 if ($retry !== []) {
-                    $this->run([$this->toolBin('qpdf_bin', 'qpdf'), '--empty', '--pages', $pdf, implode(',', $retry), '--', $subset], $directory, $execution, $deadline);
-                    $layout = (new PaddleOcrFallback($this->process, $this->policy))->recognize($subset, $retry, $directory, $execution, $deadline);
+                    try {
+                        $this->run([$this->toolBin('qpdf_bin', 'qpdf'), '--empty', '--pages', $pdf, implode(',', $retry), '--', $subset], $directory, $execution, $deadline);
+                        $layout = (new PaddleOcrFallback($this->process, $this->policy))->recognize($subset, $retry, $directory, $execution, $deadline);
+                    } catch (ToolFailed $failure) {
+                        PdfPageTextReader::assertRecoverableOcrFailure($failure);
+                        $layout = [];
+                        foreach ($retry as $number) {
+                            $ocrFailed[$number - 1] = $number;
+                        }
+                    }
                     foreach ($layout as $number => $body) {
                         $i = $number - 1;
                         $currentAll = $all[$i] ?? throw new \LogicException("Missing OCR page text at index {$i}.");
@@ -231,6 +244,10 @@ final class PageBatchOcr implements PdfPreparationTools
                 } elseif (! isset($selected[$i])) {
                     $status = PageTextStatus::NotAttempted;
                     $chosenText = $nativeText;
+                } elseif (isset($ocrFailed[$i])) {
+                    $status = PageTextStatus::Unrecognized;
+                    $evidence = 'ocr_failed';
+                    $chosenText = $nativeText;
                 } else {
                     $merged = isset($mixed[$i]) ? PdfPageTextReader::mixedText($nativeText, $pageText) : ($ocrNonWs >= 3 ? $pageText : null);
                     $status = $merged === null ? PageTextStatus::Unrecognized : PageTextStatus::OcrText;
@@ -243,12 +260,13 @@ final class PageBatchOcr implements PdfPreparationTools
                 $sources[] = match ($status) {
                     PageTextStatus::OcrText => isset($mixed[$i]) ? 'mixed' : 'ocr',
                     PageTextStatus::ProvedBlank => 'blank',
+                    PageTextStatus::Unrecognized => $chosenText !== $nativeText ? 'ocr' : 'native',
                     default => 'native',
                 };
                 $text .= '[page:'.$page."]\n".$chosenText."\n";
             }
 
-            $geometry = $reader->geometry($selected === [] ? $pdf : $ocr, $texts, $sources, $range->start);
+            $geometry = $reader->layerGeometry($pdf, $ocr, $texts, $sources, $range->start);
 
             return new PdfBatchText($text, $pages, max(.001, (Monotonic::nanoseconds() - $started) / 1e9), $geometry);
         } catch (ToolCleanupUnconfirmed $exception) {

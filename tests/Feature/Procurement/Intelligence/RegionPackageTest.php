@@ -13,6 +13,7 @@ use App\Repositories\Procurement\Intelligence\Regions\RegionPlanRepository;
 use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
+use App\Services\Procurement\Intelligence\Ir\LocalDocumentReview;
 use App\Services\Procurement\Intelligence\Regions\RegionEstimates;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
@@ -71,6 +72,19 @@ test('копия в архиве и две закупки используют �
         ->and($proof->verifyExisting($copy->id, $source, $prepared))->toBeTrue()
         ->and($proof->verifyExisting($other->id, $source, $prepared))->toBeTrue()
         ->and(DB::connection('intel')->table('intel_document_ir')->where('content_sha256', $source)->count())->toBe(1);
+    $reviews = new LocalDocumentReview;
+    $path = tempnam(sys_get_temp_dir(), 'mixed-review');
+    try {
+        file_put_contents($path, $book);
+        $manual = $reviews->file($path);
+    } finally {
+        unlink($path);
+    }
+    $tables = (new RegionEstimates)->parse($ir);
+    expect($manual['positions'])->toBe(2)
+        ->and($manual['digest'])->toBe(hash('sha256', json_encode($tables, JSON_THROW_ON_ERROR)))
+        ->and($reviews->stored($original->id, $source))->toBe($manual)
+        ->and($reviews->stored($copy->id, $source))->toBe($manual);
     $ids = [$original->id, $copy->id, $other->id];
     expect(DB::table('prc_analysis_regions')->whereIn('document_version_id', $ids)->where('analyzer', 'estimate')->count())->toBe(6);
 
@@ -95,6 +109,7 @@ test('копия в архиве и две закупки используют �
 
     $pdf = $load('MIX-PDF-001.pdf');
     $amendment = $observe($original->head, $pdf);
+    expect(fn () => $reviews->stored($original->id, $source))->toThrow(RuntimeException::class);
     $replacement = $build($pdf, 'pdf');
     expect($proof->publish($amendment->id, hash('sha256', $pdf), $replacement->meta['prepared_sha256'], $replacement))->toBeTrue();
     $this->getJson($url($a->id))->assertOk()->assertJsonPath('version', $amendment->id)->assertJsonPath('revision', 2);
@@ -110,6 +125,8 @@ test('копия в архиве и две закупки используют �
         expect(bccomp($total, (string) $gold[$i]['expected_total'], 2))->toBe(0);
     }
     app(IntelTakedownRepository::class)->recordTakedown($archive->procurement_id, now()->startOfMonth()->toDateString());
+    expect(fn () => $reviews->stored($copy->id, $source))->toThrow(RuntimeException::class)
+        ->and($reviews->stored($other->id, $source))->toBe($manual);
     $this->getJson($url($archive->id).'?export=1')->assertNotFound();
     $this->getJson($url($a->id))->assertNotFound();
     $this->getJson($url($copy->document_id))->assertNotFound();
