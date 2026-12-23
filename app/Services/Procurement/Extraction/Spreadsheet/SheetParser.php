@@ -120,8 +120,8 @@ final readonly class SheetParser
             $sheetGrid = $detected['grid'];
             if ($sheetGrid === 'act') {
                 $estimateType = EstimateType::Act;
-            } elseif ($sheetGrid === 'summary') {
-                $estimateType = EstimateType::SummaryEstimate;
+            } elseif ($sheetGrid === 'summary' || $sheetGrid === 'ks3') {
+                $estimateType = $sheetGrid === 'ks3' ? EstimateType::SummaryCertificate : EstimateType::SummaryEstimate;
                 $labels = implode(' ', array_merge(...$detected['header_rows']));
                 $unitScaleRub = preg_match('/тыс\.?\s*руб/iu', $labels) ? 1000 : 1;
             } elseif ($sheetGrid === 'quantities') {

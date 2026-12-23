@@ -57,6 +57,7 @@ final readonly class PricedItem
 
         $name = $row->displayName;
         $mdsBreakdown = null;
+        $mdsRates = [];
         if ($row->sheet->formVariant === EstimateFormVariant::Mds8135_11Col) {
             $offset = $columns->position_no ?? 0;
             $col6 = $row->cell($offset + 5);
@@ -67,6 +68,16 @@ final readonly class PricedItem
             if ($unit === '' && preg_match('/^(.+?)\s*\(((?:\d+\h*)?(?:м[²³23]?|шт\.?|кг|т|л|км|га|компл\.?|чел\.-ч|маш\.-ч))\)(?:\s*(?:НР|СП)\b.*)?$/isuD', $name, $parts)) {
                 $name = trim($parts[1]);
                 $unit = $parts[2];
+            }
+            // Одиночная напечатанная ставка не доказывает базовую ставку
+            // и коэффициент. Для составных выражений сохраняем исходный текст.
+            if ($name !== $row->displayName) {
+                foreach (['НР' => 'nr_rate_applied', 'СП' => 'sp_rate_applied'] as $marker => $field) {
+                    if (preg_match_all('/^\h*'.$marker.'\h*[:=]?\h*(\d+(?:[.,]\d+)?)\h*%\h*$/ium', $row->displayName, $matches) === 1
+                        && preg_match_all('/\b'.$marker.'\b/iu', $row->displayName) === 1) {
+                        $mdsRates[$field] = CellValue::number($matches[1][0]);
+                    }
+                }
             }
             $machineTotal = $row->cell($offset + ($compact ? 8 : 9));
             $emUnit = Column10SwapInspector::splitTwoStoryCell($row->sheet->mdsCols6And7Swapped ? $col7 : $col6);
@@ -125,6 +136,7 @@ final readonly class PricedItem
             'vor_project_link' => CellValue::nullableNonEmpty($row->cell($columns->vor_project_link)),
             'ks3_amounts' => null,
             'mds_breakdown' => $mdsBreakdown,
+            ...$mdsRates,
             ...($name === $row->displayName ? [] : ['mds_source_name' => $row->displayName]),
             'resources' => [],
             'cost_elements' => [],

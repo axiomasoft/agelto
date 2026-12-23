@@ -33,6 +33,7 @@ final readonly class GridDetector
     public function detectStandaloneGrid(array $rows, Column10SwapInspector $inspector): ?array
     {
         $limit = min(count($rows), 80);
+        $labelled = LabelledHeader::detect($rows);
 
         for ($i = 0; $i < $limit; $i++) {
             $row = $rows[$i] ?? throw new \LogicException("Missing grid row at index {$i}.");
@@ -56,7 +57,8 @@ final readonly class GridDetector
                 ];
             }
 
-            $numbering = ColumnNumbering::numbering($row['cells']);
+            $physical = ColumnNumbering::spacedTwelve($row['cells']);
+            $numbering = $physical === null ? ColumnNumbering::numbering($row['cells']) : ['order_421_12', $physical[0]];
             // Неполная форма акта 1..12 не становится 12-графкой ЛСР.
             if ($numbering !== null && $i > 0 && ActHeader::hasDualNumbers($rows[$i - 1]['cells'] ?? [])) {
                 return null;
@@ -66,10 +68,18 @@ final readonly class GridDetector
             }
 
             [$gridCode, $offset] = $numbering;
+            // Ширина в 10–12 граф сама по себе не отличает ЛСР от ведомости,
+            // сводной сметы или коммерческой формы с примечаниями.
+            if ($labelled !== null && $labelled['end'] <= $i
+                && (in_array($labelled['grid'], ['quantities', 'summary', 'ks3'], true)
+                    || $labelled['columns']->name !== ($physical[2] ?? $offset + 2)
+                    || $labelled['columns']->unit !== ($physical[3] ?? $offset + 3))) {
+                break;
+            }
             // Разрыв внутри строки номеров не превращает длинную таблицу в форму
             // из 10–12 граф. Читать по смещениям можно только полную нумерацию.
             $span = ColumnNumbering::numberingSpan($row['cells']);
-            if ($span !== null && array_any(array_slice($row['cells'], $offset + $span['width']),
+            if ($physical === null && $span !== null && array_any(array_slice($row['cells'], $offset + $span['width']),
                 static fn (string $value): bool => CellValue::number($value) !== null)) {
                 continue;
             }
@@ -87,6 +97,18 @@ final readonly class GridDetector
                 $headerRows[] = $headerRow['cells'];
             }
             $mergedHeaders = Column10SwapInspector::flattenMergedHeaders($headerRows);
+            if ($physical !== null) {
+                $name = $mergedHeaders[$physical[2] ?? -1] ?? '';
+                $unit = $mergedHeaders[$physical[3] ?? -1] ?? '';
+                $total = $mergedHeaders[$physical[11] ?? -1] ?? '';
+                if (! preg_match('/наименован/iu', $name)
+                    || ! preg_match('/\bед(?:иниц[аы])?\b/iu', $unit)
+                    || ! preg_match('/всего|итого|стоимост|сумма/iu', $total)) {
+                    continue;
+                }
+                $headerRows[] = $row['cells'];
+                $initialNumbering['width'] = max($physical) - $offset + 1;
+            }
             $headerSignatures = HeaderBaseline::buildHeaderRepeatSignatures($headerRows);
             $headerPositionalSignatures = HeaderBaseline::buildHeaderPositionalSignatures($headerRows);
 
@@ -96,7 +118,11 @@ final readonly class GridDetector
             }
 
             if ($gridCode === 'order_421_12') {
-                $inspection = $inspector->inspect12ColumnGrid($mergedHeaders, $sampleData, $offset);
+                $inspection = $inspector->inspect12ColumnGrid(
+                    $mergedHeaders, $sampleData, $offset,
+                    $physical[6] ?? null, $physical[7] ?? null, $physical[8] ?? null,
+                    $physical[9] ?? null, $physical[10] ?? null, $physical[11] ?? null,
+                );
                 $variant = $inspection->detectedVariant ?? EstimateFormVariant::Bim421_12Col;
                 $method = $inspection->detectedCalcMethod ?? ($variant === EstimateFormVariant::Rim421_12Col ? CalcMethod::ResourceIndex : CalcMethod::BaseIndex);
                 if ($variant === EstimateFormVariant::Rim421_12Col) {
@@ -105,6 +131,13 @@ final readonly class GridDetector
                     $columns = ColumnMapperColumns::forBim421_12ColUnitIndexed($offset);
                 } else {
                     $columns = ColumnMapperColumns::forBim421_12Col($offset);
+                }
+
+                if ($physical !== null) {
+                    $columns = ColumnMapperColumns::fromPartial(array_map(
+                        static fn (?int $index): ?int => $index === null ? null : ($physical[$index - $offset] ?? throw new \LogicException('Missing printed column.')),
+                        $columns->asMap(),
+                    ));
                 }
 
                 return [
@@ -165,7 +198,6 @@ final readonly class GridDetector
             ];
         }
 
-        $labelled = LabelledHeader::detect($rows);
         if ($labelled === null) {
             return null;
         }
@@ -175,7 +207,7 @@ final readonly class GridDetector
 
         return [
             'grid' => $labelled['grid'],
-            'form_variant' => EstimateFormVariant::Other,
+            'form_variant' => $labelled['grid'] === 'ks3' ? EstimateFormVariant::Ks3Okud0322001 : EstimateFormVariant::Other,
             'calc_method' => null,
             'columns' => $labelled['columns'],
             'inspection' => null,

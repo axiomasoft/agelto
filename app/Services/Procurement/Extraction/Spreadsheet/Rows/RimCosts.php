@@ -63,7 +63,19 @@ final readonly class RimCosts
                 } else {
                     $rate = CellValue::extractPercent($title);
                     $item['cost_elements'][] = ['row' => $row->excelRow, 'source_location' => $row->anchor, 'name' => $title, 'amount' => $curr, 'rate' => $rate];
-                    if ($kind === 'direct_costs') {
+                    // Все исходные строки остаются в cost_elements. Единственное
+                    // поле позиции заполняем только из первой достоверной статьи.
+                    $duplicate = match ($kind) {
+                        'direct_costs' => array_key_exists('direct_costs_curr', $item),
+                        'fot' => array_key_exists('fot_curr', $item),
+                        'nr', 'sp' => array_key_exists($kind.'_amount', $item),
+                        default => false,
+                    };
+                    if ($row->hasFormulaError()) {
+                        $state->reportAnomaly($row, 'formula_error_in_cost_element');
+                    } elseif ($duplicate) {
+                        $state->reportAnomaly($row, 'ambiguous_cost_element');
+                    } elseif ($kind === 'direct_costs') {
                         $item['direct_costs_base'] = $base;
                         $item['direct_costs_curr'] = $curr;
                     } elseif ($kind === 'fot') {
@@ -72,7 +84,14 @@ final readonly class RimCosts
                         // В процентных строках графы количества задают норматив, коэффициент
                         // и применённую ставку. Сумму берём только из денежной графы.
                         $norm = $row->number($columns->qty_per_unit) ?? $rate;
-                        $coeff = Column10SwapInspector::parseMultiplier($row->cell($columns->qty_coefficients));
+                        $rawCoeff = $row->cell($columns->qty_coefficients);
+                        $coeff = Column10SwapInspector::parseMultiplier($rawCoeff);
+                        if ($coeff === null && ! CellValue::isBlankOrDash($rawCoeff)) {
+                            $state->reportAnomaly($row, 'invalid_multiplier');
+                            $state->updateItem($item);
+
+                            return true;
+                        }
                         $applied = $row->number($columns->quantity)
                             ?? ($norm !== null && $coeff !== null ? bcmul($norm, $coeff, 6) : $norm);
                         $item[$kind.'_rate_base'] = $norm;

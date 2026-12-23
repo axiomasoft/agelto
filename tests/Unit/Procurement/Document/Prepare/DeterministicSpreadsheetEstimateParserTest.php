@@ -1266,3 +1266,130 @@ test('коммерческая таблица с ценой за штуку и �
     $duplicate = str_replace("\tНДС, руб.", "\tСтоимость без НДС, руб.", $grid);
     expect($parser->parseTextGrid($duplicate)['requires_header_fallback'])->toBeTrue();
 });
+
+test('номерная сетка ведомости с десятью графами не превращает примечание в стоимость', function (): void {
+    $header = "№ п/п\tНаименование работ\tЕд. изм.\tКоличество\tРасчёт объёма\tСсылка на проект\tЛист\tПримечание\tЧасть\tСтатус";
+    $grid = implode("\n", [
+        '## SHEET: Перечень', "1\t".$header, "2\t".implode("\t", range(1, 10)),
+        "3\t1\tКладка\tм³\t15,20\t2*7,60\tАС\t3\t\t1\t3",
+        "4\t\tУстановка\tшт\t2\t1+1\tКЖ\t4",
+        "5\t2\tРазборка\tм³\t1,3",
+    ]);
+    $result = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid);
+    expect($result['grid'])->toBe('quantities')
+        ->and(array_column($result['items'], 'name'))->toBe(['Кладка', 'Установка', 'Разборка'])
+        ->and($result['items'][0])->toMatchArray(['quantity' => '15.20', 'vor_formula' => '2*7,60', 'amount' => null, 'resources' => []])
+        ->and($result['items'][1])->toMatchArray(['num' => '', 'quantity' => '2', 'source_location' => 'sheet:1:row:4'])
+        ->and($result['anomalous_ranges'])->toBe([]);
+});
+
+test('сводный расчёт различает номера смет и порядковые номера, читает три уровня шапки', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: ССР',
+        "1\t№№ п/п\t№№ сметных расчетов и смет\tНаименование глав, объектов, работ и затрат\tСметная стоимость\t\t\t\tОбщая",
+        "2\t\t\t\tв базисных ценах, тыс. руб.\t\t\t\tсметная стоимость",
+        "3\t\t\t\tстроительных работ\tмонтажных работ\tоборудования\tпрочих затрат\tтыс. руб.",
+        "4\t".implode("\t", range(1, 8)),
+        "5\t\t\tГлава 1. Наружные сети",
+        "6\t\tОСР № 01-01\tНасосная\t3\t2\t1\t4\t10,000",
+        "7\t\t01-02\tКанализация\t6\t2\t1\t4\t13,010",
+        "8\t\t\tИтого по главе 1\t9\t4\t2\t8\t23,010",
+    ]);
+    $parser = new DeterministicSpreadsheetEstimateParser;
+    $result = $parser->parseTextGrid($grid);
+    expect($result['grid'])->toBe('summary')
+        ->and($result['sheets'][0]['unit_scale_rub'])->toBe(1000)
+        ->and(array_column($result['items'], 'code'))->toBe(['ОСР № 01-01', '01-02'])
+        ->and(array_column($result['items'], 'total_price_base'))->toBe(['10.000', '13.010'])
+        ->and($result['items'][0]['total_price_curr'])->toBeNull()
+        ->and($result['totals'][0]['amount'])->toBe('23.010')
+        ->and($result['anomalous_ranges'])->toBe([]);
+    foreach (['в текущих ценах, тыс. руб.', 'млн руб.'] as $conflict) {
+        expect($parser->parseTextGrid(str_replace("затрат\tтыс. руб.", "затрат\t".$conflict, $grid))['requires_header_fallback'])->toBeTrue();
+    }
+});
+
+test('РИМ относит стоимость и ставку НР к одной позиции и не перезаписывает повторную статью', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: ЛСР',
+        "1\t№ п/п\tОбоснование\tНаименование работ\tЕд. изм.\tНа ед.\tКоэфф.\tВсего\tНа ед. в баз. ценах\tИндекс (ГОСР)\tНа ед. в текущем уровне цен\tКоэффициенты\tВсего в текущем уровне цен",
+        "2\t".implode("\t", range(1, 12)),
+        "3\t1\tГЭСН01\tКладка\tм3\t1\t1\t1",
+        "4\t\t\tИтого прямые затраты\t\t\t\t\t\t\t\t\t100",
+        "5\t\t\tФОТ\t\t\t\t\t\t\t\t\t50",
+        "6\t\tНР\tУсловия работ\t%\t120\t0,8\t96\t\t\t\t\t48",
+        "7\t\tНР\tРаботы\t%\t100\t\t100\t\t\t\t\t50",
+        "8\t\t\tВсего по позиции\t\t\t\t\t\t\t\t\t148",
+        "9\t2\tГЭСН02\tРазборка\tм3\t1\t1\t1",
+        "10\t\t\tНР\t%\t120\t#REF!\t96\t\t\t\t\t54",
+        "11\t\t\tВсего по позиции\t\t\t\t\t\t\t\t\t200",
+    ]);
+    $result = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid);
+    expect($result['items'])->toHaveCount(2)
+        ->and($result['items'][0])->toMatchArray(['nr_rate_applied' => '96', 'nr_coeff' => '0.8', 'nr_amount' => '48', 'amount' => '148'])
+        ->and(array_column($result['items'][0]['cost_elements'], 'amount'))->toBe(['100', '50', '48', '50'])
+        ->and($result['items'][1]['nr_amount'] ?? null)->toBeNull()
+        ->and($result['anomalous_ranges'])->toBe([7, 10])
+        ->and(array_column($result['sheets'][0]['row_diagnostics'], 'reason'))->toBe(['ambiguous_cost_element', 'formula_error_in_cost_element']);
+});
+
+test('КС-3 по подписи сохраняет переставленные периоды и не присваивает накопительную сумму текущему месяцу', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: Справка',
+        "1\tНомер по порядку\tНаименование пусковых комплексов, объектов, видов выполненных работ\tКод\tСтоимость выполненных работ и затрат, тыс. руб.",
+        "2\t\t\t\tза отчётный период\tс начала проведения работ\tс начала года",
+        "3\t1\t2\t3\t4\t5\t6",
+        "4\t1\tУстройство дорог\t15\t1,250\t54,32\t24,5",
+        "5\t\tОсвещение\t16\t\t9\t3",
+        "6\t\tИтого\t\t1,250\t63,32\t27,5",
+    ]);
+    $parser = new DeterministicSpreadsheetEstimateParser;
+    $result = $parser->parseTextGrid($grid);
+    expect($result['grid'])->toBe('ks3')
+        ->and($result['sheets'][0])->toMatchArray(['unit_scale_rub' => 1000, 'estimate_type' => 'ks3'])
+        ->and($result['items'])->toHaveCount(2)
+        ->and($result['items'][0]['ks3_amounts'])->toBe(['since_start' => '54.32', 'since_year_start' => '24.5', 'reporting_period' => '1.250'])
+        ->and($result['items'][1]['amount'])->toBeNull()
+        ->and($result['anomalous_ranges'])->toBe([5])
+        ->and($result['totals'][0]['amount'])->toBe('1.250');
+    expect($parser->parseTextGrid(str_replace('с начала года', 'за отчётный период', $grid))['requires_header_fallback'])->toBeTrue();
+});
+
+test('РИМ с объединёнными физическими ячейками использует номера граф и проверяет все адреса при повторе', function (): void {
+    $numbers = "\t1\t2\t3\t\t4\t5\t6\t7\t8\t9\t\t10\t11\t12";
+    $grid = implode("\n", [
+        '## SHEET: ЛСР',
+        "1\t\t№ п/п\tОбоснование\tНаименование работ\t\tЕд. изм.\tНа ед.\tКоэфф.\tВсего\tНа ед. в баз. ценах\tИндекс (ГОСР)\t\tНа ед. в текущем уровне цен\tКоэффициенты\tВсего в текущем уровне цен",
+        "2\t".$numbers,
+        "3\t\t1\tГЭСН01\tМонтаж\t\tшт\t1\t1\t1\t10\t2\t\t20\t1\t20",
+        "4\t".$numbers,
+        "5\t\t1.1\t01.02\tПанели\t\tшт\t\t\t1\t3\t2\t\t6\t\t6",
+        "6\t\t\t\tВсего по позиции\t\t\t\t\t\t\t\t\t\t\t20",
+        "7\t".str_replace(["3\t\t4", "7\t8"], ["3\t4", "7\t\t8"], $numbers),
+    ]);
+    $result = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid);
+    expect($result['grid'])->toBe('order_421_12_rim')
+        ->and($result['sheets'][0]['columns'])->toMatchArray(['unit' => 5, 'index_value' => 10, 'unit_price_curr' => 12, 'total_price_curr' => 14])
+        ->and($result['items'])->toHaveCount(1)
+        ->and($result['items'][0])->toMatchArray(['quantity' => '1', 'unit_price_curr' => '20', 'total_anchor' => 'sheet:1:row:6'])
+        ->and($result['items'][0]['resources'][0])->toMatchArray(['name' => 'Панели', 'amount' => '6', 'source_location' => 'sheet:1:row:5'])
+        ->and($result['sheets'][0]['layout_shift_rows'])->toBe([7])
+        ->and($result['anomalous_ranges'])->toBe([]);
+});
+
+test('в двухэтажной МДС простые ставки из названия отделены от составных выражений', function (): void {
+    $grid = implode("\n", [
+        '## TEXT_GRID_FORMAT: escaped_v1',
+        '## SHEET: МДС',
+        "1\t№ п/п\tШифр\tНаименование\tКоличество\tСтоимость ед.\tЭксплуатация машин\tОбщая стоимость, руб.\tОплата труда\tЭкспл. машин\tНа ед.\tВсего",
+        "2\t".implode("\t", range(1, 11)),
+        "3\t1\tТЕР\tПрокладка (м)\\nНР 100%\\nСП: 63,25 %\t2\t10\\n2\t3\t20",
+        "4\t2\tТЕР\tУстановка (шт)\\nНР 100% * 0,8\\nСП 60%\\nСП 61%\t1\t20\t\t20",
+    ]);
+    $result = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid);
+    expect($result['items'][0])->toMatchArray([
+        'nr_rate_applied' => '100', 'sp_rate_applied' => '63.25', 'name' => 'Прокладка', 'unit' => 'м',
+        'mds_source_name' => "Прокладка (м)\nНР 100%\nСП: 63,25 %",
+    ])->not->toHaveKeys(['nr_rate_base', 'sp_coeff'])
+        ->and($result['items'][1])->not->toHaveKeys(['nr_rate_applied', 'sp_rate_applied']);
+});

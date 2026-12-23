@@ -151,6 +151,8 @@ final readonly class MappedCells
     {
         foreach ([
             $columns->quantity,
+            $columns->qty_per_unit,
+            $columns->qty_coefficients,
             $columns->unit_price_base,
             $columns->unit_price_curr,
             $columns->cost_coefficients,

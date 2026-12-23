@@ -26,7 +26,7 @@ final class LabelledHeader
             }
 
             $next = $rows[$i + 1]['cells'] ?? [];
-            $summary = self::summary($top, $next, $rows, $i);
+            $summary = self::certificate($top, $next, $rows, $i) ?? self::summary($top, $rows, $i);
             if ($summary !== null) {
                 return $summary;
             }
@@ -125,42 +125,115 @@ final class LabelledHeader
     }
 
     /**
-     * В сводном расчёте нет единицы и количества. Вложенные стоимости
-     * строительных, монтажных работ и оборудования не заменяют общий итог.
+     * КС-3 имеет три независимых периода. Суммы или порядковые номера
+     * не определяют их порядок, поэтому нужны все три подписи.
      *
      * @param  list<string>  $top
      * @param  list<string>  $next
      * @param  list<array{excel_row:int,cells:list<string>}>  $rows
      * @return array{columns:ColumnMapperColumns,grid:string,start:int,end:int}|null
      */
-    private static function summary(array $top, array $next, array $rows, int $start): ?array
+    private static function certificate(array $top, array $next, array $rows, int $start): ?array
     {
-        $title = self::label(implode(' ', $top));
-        if (! preg_match('/сметн\pL*\s+стоимост/u', $title) || ! preg_match('/глав|объект|номера?\s+смет/u', $title)) {
-            return null;
-        }
         $end = $start;
-        if (! array_any($next, static fn (string $v): bool => CellValue::number($v) !== null)
-            && preg_match('/строительн|монтажн|оборудован|прочих\s+затрат/iu', implode(' ', $next))) {
+        if (preg_match('/с\s+начала\b/iu', implode(' ', $next))
+            && ! array_any($next, static fn (string $v): bool => CellValue::number($v) !== null)) {
             $end++;
         }
+        $headers = array_slice($rows, $start, $end - $start + 1);
+        $title = self::label(implode(' ', array_merge(...array_column($headers, 'cells'))));
+        if (! str_contains($title, 'с начала') || ! str_contains($title, 'стоимост')
+            || str_contains($title, 'млн') || str_contains($title, 'базисн')) {
+            return null;
+        }
         $fields = [];
-        foreach (array_slice($rows, $start, $end - $start + 1) as $entry) {
-            foreach ($entry['cells'] as $index => $cell) {
+        foreach ($headers as $header) {
+            foreach ($header['cells'] as $column => $cell) {
                 $label = self::label($cell);
                 $role = match (true) {
-                    preg_match('/^(?:общая|итого|всего)\s*(?:сметная\s+)?стоимост|^всего(?:,?\s*тыс\.?\s*руб\.?)?$/u', $label) === 1 => 'total',
-                    preg_match('/^(?:номера?|№+)\s*(?:объектных\s+)?смет|^обоснование/u', $label) === 1 => 'code',
+                    preg_match('/^с начала (?:отч[её]тного |текущего )?года\b/u', $label) === 1 => 'ks3_ytd',
+                    preg_match('/^с начала (?:проведения работ|строительства|выполнения работ)\b/u', $label) === 1 => 'ks3_from_start',
+                    preg_match('/^за отч[её]тный период\b/u', $label) === 1 => 'ks3_period',
                     str_starts_with($label, 'наименован') => 'name',
+                    $label === 'код' => 'code',
                     self::field($label) === 'position_no' => 'position_no',
                     default => null,
                 };
                 if ($role !== null) {
-                    if (isset($fields[$role]) && $fields[$role] !== $index) {
+                    if (isset($fields[$role]) && $fields[$role] !== $column) {
                         return null;
                     }
-                    $fields[$role] = $index;
+                    $fields[$role] = $column;
                 }
+            }
+        }
+        if (! isset($fields['position_no'], $fields['name'], $fields['ks3_from_start'], $fields['ks3_ytd'], $fields['ks3_period'])
+            || count(array_unique($fields)) !== count($fields)) {
+            return null;
+        }
+        if (self::numbered($rows[$end + 1]['cells'] ?? [])) {
+            $end++;
+        }
+        foreach (array_slice($rows, $end + 1, 40) as $row) {
+            $cells = $row['cells'];
+            if (preg_match('/\pL/u', $cells[$fields['name']] ?? '')
+                && CellValue::number($cells[$fields['ks3_period']] ?? '') !== null
+                && CellValue::number($cells[$fields['ks3_from_start']] ?? '') !== null) {
+                return ['columns' => ColumnMapperColumns::fromPartial($fields), 'grid' => 'ks3', 'start' => $start, 'end' => $end];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * В сводном расчёте нет единицы и количества. Вложенные стоимости
+     * строительных, монтажных работ и оборудования не заменяют общий итог.
+     *
+     * @param  list<string>  $top
+     * @param  list<array{excel_row:int,cells:list<string>}>  $rows
+     * @return array{columns:ColumnMapperColumns,grid:string,start:int,end:int}|null
+     */
+    private static function summary(array $top, array $rows, int $start): ?array
+    {
+        if (! preg_match('/глав|объект|(?:номера?|№+)\s+смет/iu', implode(' ', $top))) {
+            return null;
+        }
+
+        // Вертикальные части подписей соединяем только в пределах одной графы.
+        // Вторая и третья строки могут уточнять уровень цен и масштаб.
+        $end = $start;
+        $labels = $top;
+        while ($end < $start + 2 && isset($rows[$end + 1])) {
+            $next = $rows[$end + 1]['cells'];
+            if (array_any($next, static fn (string $v): bool => CellValue::number($v) !== null)
+                || ! preg_match('/строительн|монтажн|оборудован|прочих\s+затрат|сметн\pL*\s+стоимост|(?:млн|тыс)\.?\s*руб|(?:базисн|текущ)\pL*\s+цен/iu', implode(' ', $next))) {
+                break;
+            }
+            $end++;
+            foreach ($next as $column => $value) {
+                $labels[$column] = trim(($labels[$column] ?? '').' '.$value);
+            }
+        }
+        $title = self::label(implode(' ', $labels));
+        if (! preg_match('/сметн\pL*\s+стоимост/u', $title)) {
+            return null;
+        }
+        $fields = [];
+        foreach ($labels as $index => $cell) {
+            $label = self::label($cell);
+            $role = match (true) {
+                preg_match('/^(?:общая|итого|всего)\s*(?:сметная\s+)?стоимост|^всего(?:,?\s*тыс\.?\s*руб\.?)?$/u', $label) === 1 => 'total',
+                preg_match('/^(?:номера?|№+)\s*(?:объектных\s+)?смет|^обоснование/u', $label) === 1 => 'code',
+                str_starts_with($label, 'наименован') => 'name',
+                self::field($label) === 'position_no' => 'position_no',
+                default => null,
+            };
+            if ($role !== null) {
+                if (isset($fields[$role]) && $fields[$role] !== $index) {
+                    return null;
+                }
+                $fields[$role] = $index;
             }
         }
         if (! isset($fields['total'], $fields['name'], $fields['position_no']) || count(array_unique($fields)) !== count($fields)
@@ -172,7 +245,10 @@ final class LabelledHeader
         }
         foreach (array_slice($rows, $end + 1, 40) as $row) {
             $cells = $row['cells'];
-            if (preg_match('/^\d+(?:\.\d+)*\.?$/D', $cells[$fields['position_no']] ?? '')
+            $position = $cells[$fields['position_no']] ?? '';
+            $code = isset($fields['code']) ? ($cells[$fields['code']] ?? '') : '';
+            if ((preg_match('/^\d+(?:\.\d+)*\.?$/D', $position)
+                || ($position === '' && preg_match('/^(?:(?:ЛСР|ОСР|ЛС|ОС)\s*№?\s*)?\d+(?:[-.]\d+)+$/iuD', $code)))
                 && preg_match('/\pL/u', $cells[$fields['name']] ?? '')
                 && CellValue::number($cells[$fields['total']] ?? '') !== null) {
                 $fields[str_contains($title, 'базисн') ? 'total_price_base' : 'total_price_curr'] = $fields['total'];

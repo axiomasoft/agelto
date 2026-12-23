@@ -100,6 +100,16 @@ final readonly class ItemResources
             return false;
         }
 
+        // Строки ведомости с отдельными единицей и объёмом остаются работами,
+        // даже когда на печати пропустили очередной номер.
+        if (($row->sheet->estimateType === EstimateType::BillOfQuantities
+                || $row->sheet->estimateType === EstimateType::DefectList
+                || $row->sheet->formVariant === EstimateFormVariant::Vor301)
+            && $row->rawPosNo === '' && $row->rawName !== '' && $row->rawUnit !== ''
+            && ($row->quantity()['quantity'] !== null || $row->hasFormulaError())) {
+            return false;
+        }
+
         // Resource / Equipment / Deductible sub-row under current item (never swallows top-level integer ordinals!)
         // «N.k» — ресурс только под позицией N. В ВОР и коммерческих сметах «1.1, 1.2, 1.3» —
         // иерархическая нумерация самих позиций: без проверки префикса все позиции после
