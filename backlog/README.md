@@ -14,6 +14,7 @@
 
 ## Качество и выпуск
 
+- [ ] После доработки хранения и синтеза провести отдельное финальное ревью всей ветки, включая изменения предыдущих сессий. [Что передать на ревью](p0-document-session.md#качество-кода-и-передача-на-финальное-ревью).
 - [Качество кода и интеграций](quality/README.md) — [защита main](quality/07a-main-protection.md), [подпись подключения AgentHub](quality/27-webhook-connection.md), [завершение PDF-инструментов](quality/15-doc-kit-timeouts.md) и остальные открытые проверки.
 - [Измерение скорости CI](CI/README.md) — подтвердить результат на сопоставимых прогонах. [Аналитика закупок](plans/procurement-intelligence/specs/README.md) — [карта исследований](plans/procurement-intelligence/specs/09-research-map.md) и [история исполнения](plans/procurement-intelligence/06-delivery.md).
 
