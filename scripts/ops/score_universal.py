@@ -235,11 +235,89 @@ def audit_arithmetic(restored):
     return counts(checks, 'arithmetic')
 
 
+def flow_replay(recovered, analyses, source_format):
+    """Track the independent flow parser, distinct from the regional extractors."""
+    items = (recovered.get('flow') or {}).get('items', [])
+    expected = [row for a in analyses if source_format == 'pdf' and a['analyzer'] == 'estimate'
+                for region in a['regions'] for row in region['rows']]
+    fields = {'quantity': 'quantity', 'price': 'unit_price_curr', 'amount': 'total_price_curr'}
+    checks, numbers = [], []
+    for i, gold in enumerate(expected):
+        row = items[i] if i < len(items) else {}
+        span = (row.get('geometry_spans', {}).get('name') or [row.get('spans', {}).get('name')])[0]
+        address = f'page:{span[0]+1}/block:{span[1]+1}' if span else None
+        match = address == gold['address'] and all(row.get(k) == gold[k] for k in ('name', 'unit'))
+        ok = [match and scalar_equal(gold[k], row.get(v)) for k, v in fields.items()]
+        numbers.extend(ok)
+        checks.append(all(ok))
+    return counts(checks, 'flow') | counts(numbers, 'flow_numbers') | {'flow_found': len(items)}
+
+
+def archive_replay(source, recovered, gold, source_format):
+    """Compare the complete inventory to direct inspection and the independent labels."""
+    want = source_format == 'zip'
+    actual = recovered.get('archive') or {}
+    members = actual.get('parts', [])
+    expected = gold['parts'] if want else []
+    hits = [i < len(members) and all(k in members[i] and members[i][k] == v for k, v in part.items())
+            for i, part in enumerate(expected)]
+    exact = (want and source.get('detected') == source_format and bool(members) and actual == source.get('inventory') and actual.get('coverage') == gold['coverage']
+             and actual.get('gaps') == gold.get('gaps', []) and all(hits) and len(members) == len(expected))
+    return counts(hits, 'archive_parts') | {'inventory_same': int(exact), 'inventory_same_expected': int(want)}
+
+
+def project_package(package, snapshots):
+    """Read-only audit of versions, attachment provenance and supersession inside one procurement."""
+    versions, active, duplicates = {}, {}, 0
+    for version in package['sources']:
+        ref, revision, code = version['version'], version['revision'], version['code']
+        record = snapshots[code]
+        sha, ir = record['source'], record.get('ir', {})
+        if not ir or ref in versions:
+            raise ValueError('Missing IR or duplicate version')
+        if 'parent' in version:
+            parent = versions[version['parent']]['code']
+            inventory = snapshots[parent]['ir'].get('archive') or {}
+            entries = [m for m in inventory.get('parts', []) if m['address'] == version['address']]
+            if len(entries) != 1 or entries[0].get('sha256') != sha or entries[0].get('status') not in ('read', 'duplicate'):
+                raise ValueError('Unverified attachment')
+        if 'supersedes' in version:
+            prior = versions[version['supersedes']]
+            if revision <= prior['revision'] or active.get(prior['sha'], (None,))[0] != version['supersedes']:
+                raise ValueError('Unexpected predecessor')
+            del active[prior['sha']]
+        versions[ref] = dict(version, sha=sha)
+        rows = [row for estimate in ir['estimates'] for row in estimate['rows']]
+        if rows:
+            if sha in active:
+                duplicates += 1
+            else:
+                active[sha] = (ref, sum(Decimal(row['amount']) for row in rows))
+    return {'active': [ref for ref, _ in active.values()], 'total': sum(total for _, total in active.values()),
+            'duplicates': duplicates}
+
+
+def check_packages(replayed):
+    index = {r['code']: r for r in replayed}
+    ok = []
+    for package in universal.read(universal.ROOT / 'common/packages.json'):
+        try:
+            got = project_package(package, index)
+        except (KeyError, ValueError):
+            ok.append(False)
+            continue
+        ok.append(got['active'] == package['active'] and got['total'] == Decimal(str(package['expected_total'])))
+    print(sum(ok), '/', len(ok), 'verified packages from restored IR')
+    return bool(ok) and all(ok)
+
+
 def replay_status(ir, recovered):
     if ir != recovered:
         return 'different'
     if not ir:
         return 'no_ir'
+    if ir.get('archive') and ir['archive'].get('parts'):
+        return 'same'
     if not any(row for part in ir['parts'] for row in part['rows']) and not ir['native']:
         return 'empty'
     return 'same'
@@ -257,12 +335,18 @@ def score(fixture, source, replay):
         gaps.extend(g['reason'] for g in inventory['gaps'])
     result = {'code': fixture['code'], 'group': fixture['group'], 'split': fixture['split'],
               'format': source.get('detected'), 'purposes': '+'.join(a['analyzer'] for a in analyses),
-              'stop': source.get('stop', ''), 'gaps': '|'.join(gaps), 'coverage_gold': gold['coverage']}
+              'stop': source.get('stop', ''), 'gaps': '|'.join(dict.fromkeys(gaps)), 'coverage_gold': gold['coverage']}
     result.update(structure(source, gold))
     result.update(region_score(ir.get('plan', []), analyses))
     result.update(facts(ir, analyses))
     result.update(native_materials(ir, gold))
     result.update(audit_arithmetic(recovered))
+    result.update(archive_replay(source, recovered, gold, fixture['source_format']))
+    result.update(flow_replay(recovered, analyses, fixture['source_format']))
+    replayed = facts(recovered, analyses)
+    for key in ('estimate', 'contract_draft', 'numbers'):
+        result['replay_' + key] = replayed[key]
+        result['replay_' + key + '_expected'] = replayed[key + '_expected']
     status = replay_status(ir, recovered)
     result.update(replay=status, empty_plan=int(status == 'same' and not any(r['analyzer'] != 'unknown' for r in ir['plan'])),
                   bytes_same=int(status == 'same' and recovered['bytes']),
@@ -272,14 +356,16 @@ def score(fixture, source, replay):
 
 
 def compare(directory):
-    rows = [score(*args) for args in zip(fixtures(), read(directory / 'measurement.jsonl'),
-                                         read(directory / 'restore.jsonl'), strict=True)]
+    restored = read(directory / 'restore.jsonl')
+    rows = [score(*args) for args in zip(fixtures(), read(directory / 'measurement.jsonl'), restored, strict=True)]
     with (directory / 'comparison.csv').open('w', newline='') as output:
         writer = csv.DictWriter(output, fieldnames=list(rows[0]), lineterminator='\n')
         writer.writeheader()
         writer.writerows(rows)
     print(len(rows), 'fixtures,', sum(r['replay'] == 'same' for r in rows), 'identical nonempty IR reads')
-    return int(any(row['replay'] != 'same' or not row['bytes_same'] or row['outside_grid'] or row['fp'] or row['fn'] or row['forbidden']
+    packages_ok = check_packages(restored)
+    return int(not packages_ok or any(
+                   row['replay'] != 'same' or not (row['bytes_same'] or row['inventory_same']) or row['outside_grid'] or row['fp'] or row['fn'] or row['forbidden']
                    or row['links_fp'] or any(value != row[key[:-9]] for key, value in row.items() if key.endswith('_expected'))
                    or any(value != row[key[:-6]] for key, value in row.items() if key.endswith('_found'))
                    for row in rows))

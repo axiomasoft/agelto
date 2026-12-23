@@ -37,6 +37,10 @@ final class ArchiveInventory
         AND i.payload->>'members_sha256_v1'=
         SQL.self::DIGEST;
 
+    // Even if every child is restorable, a directory cannot restore the
+    // original container, local headers or signatures.
+    public const string RELEASABLE = self::COMPLETE." AND i.payload->'directory_only' IS DISTINCT FROM 'true'::jsonb";
+
     /**
      * Preserve source order even when a resume assigned new child ordinals.
      * Only stable references to names already protected by the document ACL.
@@ -49,7 +53,7 @@ final class ArchiveInventory
             return [];
         }
         $children = [];
-        foreach (LedgerRow::all("SELECT id, normalized_entry_path, size_bytes, encode(content_hash,'hex') AS sha
+        foreach (LedgerRow::all("SELECT id, normalized_entry_path, size_bytes, extension, encode(content_hash,'hex') AS sha
             FROM prc_document_versions WHERE parent_version_id=?", [$result->head->versionId]) as $row) {
             $children[$row->string('normalized_entry_path')] = $row;
         }
@@ -73,6 +77,9 @@ final class ArchiveInventory
             $member = ['address' => $address, 'depth' => $depth, 'path_sha256' => $key,
                 'bytes' => $entry->declaredSize, 'sha256' => $sha,
                 'version_id' => $child?->int('id'), 'status' => $status];
+            if ($child?->nullableString('extension') === 'zip') {
+                $member['nested_zip'] = true;
+            }
             if ($sha !== null) {
                 if (isset($seen[$sha])) {
                     $member['status'] = 'duplicate';
@@ -90,5 +97,32 @@ final class ArchiveInventory
     {
         return LedgerRow::one('SELECT '.self::DIGEST.' AS digest FROM (VALUES (?::bigint)) i(document_version_id)', [$versionId])
             ?->string('digest') ?? throw new \LogicException('Missing archive inventory source.');
+    }
+
+    public static function currentOwner(int $version): ?LedgerRow
+    {
+        return LedgerRow::one('SELECT d.procurement_id FROM prc_documents d
+            JOIN prc_document_versions v ON v.document_id=d.id AND d.current_version_id=v.id
+            WHERE v.id=? AND d.removed_at IS NULL', [$version]);
+    }
+
+    /** Check the concrete member observation and both heads before dereferencing a child IR. */
+    public static function nestedVersion(int $parent, int $ordinal, string $sha): ?int
+    {
+        return LedgerRow::one(<<<'SQL'
+            SELECT child.id
+            FROM prc_document_version_runtime_states i
+            JOIN prc_document_versions v ON v.id=i.document_version_id
+            JOIN prc_documents p ON p.id=v.document_id AND p.current_version_id=v.id AND p.removed_at IS NULL
+            JOIN prc_document_versions child ON child.parent_version_id=v.id
+            JOIN prc_documents d ON d.id=child.document_id AND d.current_version_id=child.id AND d.removed_at IS NULL
+                AND d.parent_document_id=p.id AND d.platform_id IS NOT DISTINCT FROM p.platform_id
+                AND d.procurement_id IS NOT DISTINCT FROM p.procurement_id
+            WHERE i.document_version_id=? AND i.namespace='archive_inventory' AND i.expires_at IS NULL
+              AND encode(child.content_hash,'hex')=?
+              AND (i.payload->'members'->(?::int)) @> jsonb_build_object('version_id',child.id,
+                'sha256',encode(child.content_hash,'hex'),'bytes',child.size_bytes,'status','read',
+                'address',?::text,'path_sha256',encode(sha256(convert_to(child.normalized_entry_path,'UTF8')),'hex'))
+            SQL, [$parent, $sha, $ordinal - 1, 'member:'.$ordinal])?->int('id');
     }
 }

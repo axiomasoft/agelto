@@ -15,6 +15,7 @@ use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\PublicationRepository;
+use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
 use App\Repositories\Procurement\Intelligence\Regions\RegionEstimateBatch;
 use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Repositories\Procurement\Intelligence\Synthesis\IntelPublicationRepository;
@@ -23,6 +24,7 @@ use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\PositionManifestBuilder;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
@@ -30,6 +32,7 @@ use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Symfony\Component\Process\ExecutableFinder;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -61,7 +64,24 @@ function regionProposal(bool $pdf): string
     ], JSON_THROW_ON_ERROR);
 }
 
-test('разделы смешанного документа проходят скрининг, извлечение и публикацию без замены общего указателя', function (string $primary, bool $pdf): void {
+// scripts/ops/regions-dump переносит только слепки двух синтетических файлов из отдельной БД после pg_restore.
+function restoreMixedRegionIr(string $sha, string $digest): void
+{
+    $fixture = json_decode(file_get_contents(base_path('tests/Fixtures/regions-restored.json')), true, flags: JSON_THROW_ON_ERROR);
+    expect($fixture['database'])->toBe('intel_universal_restored')
+        ->and($fixture['source_absent'])->toBeTrue()->and($fixture['rows'])->toHaveCount(2);
+    $row = array_column($fixture['rows'], null, 'content_sha256')[$sha];
+    expect($row['ir_sha256'])->toBe($digest);
+    $row['ir_zstd_inline'] = base64_decode($row['compressed'], true);
+    unset($row['compressed']);
+    $row['first_seen_month'] = $row['last_seen_month'] = '2026-12-01';
+    expect(strlen($row['ir_zstd_inline']))->toBe($row['ir_bytes_compressed']);
+    expect(DB::connection('intel')->table('intel_document_ir')->where('content_sha256', $sha)->delete())->toBe(1);
+    expect(app(DocumentIrStore::class)->get($sha))->toBeNull();
+    expect(app(DocumentIrRepository::class)->upsertIdempotent($row))->toBeTrue();
+}
+
+test('разделы смешанного документа проходят скрининг, извлечение и публикацию без замены общего указателя', function (string $primary, bool $pdf, bool $restore): void {
     config(['intel.ir.enabled' => true, 'intel.ir.region_dispatch' => true, 'ai.tech_spec_extraction_enabled' => true,
         'ai.contract_draft_extraction_enabled' => true]);
     app()->forgetInstance(DocumentAnalyzerRegistry::class);
@@ -103,8 +123,12 @@ test('разделы смешанного документа проходят с
     }
     $run = $ctx['run'];
     config(['ai.tech_spec.pilot_procurement_ids' => [$ctx['procurement']->id]]);
-    expect(app(DocumentIrProof::class)->publish($run->documentVersionId, hash('sha256', $body), $run->representationHash->hex, $ir))->toBeTrue();
+    $sha = hash('sha256', $body);
+    $digest = hash('sha256', $ir->toCanonicalJson());
+    expect(app(DocumentIrProof::class)->publish($run->documentVersionId, $sha, $run->representationHash->hex, $ir))->toBeTrue();
+    unset($ir, $body, $grid, $meta, $text, $positions);
 
+    $path = getenv('PATH');
     $server = new WireFixture;
     try {
         registerFakeLlmTarget($server, $ctx['llm'], $ctx['period']);
@@ -120,10 +144,17 @@ test('разделы смешанного документа проходят с
         // Восстанавливаем сметную партию из intel уже после фиксации хеша в прогоне.
         expect(count(Storage::disk('local')->allFiles()))->toBeGreaterThanOrEqual(2);
         Storage::fake('local');
+        IntelPublicationRepository::clearPreparedCache();
         expect(Storage::disk('local')->allFiles())->toBe([]);
         expect(DB::table('prc_document_version_runtime_states')->where('document_version_id', $run->documentVersionId)
             ->where('namespace', 'region_estimates_v1')->delete())->toBe(1);
-        expect(app(DocumentIrProof::class)->verifyExisting($run->documentVersionId, hash('sha256', $body), $run->representationHash->hex))->toBeTrue();
+        if ($restore) {
+            // BoundedToolProcess не запустит ни один конвертер без Python.
+            putenv('PATH=/no-converters');
+            expect((new ExecutableFinder)->find('python3'))->toBeNull();
+            restoreMixedRegionIr($sha, $digest);
+        }
+        expect(app(DocumentIrProof::class)->verifyExisting($run->documentVersionId, $sha, $run->representationHash->hex))->toBeTrue();
         $server->respond('/v1beta/models/'.$ctx['llm']->model.':generateContent', geminiEnvelope(regionProposal($pdf)),
             headers: ['Content-Type' => 'application/json'], method: 'POST');
         $ids = DB::table('prc_region_runs as b')->join('prc_analysis_regions as r', 'b.region_id', 'r.id')
@@ -253,6 +284,13 @@ test('разделы смешанного документа проходят с
         expect(fn () => app(RegionEstimateBatch::class)->verifySource($estimate))
             ->toThrow(PublicationBlocked::class);
     } finally {
+        putenv($path === false ? 'PATH' : 'PATH='.$path);
         $server->stop();
     }
-})->with([['contract_draft', false], ['estimate', false], ['contract_draft', true]]);
+})->with([
+    'xlsx' => ['contract_draft', false, false],
+    'xlsx primary estimate' => ['estimate', false, false],
+    'pdf' => ['contract_draft', true, false],
+    'pg_restore xlsx' => ['contract_draft', false, true],
+    'pg_restore pdf' => ['contract_draft', true, true],
+]);

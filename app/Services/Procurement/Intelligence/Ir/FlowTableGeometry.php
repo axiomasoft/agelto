@@ -40,6 +40,7 @@ final class FlowTableGeometry
             foreach ($supplement as $i => $pageRows) {
                 $rows[$i] = ($rows[$i] ?? []) + $pageRows;
             }
+            FlowTextTable::supplement($ir, $fallback, $rows, $issues);
         }
 
         return $rows;

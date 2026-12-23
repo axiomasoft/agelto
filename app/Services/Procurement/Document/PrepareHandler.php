@@ -302,7 +302,14 @@ final readonly class PrepareHandler implements StageHandler
             }
 
             if ($evidence->reason !== null || $evidence->format === null) {
-                return UnsupportedFormatStrategy::outcomeForEvidence($source->head, $evidence);
+                $unsupported = UnsupportedFormatStrategy::outcomeForEvidence($source->head, $evidence);
+                if (config()->boolean('intel.ir.enabled') && $unsupported->result instanceof UnprocessableDocumentResult
+                    && ($version->extension === 'zip' || $evidence->extension === 'zip')
+                    && file_get_contents($stagedPath, length: 4) === "PK\x03\x04") {
+                    ($this->irPublisher ?? app(DocumentIrPublisher::class))->publishZipBestEffort($source->blob->hash->hex, $stagedPath, $unsupported->result);
+                }
+
+                return $unsupported;
             }
 
             $extension = $evidence->extension !== '' ? $evidence->extension : $evidence->format->value;
@@ -326,7 +333,10 @@ final readonly class PrepareHandler implements StageHandler
                 sheetFilter: $sheetFilter,
             );
 
-            if ($outcome instanceof StageSucceeded && $outcome->result instanceof PreparedDocument) {
+            if ($extension === 'zip' && $outcome instanceof StageSucceeded && config()->boolean('intel.ir.enabled')
+                && ($outcome->result instanceof ExpandedArchiveResult || $outcome->result instanceof UnprocessableDocumentResult)) {
+                ($this->irPublisher ?? app(DocumentIrPublisher::class))->publishZipBestEffort($source->blob->hash->hex, $localSource, $outcome->result);
+            } elseif ($outcome instanceof StageSucceeded && $outcome->result instanceof PreparedDocument) {
                 $keepOutput = true;
                 $prepared = $outcome->result;
                 $meta = $prepared->meta;

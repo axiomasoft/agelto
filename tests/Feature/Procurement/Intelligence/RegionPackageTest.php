@@ -75,6 +75,10 @@ test('копия в архиве и две закупки используют �
 
     $this->actingAs($operator);
     $url = static fn (int $id) => route('filament.admin.procurement.documents.regions', ['document' => $id]);
+    $directory = $this->getJson($url($archive->id).'?export=1')->assertOk()
+        ->assertJsonPath('directory_coverage', 'complete')->assertJsonPath('exact_replay', false)
+        ->assertJsonPath('members.0.address', 'member:1')->assertJsonPath('members.0.status', 'read');
+    expect($directory->getContent())->not->toContain('copy.xlsx', $source, 'sha256', 'version_id');
     $package = $this->getJson($url($a->id).'?scope=package&analyzer=estimate')->assertOk()->json('documents');
     expect(array_column($package, 'version'))->toEqualCanonicalizing([$original->id, $copy->id])
         ->and(array_column($package, 'same_content_as', 'version')[$copy->id])->toBe($original->id);
@@ -96,6 +100,7 @@ test('копия в архиве и две закупки используют �
         expect(bccomp($total, (string) $gold[$i]['expected_total'], 2))->toBe(0);
     }
     app(IntelTakedownRepository::class)->recordTakedown($archive->procurement_id, now()->startOfMonth()->toDateString());
+    $this->getJson($url($archive->id).'?export=1')->assertNotFound();
     $this->getJson($url($a->id))->assertNotFound();
     $this->getJson($url($copy->document_id))->assertNotFound();
     $this->getJson($url($b->id))->assertOk()->assertJsonCount(4, 'regions');

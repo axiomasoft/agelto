@@ -10,6 +10,7 @@ use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
 use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
+use App\Services\Procurement\Intelligence\Ir\ZipTreeReader;
 use App\Services\Procurement\Intelligence\Regions\RegionPlanner;
 
 /** Только опись, адреса и состояние. Вызывающий проверяет право просмотра документа. */
@@ -19,11 +20,12 @@ final readonly class RegionReport
         private PipelineRunStateRepository $states,
         private IntelTakedownRepository $takedowns,
         private DocumentIrRepository $store,
+        private ZipTreeReader $zip,
     ) {}
 
     /**
      * @return array{version:int,revision:int,bytes:?int,members:list<array<array-key,mixed>>,issues:list<array{code:string,address:string}>,parts:int,
-     *     coverage:string,builder?:?string,exact_replay?:bool,
+     *     coverage:string,builder?:?string,exact_replay?:bool,directory_coverage?:string,
      *     regions:list<array{analyzer:string,evidence:string,addresses:list<string>,status:string,reason:?string,run:?string,work:?string,last_published:?string,current:bool,sources:list<string>}>}|null
      */
     public function read(Document $document): ?array
@@ -55,12 +57,7 @@ final readonly class RegionReport
         $receipt = $this->state($id, DocumentIrProof::KEY);
         $issues = $this->state($id, 'document_ir_issues');
         $archive = $this->state($id, 'archive_inventory');
-        $members = [];
-        foreach (is_array($archive['members'] ?? null) ? $archive['members'] : [] as $member) {
-            if (is_array($member)) {
-                $members[] = array_intersect_key($member, array_flip(['address', 'status', 'bytes', 'depth', 'same_as']));
-            }
-        }
+        $members = self::members($archive['members'] ?? []);
         $problems = [];
         foreach (is_array($issues['issues'] ?? null) ? $issues['issues'] : [] as $issue) {
             if (is_array($issue) && is_string($issue['code'] ?? null) && is_string($issue['address'] ?? null)) {
@@ -76,6 +73,24 @@ final readonly class RegionReport
         $report['parts'] = is_int($receipt['parts'] ?? null) ? $receipt['parts'] : 0;
         $report['coverage'] = ($receipt['structure_checked'] ?? false) === true ? 'checked' : 'partial';
         $report['exact_replay'] = ($receipt['exact'] ?? null) === true;
+        if (($receipt['directory_verified'] ?? false) === true) {
+            $tree = $this->zip->read($id, $sha);
+            if ($tree === null) {
+                return null;
+            }
+            $report['members'] = self::members($tree['parts']);
+            $report['parts'] = count($report['members']);
+            $report['directory_coverage'] = $tree['coverage'];
+            $report['exact_replay'] = false;
+            foreach ($tree['gaps'] as $gap) {
+                $issue = ['code' => $gap['reason'], 'address' => $gap['address']];
+                if (! in_array($issue, $problems, true)) {
+                    $report['issues'][] = $issue;
+                }
+            }
+
+            return $report;
+        }
         $regions = LedgerRow::all("SELECT r.id,r.analyzer,r.addresses::text AS addresses,r.evidence,
             b.reason,b.analysis_run_id,a.publication_status,w.id AS work_id,w.state,w.reason_code,p.id AS published
             FROM prc_analysis_regions r
@@ -105,6 +120,37 @@ final readonly class RegionReport
         }
 
         return $report;
+    }
+
+    /**
+     * Only structural addresses and scalar observations may be exported.
+     * In particular, nested paths, content fingerprints and version IDs are private.
+     *
+     * @return list<array<array-key,mixed>>
+     */
+    private static function members(mixed $entries): array
+    {
+        $members = [];
+        $pattern = '~^(?:member:[1-9]\d*/)*(?:member:[1-9]\d*|bytes:0-\d+)$~D';
+        foreach (is_array($entries) ? $entries : [] as $member) {
+            if (! is_array($member) || ! is_string($member['address'] ?? null) || ! preg_match($pattern, $member['address'])
+                || ! in_array($member['status'] ?? null, ['read', 'missing', 'crc_mismatch', 'skipped', 'unreadable',
+                    'duplicate', 'nested', 'directory', 'truncated'], true)) {
+                continue;
+            }
+            $public = ['address' => $member['address'], 'status' => $member['status']];
+            foreach (['depth', 'bytes', 'declared_size', 'available_size'] as $key) {
+                if (is_int($member[$key] ?? null) && $member[$key] >= 0) {
+                    $public[$key] = $member[$key];
+                }
+            }
+            if (is_string($member['same_as'] ?? null) && preg_match($pattern, $member['same_as'])) {
+                $public['same_as'] = $member['same_as'];
+            }
+            $members[] = $public;
+        }
+
+        return $members;
     }
 
     /**

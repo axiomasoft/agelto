@@ -17,6 +17,7 @@ use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
 use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
 use App\Services\Procurement\Prepare\Spreadsheet\RawSpreadsheetNumericReader;
 use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
+use App\Services\Procurement\Prepare\Spreadsheet\XlsxCellIndex;
 use App\Services\Procurement\Prepare\Spreadsheet\XlsxObservations;
 use App\Settings\DocumentAcquisitionSettings;
 use App\Support\Config\TypedConfig;
@@ -188,6 +189,7 @@ final readonly class TextGridRenderer
             if ($extension === 'xlsx' && $normalized !== null) {
                 $execution?->tick();
                 RawSpreadsheetNumericReader::supplementManifest($realPath, $normalized['workbook_manifest']);
+                XlsxCellIndex::attach($realPath, $normalized['workbook_manifest']);
                 $execution?->tick();
             }
 
@@ -788,6 +790,9 @@ final readonly class TextGridRenderer
                 'previews' => $previews,
             ];
 
+            if ($extension === 'xlsx') {
+                XlsxCellIndex::attach($realPath, $workbookManifest);
+            }
             if ($filtered['sheets'] === []) {
                 $workbookManifest['empty_workbook'] = ! array_any($allSheets, static fn (Worksheet $sheet): bool => $extractSheet($sheet)['values'] !== []);
             }

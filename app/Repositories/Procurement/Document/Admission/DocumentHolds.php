@@ -17,7 +17,7 @@ final class DocumentHolds
      */
     public static function quarantineBytes(): string
     {
-        $inventory = ArchiveInventory::COMPLETE;
+        $inventory = ArchiveInventory::RELEASABLE;
 
         return <<<SQL
             SELECT coalesce(sum(v.size_bytes),0)::bigint

@@ -15,6 +15,7 @@ import secrets
 import subprocess
 import time
 
+import wave_guard
 from preflight import ROOT, selected, resolve, run, read_snapshot, parse_args
 
 
@@ -149,6 +150,8 @@ def execute(args):
     if output.stat().st_mode & 0o077:
         raise ValueError('directory must be private')
     digest = hashlib.sha256(args.candidates.read_bytes()).hexdigest()
+    if (getattr(args, 'version_inventory', None) or args.candidates.name == 'corpus-wave2.csv') and digest != wave_guard.DIGEST:
+        raise ValueError('wave digest mismatch')
     with (output / 'selection').open('a+') as lock:
         _execute_locked(args, requested, output, digest, lock)
 
@@ -165,12 +168,19 @@ def _execute_locked(args, requested, output, digest, lock):
         raise ValueError('changed selection or mode')
     journal = output / 'journal.jsonl'
     rows = [json.loads(line) for line in journal.read_text().splitlines()] if journal.exists() else []
+    wave = digest == wave_guard.DIGEST and args.send
+    if wave:
+        if not getattr(args, 'version_inventory', None):
+            raise ValueError('historical hashes required')
+        started_wave, hashes = wave_guard.guard(output, rows, args.version_inventory, requested)
     done = {str(row['id']) for row in rows if not deferred(row)}
     ids = [key for key in requested if key not in done][:args.limit]
     if not ids or stopped(rows):
         raise ValueError('no pending IDs or journal stopped')
     with args.candidates.open(newline='') as stream:
         historical = {row['id']: row for row in csv.DictReader(stream)}
+    if wave and hashlib.sha256(args.candidates.read_bytes()).hexdigest() != wave_guard.DIGEST:
+        raise ValueError('changed wave selection')
     snapshot = read_snapshot(args, ids)
     result = resolve(ids, args.image, snapshot)
     if not all(b',planned_offline,' in line for line in result.splitlines()[1:]):
@@ -182,6 +192,8 @@ def _execute_locked(args, requested, output, digest, lock):
     objects.mkdir(mode=0o700, exist_ok=True)
     with catalog(args.image, proxy) as (php, env), isolated_network(args.send) as network:
         for doc in json.loads(snapshot)['documents']:
+            if wave and not wave_guard.available(rows, time.time(), started_wave):
+                break
             if stopped(rows) or sum(row.get('bytes', 0) for row in rows) + 268435456 > args.max_bytes:
                 break
             if shutil.disk_usage(output).free < 5 * 1024**3:
@@ -199,6 +211,8 @@ def _execute_locked(args, requested, output, digest, lock):
             for delay in (6, 15, 60):
                 if not deferred(receipt):
                     break
+                if wave and not wave_guard.available(rows[:-1], time.time() + delay, started_wave):
+                    break
                 row['deferrals'] = row.get('deferrals', 0) + 1
                 save(output, rows)
                 time.sleep(delay)
@@ -206,6 +220,10 @@ def _execute_locked(args, requested, output, digest, lock):
             row.update(receipt)
             row['elapsed_ms'] = round((time.monotonic() - started) * 1000)
             if row['status'] == 'received':
+                if wave:
+                    row['same_container'] = wave_guard.signature(objects / row['sha256'], previous['fmt'])
+                    if str(doc['id']) in hashes:
+                        row['same_sha'] = row['sha256'] == hashes[str(doc['id'])]
                 if previous.get('sha'):
                     row['same_sha'] = row['sha256'] == previous['sha']
                 if previous.get('size'):
@@ -220,6 +238,7 @@ if __name__ == '__main__':
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ids')
+    parser.add_argument('--version-inventory', type=Path)
     parser.add_argument('--limit', type=int, default=1)
     parser.add_argument('--max-bytes', type=int, default=1024**3)
     parser.add_argument('--send', action='store_true')

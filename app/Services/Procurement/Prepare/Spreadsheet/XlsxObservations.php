@@ -26,6 +26,8 @@ final class XlsxObservations
     /** @var list<array{string,string,bool}> */
     private array $catalog = [];
 
+    public function __construct(private readonly ?XlsxCellIndex $index = null) {}
+
     public function declareSheet(string $name, string $state, bool $linked): void
     {
         $this->catalog[] = [hash('sha256', $name), $state, $linked];
@@ -58,12 +60,25 @@ final class XlsxObservations
         $closed = false;
         $cell = null;
         $seen = [];
+        $lastRow = 0;
+        $inData = $inRow = false;
         while (@$reader->read()) {
             $tag = $reader->localName;
             if ($reader->nodeType === XMLReader::DOC_TYPE) {
                 break;
             }
-            if ($reader->nodeType === XMLReader::END_ELEMENT && $tag === 'worksheet') {
+            if ($this->index !== null) {
+                if ($reader->depth === 0 && $tag !== 'worksheet') {
+                    break;
+                }
+                if ($reader->depth === 1 && $tag === 'sheetData') {
+                    $inData = $reader->nodeType === XMLReader::ELEMENT && ! $reader->isEmptyElement;
+                }
+                if ($reader->depth === 2 && $tag === 'row') {
+                    $inRow = $inData && $reader->nodeType === XMLReader::ELEMENT && ! $reader->isEmptyElement;
+                }
+            }
+            if ($reader->nodeType === XMLReader::END_ELEMENT && $tag === 'worksheet' && $reader->depth === 0) {
                 $closed = true;
                 break;
             }
@@ -78,7 +93,20 @@ final class XlsxObservations
             }
             if ($tag === 'c') {
                 $cell = ['cell', $reader->getAttribute('r'), $reader->getAttribute('t') ?? 'n', $reader->getAttribute('s') ?? '0', null, null, null];
-                if ($cell[1] === null || ! preg_match('/^[A-Z]{1,3}[1-9][0-9]{0,6}$/D', $cell[1]) || isset($seen[$cell[1]])) {
+                if ($cell[1] === null || ! preg_match('/^[A-Z]{1,3}([1-9][0-9]{0,6})$/D', $cell[1], $match)) {
+                    break;
+                }
+                if ($this->index !== null) {
+                    $row = (int) $match[1];
+                    if (! $inRow || $reader->depth !== 3 || $row < $lastRow) {
+                        break;
+                    }
+                    if ($row !== $lastRow) {
+                        $seen = [];
+                        $lastRow = $row;
+                    }
+                }
+                if (isset($seen[$cell[1]])) {
                     break;
                 }
                 $seen[$cell[1]] = true;
@@ -89,9 +117,15 @@ final class XlsxObservations
                     $cell = null;
                 }
             } elseif ($cell !== null && $tag === 'f') {
+                if ($this->index !== null && ($cell[4] !== null || $reader->depth !== 4)) {
+                    break;
+                }
                 $cell[4] = $reader->readString();
                 $cell[6] = $reader->getAttribute('si');
             } elseif ($cell !== null && $tag === 'v') {
+                if ($this->index !== null && ($cell[5] !== null || $cell[2] === 'inlineStr' || $reader->depth !== 4)) {
+                    break;
+                }
                 $cell[5] = $reader->readString();
             } elseif ($cell !== null && $tag === 't' && $cell[2] === 'inlineStr') {
                 $cell[5] = ($cell[5] ?? '').$reader->readString();
@@ -116,6 +150,13 @@ final class XlsxObservations
     /** @param Event $event */
     private function append(string $name, array $event): bool
     {
+        if ($this->index !== null) {
+            if (($event[0] ?? null) === 'cell') {
+                $this->index->append($event);
+            }
+
+            return true;
+        }
         $this->remaining -= 36 + strlen(json_encode($event, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         if ($this->remaining < 0) {
             return false;

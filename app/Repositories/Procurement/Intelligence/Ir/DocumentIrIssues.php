@@ -85,12 +85,24 @@ final class DocumentIrIssues
         self::record($version, 'storage', $failure::class, 'verified_receipt', [[$code, 'document']]);
     }
 
+    public static function directoryVerified(int $version): void
+    {
+        DB::table('prc_document_version_runtime_states')->where('document_version_id', $version)
+            ->where('namespace', self::KEY)->whereNull('expires_at')->where('payload->stage', 'storage')
+            ->update(['expires_at' => now()]);
+    }
+
     /** @param list<array{string,string}> $observations */
     private static function record(int $version, string $stage, string $shape, string $expected, array $observations, string $builder = DocumentIrEnvelope::BUILDER_VERSION): void
     {
         if ($observations === []) {
-            DB::table('prc_document_version_runtime_states')->where('document_version_id', $version)
-                ->where('namespace', self::KEY)->whereNull('expires_at')->update(['expires_at' => now()]);
+            $current = DB::table('prc_document_version_runtime_states')->where('document_version_id', $version)
+                ->where('namespace', self::KEY)->whereNull('expires_at');
+            if ($stage === 'archive') {
+                // Expansion can succeed without an intel receipt.
+                $current->where('payload->stage', '<>', 'storage');
+            }
+            $current->update(['expires_at' => now()]);
 
             return;
         }

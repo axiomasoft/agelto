@@ -35,7 +35,7 @@ final readonly class EvictedDocumentRepository
     public function archiveReleased(int $versionId, BlobRetentionPolicy $policy, bool $verifyBytes = false): bool
     {
         // Legacy expansions and skipped files lack evidence for releasing the parent.
-        $inventory = ArchiveInventory::COMPLETE;
+        $inventory = ArchiveInventory::RELEASABLE;
         if (LedgerRow::one(<<<SQL
             SELECT i.document_version_id
             FROM prc_document_version_runtime_states i

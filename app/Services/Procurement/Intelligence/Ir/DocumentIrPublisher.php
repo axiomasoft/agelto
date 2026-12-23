@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Intelligence\Ir;
 
+use App\Dto\Procurement\Document\Prepare\ExpandedArchiveResult;
 use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Dto\Procurement\Document\Prepare\ReusedPreparedDocument;
+use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrIssues;
+use App\Services\Procurement\Prepare\Archive\ZipInventory;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -153,6 +156,35 @@ final readonly class DocumentIrPublisher
         };
 
         $this->runOutsidePgsqlTransaction($task);
+    }
+
+    public function publishZipBestEffort(string $sha, string $path, ExpandedArchiveResult|UnprocessableDocumentResult $result): void
+    {
+        $version = $result->head->versionId;
+        if (! $this->store->isEnabled() || $version === null) {
+            return;
+        }
+        try {
+            // The workspace is gone after prepare. Do not defer access to the staged bytes.
+            $ir = ZipDocumentIr::build(ZipInventory::prepared($path, $result));
+            $this->runOutsidePgsqlTransaction(static function () use ($version, $sha, $ir): void {
+                try {
+                    $digest = $ir->meta['prepared_sha256'];
+                    if (is_string($digest)) {
+                        app(DocumentIrProof::class)->publish($version, $sha, $digest, $ir);
+                    }
+                } catch (\Throwable $failure) {
+                    ProcessLog::sinkFailed('document_ir_zip', $failure);
+                    try {
+                        DocumentIrIssues::failure($version, $failure);
+                    } catch (\Throwable $diagnosticFailure) {
+                        ProcessLog::sinkFailed('document_ir_issues', $diagnosticFailure);
+                    }
+                }
+            });
+        } catch (\Throwable $failure) {
+            ProcessLog::sinkFailed('document_ir_zip', $failure);
+        }
     }
 
     /**

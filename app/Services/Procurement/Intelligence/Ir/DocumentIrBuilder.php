@@ -10,6 +10,7 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Intelligence\Contract\PiiState;
 use App\Services\Procurement\Intelligence\Contract\PiiRedactor;
 use App\Services\Procurement\Prepare\DocxStructure;
+use App\Services\Procurement\Prepare\Spreadsheet\XlsxCellIndex;
 use App\Services\Procurement\Prepare\Tools\OfficeObjects;
 use DOMDocument;
 use DOMElement;
@@ -163,6 +164,11 @@ final readonly class DocumentIrBuilder
 
         $envelopeMeta['source_sheets'] = $redaction->payload['source_sheets'];
         $gaps = $links['gaps'];
+        if ($kind === RepresentationKind::TextGrid && $ext === 'xlsx' && is_array($workbook)
+            && ($index = XlsxCellIndex::normalize($workbook['cell_index'] ?? null)) !== null) {
+            $envelopeMeta['cell_index'] = $index;
+            $gaps[] = 'cell_source_required';
+        }
         if ($ext === 'docx' && ! DocxStructure::bind($cleanParts, $meta['docx_structure'] ?? null)) {
             $gaps[] = 'docx_structure_unverified';
         }

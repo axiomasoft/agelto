@@ -335,6 +335,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
                 'expected' => $count, 'complete' => $complete,
                 'members' => $members, 'coverage' => $complete && $result->skippedEntries === 0 && $members !== [] ? 'complete' : 'partial',
                 'members_sha256_v1' => ArchiveInventory::digest($input->documentVersionId),
+                'directory_only' => config()->boolean('intel.ir.enabled'),
             ], JSON_THROW_ON_ERROR)]);
 
         if (config()->boolean('intel.ir.enabled')) {

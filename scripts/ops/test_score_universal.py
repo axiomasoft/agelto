@@ -44,3 +44,37 @@ class UniversalScoreTest(unittest.TestCase):
         self.assertEqual(0, facts({'contracts': [region | {'rows': [term]}]}, gold)['contract_draft'])
         term['unit_address'] = amount['unit_address']
         self.assertEqual(1, facts({'contracts': [region | {'rows': [term]}]}, gold)['contract_draft'])
+
+    def test_zip_replay_requires_matching_hash_address_and_diagnostic(self):
+        from score_universal import archive_replay
+        parts = [{'address': 'member:1', 'sha256': 'ok'}]
+        inventory = {'parts': parts, 'coverage': 'partial', 'gaps': [{'address': 'member:2', 'reason': 'crc_mismatch'}]}
+        source = {'detected': 'zip', 'inventory': inventory}
+        self.assertEqual(1, archive_replay(source, {'archive': inventory}, inventory, 'zip')['inventory_same'])
+        for fault in ({'parts': []}, {'gaps': []}, {'parts': [{'address': 'member:1', 'sha256': 'invalid'}]}):
+            self.assertEqual(0, archive_replay(source, {'archive': inventory | fault}, inventory, 'zip')['inventory_same'])
+
+    def test_duplicate_members_need_parent_proof_and_equal_prices_are_not_duplicates(self):
+        from score_universal import project_package
+        entries = [{'address': 'member:1', 'sha256': 'abc', 'status': 'duplicate'}]
+        book = {'source': 'abc', 'ir': {'estimates': [{'rows': [{'amount': '4'}, {'amount': '4'}]}]}}
+        bundle = {'source': 'xyz', 'ir': {'estimates': [], 'archive': {'parts': entries}}}
+        items = {'book': book, 'zip': bundle}
+        package = {'sources': [{'version': 'a', 'code': 'book', 'revision': 1},
+                               {'version': 'b', 'code': 'zip', 'revision': 1},
+                               {'version': 'c', 'code': 'book', 'revision': 1, 'parent': 'b', 'address': 'member:1'}]}
+        self.assertEqual({'active': ['a'], 'total': 8, 'duplicates': 1}, project_package(package, items))
+        entries[0]['sha256'] = 'wrong'
+        with self.assertRaisesRegex(ValueError, 'attachment'):
+            project_package(package, items)
+
+    def test_pdf_numbers_require_original_page_and_block(self):
+        from score_universal import flow_replay
+        row = {'address': 'page:2/block:1', 'name': 'item', 'unit': 'm', 'quantity': 1, 'price': 2, 'amount': 2}
+        gold = [{'analyzer': 'estimate', 'regions': [{'rows': [row]}]}]
+        item = {'name': 'item', 'unit': 'm', 'quantity': '1', 'unit_price_curr': '2', 'total_price_curr': '2.00',
+                'geometry_spans': {'name': [[1, 0, 0, 4]]}}
+        actual = {'flow': {'items': [item]}}
+        self.assertEqual(3, flow_replay(actual, gold, 'pdf')['flow_numbers'])
+        item['geometry_spans']['name'][0][0] = 0
+        self.assertEqual(0, flow_replay(actual, gold, 'pdf')['flow_numbers'])

@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Intelligence\Ir;
 use App\Enums\Procurement\Intelligence\Contract\PiiState;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
 use App\Services\Procurement\Intelligence\Storage\PayloadIntegrityException;
+use App\Services\Procurement\Prepare\Spreadsheet\XlsxCellIndex;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Contracts\Filesystem\Filesystem;
@@ -67,6 +68,12 @@ final readonly class DocumentIrStore
     {
         $sha = self::normalizeSha256($contentSha256);
 
+        if (isset($envelope->meta['cell_index'])) {
+            $index = XlsxCellIndex::normalize($envelope->meta['cell_index']);
+            if ($index === null || $index !== $envelope->meta['cell_index'] || $index['source'] !== $sha) {
+                throw new InvalidArgumentException('Invalid workbook source binding.');
+            }
+        }
         if ($envelope->piiState === PiiState::Unchecked) {
             throw new InvalidArgumentException('Нельзя сохранить document-ir/1 со статусом pii_state=unchecked (0).');
         }

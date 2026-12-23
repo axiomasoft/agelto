@@ -38,15 +38,21 @@ for path in app config database routes scripts/ops/universal.php scripts/ops/uni
     common+=(-v "$PWD/$path:/var/www/html/$path:ro")
 done
 # Optional baseline supplies only changed tracked files, never a second checkout.
-if [[ ${2-} == --baseline ]]; then
-    base=a5065a85e1d2556938086bd4ba95d18aa7580f41
+case ${2-} in
+    --baseline) base=a5065a85e1d2556938086bd4ba95d18aa7580f41; common+=(-e UNIVERSAL_BASELINE=1) ;;
+    --previous) base=5f788417b7210043c40453155f45340b9b737084 ;;
+    '') base= ;;
+    *) exit 2 ;;
+esac
+if [[ -n $base ]]; then
+    git cat-file -e "$base^{commit}"
     while IFS= read -r path; do
         original=$(mktemp "$dir/previous.XXXXXX")
         git show "$base:$path" >"$original"
         chmod 444 "$original"
         common+=(-v "$original:/var/www/html/$path:ro")
     done < <(git diff --name-only --diff-filter=M "$base" -- app)
-    common+=(-e UNIVERSAL_BASELINE=1)
+    common+=(-e UNIVERSAL_PREVIOUS=1)
 fi
 source_args=(-v "$PWD/tests:/var/www/html/tests:ro" "${common[@]}" --network "container:$pg" -e REDIS_HOST=127.0.0.1 -e INTEL_DB_DATABASE=intel_universal_source --entrypoint php "$image")
 docker run "${source_args[@]}" artisan migrate --force --quiet

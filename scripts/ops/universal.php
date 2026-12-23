@@ -14,12 +14,15 @@ use App\Services\Procurement\Fixture\CorpusSource;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
+use App\Services\Procurement\Intelligence\Ir\FlowEstimateParser;
 use App\Services\Procurement\Intelligence\Ir\PreparedIrBytes;
+use App\Services\Procurement\Intelligence\Ir\ZipDocumentIr;
 use App\Services\Procurement\Intelligence\Regions\RegionEstimates;
 use App\Services\Procurement\Intelligence\Regions\RegionPlanner;
 use App\Services\Procurement\Prepare\Archive\ZipInventory;
 use App\Services\Procurement\Prepare\Dispatcher\UnsupportedFormatStrategy;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
+use App\Services\Procurement\Prepare\Tools\OfficeObjects;
 use App\Support\Files\MimeDetector;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +44,12 @@ function universalPrepare(array $item, array $known, array &$result): ?DocumentI
     $format = DocumentExtensionDetector::fromContent($mime, $head, $name, $source->path);
     $result['detected'] = $format;
     if ($format === 'zip' && ! getenv('UNIVERSAL_BASELINE')) {
+        if (! getenv('UNIVERSAL_PREVIOUS')) {
+            $inventory = ZipInventory::inspect($source->path);
+            $result['inventory'] = ZipInventory::inspect($source->path, $known);
+
+            return ZipDocumentIr::build($inventory);
+        }
         $result['inventory'] = ZipInventory::inspect($source->path, $known);
 
         return null;
@@ -59,10 +68,12 @@ function universalPrepare(array $item, array $known, array &$result): ?DocumentI
         return extractCorpusDocument($source->path, $format, $dir, $result);
     });
 
+    $meta['office_objects'] = OfficeObjects::inspect($source->path, $format);
+
     return app(DocumentIrBuilder::class)->build($kind, $bytes, $format, meta: $meta);
 }
 
-function universalRead(DocumentIrEnvelope $ir): array
+function universalRead(DocumentIrEnvelope $ir, array $known): array
 {
     $parts = [];
     foreach ($ir->parts as $i => $part) {
@@ -103,9 +114,11 @@ function universalRead(DocumentIrEnvelope $ir): array
         'sha' => hash('sha256', $ir->toCanonicalJson()),
         'sheets' => $ir->meta['source_sheets'] ?? [],
         'gaps' => $ir->meta['gaps'] ?? [],
-        'bytes' => PreparedIrBytes::restore($ir, $ir->meta['prepared_sha256']) !== null,
+        'archive' => $ir->sourceExt === 'zip' ? ZipDocumentIr::inventory($ir, $known) : null,
+        'bytes' => $ir->sourceExt !== 'zip' && PreparedIrBytes::restore($ir, $ir->meta['prepared_sha256']) !== null,
         'parts' => $parts,
         'plan' => $plan,
+        'flow' => $ir->sourceExt === 'pdf' ? app(FlowEstimateParser::class)->parse($ir) : null,
         'contracts' => $contracts,
         'xml' => method_exists($ir, 'sourceXml') ? iterator_to_array($ir->sourceXml()) : [],
         'links' => $ir->meta['formula_links'] ?? [],
@@ -158,7 +171,10 @@ foreach ($index as $item) {
                 throw new RuntimeException('IR address mismatch.');
             }
         }
-        $result['ir'] = universalRead($ir);
+        $result['ir'] = universalRead($ir, $known);
+        if (! $restore && $ir->sourceExt === 'zip' && $result['ir']['archive'] !== $result['inventory']) {
+            throw new RuntimeException('Archive inventory differs from direct inspection.');
+        }
         $result['compressed'] = $db->table('intel_document_ir')->where('content_sha256', $sha)->value('ir_bytes_compressed');
     }
     unset($ir);

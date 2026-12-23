@@ -6,12 +6,19 @@ use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Prepare\ExpandedArchiveResult;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
+use App\Models\Procurement\Document\Document;
 use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrIssues;
 use App\Repositories\Procurement\Intelligence\Regions\RegionPlanRepository;
+use App\Repositories\Procurement\Intelligence\Regions\RegionReport;
+use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
+use App\Services\Procurement\Intelligence\Ir\CurrentDocumentIr;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
 use App\Services\Procurement\Intelligence\Ir\PreparedIrBytes;
+use App\Services\Procurement\Intelligence\Ir\ZipDocumentIr;
+use App\Services\Procurement\Intelligence\Ir\ZipTreeReader;
 use App\Services\Procurement\Prepare\Archive\ZipInventory;
 use App\Services\Procurement\Prepare\NativeEstimateParser;
 use App\Services\Procurement\Prepare\Tools\OfficeObjects;
@@ -102,6 +109,16 @@ test('ZIP с ошибкой CRC сохраняет соседнее вложен
     $version = $f->input->documentVersionId;
     $row = DB::table('prc_document_version_runtime_states as i')->where('i.document_version_id', $version)->where('i.namespace', 'archive_inventory');
     $inventory = json_decode($row->soleValue('payload'), true, flags: JSON_THROW_ON_ERROR);
+    $sha = hash('sha256', $inner);
+    $proof = app(DocumentIrProof::class);
+    $verified = $proof->readableEnvelope($version, $sha);
+    $directory = ZipDocumentIr::inventory($verified);
+    expect($directory['coverage'])->toBe('partial')
+        ->and($directory['parts'][0]['status'])->toBe('crc_mismatch')
+        ->and($directory['parts'][1]['sha256'])->toBe($gold['parts'][2]['sha256'])
+        ->and($proof->verifiedEnvelope($version, $sha))->toBeNull()
+        ->and($proof->recover($version, $sha, $verified->meta['prepared_sha256']))->toBeNull()
+        ->and(app(DocumentIrStore::class)->part($sha, 1))->toBe($verified->parts[1]);
     expect(coverageIssues($version)['issues'][0])->toMatchArray(['address' => 'member:1', 'code' => 'crc_mismatch']);
     expect($inventory['coverage'])->toBe('partial')
         ->and($inventory['members'][0])->toMatchArray(['status' => 'crc_mismatch', 'sha256' => null, 'version_id' => null])
@@ -148,6 +165,7 @@ test('локальный заголовок без каталога ZIP не в�
     try {
         file_put_contents($path, gzdecode(file_get_contents(resource_path('corpus/common/sources/ARC-ZIP-002.zip.gz'))));
         $actual = ZipInventory::inspect($path);
+        $bytes = file_get_contents($path);
         $gold = json_decode(file_get_contents(resource_path('corpus/common/gold/ARC-ZIP-002.json')), true, flags: JSON_THROW_ON_ERROR);
         expect($actual['coverage'])->toBe('partial')
             ->and($actual['gaps'])->toBe($gold['gaps'])
@@ -155,6 +173,49 @@ test('локальный заголовок без каталога ZIP не в�
     } finally {
         unlink($path);
     }
+    $f = new PrepareFixtures($bytes, metadata: new SourceDocumentMetadata('broken.zip', 'application/zip', detectedExtension: 'zip'));
+    $context = $f->context();
+    $outcome = $f->handler(new StubPdfTools(1))->execute($f->input, $context);
+    expect(app(WorkFinalizer::class)->finish($context->lease(), $outcome)->status)->toBe(CompletionStatus::Applied);
+    $version = $f->input->documentVersionId;
+    $verified = app(DocumentIrProof::class)->readableEnvelope($version, hash('sha256', $bytes));
+    expect(ZipDocumentIr::inventory($verified))->toBe($actual);
+});
+
+test('чтение каталога ZIP не даёт права удалять исходный контейнер и не переносит права другой закупки', function (): void {
+    $bytes = gzdecode(file_get_contents(resource_path('corpus/common/sources/MIX-ZIP-001.zip.gz')));
+    $f = new PrepareFixtures($bytes, metadata: new SourceDocumentMetadata('package.zip', 'application/zip', detectedExtension: 'zip'));
+    $context = $f->context();
+    $outcome = $f->handler(new StubPdfTools(1))->execute($f->input, $context);
+    expect(app(WorkFinalizer::class)->finish($context->lease(), $outcome)->status)->toBe(CompletionStatus::Applied);
+    $version = $f->input->documentVersionId;
+    $sha = hash('sha256', $bytes);
+    $proof = app(DocumentIrProof::class);
+    $verified = $proof->readableEnvelope($version, $sha);
+    $gold = json_decode(file_get_contents(resource_path('corpus/common/gold/MIX-ZIP-001.json')), true, flags: JSON_THROW_ON_ERROR);
+    $known = [$gold['parts'][0]['sha256'] => $gold['parts'][0]['target']];
+    $row = DB::table('prc_document_version_runtime_states as i')->where('i.namespace', 'archive_inventory')->where('i.document_version_id', $version);
+    expect(ZipDocumentIr::inventory($verified, $known)['parts'])->toEqual($gold['parts'])
+        ->and(ZipDocumentIr::inventory($verified)['parts'][0]['status'])->toBe('read')
+        ->and($verified->toCanonicalJson())->not->toContain($gold['parts'][0]['target'])
+        ->and($proof->verifiedEnvelope($version, $sha))->toBeNull()
+        ->and($proof->readableEnvelope($version + 1, $sha))->toBeNull()
+        ->and((clone $row)->whereRaw(ArchiveInventory::COMPLETE)->exists())->toBeTrue()
+        ->and($row->whereRaw(ArchiveInventory::RELEASABLE)->exists())->toBeFalse();
+
+    $store = app(DocumentIrStore::class);
+    DocumentIrIssues::failure($version, new RuntimeException('Offline'));
+    DocumentIrIssues::archive($version, $verified->parts);
+    expect(coverageIssues($version)['stage'])->toBe('storage');
+    $proof->verifyExisting($version, $sha, $verified->meta['prepared_sha256']);
+    expect(DB::table('prc_document_version_runtime_states')->where('document_version_id', $version)
+        ->where('namespace', DocumentIrIssues::KEY)->whereNull('expires_at')->exists())->toBeFalse();
+    expect($store->put($sha, $verified))->toBeFalse()
+        ->and($store->get($sha)->toCanonicalJson())->toBe($verified->toCanonicalJson());
+    $store->redact($sha);
+    expect($proof->readableEnvelope($version, $sha))->toBeNull()
+        ->and($store->put($sha, $verified))->toBeFalse()
+        ->and($store->get($sha))->toBeNull();
 });
 
 test('встроенные объекты имеют порядковые номера, SHA и признаки пропуска без содержимого и имени', function (): void {
@@ -184,6 +245,55 @@ test('встроенные объекты имеют порядковые ном
         ->and(array_column($gsfx, 5))->toBe(['read', 'read']);
 });
 
+test('дерево отдельных описей ZIP восстанавливается из двух БД и не обходит отзыв вложения', function (): void {
+    $bytes = gzdecode(file_get_contents(resource_path('corpus/common/sources/ARC-ZIP-001.zip.gz')));
+    $gold = json_decode(file_get_contents(resource_path('corpus/common/gold/ARC-ZIP-001.json')), true, flags: JSON_THROW_ON_ERROR);
+    $f = new PrepareFixtures($bytes, metadata: new SourceDocumentMetadata('nested.zip', 'application/zip', detectedExtension: 'zip'));
+    $context = $f->context();
+    $outcome = $f->handler(new StubPdfTools(1))->execute($f->input, $context);
+    expect(app(WorkFinalizer::class)->finish($context->lease(), $outcome)->status)->toBe(CompletionStatus::Applied);
+    $version = $f->input->documentVersionId;
+    $sha = hash('sha256', $bytes);
+    $nestedSha = $gold['parts'][0]['sha256'];
+    $child = DB::table('prc_document_versions')->where('parent_version_id', $version)
+        ->whereRaw("encode(content_hash,'hex')=?", [$nestedSha])->soleValue('id');
+    $tree = app(ZipTreeReader::class);
+    expect($tree->read($version, $sha)['gaps'])->toBe([['address' => 'member:1', 'reason' => 'nested_inventory_unavailable']]);
+    $path = tempnam(sys_get_temp_dir(), 'child');
+    try {
+        file_put_contents($path, $bytes);
+        $zip = new ZipArchive;
+        $zip->open($path);
+        $nested = $zip->getFromIndex(0);
+        $zip->close();
+        expect(hash('sha256', $nested))->toBe($nestedSha);
+        file_put_contents($path, $nested);
+        $childIr = ZipDocumentIr::build(ZipInventory::inspect($path));
+    } finally {
+        unlink($path);
+    }
+    app(DocumentIrProof::class)->publish($child, $nestedSha, $childIr->meta['prepared_sha256'], $childIr);
+    $after = $tree->read($version, $sha);
+    expect($after['coverage'])->toBe('partial')
+        ->and($after['gaps'])->toBe($gold['gaps'])
+        ->and($after['parts'][3]['same_as'])->toBe('member:1/member:2');
+    foreach ($gold['parts'] as $i => $member) {
+        expect($after['parts'][$i])->toMatchArray($member);
+    }
+    $document = Document::query()->where('current_version_id', $version)->sole();
+    $report = app(RegionReport::class)->read($document);
+    expect($report['members'])->toHaveCount(4)
+        ->and($report['directory_coverage'])->toBe('partial')
+        ->and($report['members'][3]['same_as'])->toBe('member:1/member:2')
+        ->and($report['issues'])->toContain(['code' => 'crc_mismatch', 'address' => 'member:1/member:1'])
+        ->and(json_encode($report))->not->toContain('nested.zip', 'b.txt', 'sha256', $nestedSha, 'version_id');
+    app(DocumentIrStore::class)->redact($nestedSha);
+    $revoked = $tree->read($version, $sha);
+    expect($revoked['parts'])->toHaveCount(2)
+        ->and(app(RegionReport::class)->read($document)['members'])->toHaveCount(2)
+        ->and($revoked['gaps'])->toBe([['address' => 'member:1', 'reason' => 'nested_inventory_unavailable']]);
+});
+
 /** @return array<string,mixed> */
 function coverageIssues(int $version): array
 {
@@ -202,4 +312,53 @@ test('для неизвестного формата сохранён адрес
         'code' => 'unsupported_format', 'category' => 'unsupported', 'address' => 'bytes:0-7',
     ])->and(DB::table('prc_analysis_regions')->where('document_version_id', $version)->exists())->toBeFalse()
         ->and(DB::table('prc_document_versions')->where('id', $version)->whereRaw("encode(content_hash,'hex')=?", [hash('sha256', $bytes)])->exists())->toBeTrue();
+});
+
+test('большая книга сохраняет адреса блоков в intel и требует исходную версию для повтора', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'large');
+    $output = tempnam(sys_get_temp_dir(), 'grid');
+    try {
+        file_put_contents($path, gzdecode(file_get_contents(resource_path('corpus/common/sources/MIX-XLSX-001.xlsx.gz'))));
+        $zip = new ZipArchive;
+        $zip->open($path);
+        $part = 'xl/worksheets/sheet3.xml';
+        $xml = $zip->getFromName($part);
+        $rows = '';
+        for ($n = 101; $n <= 8600; $n++) {
+            $rows .= '<row r="'.$n.'"><c r="A'.$n.'"><v>11111111111111.99</v></c></row>';
+        }
+        $zip->addFromString($part, str_replace('</sheetData>', $rows.'</sheetData>', $xml));
+        $zip->close();
+        $sha = hash_file('sha256', $path);
+        expect(TextGridRenderer::runSubprocess($path, 'xlsx', 10000, 120000, $output))->toBe(0);
+        $grid = json_decode(file_get_contents($output), true, flags: JSON_THROW_ON_ERROR);
+        $envelope = app(DocumentIrBuilder::class)->build(RepresentationKind::TextGrid, $grid['text'], 'xlsx', meta: $grid);
+        $store = app(DocumentIrStore::class);
+        expect($envelope->meta['gaps'])->toContain('cell_source_required')
+            ->and(fn () => $store->put(str_repeat('a', 64), $envelope))->toThrow(InvalidArgumentException::class)
+            ->and($store->put($sha, $envelope))->toBeTrue();
+        $fixture = new BlobRetentionFixture('expanded', file_get_contents($path), reversible: true);
+        $version = $fixture->version->id;
+        app(DocumentIrProof::class)->verifyExisting($version, $sha, hash('sha256', $grid['text']));
+        $reader = app(CurrentDocumentIr::class);
+        $index = $store->get($sha)->meta['cell_index'];
+        $last = count($index['blocks']) - 1;
+        $delivered = [];
+        $reader->replayCells($version, $sha, $path, $last, static function (int $block, string $stream) use (&$delivered): void {
+            $delivered[$block] = $stream;
+        });
+        expect(array_keys($delivered))->toBe([$last])
+            ->and($delivered[$last])->toContain('[3,"A8600","n","0",null,"11111111111111.99",null]');
+        $delivered = [];
+        $revoke = static function (int $block, string $data) use ($fixture, &$delivered): void {
+            $delivered[] = $block;
+            app(IntelTakedownRepository::class)->recordTakedown($fixture->document->procurement_id, now()->startOfMonth()->toDateString());
+        };
+        expect(fn () => $reader->replayCells($version, $sha, $path, 0, $revoke))->toThrow(RuntimeException::class, 'Workbook receipt revoked.')
+            ->and($delivered)->toBe([0])
+            ->and(fn () => $reader->replayCells($version, $sha, $path, 1, $revoke))->toThrow(RuntimeException::class, 'Workbook index unavailable.');
+    } finally {
+        unlink($path);
+        unlink($output);
+    }
 });

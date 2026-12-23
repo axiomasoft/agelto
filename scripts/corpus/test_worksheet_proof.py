@@ -1,0 +1,101 @@
+"""Independent replay evidence on synthetic sheets. No original workbooks are used."""
+import hashlib
+import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+import zipfile
+
+from build_synthetic import workbook
+from rar_review import inspect_book, validate_proof
+from structure import Unsafe
+from worksheet_proof import worksheet_proof
+
+
+def parts():
+    body = workbook(('Visible', [[1]], [], 'visible'), ('Second', [[2]], [], 'hidden'))
+    with zipfile.ZipFile(io.BytesIO(body)) as source:
+        return {key: source.read(key) for key in source.namelist()}
+
+
+def pack(entries):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, 'w') as z:
+        for name, body in entries.items():
+            z.writestr(name, body)
+    return data.getvalue()
+
+
+def check(entries):
+    with zipfile.ZipFile(io.BytesIO(pack(entries))) as archive:
+        return worksheet_proof(archive)
+
+
+class TestWorksheetProof(unittest.TestCase):
+    def test_order_types_and_empty_elements(self):
+        entries = parts()
+        rel = 'xl/_rels/workbook.xml.rels'
+        entries[rel] = entries[rel].replace(b'worksheets/sheet1.xml', b'/xl/worksheets/alt.xml')
+        entries['xl/worksheets/alt.xml'] = entries.pop('xl/worksheets/sheet1.xml').replace(
+            b'<c r="A1"><v>1</v></c>', (
+                '<c r="A1" s="3" t="inlineStr"><is><r><t>я/</t></r><r><t>&amp;\u2028!</t></r></is></c>'
+                '<c r="B1"><f si="0" t="shared">A2/2</f><v>0</v></c>'
+                '<c r="C1"><f si="0" t="shared"/><v/></c>'
+                '<c r="D1"/><c r="E1"><f>1+2</f></c>'
+            ).encode())
+        # Deliberately place sheet2 first in the workbook, not in the ZIP directory.
+        book = 'xl/workbook.xml'
+        entries[book] = entries[book].replace(b'rId1', b'x').replace(b'rId2', b'rId1').replace(b'id="x"', b'id="rId2"')
+        raw = (
+            '[1,"A1","n","0",null,"2",null]\n'
+            '[2,"A1","inlineStr","3",null,"я/&\u2028!",null]\n'
+            '[2,"B1","n","0","A2/2","0","0"]\n'
+            '[2,"C1","n","0","","","0"]\n'
+            '[2,"D1","n","0",null,null,null]\n'
+            '[2,"E1","n","0","1+2",null,null]\n'
+        ).encode()
+        names, stats = check(entries)
+        self.assertEqual(names, ['Visible', 'Second'])
+        self.assertEqual(stats, dict(frames_cells=6, frames_formulas=3, frames_bytes=len(raw),
+                                     frames_digest=hashlib.sha256(raw).hexdigest()))
+
+    def test_unsafe_xml_and_relationships(self):
+        rel = 'xl/_rels/workbook.xml.rels'
+        sheet = 'xl/worksheets/sheet1.xml'
+        for part, before, after in (
+                (rel, b'worksheets/sheet1.xml', b'../sheet1.xml'),
+                (rel, b'worksheets/sheet2.xml', b'worksheets/sheet1.xml'),
+                (rel, b'Target=', b'TargetMode="External" Target='),
+                (rel, b'<Relationships ', b'<!DOCTYPE Relationships><Relationships '),
+                (sheet, b'<c r="A1">', b'<c r="A1"/><c r="A1">')):
+            data = parts()
+            data[part] = data[part].replace(before, after)
+            with self.subTest(part=part, after=after), self.assertRaises(Unsafe):
+                check(data)
+
+    def test_inspect_exposes_only_counts_and_requires_complete_proof(self):
+        entries = parts()
+        body = pack(entries)
+        _, expected = check(entries)
+        proof = dict(packed_bytes=99, catalog=2, complete=2, observed=2, observed_formulas=0, frames_complete=1, **expected)
+        with TemporaryDirectory() as sandbox, patch('rar_review.Path', return_value=Path(sandbox) / 'book'), \
+                patch('rar_review.subprocess.run') as invoke:
+            for changes in ({}, {'frames_digest': '0' * 64}, {'frames_complete': 0},
+                            {'frames_cells': 1}, {'frames_formulas': 1}, {'frames_bytes': 1}):
+                invoke.return_value.stdout = json.dumps(proof | changes).encode()
+                result = inspect_book(body)
+                self.assertEqual(int(not changes), result['frames_verified'])
+                self.assertTrue(all(type(v) is int for v in result.values()))
+                self.assertNotIn('frames_digest', result)
+
+    def test_damaged_or_unverified_review_cannot_replace_the_last_summary(self):
+        plan = dict(members=1, size=100)
+        row = dict(profiled=1, frames_verified=1, frames_complete=1, sheets=2, catalog=2,
+                   bytes=100, sha256='a' * 64)
+        validate_proof([row], plan)
+        for change in (dict(frames_verified=0), dict(profiled=0), dict(catalog=1),
+                       dict(bytes=90), dict(filename='private'), dict(sha256='invalid')):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate_proof([row | change], plan)

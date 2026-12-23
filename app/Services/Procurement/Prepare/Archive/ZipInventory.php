@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Prepare\Archive;
 
+use App\Dto\Procurement\Document\Prepare\ExpandedArchiveResult;
+use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
+use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
 use RuntimeException;
 use ZipArchive;
 
@@ -35,6 +38,49 @@ final class ZipInventory
         $inventory->scan($path, '', 1);
 
         return ['coverage' => $inventory->gaps === [] ? 'complete' : 'partial', 'parts' => $inventory->parts, 'gaps' => $inventory->gaps];
+    }
+
+    /**
+     * Live expansion already verified the bytes in isolated subprocesses.
+     * Each nested archive gets its own directory keyed by its own source SHA.
+     * No version, procurement or visibility information belongs in shared IR.
+     *
+     * @return array{coverage:string,parts:list<array<string,mixed>>,gaps:list<array{address:string,reason:string}>}
+     */
+    public static function prepared(string $path, ExpandedArchiveResult|UnprocessableDocumentResult $result): array
+    {
+        if ($result instanceof UnprocessableDocumentResult) {
+            $failed = new self([], new ZipArchiveAdapter);
+            if (! $failed->truncatedHeader($path, '')) {
+                $size = filesize($path);
+                $failed->gaps[] = ['address' => $size ? 'bytes:0-'.($size - 1) : 'document', 'reason' => $result->reason->value];
+            }
+
+            return ['coverage' => 'partial', 'parts' => $failed->parts, 'gaps' => $failed->gaps];
+        }
+        $parts = $gaps = [];
+        foreach (ArchiveInventory::describe($result, 1) as $index => $member) {
+            if (! isset($result->entries[$index], $member['status'], $member['bytes']) || ! array_key_exists('sha256', $member)) {
+                throw new \UnexpectedValueException('Incomplete archive index.');
+            }
+            $name = $result->entries[$index]->path;
+            $address = 'member:'.($index + 1);
+            $status = $member['status'];
+            if ($status === 'read' && (($member['nested_zip'] ?? false) === true || strtolower(pathinfo($name, PATHINFO_EXTENSION)) === 'zip')) {
+                $status = 'nested';
+            }
+            if (! in_array($status, ['directory', 'read', 'duplicate', 'nested'], true)) {
+                $gaps[] = ['address' => $address, 'reason' => is_string($status) ? $status : 'missing'];
+            }
+            $parts[] = ['address' => $address, 'name' => $name, 'depth' => 1,
+                'bytes' => $member['bytes'], 'sha256' => $member['sha256'], 'status' => $status]
+                + array_intersect_key($member, ['same_as' => true]);
+        }
+        if ($parts === []) {
+            $gaps[] = ['address' => 'document', 'reason' => 'missing_inventory'];
+        }
+
+        return ['coverage' => $gaps === [] ? 'complete' : 'partial', 'parts' => $parts, 'gaps' => $gaps];
     }
 
     /** A truncated local header is evidence of an incomplete volume, never a file to publish. */

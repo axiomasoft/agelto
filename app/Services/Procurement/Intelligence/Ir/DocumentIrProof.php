@@ -44,6 +44,17 @@ final readonly class DocumentIrProof
             throw new RuntimeException('IR revoked or builder/content conflict.');
         }
 
+        if (($read->meta['representation'] ?? null) === ZipDocumentIr::REPRESENTATION) {
+            ZipDocumentIr::inventory($read);
+            if (($read->meta['prepared_sha256'] ?? null) === $preparedHash) {
+                $this->receipts->put($version, $this->receipt($version, $read, $sha, $preparedHash, false));
+                DocumentIrIssues::directoryVerified($version);
+            }
+
+            // This verifies a directory, never a text representation or the original archive.
+            return false;
+        }
+
         $exact = PreparedIrBytes::restore($read, $preparedHash) !== null;
         // A late reuse request for a different preparation cannot invalidate a good receipt.
         // A partial snapshot is still useful when its input hash matches.
@@ -105,6 +116,9 @@ final readonly class DocumentIrProof
             if ($proof !== $expected || ($exact && PreparedIrBytes::restore($ir, $preparedHash) === null)) {
                 return null;
             }
+            if (($ir->meta['representation'] ?? null) === ZipDocumentIr::REPRESENTATION) {
+                ZipDocumentIr::inventory($ir);
+            }
 
             return $ir;
         } catch (Throwable $failure) {
@@ -118,6 +132,8 @@ final readonly class DocumentIrProof
     private function receipt(int $version, DocumentIrEnvelope $ir, string $sha, string $preparedHash, bool $exact): array
     {
         return [
+            ...(($ir->meta['representation'] ?? null) === ZipDocumentIr::REPRESENTATION
+                ? ['directory_verified' => true, 'directory_complete' => ($ir->meta['coverage'] ?? null) === 'complete'] : []),
             ...($ir->builderVersion === DocumentIrEnvelope::BUILDER_VERSION ? ['version' => $version] : []),
             'source' => $sha, 'prepared' => $preparedHash, 'builder' => $ir->builderVersion,
             'digest' => hash('sha256', $ir->toCanonicalJson()), 'parts' => count($ir->parts),

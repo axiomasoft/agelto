@@ -18,6 +18,95 @@ final class RawSpreadsheetNumericReader
 {
     private const int MAX_REPEAT_EXPAND = 1_000;
 
+    /** @internal */
+    public static function streamCells(string $path, XlsxCellIndex $index): void
+    {
+        $zip = new ZipArchive;
+        if ($zip->open($path, ZipArchive::CHECKCONS | ZipArchive::RDONLY) !== true) {
+            throw new \UnexpectedValueException('Invalid workbook.');
+        }
+        try {
+            if ($zip->numFiles > 10000) {
+                throw new \UnexpectedValueException('Workbook directory limit.');
+            }
+            $parts = [];
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $entry = $zip->getNameIndex($i);
+                if (! is_string($entry) || isset($parts[$entry])) {
+                    throw new \UnexpectedValueException('Ambiguous workbook part.');
+                }
+                $parts[$entry] = true;
+            }
+            $remaining = 1048576;
+            $book = self::xmlMember($zip, 'xl/workbook.xml', $remaining);
+            $rels = self::xmlMember($zip, 'xl/_rels/workbook.xml.rels', $remaining);
+            if ($book === null || $rels === null) {
+                throw new \UnexpectedValueException('Missing workbook directory.');
+            }
+            $links = [];
+            foreach (self::directory($rels, 'Relationships')->getElementsByTagNameNS('*', 'Relationship') as $rel) {
+                $id = $rel->getAttribute('Id');
+                if ($id === '' || isset($links[$id])) {
+                    throw new \UnexpectedValueException('Ambiguous workbook link.');
+                }
+                $links[$id] = $rel;
+            }
+            $sheets = self::directory($book, 'workbook')->getElementsByTagNameNS('*', 'sheet');
+            if ($sheets->length < 1 || $sheets->length > 1024) {
+                throw new \UnexpectedValueException('Workbook sheet limit.');
+            }
+            $seen = [];
+            $observations = new XlsxObservations($index);
+            $remaining += 63 * 1048576;
+            foreach ($sheets as $sheet) {
+                $name = $sheet->getAttribute('name');
+                $id = $sheet->getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+                $link = $links[$id] ?? null;
+                if (! $link || $name === '' || isset($seen[$name])
+                    || ! str_ends_with($link->getAttribute('Type'), '/worksheet')
+                    || ! in_array($link->getAttribute('TargetMode'), ['', 'Internal'], true)) {
+                    throw new \UnexpectedValueException('Unsupported workbook link.');
+                }
+                $seen[$name] = true;
+                $target = $link->getAttribute('Target');
+                $part = str_starts_with($target, '/') ? substr($target, 1) : 'xl/'.$target;
+                $stat = $zip->statName($part);
+                if (! preg_match('~^xl/worksheets/[^/\\\\:?#]+\.xml$~D', $part) || ! isset($parts[$part]) || ! $stat
+                    || $stat['size'] > min(25165824, 200 * max(1, $stat['comp_size']))) {
+                    throw new \UnexpectedValueException('Unsupported sheet part.');
+                }
+                unset($parts[$part]);
+                $xml = self::xmlMember($zip, $part, $remaining);
+                if ($xml === null) {
+                    throw new \UnexpectedValueException('Invalid worksheet.');
+                }
+                $index->beginSheet();
+                $observations->inspect($name, $xml);
+                unset($xml);
+                if ($observations->incomplete($name)) {
+                    throw new \UnexpectedValueException('Incomplete sheet.');
+                }
+            }
+            foreach ($parts as $part => $_) {
+                if (preg_match('~^xl/worksheets/[^/]+\.xml$~D', (string) $part)) {
+                    throw new \UnexpectedValueException('Unlinked worksheet.');
+                }
+            }
+        } finally {
+            $zip->close();
+        }
+    }
+
+    private static function directory(string $xml, string $root): \DOMDocument
+    {
+        $doc = new \DOMDocument;
+        if (! @$doc->loadXML($xml, LIBXML_NONET) || $doc->doctype !== null || $doc->documentElement?->localName !== $root) {
+            throw new \UnexpectedValueException('Invalid workbook XML.');
+        }
+
+        return $doc;
+    }
+
     /**
      * The optional Rust renderer exposes compact columns but no physical observations.
      * After its XML preflight, cross-check a bounded amount of source data without
