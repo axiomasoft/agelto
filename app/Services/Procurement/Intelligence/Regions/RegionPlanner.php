@@ -15,14 +15,14 @@ use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
  */
 final class RegionPlanner
 {
-    public const string VERSION = 'regions/2';
+    public const string VERSION = 'regions/3';
 
     private const array HEADINGS = [
         'estimate' => '(?:локальн(?:ая|ый)\h+)?(?:смета|сметный расч[её]т|лср)',
         'tech_spec' => '(?:техническое задание|тз|требования к (?:выполнению работ|товару))',
         'contract_draft' => '(?:проект (?:договора|контракта)|договор|контракт)',
         'specification' => 'спецификация',
-        'schedule' => '(?:календарный )?график',
+        'schedule' => '(?:календарный\h+)?график(?:\h+(?:выполнения\h+работ|поставки|платежей))?',
         'act' => '(?:акт выполненных работ|кс-2|кс-3)',
         'vor' => 'ведомость объ[её]мов работ',
         'protocol' => 'протокол',

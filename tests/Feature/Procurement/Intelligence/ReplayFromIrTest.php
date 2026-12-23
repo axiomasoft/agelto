@@ -11,6 +11,7 @@ use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
 use App\Repositories\Procurement\Intelligence\Ir\ReplayCandidateRepository;
+use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
@@ -404,4 +405,22 @@ test('расширяемый IrReplayRegistry регистрирует поль�
     // Восстанавливаем штатный реестр для остальных тестов и проверяем, что DocumentIrRepository не повреждён.
     app()->forgetInstance(IrReplayRegistry::class);
     expect(app(DocumentIrRepository::class)->findMetaBySha256($good['content_sha256']))->not->toBeNull();
+});
+
+test('отзыв закупки закрывает повтор до выдачи отпечатка и не затрагивает другую закупку', function (): void {
+    $domain = DocumentStorageFixtures::domain(500000, 'replay-takedown');
+    $procurements = Procurement::factory()->count(2)->create();
+    foreach ($procurements as $procurement) {
+        $document = createReplayFixtureDocument($domain, 'same content', 'plain.txt', 'text/plain', $procurement);
+    }
+    $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, 'Техническое задание', 'txt');
+    app(DocumentIrStore::class)->put($document['content_sha256'], $ir);
+    app(IntelTakedownRepository::class)
+        ->recordTakedown($procurements[0]->id, now()->startOfMonth()->toDateString());
+    $report = runReplayCommandJson(['--procurement-id' => (string) $procurements[0]->id]);
+    expect($report['skipped_redacted'])->toBe(1)
+        ->and(json_encode($report))->not->toContain($document['content_sha256']);
+    $other = runReplayCommandJson(['--procurement-id' => (string) $procurements[1]->id]);
+    expect($other['skipped_redacted'])->toBe(0)
+        ->and($other['by_scope']['tech_spec']['processed'])->toBe(1);
 });

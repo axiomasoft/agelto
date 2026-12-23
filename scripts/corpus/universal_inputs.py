@@ -121,7 +121,68 @@ def damaged_archive():
     return archive([('nested.zip', nested.replace(b'BAD-CRC', b'BAD-XYZ')), ('last.txt', b'intact')])
 
 
+def shared_book():
+    # Two cells reference the same rich string. Source prices retain their written scale.
+    from build_synthetic import REL, SHEET, package, relations
+    links = relations('worksheet', ['worksheets/sheet1.xml', 'worksheets/sheet2.xml'])
+    links = links.replace('</Relationships>',
+                          f'<Relationship Id="rId3" Type="{REL}/styles" Target="styles.xml"/>'
+                          f'<Relationship Id="rId4" Type="{REL}/sharedStrings" Target="sharedStrings.xml"/>'
+                          '</Relationships>')
+    return package('xl/workbook.xml', {
+        'xl/workbook.xml': ('spreadsheetml.sheet.main',
+            f'<workbook xmlns="{SHEET}" xmlns:r="{REL}"><sheets>'
+            '<sheet name="Смета" sheetId="1" state="visible" r:id="rId1"/>'
+            '<sheet name="Цены" sheetId="2" state="veryHidden" r:id="rId2"/>'
+            '</sheets></workbook>'),
+        'xl/_rels/workbook.xml.rels': (None, links),
+        'xl/styles.xml': ('spreadsheetml.styles',
+            f'<styleSheet xmlns="{SHEET}"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.000"/>'
+            '</numFmts><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
+            '<fills count="1"><fill><patternFill patternType="none"/></fill></fills>'
+            '<borders count="1"><border/></borders><cellXfs count="2">'
+            '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+            '</cellXfs></styleSheet>'),
+        'xl/sharedStrings.xml': ('spreadsheetml.sharedStrings',
+            f'<sst xmlns="{SHEET}" count="11" uniqueCount="9">'
+            '<si><t>Локальная смета</t></si><si><t>№</t></si><si><t>Наименование работ</t></si>'
+            '<si><t>Ед. изм.</t></si><si><t>Количество</t></si><si><t>Цена</t></si><si><t>Сумма</t></si>'
+            '<si><r><t xml:space="preserve">Резка </t></r><r><rPr><b/></rPr><t>профиля</t></r></si>'
+            '<si><t>м</t></si></sst>'),
+        'xl/worksheets/sheet1.xml': ('spreadsheetml.worksheet',
+            f'<worksheet xmlns="{SHEET}"><cols><col min="5" max="6" hidden="1"/></cols><sheetData>'
+            '<row r="1"><c r="A1" t="s"><v>0</v></c></row>'
+            '<row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2" t="s"><v>2</v></c>'
+            '<c r="C2" t="s"><v>3</v></c><c r="D2" t="s"><v>4</v></c>'
+            '<c r="E2" t="s"><v>5</v></c><c r="F2" t="s"><v>6</v></c></row>'
+            '<row r="3"><c r="A3"><v>1</v></c><c r="B3" t="s"><v>7</v></c><c r="C3" t="s"><v>8</v></c>'
+            '<c r="D3" s="1"><v>2.400</v></c><c r="E3" s="1"><f>\'Цены\'!B2</f><v>1.250</v></c>'
+            '<c r="F3" s="1"><f>D3*E3</f><v>3.000</v></c></row>'
+            '</sheetData><mergeCells count="1"><mergeCell ref="A1:F1"/></mergeCells></worksheet>'),
+        'xl/worksheets/sheet2.xml': ('spreadsheetml.worksheet',
+            f'<worksheet xmlns="{SHEET}"><sheetData><row r="1"><c r="B1" t="s"><v>5</v></c></row>'
+            '<row r="2" hidden="1"><c r="A2" t="s"><v>7</v></c><c r="B2" s="1"><v>1.250</v></c></row>'
+            '</sheetData></worksheet>'),
+    })
+
+
 def inventory():
+    yield 'RATE-XLSX-001.xlsx', shared_book()
+    yield 'TIME-XLSX-001.xlsx', workbook(
+        ('Календарь', [
+            ['График выполнения работ'],
+            ['Этап', 'Начало, день', 'Конец, день', 'Дней'],
+            ['Согласование сметы', 1, 2, 2],
+            ['Сдача макета', 3, 5, 3],
+        ], ['A1:D1'], 'visible'),
+        ('Условия', [
+            ['Проект договора'],
+            ['Срок выполнения работ: 5 календарных дней.'],
+            ['Штраф за нарушение срока: 900 рублей.'],
+            ['Смета прилагается отдельно.'],
+        ], [], 'visible'),
+    )
     book = mixed_book()
     yield 'MIX-XLSX-001.xlsx', book
     yield 'MIX-PDF-001.pdf', revision()

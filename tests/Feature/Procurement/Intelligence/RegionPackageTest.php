@@ -9,6 +9,7 @@ use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\Procurement\Document\Document;
 use App\Models\User;
+use App\Repositories\Procurement\Intelligence\Regions\RegionPlanRepository;
 use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
@@ -82,6 +83,15 @@ test('копия в архиве и две закупки используют �
     $package = $this->getJson($url($a->id).'?scope=package&analyzer=estimate')->assertOk()->json('documents');
     expect(array_column($package, 'version'))->toEqualCanonicalizing([$original->id, $copy->id])
         ->and(array_column($package, 'same_content_as', 'version')[$copy->id])->toBe($original->id);
+
+    // Даже при том же SHA перенос квитанции между закупками не подтверждает чужую версию.
+    $receipt = static fn (int $id) => DB::table('prc_document_version_runtime_states')
+        ->where('document_version_id', $id)->where('namespace', DocumentIrProof::KEY);
+    $receipt($other->id)->update(['payload' => $receipt($original->id)->soleValue('payload')]);
+    expect(app(RegionPlanRepository::class)->forVersion($other->id, $prepared))->toBe([]);
+    $this->getJson($url($b->id))->assertNotFound();
+    expect($proof->verifyExisting($other->id, $source, $prepared))->toBeTrue();
+    $this->getJson($url($b->id))->assertOk()->assertJsonCount(4, 'regions');
 
     $pdf = $load('MIX-PDF-001.pdf');
     $amendment = $observe($original->head, $pdf);

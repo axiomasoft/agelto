@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Document\Admission;
 
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
+use App\Repositories\Procurement\Document\Storage\RetentionStorageSnapshot;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\Admission\BlockRegistry;
 
@@ -18,6 +19,7 @@ final class DocumentHolds
     public static function quarantineBytes(): string
     {
         $inventory = ArchiveInventory::RELEASABLE;
+        $proof = RetentionStorageSnapshot::proof();
 
         return <<<SQL
             SELECT coalesce(sum(v.size_bytes),0)::bigint
@@ -30,13 +32,11 @@ final class DocumentHolds
                   WHERE i.document_version_id=v.id AND i.namespace='archive_inventory' AND ({$inventory})))
               OR (
                 d.status='prepared' AND NOT EXISTS (
-                    SELECT FROM prc_document_version_runtime_states p
-                    WHERE p.document_version_id=v.id AND p.namespace='document_ir_receipt'
-                      AND p.expires_at IS NULL AND p.payload->>'builder'=?
-                      AND p.payload @> '{"exact":true,"structure_checked":true}'::jsonb
-                      AND p.payload->>'source'=encode(v.content_hash,'hex')
-                      AND p.payload->>'prepared'=encode(v.content_hash,'hex')
-                      AND p.payload->>'prepared'=(
+                    SELECT FROM prc_document_version_runtime_states proof
+                    WHERE proof.document_version_id=v.id AND proof.namespace='document_ir_receipt'
+                      AND {$proof}
+                      AND proof.payload->>'prepared'=encode(v.content_hash,'hex')
+                      AND proof.payload->>'prepared'=(
                           SELECT encode(r.content_hash,'hex') FROM prc_document_representations r
                           WHERE r.document_version_id=v.id AND r.range_key='complete'
                             AND (v.current_analysis_run_id IS NULL OR r.id=(

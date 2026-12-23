@@ -34,7 +34,7 @@ common=(--rm --pull never --cpus 2 --memory=1g --tmpfs "/var/www/html/resources/
     -e DB_HOST=/var/run/postgresql -e DB_DATABASE=main_fixture -e DB_USERNAME=fixture -e DB_PASSWORD=fixture
     -e INTEL_DB_HOST=/var/run/postgresql -e INTEL_DB_USERNAME=fixture -e INTEL_DB_PASSWORD=fixture
     -e INTEL_IR_GROUP_FRAMES=true -e HOME=/tmp -e PROXYMA_WIRE_DIGEST_KEY=core-test-only-deterministic-wire-digest-key)
-for path in app config database routes scripts/ops/universal.php scripts/ops/universal-prepare.php; do
+for path in app vendor config database routes scripts/ops/universal.php scripts/ops/universal-prepare.php; do
     common+=(-v "$PWD/$path:/var/www/html/$path:ro")
 done
 # Optional baseline supplies only changed tracked files, never a second checkout.
@@ -59,7 +59,8 @@ docker run "${source_args[@]}" artisan migrate --force --quiet
 docker run "${source_args[@]}" -r '
 require "vendor/autoload.php";
 (require "bootstrap/app.php")->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-(require "database/migrations/intel/2026_12_21_000007_create_intel_document_ir_table.php")->up();'
+(require "database/migrations/intel/2026_12_21_000007_create_intel_document_ir_table.php")->up();
+(require "database/migrations/intel/2026_12_23_000001_create_intel_workbook_blocks.php")->up();'
 python3 -B scripts/ops/score_universal.py "$dir" --inputs >"$dir/index.json"
 docker run -i -v "$dir/inputs:/inputs:ro" "${source_args[@]}" \
     -d memory_limit=512M scripts/ops/universal.php source <"$dir/index.json" >"$dir/measurement.jsonl"

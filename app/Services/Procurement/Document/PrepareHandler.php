@@ -51,8 +51,10 @@ use App\Repositories\Procurement\Document\DocumentActionRepository;
 use App\Repositories\Procurement\Document\PrepareSourceRepository;
 use App\Repositories\Procurement\Document\PrepareStorageRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
+use App\Repositories\Procurement\Intelligence\Ir\WorkbookBlocks;
 use App\Repositories\Procurement\Process\Diagnostics\AttemptFailureRepository;
 use App\Services\Procurement\Intelligence\Contract\PiiRedactor;
+use App\Services\Procurement\Intelligence\Ir\CurrentDocumentIr;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrPublisher;
 use App\Services\Procurement\Prepare\Archive\ArchiveDepthExceededException;
 use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
@@ -364,6 +366,18 @@ final readonly class PrepareHandler implements StageHandler
                     toolVersion: $prepared->toolVersion,
                 );
                 $this->publishDocumentIrBestEffort($source->blob->hash->hex, $version, $preparedWithRules);
+                if ($extension === 'xlsx' && config()->boolean('intel.ir.enabled') && config()->boolean('intel.ir.private_workbooks')) {
+                    try {
+                        $sha = $source->blob->hash->hex;
+                        $ir = app(CurrentDocumentIr::class)->read($version->id, $sha);
+                        if ($ir !== null && ($ir->meta['prepared_sha256'] ?? null) === $prepared->text->hash->hex) {
+                            WorkbookBlocks::forEnvelope($sha, $ir)->persist($localSource, $ir->meta['cell_index'] ?? null);
+                        }
+                    } catch (\Throwable) {
+                        // Keep the original and the prior verified snapshot. Never log private XML or SQL bindings.
+                        ProcessLog::deliveryWarning('workbook_storage_failed', ['document_version_id' => $version->id]);
+                    }
+                }
                 $outcome = new StageSucceeded($preparedWithRules);
             } elseif ($outcome instanceof StagePartial && $outcome->checkpoint instanceof PrepareOcrCheckpoint) {
                 foreach ($outcome->checkpoint->batches as $batch) {

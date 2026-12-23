@@ -90,6 +90,7 @@ final readonly class RepresentationRetentionRepository
     private static function selection(): string
     {
         $strict = Config::boolean('intel.ir.enabled') ? 'TRUE' : 'FALSE';
+        $proof = RetentionStorageSnapshot::proof();
         $platforms = Config::get('documents.retention.platforms') === null ? ''
             : 'JOIN prc_platforms pl ON pl.id=d.platform_id AND pl.code IN (SELECT jsonb_array_elements_text(?::jsonb))';
         $storageRevision = RetentionStorageSnapshot::REVISION_SQL;
@@ -116,8 +117,7 @@ final readonly class RepresentationRetentionRepository
             JOIN prc_storage_reservations s ON s.id=b.id
             LEFT JOIN prc_document_version_runtime_states proof ON proof.document_version_id=v.id AND proof.namespace='document_ir_receipt'
             WHERE ((NOT {$strict} AND proof.id IS NULL AND previous.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb
-                AND r.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb) OR ({$strict} AND proof.expires_at IS NULL AND proof.payload @> '{"exact":true,"structure_checked":true}'::jsonb
-                AND proof.payload->>'source'=encode(v.content_hash,'hex') AND proof.payload->>'prepared'=encode(r.content_hash,'hex')))
+                AND r.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb) OR ({$strict} AND {$proof} AND proof.payload->>'prepared'=encode(r.content_hash,'hex')))
               AND (rs.id IS NULL OR (rs.status='transferred' AND rs.repair_attempt_id IS NULL
                 AND rs.disk=rb.disk AND rs.object_key=rb.object_key AND rs.domain_id=rb.storage_domain_id))
               AND {$noAnalysisReferences}

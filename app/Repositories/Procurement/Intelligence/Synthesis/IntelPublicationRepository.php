@@ -23,6 +23,7 @@ use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Exceptions\Procurement\Process\PublicationDeferred;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisResultProjectionRepository;
+use App\Repositories\Procurement\Intelligence\Regions\RegionCheckpoint;
 use App\Repositories\Procurement\Intelligence\Regions\RegionFacts;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -300,9 +301,13 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
             throw new PublicationBlocked(BlockedReason::ChunkConflict);
         }
 
+        $regional = $run->string('run_role') === 'candidate' && str_starts_with($run->string('requested_reason'), 'ir-region:');
         if ($run->string('publication_status') === 'published') {
             if ($run->nullableString('digest') !== $result->digest->hex) {
                 throw new PublicationBlocked(BlockedReason::ChunkConflict);
+            }
+            if ($regional) {
+                RegionCheckpoint::commitLocked($input->analysisRunId->value, replay: true);
             }
             $this->scheduleAfterCommitCleanup($cacheKey, null, null);
 
@@ -324,11 +329,12 @@ final class IntelPublicationRepository implements StagePublicationPreparation, S
             throw new PublicationBlocked(BlockedReason::ChunkConflict);
         }
 
-        if ($run->string('run_role') === 'candidate' && str_starts_with($run->string('requested_reason'), 'ir-region:')) {
+        if ($regional) {
             if ($facts === null) {
                 throw new PublicationBlocked(BlockedReason::ChunkConflict);
             }
             $facts->publish($input->analysisRunId->value, $documentType, $run->nullableInt('procurement_id'));
+            RegionCheckpoint::commitLocked($input->analysisRunId->value);
         }
         $coreAnalysisId = null;
         if ($run->string('run_role') === 'default') {

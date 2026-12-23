@@ -15,10 +15,12 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Estimate\Publication\EstimateMaterializationRepository;
 use App\Repositories\Procurement\Estimate\Publication\EstimatePublicationReceipt;
+use App\Repositories\Procurement\Intelligence\Regions\RegionCheckpoint;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Extraction\Publication\EstimatePublisher;
+use App\Services\Procurement\Intelligence\Regions\RegionEstimates;
 use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
 use App\Services\Procurement\Process\Diagnostics\AnalysisDiagnosticsSandbox;
@@ -79,9 +81,14 @@ final readonly class PublicationRepository implements StagePublicationPreparatio
 
     private function materializeLocked(PublicationInput $input, PublicationCompleted $result, LedgerRow $run): bool
     {
+        $regional = $run->nullableString('analysis_track') === RegionEstimates::VERSION;
         if ($run->string('publication_status') === 'published') {
             if ($run->nullableString('digest') !== $result->digest->hex) {
                 throw new PublicationBlocked(BlockedReason::ChunkConflict);
+            }
+
+            if ($regional) {
+                RegionCheckpoint::commitLocked($input->analysisRunId->value, replay: true);
             }
 
             return false;
@@ -97,6 +104,9 @@ final readonly class PublicationRepository implements StagePublicationPreparatio
         if (DB::update("UPDATE prc_analysis_runs SET publication_status='published',publication_digest=decode(?,'hex') WHERE id=? AND publication_status='unpublished' AND generation=?",
             [$result->digest->hex, $input->analysisRunId->value, $input->resultGeneration]) !== 1) {
             throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
+        if ($regional) {
+            RegionCheckpoint::commitLocked($input->analysisRunId->value);
         }
         if (Config::boolean('intel.ir.enabled')) {
             EstimatePublicationReceipt::recordLocked($input->analysisRunId->value);

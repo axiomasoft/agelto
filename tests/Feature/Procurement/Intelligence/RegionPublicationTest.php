@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Intelligence\Package\PackageReadScope;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
@@ -12,10 +13,14 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Guards\Admin\Roles\OperatorRole;
+use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\PublicationRepository;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
+use App\Repositories\Procurement\Intelligence\Membership\PackageMembershipRepository;
+use App\Repositories\Procurement\Intelligence\Regions\RegionCheckpoint;
 use App\Repositories\Procurement\Intelligence\Regions\RegionEstimateBatch;
 use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Repositories\Procurement\Intelligence\Synthesis\IntelPublicationRepository;
@@ -269,18 +274,59 @@ test('разделы смешанного документа проходят с
             ]);
         foreach ($report['regions'] as $region) {
             if ($region['current']) {
-                expect(DB::table('prc_process_work')->where('id', $region['work'])->soleValue('analysis_run_id'))->toBe($region['run']);
+                expect(DB::table('prc_process_work')->where('id', $region['work'])->soleValue('analysis_run_id'))->toBe($region['run'])
+                    ->and($region['next_address'])->toBe(count($region['addresses']))
+                    ->and($region['fact_kinds'])->not->toBeEmpty();
             }
         }
         $this->getJson($url.'?scope=package&export=1&analyzer=tech_spec')->assertOk()
             ->assertHeader('Content-Disposition', 'attachment; filename="regions.json"')
             ->assertJsonCount(1, 'documents')->assertJsonPath('documents.0.document', $ctx['document']->id);
         $this->getJson($url.'?scope=package&analyzer=act')->assertOk()->assertJsonCount(0, 'documents');
+        $checkpoints = DB::table('prc_analysis_run_states')->whereIn('analysis_run_id', [...$ids, ...$children->values()])
+            ->where('namespace', RegionCheckpoint::KEY)->whereNull('expires_at')->where('locked', true)->get();
+        expect($checkpoints)->toHaveCount($pdf ? 3 : 4);
+        foreach ($checkpoints as $row) {
+            $cursor = json_decode($row->payload, true, flags: JSON_THROW_ON_ERROR);
+            expect($cursor['version'])->toBe($run->documentVersionId)->and($cursor['ir'])->toBe($digest)
+                ->and((string) $cursor['region'])->toBe($row->state_key)->and($cursor['run'])->toBe($row->analysis_run_id)
+                ->and($cursor['next_fact'])->toBeGreaterThan(0);
+        }
+        $summary = static fn (?User $actor, ?PackageReadScope $scope = null) => app(PackageMembershipRepository::class)
+            ->loadVisibleEstimateSummariesByVersions($ctx['procurement']->id, [$run->documentVersionId], $actor, $scope);
+        $estimates = $summary($operator)[$run->documentVersionId] ?? [];
+        expect(array_column($estimates, 'estimate_id'))->toBe($headers->pluck('id')->all())
+            ->and(array_column($estimates, 'ordinal'))->toBe(range(1, $headers->count()))
+            ->and($summary(User::factory()->create()))->toBe([])
+            ->and($summary(null, new PackageReadScope(null, Document::query()->whereRaw('false'), null, Estimate::query())))->toBe([])
+            ->and($summary(null, new PackageReadScope(null, Document::query(), null, Estimate::query()->whereRaw('false'))))->toBe([]);
+        $search = $url.'?scope=package&export=1&fact_kind=numeric_range';
+        $this->getJson($search.'&analyzer=tech_spec')->assertOk()->assertJsonCount(1, 'documents')->assertDontSee($digest);
+        $this->getJson($search.'&analyzer=contract_draft')->assertOk()->assertJsonCount(0, 'documents');
+        $this->getJson($url.'?scope=package&fact_kind[]=wrong')->assertStatus(422);
+
+        // После потери одной строки восстановленного core старый digest прогона сам по себе не подтверждает факты.
+        $tech = $children['tech_spec'];
+        expect(DB::table('prc_technical_requirements')->where('analysis_run_id', $tech)->where('ordinal', 0)->delete())->toBe(1);
+        $this->getJson($search)->assertOk()->assertJsonCount(0, 'documents');
+        $this->getJson($url.'?scope=package&fact_kind=estimate_item')->assertOk()->assertJsonCount(1, 'documents');
+        $damaged = collect($this->getJson($url)->assertOk()->json('regions'))->firstWhere('run', $tech);
+        expect($damaged['current'])->toBeFalse()->and($damaged['status'])->toBe('unverified')
+            ->and($damaged['reason'])->toBe('checkpoint_mismatch')->and($damaged['sources'])->toBe([])
+            ->and(fn () => DB::transaction(fn () => RegionCheckpoint::commitLocked($tech, replay: true)))
+            ->toThrow(PublicationBlocked::class);
+        // Потеря значения без изменения адреса тоже нарушает контрольную точку.
+        expect(DB::table('prc_estimates')->where('id', $headers->first()->id)->update(['total_amount' => 0]))->toBe(1);
+        $survivors = $summary($operator)[$run->documentVersionId] ?? [];
+        expect(array_column($survivors, 'ordinal'))->toBe($primary === 'estimate' || $pdf ? [] : [2]);
         $this->actingAs(User::factory()->create())->getJson($url)->assertForbidden();
+        $this->getJson($search)->assertForbidden();
         $this->actingAs($operator);
         app(IntelTakedownRepository::class)
             ->recordTakedown($ctx['procurement']->id, now()->startOfMonth()->toDateString());
+        expect($summary($operator))->toBe([]);
         $this->getJson($url)->assertNotFound();
+        $this->getJson($url.'?scope=package&export=1&fact_kind=estimate_item')->assertNotFound();
         expect(fn () => app(RegionEstimateBatch::class)->verifySource($estimate))
             ->toThrow(PublicationBlocked::class);
     } finally {

@@ -175,6 +175,31 @@
       "source_format": "gge",
       "sha256": "3bf5582f364b7d38b395972c4cc8c9361b2717f1f3fd00cc46468f634bec44da",
       "size_bytes": 797
+    },
+    {
+      "code": "RATE-XLSX-001",
+      "family": "shared-rate",
+      "gold": "gold/RATE-XLSX-001.json",
+      "analyses": [
+        "mixed_packages/RATE-XLSX-001.json"
+      ],
+      "source_path": "sources/RATE-XLSX-001.xlsx.gz",
+      "source_format": "xlsx",
+      "sha256": "538366d8fa9467d1db1faacc6eb83e39570deecee11b35f74b189e5cd87d546e",
+      "size_bytes": 5362
+    },
+    {
+      "code": "TIME-XLSX-001",
+      "family": "deadline-not-estimate",
+      "gold": "gold/TIME-XLSX-001.json",
+      "analyses": [
+        "contracts/TIME-XLSX-001.json",
+        "schedules/TIME-XLSX-001.json"
+      ],
+      "source_path": "sources/TIME-XLSX-001.xlsx.gz",
+      "source_format": "xlsx",
+      "sha256": "926937d43bf64a5ab08ecb9eedeef4aea5faa271a856ea19f1c01468063c4469",
+      "size_bytes": 4817
     }
   ],
   "include": {
@@ -214,6 +239,46 @@
       "gold": "gold/EST-XLSX-KS3-001.json",
       "analyses": [
         "acts/EST-XLSX-KS3-001.json"
+      ]
+    },
+    {
+      "code": "EST-XLSX-LSR-005",
+      "family": "SYN-BIM-DOT",
+      "gold": "gold/EST-XLSX-LSR-005.json",
+      "analyses": [
+        "mixed_packages/EST-XLSX-LSR-005.json"
+      ]
+    },
+    {
+      "code": "EST-XLSX-LSR-006",
+      "family": "SYN-RESOURCE-RETURN",
+      "gold": "gold/EST-XLSX-LSR-006.json",
+      "analyses": [
+        "mixed_packages/EST-XLSX-LSR-006.json"
+      ]
+    },
+    {
+      "code": "EST-XLSX-LSR-007",
+      "family": "SYN-RIM-HIDDEN",
+      "gold": "gold/EST-XLSX-LSR-007.json",
+      "analyses": [
+        "mixed_packages/EST-XLSX-LSR-007.json"
+      ]
+    },
+    {
+      "code": "EST-XLSX-VOR-004",
+      "family": "SYN-VOR-41",
+      "gold": "gold/EST-XLSX-VOR-004.json",
+      "analyses": [
+        "mixed_packages/EST-XLSX-VOR-004.json"
+      ]
+    },
+    {
+      "code": "EST-DOCX-COM-001",
+      "family": "SYN-PAGE-CARRY",
+      "gold": "gold/EST-DOCX-COM-001.json",
+      "analyses": [
+        "mixed_packages/EST-DOCX-COM-001.json"
       ]
     }
   ],

@@ -47,6 +47,7 @@ final readonly class RegionPlanRepository
             JOIN prc_document_versions v ON v.id=r.document_version_id
             JOIN prc_document_version_runtime_states s ON s.document_version_id=v.id AND s.namespace=? AND s.expires_at IS NULL
             WHERE r.document_version_id=? AND r.prepared_hash=? AND r.planner=?
+              AND s.payload->>'version'=v.id::text
               AND s.payload->>'digest'=r.ir_hash AND s.payload->>'prepared'=r.prepared_hash
               AND s.payload->>'source'=encode(v.content_hash,'hex') AND s.payload @> '{\"exact\":true,\"structure_checked\":true}'::jsonb
             ORDER BY r.id", [DocumentIrProof::KEY, $version, $preparedHash, RegionPlanner::VERSION]);

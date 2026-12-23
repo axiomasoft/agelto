@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement\Intelligence;
 
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Repositories\Procurement\Document\Storage\RetentionStorageSnapshot;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
@@ -45,20 +46,15 @@ final class ReconcileDocumentIrCommand extends Command
             $last = DB::scalar('SELECT max(id) FROM (SELECT id FROM prc_document_versions WHERE id>? ORDER BY id LIMIT 2000) page', [$after]);
             $end = is_int($last) ? $last : 0;
         }
-        $filter = $pending ? <<<'SQL'
+        $receipt = RetentionStorageSnapshot::receiptIdentity();
+        $filter = $pending ? <<<SQL
             AND r.id IS NOT NULL AND b.id IS NOT NULL AND b.evicted_at IS NULL AND b.deletion_marked_at IS NULL
             AND NOT EXISTS (SELECT FROM prc_document_version_runtime_states proof
                 WHERE proof.document_version_id=v.id AND proof.namespace='document_ir_receipt'
-                  AND proof.expires_at IS NULL AND proof.payload->>'source'=encode(v.content_hash,'hex')
-                  AND proof.payload->>'prepared'=encode(r.content_hash,'hex') AND proof.payload->>'builder'=?
-                  AND jsonb_typeof(proof.payload->'structure_checked')='boolean')
+                  AND {$receipt} AND proof.payload->>'prepared'=encode(r.content_hash,'hex'))
             SQL : '';
         $counts = ['exact' => 0, 'repaired' => 0, 'unresolved' => 0, 'failed' => 0];
-        $bindings = [$after, $end];
-        if ($pending) {
-            $bindings[] = DocumentIrEnvelope::BUILDER_VERSION;
-        }
-        $bindings[] = $limit;
+        $bindings = [$after, $end, $limit];
         $rows = DB::cursor(<<<SQL
             SELECT v.id,encode(v.content_hash,'hex') AS source,v.extension,
                    r.kind,r.mime,r.disk,r.storage_path,r.size_bytes,encode(r.content_hash,'hex') AS prepared,

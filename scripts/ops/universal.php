@@ -7,6 +7,7 @@ use App\Dto\Procurement\Intelligence\Package\SubjectRef;
 use App\Dto\Procurement\Prepare\DocumentFormatEvidence;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
+use App\Repositories\Procurement\Intelligence\Ir\WorkbookBlocks;
 use App\Services\Procurement\Analyzers\ContractDraft\Pipeline\ContractDraftDeterministicExtractor;
 use App\Services\Procurement\Analyzers\TechSpec\Input\FragmentManifest;
 use App\Services\Procurement\Document\DocumentExtensionDetector;
@@ -19,6 +20,8 @@ use App\Services\Procurement\Intelligence\Ir\PreparedIrBytes;
 use App\Services\Procurement\Intelligence\Ir\ZipDocumentIr;
 use App\Services\Procurement\Intelligence\Regions\RegionEstimates;
 use App\Services\Procurement\Intelligence\Regions\RegionPlanner;
+use App\Services\Procurement\Intelligence\Regions\ScheduleIntervals;
+use App\Services\Procurement\Intelligence\Regions\VorDimensions;
 use App\Services\Procurement\Prepare\Archive\ZipInventory;
 use App\Services\Procurement\Prepare\Dispatcher\UnsupportedFormatStrategy;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
@@ -120,6 +123,10 @@ function universalRead(DocumentIrEnvelope $ir, array $known): array
         'plan' => $plan,
         'flow' => $ir->sourceExt === 'pdf' ? app(FlowEstimateParser::class)->parse($ir) : null,
         'contracts' => $contracts,
+        'supplement' => method_exists($ir, 'supplementalRows') ? $ir->supplementalRows() : [],
+        'preview' => method_exists(RegionEstimates::class, 'inspect') ? app(RegionEstimates::class)->inspect($ir) : [],
+        'quantities' => getenv('UNIVERSAL_PREVIOUS') ? [] : VorDimensions::inspect($ir),
+        'schedules' => class_exists(ScheduleIntervals::class) ? ScheduleIntervals::parse($ir) : [],
         'xml' => method_exists($ir, 'sourceXml') ? iterator_to_array($ir->sourceXml()) : [],
         'links' => $ir->meta['formula_links'] ?? [],
         'estimates' => getenv('UNIVERSAL_BASELINE') ? [] : app(RegionEstimates::class)->parse($ir),
@@ -165,6 +172,29 @@ foreach ($index as $item) {
         if (! $restore && (! $store->put($sha, $ir) || $store->put($sha, $ir)
             || $store->get($sha)?->toCanonicalJson() !== $ir->toCanonicalJson())) {
             throw new RuntimeException('IR deduplication or round trip failed.');
+        }
+        if ($ir->sourceExt === 'xlsx' && ! getenv('UNIVERSAL_PREVIOUS')) {
+            $storage = WorkbookBlocks::forEnvelope($sha, $ir);
+            if (! $restore) {
+                $file = CorpusSource::open('/inputs', $item['code'].'.xlsx', $item['size_bytes'], $sha);
+                $storage->persist($file->path, $ir->meta['cell_index'] ?? null);
+            }
+            $directory = $storage->directory();
+            $index = $directory['index'];
+            $hash = hash_init('sha256');
+            foreach ($index['blocks'] as $number => $block) {
+                hash_update($hash, $storage->cells($number, $block));
+            }
+            if (hash_final($hash) !== $index['digest']) {
+                throw new RuntimeException('Incomplete workbook.');
+            }
+            foreach ($directory['parts'] as $part) {
+                foreach ($storage->xml($part) as $chunk) {
+                    // Exhaust every authenticated part including the last CRC and digest check.
+                }
+            }
+            $result['workbook'] = ['cells' => $index['cells'], 'formulas' => $index['formulas'],
+                'parts' => count($directory['parts']), 'digest' => hash('sha256', json_encode($directory, JSON_THROW_ON_ERROR))];
         }
         foreach ($ir->parts as $i => $part) {
             if ($store->part($sha, $i) !== $part) {

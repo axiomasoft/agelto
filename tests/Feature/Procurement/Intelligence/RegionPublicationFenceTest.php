@@ -12,6 +12,7 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Intelligence\Regions\RegionCheckpoint;
 use App\Repositories\Procurement\Intelligence\Synthesis\IntelPublicationRepository;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
@@ -68,6 +69,9 @@ test('сбой публикации второго проекта договор
             ->and($bindings[1]->analysis_run_id)->toBeNull();
         $first = $bindings[0]->analysis_run_id;
         $second = $bindings[2]->analysis_run_id;
+        $cursor = static fn (string $run) => DB::table('prc_analysis_run_states')
+            ->where('analysis_run_id', $run)->where('namespace', RegionCheckpoint::KEY)->value('payload');
+        $initial = null;
         foreach ([$first, $second] as $child) {
             $id = new ProcessUuid($child);
             $work = fn (string $stage) => new WorkId(new ProcessUuid(DB::table('prc_process_work')
@@ -101,6 +105,7 @@ test('сбой публикации второго проекта договор
                     try {
                         app(WorkFinalizer::class)->finish($lease, $result);
                         expect(ExecutionFixtures::work($publication)->state)->toBe(WorkState::Deferred->value)
+                            ->and($cursor($second))->toBeNull()->and($cursor($first))->toBe($initial)
                             ->and(DB::table('prc_contract_terms')->where('analysis_run_id', $second)->count())->toBe(0);
                     } finally {
                         config(['database.connections.intel' => $original]);
@@ -113,6 +118,12 @@ test('сбой публикации второго проекта договор
             app(WorkFinalizer::class)->finish($lease, $result);
             $row = ExecutionFixtures::work($publication);
             expect($row->state)->toBe($child === $first ? WorkState::Succeeded->value : $expected->value);
+            if ($child === $first) {
+                $initial = $cursor($first);
+                expect($initial)->toBeString();
+            } else {
+                expect($cursor($first))->toBe($initial)->and($cursor($second) !== null)->toBe($expected === WorkState::Succeeded);
+            }
             if ($child === $second && $expected === WorkState::Blocked) {
                 expect($row->reason_code)->toBe(BlockedReason::ExtractionIncomplete->value);
             }

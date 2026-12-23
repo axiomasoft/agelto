@@ -53,7 +53,7 @@ def bounded(cmd, limit):
         return b
 
 
-def inspect_book(data):
+def inspect_book(data, persist=False):
     from structure import describe
     from worksheet_proof import worksheet_proof
     stats = describe(data, nested=True)['stats']
@@ -65,6 +65,12 @@ def inspect_book(data):
     result['profiled'] = 1
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         names, expected = worksheet_proof(z)
+        if persist:
+            from worksheet_proof import xml_proof
+            reference = xml_proof(z)
+            receipt = dict(sha=hashlib.sha256(data).hexdigest(), cells=expected['frames_digest'],
+                           xml=reference.pop('xml_digest'))
+            result.update(reference)
     path = Path('/tmp/checked.xlsx')
     if path.exists() or path.with_name('cells.bin').exists():
         raise ValueError('unclean sandbox')
@@ -75,6 +81,11 @@ def inspect_book(data):
         write = subprocess.run([*php, 'write'], input=json.dumps(names).encode(),
                                capture_output=True, timeout=18, check=True)
         observed = json.loads(write.stdout)
+        if persist:
+            subprocess.run(['php', '-d', 'memory_limit=192M', '-d',
+                            'disable_functions=exec,proc_open,shell_exec,passthru,system,popen',
+                            'scripts/corpus/private_workbooks.php', 'write'],
+                           input=json.dumps(receipt).encode(), capture_output=True, timeout=30, check=True)
         path.unlink()
         # Reopen the compressed stream in a fresh process, with only the index, source SHA and sheet count.
         payload = dict(index=observed.pop('index'), sha256=hashlib.sha256(data).hexdigest(), sheets=len(names))
@@ -110,11 +121,11 @@ def inside():
         data = stream.read(n)
         if len(data) != n or zlib.crc32(data) != crc:
             raise ValueError('member integrity')
-        stats.append(dict(inspect_book(data), bytes=n, sha256=hashlib.sha256(data).hexdigest()))
+        stats.append(dict(inspect_book(data, sys.argv[1] == "persist"), bytes=n, sha256=hashlib.sha256(data).hexdigest()))
     return stats
 
 
-def sandbox(path, *args):
+def sandbox(path, *args, trial=()):
     here = Path(__file__).resolve().parent
     mounts = {path: '/input', here / 'rar_review.py': '/review.py', here / 'structure.py': '/structure.py',
               here / 'check_cells.php': '/check.php', here / 'worksheet_proof.py': '/worksheet_proof.py',
@@ -127,6 +138,7 @@ def sandbox(path, *args):
         if source.is_symlink() or ',' in str(source):
             raise ValueError('unsafe mount')
         cmd.extend(['--mount', f'type=bind,src={source.resolve()},dst={target},readonly'])
+    cmd.extend(trial)
     cmd.extend(['--entrypoint', 'timeout', 'agelto/worker-prepare:local-dba6a3545-p4',
                 '110', 'python3', '-IB', '/review.py', *map(str, args)])
     return json.loads(subprocess.run(cmd, capture_output=True, check=True, timeout=130).stdout)
@@ -163,7 +175,9 @@ def verify_saved(folder, plan):
     return saved
 
 
-def run(root, verify_existing=False):
+def run(root, verify_existing=False, trial=()):
+    if trial and not verify_existing:
+        raise ValueError("closed reservation required")
     import wave_guard
     import time
     folder = root / 'fetched'
@@ -202,7 +216,7 @@ def run(root, verify_existing=False):
         for r in plan:
             summary = Counter()
             if r['allowed']:
-                observations = sandbox(folder / 'objects' / r['sha'], 'read', r['members'], r['size'])
+                observations = sandbox(folder / 'objects' / r['sha'], 'persist' if trial else 'read', r['members'], r['size'], trial=trial)
                 validate_proof(observations, r)
                 if verify_existing:
                     if saved[r['id']] != [(item['sha256'], item['bytes']) for item in observations]:
@@ -227,8 +241,14 @@ if __name__ == '__main__':
         parser.add_argument('root', type=Path)
         parser.add_argument('--verify-existing', action='store_true',
                             help='require the closed 32-book sample and never write host files')
+        parser.add_argument('--verify-storage', action='store_true', help='also restore an encrypted PostgreSQL copy')
         args = parser.parse_args()
         try:
-            run(args.root, args.verify_existing)
+            if args.verify_storage:
+                from private_workbooks import fixture
+                with fixture() as options:
+                    run(args.root, True, options)
+            else:
+                run(args.root, args.verify_existing)
         except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as error:
             sys.exit('Private inspection failed: ' + type(error).__name__)

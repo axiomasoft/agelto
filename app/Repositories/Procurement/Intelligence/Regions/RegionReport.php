@@ -9,6 +9,7 @@ use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
 use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Intelligence\Ir\ZipTreeReader;
 use App\Services\Procurement\Intelligence\Regions\RegionPlanner;
@@ -26,7 +27,7 @@ final readonly class RegionReport
     /**
      * @return array{version:int,revision:int,bytes:?int,members:list<array<array-key,mixed>>,issues:list<array{code:string,address:string}>,parts:int,
      *     coverage:string,builder?:?string,exact_replay?:bool,directory_coverage?:string,
-     *     regions:list<array{analyzer:string,evidence:string,addresses:list<string>,status:string,reason:?string,run:?string,work:?string,last_published:?string,current:bool,sources:list<string>}>}|null
+     *     regions:list<array{analyzer:string,evidence:string,addresses:list<string>,status:string,reason:?string,run:?string,work:?string,last_published:?string,current:bool,sources:list<string>,fact_kinds:list<string>,next_address:?int}>}|null
      */
     public function read(Document $document): ?array
     {
@@ -55,6 +56,10 @@ final readonly class RegionReport
             return null;
         }
         $receipt = $this->state($id, DocumentIrProof::KEY);
+        if ((array_key_exists('version', $receipt) || ($receipt['builder'] ?? null) === DocumentIrEnvelope::BUILDER_VERSION)
+            && ($receipt['version'] ?? null) !== $id) {
+            return null;
+        }
         $issues = $this->state($id, 'document_ir_issues');
         $archive = $this->state($id, 'archive_inventory');
         $members = self::members($archive['members'] ?? []);
@@ -103,19 +108,39 @@ final readonly class RegionReport
                 ORDER BY z.expected_analysis_generation DESC, z.id LIMIT 1) p ON true
             WHERE r.document_version_id=? AND r.ir_hash=? AND r.planner=? ORDER BY r.id",
             [$version->nullableString('current_analysis_run_id'), $id, $receipt['digest'], RegionPlanner::VERSION]);
+        $intervals = ScheduleResults::sources($id, $sha, $meta['ir_sha256']);
+        $snapshots = [];
         foreach ($regions as $row) {
             $run = $row->nullableString('analysis_run_id');
             $published = $row->nullableString('published');
+            $checkpoint = null;
+            if ($published !== null) {
+                $snapshots[$published] ??= RegionCheckpoint::verified($published);
+                $checkpoint = $snapshots[$published][$row->int('id')] ?? null;
+            }
+            $unverified = $published !== null && $checkpoint === null;
             /** @var list<string> $addresses */
             $addresses = json_decode($row->string('addresses'), true, flags: JSON_THROW_ON_ERROR);
+            if ($row->string('analyzer') === 'schedule' && count($addresses) === 1 && isset($intervals[$addresses[0]])) {
+                $sources = $intervals[$addresses[0]];
+                $report['regions'][] = [
+                    'analyzer' => 'schedule', 'evidence' => $row->string('evidence'), 'addresses' => $addresses,
+                    'status' => 'published', 'reason' => null, 'run' => null, 'work' => null, 'last_published' => null,
+                    'current' => true, 'sources' => $sources, 'fact_kinds' => ['relative_days'], 'next_address' => count($sources),
+                ];
+
+                continue;
+            }
             $report['regions'][] = [
                 'analyzer' => $row->string('analyzer'), 'evidence' => $row->string('evidence'),
                 'addresses' => $addresses,
-                'status' => $row->nullableString('publication_status') === 'published' ? 'published'
+                'status' => $row->nullableString('publication_status') === 'published' ? ($unverified ? 'unverified' : 'published')
                     : ($row->nullableString('state') ?? ($row->nullableString('reason') === null ? 'planned' : 'skipped')),
-                'reason' => $row->nullableString('reason') ?? $row->nullableString('reason_code'),
-                'run' => $run, 'work' => $row->nullableString('work_id'), 'last_published' => $published, 'current' => $published !== null && $published === $run,
-                'sources' => $published === null ? [] : $this->sources($published, $row->int('id'), $row->string('analyzer')),
+                'reason' => $row->nullableString('reason') ?? $row->nullableString('reason_code') ?? ($unverified ? 'checkpoint_mismatch' : null),
+                'run' => $run, 'work' => $row->nullableString('work_id'), 'last_published' => $published,
+                'current' => $published === $run && ($checkpoint['current'] ?? false),
+                'sources' => $checkpoint['sources'] ?? [], 'fact_kinds' => $checkpoint['kinds'] ?? [],
+                'next_address' => $checkpoint['cursor'] ?? null,
             ];
         }
 
@@ -178,22 +203,6 @@ final readonly class RegionReport
         }
 
         return $copies;
-    }
-
-    /** @return list<string> */
-    private function sources(string $run, int $region, string $analyzer): array
-    {
-        $rows = match ($analyzer) {
-            'contract_draft' => LedgerRow::all('SELECT source_address FROM prc_contract_terms WHERE analysis_run_id=? ORDER BY ordinal', [$run]),
-            'tech_spec' => LedgerRow::all('SELECT source_address FROM prc_technical_requirements WHERE analysis_run_id=? ORDER BY ordinal', [$run]),
-            'estimate' => LedgerRow::all("SELECT i.analysis_provenance->>'source_address' AS source_address FROM prc_estimates e
-                JOIN prc_estimate_items i ON i.estimate_id=e.id WHERE e.analysis_run_id=?
-                AND i.analysis_provenance->>'region_id'=? AND i.analysis_provenance->>'source_address' IS NOT NULL
-                ORDER BY e.ordinal,i.row_index", [$run, (string) $region]),
-            default => [],
-        };
-
-        return array_map(static fn (LedgerRow $row) => $row->string('source_address'), $rows);
     }
 
     /** @return array<array-key,mixed> */

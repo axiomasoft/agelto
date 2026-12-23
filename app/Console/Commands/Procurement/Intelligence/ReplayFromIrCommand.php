@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement\Intelligence;
 
 use App\Repositories\Procurement\Intelligence\Ir\ReplayCandidateRepository;
+use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
 use App\Services\Procurement\Intelligence\Ir\Replay\IrReplayRegistry;
 use App\Services\Procurement\Intelligence\Ir\Replay\IrReplayReport;
+use App\Services\Procurement\Intelligence\Ir\Replay\ScheduleReplayAdapter;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -23,7 +25,7 @@ use Throwable;
 #[Description('Воспроизводимый replay документов из intel_document_ir (document-ir/1) без повторного скачивания')]
 #[AsCommand(name: 'intel:replay:from-ir')]
 #[Signature('intel:replay:from-ir
-        {--scope=all : область replay (estimates|tech_spec|all)}
+        {--scope=all : область replay (estimates|tech_spec|schedule|all)}
         {--procurement-id= : ограничить одной закупкой (целое > 0)}
         {--kind-hint= : фильтр по kind_hint в outline}
         {--builder-version= : фильтр по builder_version в intel_document_ir}
@@ -41,7 +43,8 @@ final class ReplayFromIrCommand extends Command
     ): int {
         try {
             $scope = strtolower(trim((string) ($this->option('scope') ?? IrReplayRegistry::SCOPE_ALL)));
-            $adapters = $registry->resolve($scope);
+            $adapters = $scope === 'schedule' && config()->boolean('intel.ir.schedule_replay')
+                ? [new ScheduleReplayAdapter] : $registry->resolve($scope);
             $procurementId = $this->parseOptionalPositiveInt('procurement-id');
             $limit = $this->parseOptionalPositiveInt('limit');
             $kindHint = $this->parseOptionalString('kind-hint');
@@ -54,6 +57,12 @@ final class ReplayFromIrCommand extends Command
             return self::INVALID;
         }
 
+        if (! $store->isEnabled()) {
+            $this->error('Хранилище IR выключено.');
+
+            return self::FAILURE;
+        }
+        $takedowns = app(IntelTakedownRepository::class);
         $totalCandidates = 0;
         $processed = 0;
         $skippedOcrLow = 0;
@@ -81,6 +90,11 @@ final class ReplayFromIrCommand extends Command
 
         foreach ($candidates->cursorCandidates($procurementId, $limit) as $candidate) {
             $totalCandidates++;
+            if ($takedowns->isTakedownActive($candidate->procurementId, $candidate->versionId)) {
+                $skippedRedacted++;
+
+                continue;
+            }
             $header = $candidates->findIrHeader($candidate->contentSha256);
 
             if ($header === null) {

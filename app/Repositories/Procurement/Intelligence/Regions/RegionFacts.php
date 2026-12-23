@@ -122,5 +122,8 @@ final readonly class RegionFacts
         }
         $table = $type === AiDocumentType::TechSpec ? 'prc_technical_requirements' : 'prc_contract_terms';
         DB::table($table)->insert($this->rows);
+        if (DB::table($table)->where('analysis_run_id', $run)->count() !== count($this->rows)) {
+            throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+        }
     }
 }

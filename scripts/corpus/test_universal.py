@@ -101,9 +101,9 @@ class SourceEvidenceTest(unittest.TestCase):
         cls.corpus = universal.load()
 
     def test_legacy_index_and_overlays(self):
-        self.assertEqual(len(self.corpus), 65)
+        self.assertEqual(len(self.corpus), 67)
         self.assertEqual(sum(item['legacy'] for item in self.corpus.values()), 51)
-        self.assertEqual(sum('labels' in item for item in self.corpus.values()), 18)
+        self.assertEqual(sum('labels' in item for item in self.corpus.values()), 25)
         self.assertEqual([sum(item['split'] == s for item in self.corpus.values() if item['legacy'])
                           for s in ('tune', 'holdout', 'unscored')], [7, 25, 19])
         self.assertEqual(sum(item['hard'] for item in self.corpus.values() if item['legacy']), 22)
@@ -170,3 +170,52 @@ class SourceEvidenceTest(unittest.TestCase):
         packages[1]['expected_total'] = 600
         with self.assertRaisesRegex(ValueError, 'training-B'):
             universal.verify_packages(packages, self.corpus)
+
+    def test_dictionary_styles_scale_and_hidden_geometry(self):
+        entry = self.corpus['RATE-XLSX-001']
+        body = universal.load_body(CORPUS, entry, False)
+        for key, value in [('shared_strings', []), ('rich_runs', {}), ('num_formats', {'164': '0.00'}),
+                           ('style_num_formats', [0, 0])]:
+            structure = deepcopy(entry['structure'])
+            structure[key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                universal.verify_source('xlsx', body, structure, self.corpus)
+        for field, value in [('shared_refs', {'B1': 5, 'A2': 6}), ('hidden_rows', []), ('styles', {}),
+                             ('raw_numbers', {'B2': '1.25'})]:
+            structure = deepcopy(entry['structure'])
+            structure['parts'][1][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                universal.verify_source('xlsx', body, structure, self.corpus)
+
+    def test_resource_owner_and_report_totals(self):
+        entry = self.corpus['EST-XLSX-LSR-006']
+        labels = deepcopy(entry['labels'])
+        labels[0]['regions'][0]['resources'][2]['owner'] = 'sheet:1!A3:F3'
+        with self.assertRaisesRegex(ValueError, 'resource owner'):
+            universal.verify_facts(entry['structure'], labels)
+        entry = self.corpus['EST-DOCX-COM-001']
+        labels = deepcopy(entry['labels'])
+        labels[0]['regions'][0]['total_address'] = 'page:1/block:4'
+        with self.assertRaisesRegex(ValueError, 'subtotal'):
+            universal.verify_facts(entry['structure'], labels)
+
+    def test_hidden_dimensions_and_schedule_arithmetic(self):
+        entry = self.corpus['EST-XLSX-VOR-004']
+        structure = deepcopy(entry['structure'])
+        self.assertEqual(82, len(structure['links']))
+        structure['links'][-1][1] = 'sheet:2!C41'
+        with self.assertRaisesRegex(ValueError, 'D43'):
+            universal.verify_facts(structure, entry['labels'])
+        entry = self.corpus['TIME-XLSX-001']
+        labels = deepcopy(entry['labels'])
+        labels[1]['regions'][0]['rows'][1]['days'] = 5
+        with self.assertRaisesRegex(ValueError, 'D4'):
+            universal.verify_facts(entry['structure'], labels)
+
+    def test_same_product_cannot_swap_price_and_quantity(self):
+        entry = self.corpus['RATE-XLSX-001']
+        labels = deepcopy(entry['labels'])
+        row = labels[0]['regions'][0]['rows'][0]
+        row['quantity'], row['price'] = row['price'], row['quantity']
+        with self.assertRaisesRegex(ValueError, 'D3'):
+            universal.verify_facts(entry['structure'], labels)

@@ -255,6 +255,8 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_22_100000_preserve_reference_snapshot_fields.php` | keep | Срезы справочников ЕИС сохраняют происхождение, длинные наименования и отсутствие даты действия или национального обозначения. |
 | `2026_12_22_110000_preserve_item_classifier_evidence.php` | keep | Сохранение исходных полей классификации и источника позиции независимо от полноты справочника. |
 | `2026_12_23_100000_create_document_analysis_regions.php` | keep | Области общего IR, дочерние прогоны и предметные результаты. |
+| `2026_12_23_110000_create_workbook_cursors.php` | keep | Атомарное продолжение обработки блоков книги для версии и потребителя. |
+| `2026_12_23_120000_create_schedule_intervals.php` | keep | Проверенные относительные интервалы графика для версии, слепка и рецепта. |
 
 Параметры Process Outbox — `PARTITION BY RANGE (created_at);`
 
@@ -8741,5 +8743,50 @@ Constraints:
 
 Indexes:
 - `prc_contract_terms_pkey`: `CREATE UNIQUE INDEX prc_contract_terms_pkey ON public.prc_contract_terms USING btree (analysis_run_id, ordinal)`
+
+#### prc_workbook_cursors
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| receipt_hash | character / bpchar | NO | character(64) NOT NULL |
+| consumer | character varying / varchar | NO | character varying(128) NOT NULL |
+| next_block | integer / int4 | NO | integer NOT NULL |
+
+Constraints:
+- `prc_workbook_cursors_document_version_id_fkey`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE`
+- `prc_workbook_cursors_next_block_check`: `CHECK (((next_block >= 0) AND (next_block <= 4096)))`
+- `prc_workbook_cursors_pkey`: `PRIMARY KEY (document_version_id, receipt_hash, consumer)`
+
+Indexes:
+- `prc_workbook_cursors_pkey`: `CREATE UNIQUE INDEX prc_workbook_cursors_pkey ON public.prc_workbook_cursors USING btree (document_version_id, receipt_hash, consumer)`
+
+#### prc_schedule_intervals
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| ir_hash | character / bpchar | NO | character(64) NOT NULL |
+| recipe | text / text | NO | text NOT NULL |
+| region_address | text / text | NO | text NOT NULL |
+| source_address | text / text | NO | text NOT NULL |
+| activity | text / text | NO | text NOT NULL |
+| first_day | integer / int4 | NO | integer NOT NULL |
+| last_day | integer / int4 | NO | integer NOT NULL |
+| days | integer / int4 | NO | integer NOT NULL |
+
+Constraints:
+- `prc_schedule_intervals_check`: `CHECK ((last_day >= first_day))`
+- `prc_schedule_intervals_check1`: `CHECK ((days = ((last_day - first_day) + 1)))`
+- `prc_schedule_intervals_document_version_id_fkey`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE`
+- `prc_schedule_intervals_first_day_check`: `CHECK ((first_day >= 1))`
+- `prc_schedule_intervals_pkey`: `PRIMARY KEY (document_version_id, ir_hash, recipe, source_address)`
+
+Indexes:
+- `prc_schedule_intervals_pkey`: `CREATE UNIQUE INDEX prc_schedule_intervals_pkey ON public.prc_schedule_intervals USING btree (document_version_id, ir_hash, recipe, source_address)`
 
 <!-- schema-inventory:end -->

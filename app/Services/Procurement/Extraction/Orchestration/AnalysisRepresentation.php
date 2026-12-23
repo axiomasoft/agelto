@@ -15,6 +15,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
+use App\Repositories\Procurement\Ai\Execution\PreparedIrInput;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
@@ -38,11 +39,30 @@ final class AnalysisRepresentation
 
     public function text(AnalysisRunSnapshot $run, ?ExecutionContext $context = null): string
     {
+        return $this->read($run, $context, false);
+    }
+
+    public function textForPlanning(AnalysisRunSnapshot $run): void
+    {
+        $text = $this->read($run, null, true);
+        $this->source($text, $run->representationHash, $this->coverage($run), $this->inputs->extractionMetadata($run->representationId));
+    }
+
+    private function read(AnalysisRunSnapshot $run, ?ExecutionContext $context, bool $planning): string
+    {
         $maxBytes = $this->maxArtifactBytes();
         $r = $this->inputs->textSource($run->representationId)
             ?? throw new OperationDenied('representation_missing');
         if ($r->int('version_id') !== $run->documentVersionId || $r->int('size_bytes') > $maxBytes || $r->string('hash') !== $run->representationHash->hex) {
             throw new OperationDenied('representation_bounds');
+        }
+        if (str_starts_with($run->requestedReason, PreparedIrInput::PREFIX)) {
+            $text = PreparedIrInput::text($run, $planning);
+            if ($text === null || strlen($text) !== $r->int('size_bytes')) {
+                throw new DependencyUnavailable(Dependency::Storage);
+            }
+
+            return $text;
         }
         if ($r->bool('evicted')) {
             $restored = app(DocumentIrProof::class)->recover($run->documentVersionId, $r->string('source_hash'), $run->representationHash->hex);

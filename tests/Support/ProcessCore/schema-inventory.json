@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "00749c535fde883e12cda7d2ad3e177e1e1c3458ef31e70ad13b366eda80ffc7",
-            "ddl_sha256": "f9c5e6aee2e1f7dcee6dff582af10cca2ed1c5b8b8121c9d05db804a52f1d599",
+            "migration_sha256": "d2389a47be94112c14e5a1b295855c98bf9241b68349633385779dd48c76897b",
+            "ddl_sha256": "bc5a9067bf4dcd6c9415a61386f303e1d633e93a26d957625dd8abe2d9562913",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -1320,6 +1320,20 @@
             "owner_item": "P0-A",
             "reason": "Области общего IR, дочерние прогоны и предметные результаты.",
             "sha256": "3065df2a27388ba1a20ccb8a4c53f0fc112cec8ead5612299f6a278156cd60fc"
+        },
+        {
+            "path": "database/migrations/2026_12_23_110000_create_workbook_cursors.php",
+            "action": "keep",
+            "owner_item": "P0-A",
+            "reason": "Атомарное продолжение обработки блоков книги для версии и потребителя.",
+            "sha256": "396d4668c2030e6f6de694517c6a6f3b32f474865c799188a34124394c85eb2e"
+        },
+        {
+            "path": "database/migrations/2026_12_23_120000_create_schedule_intervals.php",
+            "action": "keep",
+            "owner_item": "P0-A",
+            "reason": "Проверенные относительные интервалы графика для версии, слепка и рецепта.",
+            "sha256": "fa735aeec0b961aba4e3731324b834ab75fccd5b7ec2ead5ae5068d6612c6af8"
         }
     ],
     "baseline": {
@@ -42661,6 +42675,226 @@
                         "indexname": "prc_contract_terms_pkey",
                         "schemaname": "public",
                         "tablename": "prc_contract_terms"
+                    }
+                ]
+            },
+            "prc_workbook_cursors": {
+                "owner": "P0-A / Repositories/Procurement/Intelligence/Ir",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_workbook_cursors (\n    document_version_id bigint NOT NULL,\n    receipt_hash character(64) NOT NULL,\n    consumer character varying(128) NOT NULL,\n    next_block integer NOT NULL,\n    CONSTRAINT prc_workbook_cursors_next_block_check CHECK (((next_block >= 0) AND (next_block <= 4096)))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "document_version_id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_workbook_cursors",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "receipt_hash",
+                        "data_type": "character",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_workbook_cursors",
+                        "table_schema": "public",
+                        "udt_name": "bpchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "consumer",
+                        "data_type": "character varying",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_workbook_cursors",
+                        "table_schema": "public",
+                        "udt_name": "varchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "next_block",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_workbook_cursors",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE",
+                        "name": "prc_workbook_cursors_document_version_id_fkey",
+                        "schema": "public",
+                        "table_name": "prc_workbook_cursors",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "CHECK (((next_block >= 0) AND (next_block <= 4096)))",
+                        "name": "prc_workbook_cursors_next_block_check",
+                        "schema": "public",
+                        "table_name": "prc_workbook_cursors",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (document_version_id, receipt_hash, consumer)",
+                        "name": "prc_workbook_cursors_pkey",
+                        "schema": "public",
+                        "table_name": "prc_workbook_cursors",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_workbook_cursors_pkey ON public.prc_workbook_cursors USING btree (document_version_id, receipt_hash, consumer)",
+                        "indexname": "prc_workbook_cursors_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_workbook_cursors"
+                    }
+                ]
+            },
+            "prc_schedule_intervals": {
+                "owner": "P0-A / Repositories/Procurement/Intelligence/Regions",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_schedule_intervals (\n    document_version_id bigint NOT NULL,\n    ir_hash character(64) NOT NULL,\n    recipe text NOT NULL,\n    region_address text NOT NULL,\n    source_address text NOT NULL,\n    activity text NOT NULL,\n    first_day integer NOT NULL,\n    last_day integer NOT NULL,\n    days integer NOT NULL,\n    CONSTRAINT prc_schedule_intervals_check CHECK ((last_day >= first_day)),\n    CONSTRAINT prc_schedule_intervals_check1 CHECK ((days = ((last_day - first_day) + 1))),\n    CONSTRAINT prc_schedule_intervals_first_day_check CHECK ((first_day >= 1))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "document_version_id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_schedule_intervals",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "ir_hash",
+                        "data_type": "character",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_schedule_intervals",
+                        "table_schema": "public",
+                        "udt_name": "bpchar"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "recipe",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_schedule_intervals",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "region_address",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_schedule_intervals",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "source_address",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "prc_schedule_intervals",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "activity",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 6,
+                        "table_name": "prc_schedule_intervals",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "first_day",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 7,
+                        "table_name": "prc_schedule_intervals",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "last_day",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 8,
+                        "table_name": "prc_schedule_intervals",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "days",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 9,
+                        "table_name": "prc_schedule_intervals",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "CHECK ((last_day >= first_day))",
+                        "name": "prc_schedule_intervals_check",
+                        "schema": "public",
+                        "table_name": "prc_schedule_intervals",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((days = ((last_day - first_day) + 1)))",
+                        "name": "prc_schedule_intervals_check1",
+                        "schema": "public",
+                        "table_name": "prc_schedule_intervals",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE",
+                        "name": "prc_schedule_intervals_document_version_id_fkey",
+                        "schema": "public",
+                        "table_name": "prc_schedule_intervals",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "CHECK ((first_day >= 1))",
+                        "name": "prc_schedule_intervals_first_day_check",
+                        "schema": "public",
+                        "table_name": "prc_schedule_intervals",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (document_version_id, ir_hash, recipe, source_address)",
+                        "name": "prc_schedule_intervals_pkey",
+                        "schema": "public",
+                        "table_name": "prc_schedule_intervals",
+                        "type": "p"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_schedule_intervals_pkey ON public.prc_schedule_intervals USING btree (document_version_id, ir_hash, recipe, source_address)",
+                        "indexname": "prc_schedule_intervals_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_schedule_intervals"
                     }
                 ]
             }

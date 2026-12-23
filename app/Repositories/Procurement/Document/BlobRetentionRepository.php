@@ -329,6 +329,7 @@ final readonly class BlobRetentionRepository
     private function selection(BlobRetentionPolicy $policy): string
     {
         $strict = Config::boolean('intel.ir.enabled') ? 'TRUE' : 'FALSE';
+        $proof = RetentionStorageSnapshot::proof();
         // Original and prepared text can share the same object in documents.originals.
         // Both policies must permit immediate release of the single current representation.
         $jointRelease = 'FALSE';
@@ -412,8 +413,7 @@ final readonly class BlobRetentionRepository
             JOIN prc_storage_reservations s ON s.id=b.id AND s.status='transferred' AND s.domain_id=b.storage_domain_id
                 AND s.disk=b.disk AND s.object_key=b.object_key AND s.repair_attempt_id IS NULL
             WHERE b.deletion_marked_at IS NULL AND b.evicted_at IS NULL AND b.object_key='documents/uploads/'||b.id||'/object'
-              AND ((NOT {$strict} AND proof.id IS NULL AND rep.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb) OR ({$strict} AND d.status='expanded' AND proof.id IS NULL) OR ({$strict} AND d.status='prepared' AND v.content_hash=rep.content_hash AND proof.expires_at IS NULL AND proof.payload @> '{"exact":true,"structure_checked":true}'::jsonb
-                   AND proof.payload->>'source'=encode(v.content_hash,'hex')
+              AND ((NOT {$strict} AND proof.id IS NULL AND rep.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb) OR ({$strict} AND d.status='expanded' AND proof.id IS NULL) OR ({$strict} AND d.status='prepared' AND v.content_hash=rep.content_hash AND {$proof}
                    AND proof.payload->>'prepared'=encode(rep.content_hash,'hex')))
               AND (rs.id IS NULL OR (rs.status='transferred' AND rs.repair_attempt_id IS NULL
                   AND rs.disk=rb.disk AND rs.object_key=rb.object_key AND rs.domain_id=rb.storage_domain_id))

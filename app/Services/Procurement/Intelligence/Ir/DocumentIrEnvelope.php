@@ -119,6 +119,41 @@ final readonly class DocumentIrEnvelope
         }
     }
 
+    /**
+     * Physical values on service and hidden sheets excluded from the display grid.
+     * No synthetic rows are added to prepared bytes or billable positions.
+     *
+     * @return array<int,array<int,array<int,string>>>
+     */
+    public function supplementalRows(): array
+    {
+        $sheets = $this->meta['source_sheets'] ?? [];
+        if (! is_array($sheets) || ! array_is_list($sheets)) {
+            return [];
+        }
+        $out = [];
+        foreach ($sheets as $offset => $sheet) {
+            if (! is_array($sheet) || ($sheet['grid'] ?? null) !== null || ($sheet['truncated'] ?? null) !== false
+                || ($sheet['observations_incomplete'] ?? null) !== false || ! is_array($sheet['extra'] ?? null)) {
+                continue;
+            }
+            $rows = [];
+            foreach ($sheet['extra'] as $entry) {
+                if (! is_array($entry) || ! is_int($entry[0] ?? null) || ! is_int($entry[1] ?? null) || ! is_string($entry[2] ?? null)
+                    || $entry[0] < 1 || $entry[1] < 1 || isset($rows[$entry[0]][$entry[1]])) {
+                    continue 2;
+                }
+                $rows[$entry[0]][$entry[1]] = $entry[2];
+            }
+            if ($rows !== [] && count($rows) === ($sheet['row_count'] ?? null)) {
+                ksort($rows);
+                $out[$offset + 1] = $rows;
+            }
+        }
+
+        return $out;
+    }
+
     /** @return iterable<string,string> */
     public function sourceXml(): iterable
     {

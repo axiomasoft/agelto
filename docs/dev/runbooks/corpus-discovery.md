@@ -51,6 +51,24 @@ python3 -B scripts/corpus/rar_review.py --verify-existing "$HOME/.local/share/ag
 
 [Отчёт пилота](../corpus-discovery.md) · [Правила корпуса](document-corpus.md) · [Работа при живых процессах](live-development.md)
 
+## Проверить закрытые книги в PostgreSQL
+
+После обновления lock использовать изолированный vendor той же ревизии. На этой машине скрипты универсальной и сметной сверки монтируют его только для чтения поверх локального образа. Не менять каталог при работающем потребителе. [Проверка OpenSpout](../openspout-compatibility.md) · [Размеры и границы повтора](../workbook-recovery.md).
+
+```bash
+umask 077
+folder="$HOME/.local/share/agelto/corpus-discovery"
+python3 -B scripts/corpus/closed_inventory.py "$folder"
+python3 -B scripts/corpus/rar_review.py --verify-existing --verify-storage "$folder/6c4f66fe79e5"
+python3 -B scripts/corpus/universal.py --inventory
+python3 -B -m unittest discover -s scripts/corpus -p 'test_*.py'
+python3 -B -m unittest discover -s scripts/ops -p test_score_universal.py
+scripts/ops/universal-local agelto/worker-prepare:local-dba6a3545-p4
+scripts/ops/synthesis-local agelto/worker-prepare:local-dba6a3545-p4
+```
+
+Первая проверка учитывает отказы, обе волны, 71 прежнее вложение и 32 новых. Сверено 204 идентификатора, 180 семейств и 226 известных SHA. Из оставшихся 44 планов дополнительных совпадений нет, у 14 неизвестен SHA. Вывод не даёт права отправки. Вторая проверка добавляет одноразовую PostgreSQL 19 на tmpfs и сокет без сети. Ключ создаётся на время опыта. XML, значения и имена из архива не выводятся. Дамп передаётся через память, новая БД читается без исходных архивов в отдельном контейнере. При успехе последняя строка содержит 32 книги, 701 блок ячеек и 355 частей XML. В контейнерах нет доступа к рабочей БД. Две последние команды сохраняют результаты раздельно и при неполном совпадении с разметкой возвращают 1. Проверяйте и код, и полный состав обоих CSV.
+
 ## Восстановить только метаданные
 
 Используйте доверенные дампы PostgreSQL 19. Историческая копия позволяет выполнить отбор без полного дампа. В полном дампе дополнительно доступны сообщения об ошибках, решения скрининга, задания BrowseHub и каталог доступа. Полный дамп допускается только после сверки общих таблиц. Не используйте рабочую БД и seed. Нужны Bash, Python 3.11+, локальный Docker с образом agelto_postgres:19-partman, для проверки планов также локальный образ приложения.

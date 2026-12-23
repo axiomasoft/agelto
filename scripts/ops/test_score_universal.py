@@ -78,3 +78,29 @@ class UniversalScoreTest(unittest.TestCase):
         self.assertEqual(3, flow_replay(actual, gold, 'pdf')['flow_numbers'])
         item['geometry_spans']['name'][0][0] = 0
         self.assertEqual(0, flow_replay(actual, gold, 'pdf')['flow_numbers'])
+
+    def test_shared_index_is_not_resolved_text_and_number_scale_is_significant(self):
+        import universal
+        gold = universal.load()['RATE-XLSX-001']['structure']
+        sheet = {'name': 'Смета', 'state': 'visible', 'observations': [
+            ['cell', 'B3', 's', '0', None, '7', None],
+            ['cell', 'D3', 'n', '1', None, '2.400', None],
+        ]}
+        part = {'address': 'sheet:1', 'rows': {'3': {'2': 'Резка профиля'}}}
+        source = {'ir': {'sheets': [sheet], 'parts': [part]}}
+        score = structure(source, gold)
+        self.assertEqual((2, 1, 1), (score['values'], score['resolved_strings'], score['style_refs']))
+        part['rows']['3']['2'] = '7'
+        sheet['observations'][1][5] = '2.4'
+        score = structure(source, gold)
+        self.assertEqual((1, 0, 1), (score['values'], score['resolved_strings'], score['style_refs']))
+        sheet['observations'][1][3] = '0'
+        self.assertEqual(0, structure(source, gold)['style_refs'])
+
+    def test_same_amount_and_wrong_resource_owner(self):
+        resource = {'owner': 'sheet:1!A2', 'address': 'sheet:1!A3', 'amount': 8}
+        region = {'addresses': ['sheet:1!A1:A3'], 'rows': [{'address': 'sheet:1!A2'}], 'resources': [resource]}
+        gold = [{'analyzer': 'estimate', 'regions': [region]}]
+        self.assertEqual(1, facts({'estimates': [region]}, gold)['resources'])
+        wrong = region | {'resources': [resource | {'owner': 'sheet:1!A1'}]}
+        self.assertEqual(0, facts({'estimates': [wrong]}, gold)['resources'])

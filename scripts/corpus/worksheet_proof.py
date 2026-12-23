@@ -58,8 +58,8 @@ def records(sheet, index):
         raise Unsafe('cell_inventory')
 
 
-def worksheet_proof(archive):
-    """Return names for the local reader and a proof for in-memory comparison only."""
+def bounded_reader(archive):
+    """One expansion budget per pass. Never extract archive-controlled paths."""
     entries = archive.infolist()
     unique = set(archive.namelist())
     if len(entries) > 10000 or len(entries) != len(unique):
@@ -75,7 +75,74 @@ def worksheet_proof(archive):
                 or entry.file_size > min(remaining, MAX_XML, 200 * max(1, entry.compress_size))):
             raise Unsafe('xml_limit')
         remaining -= entry.file_size
-        return xml(archive.read(entry))
+        return archive.read(entry)
+
+    return read
+
+
+def index_value(text):
+    if not text or not re.fullmatch('[0-9]{1,10}', text):
+        raise Unsafe('cell_index')
+    return int(text)
+
+
+def xml_proof(archive):
+    """Bind XML bytes to exact part names and ZIP order. Keep the digest in the sandbox."""
+    raw = bounded_reader(archive)
+    digest = hashlib.sha256()
+    strings = styles = string_refs = style_refs = size = count = 0
+    max_string = max_style = -1
+    hidden_columns = merges = rich = custom_formats = 0
+    seen = set()
+    for name in archive.namelist():
+        path = name.lower()
+        if not name.startswith('xl/') or not path.endswith(('.xml', '.rels')):
+            continue
+        if path in seen or '\\' in name or any(p in ('', '.', '..') for p in name.split('/')):
+            raise Unsafe('xml_path')
+        seen.add(path)
+        body = raw(name)
+        digest.update(name.encode('utf-8') + b'\0' + hashlib.sha256(body).hexdigest().encode('ascii') + b'\n')
+        size += len(body)
+        count += 1
+        root = xml(body)
+        if path == 'xl/sharedstrings.xml':
+            for item in root.iterfind('{*}si'):
+                strings += 1
+                rich += item.find('{*}r') is not None
+        elif path == 'xl/styles.xml':
+            styles = len(root.findall('{*}cellXfs/{*}xf'))
+            custom_formats = len(root.findall('{*}numFmts/{*}numFmt'))
+        elif re.fullmatch(r'xl/worksheets/[^/]+\.xml', path):
+            merges += len(root.findall('{*}mergeCells/{*}mergeCell'))
+            hidden_columns += sum(col.get('hidden') in ('1', 'true') for col in root.iterfind('{*}cols/{*}col'))
+            for cell in root.iterfind('{*}sheetData/{*}row/{*}c'):
+                if cell.get('s') is not None:
+                    style_refs += 1
+                    max_style = max(max_style, index_value(cell.get('s')))
+                if cell.get('t') == 's':
+                    string_refs += 1
+                    max_string = max(max_string, index_value(cell.findtext('{*}v')))
+        del root, body
+    # The directory can list sheets before dictionaries. Bounds come from actual
+    # elements, never the declared count attributes or implicit style zero.
+    if max_style >= styles or max_string >= strings:
+        raise Unsafe('cell_reference')
+    if not count:
+        raise Unsafe('empty_inventory')
+    return dict(xml_digest=digest.hexdigest(), xml_bytes=size, xml_count=count,
+                shared_strings=strings, style_count=styles, shared_refs=string_refs, style_refs=style_refs,
+                rich_strings=rich, custom_formats=custom_formats, hidden_column_ranges=hidden_columns,
+                xml_merges=merges)
+
+
+def worksheet_proof(archive):
+    """Return names for the local reader and a proof for in-memory comparison only."""
+    raw = bounded_reader(archive)
+    unique = set(archive.namelist())
+
+    def read(path):
+        return xml(raw(path))
 
     paths = {n for n in unique if re.fullmatch(r'xl/worksheets/[^/\\:?#]+\.xml', n)}
     names = []

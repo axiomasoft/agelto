@@ -347,3 +347,47 @@ test('единый объект оригинала и представления
     Storage::shouldReceive('disk')->never();
     expect(app(AnalysisRepresentation::class)->text($f->run))->toBe($text);
 });
+
+test('чужая или неполная квитанция сохраняет карантин и не даёт разрешения обоим GC', function (): void {
+    $text = "[page:1]\nПротокол приёмки";
+    $f = new BlobRetentionFixture('ignore', $text, reversible: true);
+    $version = $f->version->id;
+    $sha = hash('sha256', $text);
+    $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text, 'txt');
+    $proof = app(DocumentIrProof::class);
+    expect($proof->publish($version, $sha, $sha, $ir))->toBeTrue();
+    $receipt = DB::table('prc_document_version_runtime_states')->where('document_version_id', $version)
+        ->where('namespace', DocumentIrProof::KEY);
+    $payload = json_decode($receipt->soleValue('payload'), true, flags: JSON_THROW_ON_ERROR);
+    $pressure = app(DocumentBackpressure::class);
+    config(['documents.retention.representations_enabled' => true, 'documents.backpressure.quarantine_bytes' => strlen($text)]);
+    $handler = 'documents.non_estimates';
+    $cleanup = app(CleanupPipeline::class);
+    $stale = [['version' => $version + 1], ['version' => (string) $version], ['schema' => 'document-ir/0'],
+        ['builder' => 'ir-builder/1.3'], ['digest' => null], ['digest' => 'bad']];
+    foreach ($stale as $patch) {
+        $receipt->update(['payload' => json_encode($patch + $payload, JSON_THROW_ON_ERROR)]);
+        expect($proof->recover($version, $sha, $sha))->toBeNull()
+            ->and($pressure->snapshot()->quarantineBytes)->toBe(strlen($text))
+            ->and($pressure->transferReady())->toBeFalse()
+            ->and($pressure->paused('prepare'))->toBeFalse();
+        $this->artisan('documents:blobs:gc')->expectsOutputToContain('eligible=0')->assertSuccessful();
+        $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+        $f->assertRetained();
+    }
+    $this->artisan('intel:ir:reconcile --pending')->expectsOutputToContain('"unresolved":1')->assertFailed();
+    $this->artisan('intel:ir:reconcile --pending --apply')->expectsOutputToContain('"repaired":1')->assertSuccessful();
+    expect($pressure->snapshot()->quarantineBytes)->toBe(0);
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=1')->assertSuccessful();
+    foreach ($stale as $patch) {
+        $receipt->update(['payload' => json_encode($patch + $payload, JSON_THROW_ON_ERROR)]);
+        expect($cleanup->run(only: [$handler])[$handler]->eligible)->toBe(0)
+            ->and($cleanup->run(only: [$handler], dryRun: false)[$handler]->deleted)->toBe(0);
+    }
+    expect($proof->verifyExisting($version, $sha, $sha))->toBeTrue()
+        ->and($cleanup->run(only: [$handler])[$handler]->eligible)->toBe(1)
+        ->and($cleanup->run(only: [$handler], dryRun: false)[$handler]->deleted)->toBe(1)
+        ->and($cleanup->run(only: [$handler], dryRun: false)[$handler]->deleted)->toBe(0)
+        ->and($proof->recover($version, $sha, $sha))->toBe($text);
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+});

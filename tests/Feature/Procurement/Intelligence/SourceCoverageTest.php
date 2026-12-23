@@ -9,6 +9,7 @@ use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
 use App\Models\Procurement\Document\Document;
 use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrIssues;
+use App\Repositories\Procurement\Intelligence\Ir\WorkbookBlocks;
 use App\Repositories\Procurement\Intelligence\Regions\RegionPlanRepository;
 use App\Repositories\Procurement\Intelligence\Regions\RegionReport;
 use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
@@ -19,6 +20,7 @@ use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
 use App\Services\Procurement\Intelligence\Ir\PreparedIrBytes;
 use App\Services\Procurement\Intelligence\Ir\ZipDocumentIr;
 use App\Services\Procurement\Intelligence\Ir\ZipTreeReader;
+use App\Services\Procurement\Intelligence\Regions\VorDimensions;
 use App\Services\Procurement\Prepare\Archive\ZipInventory;
 use App\Services\Procurement\Prepare\NativeEstimateParser;
 use App\Services\Procurement\Prepare\Tools\OfficeObjects;
@@ -30,6 +32,7 @@ use Tests\Support\ProcessCore\BlobRetentionFixture;
 use Tests\Support\ProcessCore\PrepareFixtures;
 use Tests\Support\ProcessCore\StoredDocumentFixtures;
 use Tests\Support\ProcessCore\StubPdfTools;
+use Tests\Support\ProcessCore\ToolContext;
 use Tests\Support\RefreshesIntelDatabase;
 use Tests\Support\WithoutTestTransaction;
 
@@ -314,7 +317,8 @@ test('для неизвестного формата сохранён адрес
         ->and(DB::table('prc_document_versions')->where('id', $version)->whereRaw("encode(content_hash,'hex')=?", [hash('sha256', $bytes)])->exists())->toBeTrue();
 });
 
-test('большая книга сохраняет адреса блоков в intel и требует исходную версию для повтора', function (): void {
+function largeCoverageWorkbook(): array
+{
     $path = tempnam(sys_get_temp_dir(), 'large');
     $output = tempnam(sys_get_temp_dir(), 'grid');
     try {
@@ -342,6 +346,18 @@ test('большая книга сохраняет адреса блоков в 
         app(DocumentIrProof::class)->verifyExisting($version, $sha, hash('sha256', $grid['text']));
         $reader = app(CurrentDocumentIr::class);
         $index = $store->get($sha)->meta['cell_index'];
+
+        return [$path, $output, $fixture, $version, $sha, $reader, $index, $envelope, $store, $part];
+    } catch (Throwable $e) {
+        unlink($path);
+        unlink($output);
+        throw $e;
+    }
+}
+
+test('большая книга возобновляет частный анализ без исходника и без чтения подтверждённого префикса', function (): void {
+    [$path, $output, $fixture, $version, $sha, $reader, $index, $envelope, $store, $part] = largeCoverageWorkbook();
+    try {
         $last = count($index['blocks']) - 1;
         $delivered = [];
         $reader->replayCells($version, $sha, $path, $last, static function (int $block, string $stream) use (&$delivered): void {
@@ -349,6 +365,52 @@ test('большая книга сохраняет адреса блоков в 
         });
         expect(array_keys($delivered))->toBe([$last])
             ->and($delivered[$last])->toContain('[3,"A8600","n","0",null,"11111111111111.99",null]');
+        config(['intel.ir.private_workbooks' => true]);
+        $private = WorkbookBlocks::forEnvelope($sha, $envelope);
+        $private->persist($path, $index);
+        $bad = ['source' => str_repeat('0', 64)] + $index;
+        expect(fn () => $private->persist($path, $bad))->toThrow(RuntimeException::class, 'Workbook index conflict.');
+        unlink($path);
+        $blocks = DB::connection('intel')->table('intel_workbook_blocks')->where('content_sha256', $sha);
+        $cells = (clone $blocks)->where('stream', 'cells');
+        expect($cells->count())->toBe($last + 1)
+            ->and($cells->pluck('ciphertext')->implode(''))->not->toContain('11111111111111.99')
+            ->and(implode('', iterator_to_array($reader->workbookXml($version, $sha, $part))))->toContain('A8600');
+        $cursor = DB::table('prc_workbook_cursors')->where('document_version_id', $version);
+        $record = static function (int $n, string $bytes) use ($version): void {
+            DB::table('prc_document_version_runtime_states')->insert([
+                'document_version_id' => $version, 'namespace' => 'test_block_'.$n,
+                'payload' => json_encode(['digest' => hash('sha256', $bytes)]), 'updated_at' => now(),
+            ]);
+        };
+        expect($reader->consumeWorkbook($version, $sha, 'audit/v1', $record))->toBeFalse();
+        // Break an already committed block. A second consumer must fail, the first can resume.
+        (clone $cells)->where('ordinal', 0)->update(['ciphertext' => (clone $cells)->where('ordinal', 1)->value('ciphertext')]);
+        expect(fn () => $reader->consumeWorkbook($version, $sha, 'audit/v2', $record))->toThrow(RuntimeException::class, 'Workbook block binding failed.')
+            ->and(fn () => $reader->consumeWorkbook($version, $sha, 'audit/v1', static function ($n, $bytes) use ($record): void {
+                $record($n, $bytes);
+                throw new RuntimeException('crash');
+            }))->toThrow(RuntimeException::class, 'crash')
+            ->and($cursor->soleValue('next_block'))->toBe(1);
+        for ($n = 1; $n <= $last; $n++) {
+            expect(app(CurrentDocumentIr::class)->consumeWorkbook($version, $sha, 'audit/v1', $record))->toBe($n === $last);
+        }
+        expect($reader->consumeWorkbook($version, $sha, 'audit/v1', $record))->toBeTrue()
+            ->and($cursor->soleValue('next_block'))->toBe($last + 1);
+        $store->redact($sha);
+        expect($blocks->exists())->toBeFalse()
+            ->and(fn () => $reader->consumeWorkbook($version, $sha, 'audit/v1', $record))->toThrow(RuntimeException::class);
+    } finally {
+        if (is_file($path)) {
+            unlink($path);
+        }
+        unlink($output);
+    }
+});
+
+test('старая квитанция блоков прекращает повтор при отзыве', function (): void {
+    [$path, $output, $fixture, $version, $sha, $reader, $index, $envelope, $store, $part] = largeCoverageWorkbook();
+    try {
         $delivered = [];
         $revoke = static function (int $block, string $data) use ($fixture, &$delivered): void {
             $delivered[] = $block;
@@ -361,4 +423,85 @@ test('большая книга сохраняет адреса блоков в 
         unlink($path);
         unlink($output);
     }
+});
+
+test('Prepare сохраняет закрытые словари и оформление книги только при явном включении', function (): void {
+    config(['intel.ir.private_workbooks' => true]);
+    $body = gzdecode(file_get_contents(resource_path('corpus/common/sources/RATE-XLSX-001.xlsx.gz')));
+    $sha = hash('sha256', $body);
+    $fixture = new PrepareFixtures($body, metadata: new SourceDocumentMetadata('rates.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
+    $context = $fixture->context();
+    $outcome = $fixture->handler(new StubPdfTools(1))->execute($fixture->input, $context);
+    expect(app(WorkFinalizer::class)->finish($context->lease(), $outcome)->status)->toBe(CompletionStatus::Applied);
+    $version = $fixture->input->documentVersionId;
+    $reader = app(CurrentDocumentIr::class);
+    $xml = static fn ($part) => implode('', iterator_to_array($reader->workbookXml($version, $sha, $part)));
+    expect($xml('xl/sharedStrings.xml'))->toContain('<si>')
+        ->and($xml('xl/styles.xml'))->toContain('cellXfs')
+        ->and($xml('xl/worksheets/sheet1.xml'))->toContain('mergeCell');
+    config(['intel.ir.private_workbooks' => false]);
+    expect(fn () => $xml('xl/styles.xml'))->toThrow(RuntimeException::class, 'Private workbook unavailable.');
+});
+
+test('из сохранённой книги повторно извлекаются относительные дни без дублирования и календарных дат', function (): void {
+    config(['intel.ir.schedule_replay' => true]);
+    $body = gzdecode(file_get_contents(resource_path('corpus/common/sources/TIME-XLSX-001.xlsx.gz')));
+    $fixture = new PrepareFixtures($body, metadata: new SourceDocumentMetadata('schedule.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
+    $context = $fixture->context();
+    $outcome = $fixture->handler(new StubPdfTools(1))->execute($fixture->input, $context);
+    expect(app(WorkFinalizer::class)->finish($context->lease(), $outcome)->status)->toBe(CompletionStatus::Applied);
+    $version = $fixture->input->documentVersionId;
+    $doc = Document::where('current_version_id', $version)->sole();
+    $args = ['--scope' => 'schedule', '--procurement-id' => (string) $doc->procurement_id];
+    $facts = DB::table('prc_schedule_intervals')->where('document_version_id', $version)->orderBy('source_address');
+    $this->artisan('intel:replay:from-ir', $args + ['--dry-run' => true])->assertSuccessful();
+    expect($facts->count())->toBe(0);
+    $this->artisan('intel:replay:from-ir', $args)->assertSuccessful();
+    $this->artisan('intel:replay:from-ir', $args)->assertSuccessful();
+    $gold = json_decode(file_get_contents(resource_path('corpus/schedules/TIME-XLSX-001.json')), true, flags: JSON_THROW_ON_ERROR);
+    $expected = $gold['regions'][0];
+    expect($facts->count())->toBe(2);
+    foreach ($facts->get() as $i => $row) {
+        expect($row->region_address)->toBe($expected['addresses'][0])
+            ->and(['address' => $row->source_address, 'name' => $row->activity, 'first_day' => $row->first_day,
+                'last_day' => $row->last_day, 'days' => $row->days])->toBe($expected['rows'][$i]);
+    }
+    $report = app(RegionReport::class)->read($doc);
+    $schedule = collect($report['regions'])->firstWhere('analyzer', 'schedule');
+    expect($schedule['sources'])->toBe(['sheet:1!A3:D3', 'sheet:1!A4:D4'])
+        ->and($schedule['fact_kinds'])->toBe(['relative_days'])
+        ->and(json_encode($report, JSON_UNESCAPED_UNICODE))->not->toContain('Сдача макета');
+    (clone $facts)->where('first_day', 1)->update(['activity' => 'invalid']);
+    $report = app(RegionReport::class)->read($doc);
+    expect(collect($report['regions'])->firstWhere('analyzer', 'schedule')['current'])->toBeFalse();
+    app(IntelTakedownRepository::class)->recordTakedown($doc->procurement_id, now()->startOfMonth()->toDateString());
+    $facts->delete();
+    $this->artisan('intel:replay:from-ir', $args)->assertSuccessful();
+    expect($facts->exists())->toBeFalse();
+});
+
+test('ВОР сверяет обе размерности со скрытым листом при повторе без цен и без исходника', function (): void {
+    $file = tempnam(sys_get_temp_dir(), 'vor');
+    try {
+        file_put_contents($file, gzdecode(file_get_contents(resource_path('corpus/estimates/sources/EST-XLSX-VOR-004.xlsx.gz'))));
+        $grid = app(TextGridRenderer::class)->render($file, 'xlsx', execution: ToolContext::make(), allowRust: false);
+        expect($grid)->toBeArray();
+    } finally {
+        unlink($file);
+    }
+    $inspect = static fn ($input) => VorDimensions::inspect(app(DocumentIrBuilder::class)
+        ->build(RepresentationKind::TextGrid, $input['text'], 'xlsx', meta: $input));
+    $tables = $inspect($grid);
+    $gold = json_decode(file_get_contents(resource_path('corpus/mixed_packages/EST-XLSX-VOR-004.json')), true, flags: JSON_THROW_ON_ERROR);
+    expect($tables)->toHaveCount(1)
+        ->and($tables[0]['addresses'])->toBe($gold['regions'][0]['addresses'])
+        ->and($tables[0]['rows'])->toHaveCount(41);
+    foreach ($tables[0]['rows'] as $i => $row) {
+        $expected = $gold['regions'][0]['rows'][$i];
+        $expected['quantity'] = (string) $expected['quantity'];
+        $n = $i + 2;
+        expect($row)->toBe($expected + ['dimensions' => ["sheet:2!B$n", "sheet:2!C$n"]]);
+    }
+    $grid['workbook_manifest']['source_sheets'][1]['extra'][4][2] = '99';
+    expect($inspect($grid))->toBe([]);
 });

@@ -53,10 +53,16 @@ if __name__ == '__main__' and sys.argv[2:] == ['--inputs']:
     sys.exit()
 
 
-def cell_match(value, event):
+def cell_match(value, event, *, shared=None, style=0, raw=None):
     if event is None:
         return False
-    _, _, kind, _, formula, literal, _ = event
+    _, _, kind, observed_style, formula, literal, _ = event
+    if observed_style != str(style):
+        return False
+    if shared is not None:
+        return kind == 's' and literal == str(shared) and formula is None
+    if raw is not None:
+        return kind == 'n' and literal == raw and formula == (value.get('formula') if isinstance(value, dict) else None)
     if isinstance(value, dict):
         if 'error' in value:
             return kind == 'e' and literal == value['error'] and formula is None
@@ -75,6 +81,7 @@ def structure(source, gold):
     """Compare physical addresses and their payloads separately, in source order."""
     ir = source.get('ir', {})
     parts, values, numbers, geometry, cells_word, outside = [], [], [], [], [], 0
+    shared, styles = [], []
     inventory = source.get('inventory')
     records = inventory.get('parts', []) if isinstance(inventory, dict) else ir.get('parts', [])
     xml = ir.get('xml') or {}
@@ -101,10 +108,23 @@ def structure(source, gold):
                          and merges == part['merged'] and hidden_rows == part.get('hidden_rows', [])
                          and hidden_cols == part.get('hidden_columns', []))
             cells = {e[1]: e for e in events if e[0] == 'cell'}
+            grid = next((p['rows'] for p in ir.get('parts', []) if p['address'] == address), {})
             for row, columns in part['rows'].items():
                 for column, value in enumerate(columns):
                     if value is not None:
-                        values.append(present and cell_match(value, cells.get(chr(65+column) + row)))
+                        coordinate = chr(65+column) + row
+                        index = part.get('shared_refs', {}).get(coordinate)
+                        style = part.get('styles', {}).get(coordinate, 0)
+                        raw = part.get('raw_numbers', {}).get(coordinate)
+                        event = cells.get(coordinate)
+                        values.append(present and cell_match(value, event, shared=index, style=style, raw=raw))
+                        if index is not None:
+                            resolved = grid.get(row, {}).get(str(column+1)) if grid else None
+                            if not grid and ir.get('supplement'):
+                                resolved = ir['supplement'].get(str(i+1), {}).get(row, {}).get(str(column+1))
+                            shared.append(values[-1] and resolved == gold['shared_strings'][index])
+                        if style:
+                            styles.append(present and event is not None and event[3] == str(style))
                         if isinstance(value, (float, int)) or isinstance(value, dict) and value.get('cache') is not None:
                             numbers.append(values[-1])
         elif 'blocks' in part:
@@ -139,6 +159,7 @@ def structure(source, gold):
     links = Counter(map(tuple, gold.get('links', [])))
     found = Counter(map(tuple, ir.get('links', [])))
     return (counts(parts, 'parts') | counts(values, 'values') | counts(numbers, 'numeric_values')
+            | counts(shared, 'resolved_strings') | counts(styles, 'style_refs')
             | counts(cells_word, 'word_cells') | counts(geometry, 'geometry')
             | {'outside_grid': outside, 'links': sum((links & found).values()),
                'links_expected': sum(links.values()), 'links_fp': sum((found - links).values())})
@@ -188,7 +209,8 @@ def scalar_equal(value, observed):
 def facts(ir, gold):
     """No credit for a correct price in a different row or in a neighbouring hypothesis."""
     matched, numeric, expected, actual = Counter(), [], Counter(), Counter()
-    sets = {'estimate': ir.get('estimates', []), 'contract_draft': ir.get('contracts', [])}
+    resources = []
+    sets = {'estimate': ir.get('estimates', []), 'contract_draft': ir.get('contracts', []), 'schedule': ir.get('schedules', [])}
     for kind, analyzed in sets.items():
         actual[kind] = sum(len(table['rows']) for table in analyzed)
         for a in gold:
@@ -197,6 +219,12 @@ def facts(ir, gold):
             for i, region in enumerate(a['regions']):
                 table = analyzed[i] if i < len(analyzed) else {}
                 rows = table.get('rows', []) if table.get('addresses') == region['addresses'] else []
+                if kind == 'estimate':
+                    actual_resources = table.get('resources', []) if table.get('addresses') == region['addresses'] else []
+                    for n, resource in enumerate(region.get('resources', [])):
+                        got = actual_resources[n] if n < len(actual_resources) else {}
+                        resources.append(any(r['address'] == resource['owner'] for r in rows)
+                                         and all(scalar_equal(v, got.get(k)) for k, v in resource.items()))
                 for j, row in enumerate(region['rows']):
                     observed = rows[j] if j < len(rows) else {}
                     if observed and kind == 'contract_draft':
@@ -207,7 +235,7 @@ def facts(ir, gold):
                                    if type(value) in (int, float))
                     matched[kind] += same and all(scalar_equal(v, observed.get(k)) for k, v in row.items())
     return {k + suffix: count[k] for k in sets for count, suffix in
-            ((matched, ''), (expected, '_expected'), (actual, '_found'))} | counts(numeric, 'numbers')
+            ((matched, ''), (expected, '_expected'), (actual, '_found'))} | counts(numeric, 'numbers') | counts(resources, 'resources')
 
 
 def native_materials(ir, gold):
@@ -339,14 +367,28 @@ def score(fixture, source, replay):
     result.update(structure(source, gold))
     result.update(region_score(ir.get('plan', []), analyses))
     result.update(facts(ir, analyses))
+    for label, content in (('preview', ir), ('replay_preview', recovered)):
+        candidate = facts(content | {'estimates': content.get('preview', [])}, analyses)
+        result[label] = candidate['estimate']
+        result[label + '_expected'] = candidate['estimate_expected']
+        # Keep unpriced checks separate from the admission and publication metrics.
+        unpriced = [a | {'regions': [r for r in a['regions'] if r['rows'] and all(
+            set(row) == {'address', 'name', 'unit', 'quantity'} for row in r['rows'])]}
+                    for a in analyses if a['analyzer'] == 'estimate']
+        quantities = facts({'estimates': content.get('quantities', [])}, unpriced)
+        result[label + '_quantities_expected'] = quantities['estimate_expected']
+        result[label + '_quantities'] = quantities['estimate']
+        result[label + '_quantities_found'] = quantities['estimate_found']
     result.update(native_materials(ir, gold))
     result.update(audit_arithmetic(recovered))
     result.update(archive_replay(source, recovered, gold, fixture['source_format']))
     result.update(flow_replay(recovered, analyses, fixture['source_format']))
     replayed = facts(recovered, analyses)
-    for key in ('estimate', 'contract_draft', 'numbers'):
+    for key in ('estimate', 'contract_draft', 'schedule', 'numbers', 'resources'):
         result['replay_' + key] = replayed[key]
         result['replay_' + key + '_expected'] = replayed[key + '_expected']
+    if source.get('workbook') != replay.get('workbook'):
+        raise ValueError('private workbook digest mismatch')
     status = replay_status(ir, recovered)
     result.update(replay=status, empty_plan=int(status == 'same' and not any(r['analyzer'] != 'unknown' for r in ir['plan'])),
                   bytes_same=int(status == 'same' and recovered['bytes']),

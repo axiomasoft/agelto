@@ -34,7 +34,7 @@ common=(--rm --pull never -v "$socket:/var/run/postgresql" --tmpfs "/var/www/htm
     -e DB_HOST=/var/run/postgresql -e DB_DATABASE=main_fixture -e DB_USERNAME=fixture -e DB_PASSWORD=fixture
     -e INTEL_DB_HOST=/var/run/postgresql -e INTEL_DB_USERNAME=fixture -e INTEL_DB_PASSWORD=fixture
     -e INTEL_IR_GROUP_FRAMES=true -e HOME=/tmp -e PROXYMA_WIRE_DIGEST_KEY=core-test-only-deterministic-wire-digest-key)
-for path in app config database tests resources scripts routes; do
+for path in app vendor config database tests resources scripts routes; do
     common+=(-v "$PWD/$path:/var/www/html/$path:ro")
 done
 source_args=("${common[@]}" --network "container:$pg" -e REDIS_HOST=127.0.0.1 -e INTEL_DB_DATABASE=intel_synthesis_source --entrypoint php "$image")

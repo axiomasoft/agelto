@@ -16,7 +16,6 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\Admission\AdmissionSnapshot;
 use App\Services\Procurement\Document\Admission\DiskBudget;
 use App\Services\Procurement\Document\AutomaticDownloadPolicy;
-use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Process\Diagnostics\StageQueueInspector;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Illuminate\Support\Facades\Cache;
@@ -46,7 +45,7 @@ final readonly class DocumentBackpressure
 
         return $this->consumersReady()
             && LedgerRow::one('SELECT 1 WHERE ('.DocumentAccessReadRepository::DOWNLOAD_UNPAUSED_SQL.')'.$check,
-                $quarantine > 0 ? [DocumentIrEnvelope::BUILDER_VERSION, $quarantine] : []) !== null;
+                $quarantine > 0 ? [$quarantine] : []) !== null;
     }
 
     public function paused(string $lane): bool
@@ -211,7 +210,6 @@ final readonly class DocumentBackpressure
             $bytes = '('.DocumentHolds::quarantineBytes().')';
             $sql .= ', '.($report ? $bytes : 'CASE WHEN ('.DocumentAccessReadRepository::DOWNLOAD_UNPAUSED_SQL.
                 ') THEN '.$bytes.' ELSE 0 END').' AS quarantine_bytes';
-            $bindings[] = DocumentIrEnvelope::BUILDER_VERSION;
         }
         if ($maxDownloaded > 0 || $report) {
             $sql .= ', (SELECT count(*) FROM (SELECT 1 '.self::DOWNLOADED.' LIMIT ?) buf) AS downloaded';

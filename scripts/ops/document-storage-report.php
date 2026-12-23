@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Repositories\Procurement\Document\Admission\DocumentHolds;
 use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
-use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
@@ -36,7 +35,7 @@ $groups = DB::connection('pgsql')->select(<<<'SQL'
     WHERE b.evicted_at IS NULL
     GROUP BY 1 ORDER BY 1
     SQL);
-$bytes = DB::connection('pgsql')->scalar(DocumentHolds::quarantineBytes(), [DocumentIrEnvelope::BUILDER_VERSION]);
+$bytes = DB::connection('pgsql')->scalar(DocumentHolds::quarantineBytes());
 $limit = config()->integer('documents.backpressure.quarantine_bytes');
 echo json_encode([
     'guard_disk' => config()->boolean('documents.backpressure.guard_disk'),

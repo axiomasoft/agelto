@@ -6,6 +6,10 @@ status: living
 
 # Несколько назначений одного документа · 23.12.2026
 
+[Новый прогон и ограничения](workbook-recovery.md) · [Публикация и повтор](region-checkpoints.md) · [Совместимость OpenSpout](openspout-compatibility.md)
+
+## Предыдущий прогон до обновления зависимостей
+
 [Конвейер](document-pipeline.md) · [Матрица источников](universal-matrix.md) · [Измерения структуры и фактов](universal-measurement.md) · [Повторный отбор без сети](runbooks/corpus-discovery.md) · [Проверка 32 реальных книг](universal-round2.md)
 
 Проверки проводились в отдельном Process Core и в одноразовых БД с кодом рабочей папки. Установленный стенд ЕИС остаётся на `local-dba6a3545-p4`. Маршрутизация `intel.ir.region_dispatch` по умолчанию выключена. Для эксперимента нужны миграция `2026_12_23_100000_create_document_analysis_regions`, чтение и запись intel, `intel.ir.enabled` и регистрация анализаторов. ТЗ требует `ai.tech_spec_extraction_enabled` и допуска закупки в пилот. Договор требует `ai.contract_draft_extraction_enabled`. Вызов модели в тестах заменён локальным WireFixture. Для недоверенных XLSX и ODS действует ограничение OpenSpout 4.33.0, GHSA-84qc-g7hh-cwgg. Корпус запускается только на проверенных материалах.

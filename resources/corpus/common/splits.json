@@ -74,5 +74,17 @@
     "members": [
       "MAT-GGE-001"
     ]
+  },
+  "shared-rate": {
+    "split": "tune",
+    "members": [
+      "RATE-XLSX-001"
+    ]
+  },
+  "deadline-not-estimate": {
+    "split": "tune",
+    "members": [
+      "TIME-XLSX-001"
+    ]
   }
 }

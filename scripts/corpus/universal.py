@@ -58,7 +58,28 @@ def load_body(root, item, legacy):
     return body
 
 
-def verify_sheets(z, parts):
+def verify_dictionary(z, gold):
+    shared = gold.get('shared_strings', [])
+    require(bool(shared) == ('xl/sharedStrings.xml' in z.namelist()), 'shared strings')
+    if not shared:
+        return
+    sst = ET.fromstring(z.read('xl/sharedStrings.xml'))
+    items = sst.findall('{*}si')
+    require([''.join(t.text for t in si.iterfind('.//{*}t')) for si in items] == shared, 'shared strings')
+    runs = {str(i): [[r.findtext('{*}t'), r.find('{*}rPr/{*}b') is not None]
+                     for r in si.findall('{*}r')] for i, si in enumerate(items) if si.find('{*}r') is not None}
+    require(runs == gold.get('rich_runs', {}), 'rich runs')
+    require(int(sst.get('uniqueCount')) == len(set(shared)) == len(items)
+            and int(sst.get('count')) == sum(len(p['shared_refs']) for p in gold['parts']), 'string count')
+    styles = ET.fromstring(z.read('xl/styles.xml'))
+    formats = {item.get('numFmtId'): item.get('formatCode') for item in styles.findall('{*}numFmts/{*}numFmt')}
+    indices = [int(item.get('numFmtId')) for item in styles.findall('{*}cellXfs/{*}xf')]
+    require(formats == gold['num_formats'] and indices == gold['style_num_formats'], 'number formats')
+
+
+def verify_sheets(z, structure):
+    verify_dictionary(z, structure)
+    parts = structure['parts']
     sheets = ET.fromstring(z.read('xl/workbook.xml')).findall('.//{*}sheet')
     require(len(sheets) == len(parts), 'sheet count')
     for i, (sheet, gold) in enumerate(zip(sheets, parts), 1):
@@ -72,6 +93,11 @@ def verify_sheets(z, parts):
         require((hidden, cols) == (gold.get('hidden_rows', []), gold.get('hidden_columns', [])), 'hidden')
         cells = {chr(65 + c) + r: v for r, values in gold['rows'].items()
                  for c, v in enumerate(values) if v is not None}
+        shared = gold.get('shared_refs', {})
+        styles = gold.get('styles', {})
+        raw = gold.get('raw_numbers', {})
+        require((shared.keys() | styles.keys() | raw.keys()) <= cells.keys(), 'orphan cell metadata')
+        require([row.get('r') for row in xml.findall('{*}sheetData/{*}row')] == list(gold['rows']), 'row order')
         for e in xml.iterfind('.//{*}c'):
             address = e.get('r')
             require(address in cells, f'unexpected cell {address}')
@@ -91,6 +117,17 @@ def verify_sheets(z, parts):
                 value = str(v)
                 if isinstance(v, str):
                     expected_kind = 'inlineStr'
+            if address in shared:
+                index = shared[address]
+                require(expected_kind == 'inlineStr' and 0 <= index < len(structure['shared_strings'])
+                        and structure['shared_strings'][index] == value, 'shared value ' + address)
+                expected_kind, value = 's', str(index)
+            if address in raw:
+                require(expected_kind == 'n' and Decimal(raw[address]) == Decimal(value), 'raw number ' + address)
+                value = raw[address]
+            style = styles.get(address, 0)
+            require(0 <= style < len(structure.get('style_num_formats', [0]))
+                    and e.get('s', '0') == str(style), 'style ' + address)
             actual = e.findtext('{*}is/{*}t') if kind == 'inlineStr' else e.findtext('{*}v')
             require((kind, actual, e.findtext('{*}f')) == (expected_kind, value, formula), address)
         require(not cells, f'missing {list(cells)}')
@@ -156,7 +193,7 @@ def verify_source(fmt, body, gold, entries):
     parts = gold['parts']
     if fmt == 'xlsx':
         with zipfile.ZipFile(io.BytesIO(body)) as z:
-            verify_sheets(z, parts)
+            verify_sheets(z, gold)
     elif fmt == 'pdf':
         verify_pdf(body, parts)
     elif fmt == 'zip':
@@ -179,10 +216,21 @@ def verify_source(fmt, body, gold, entries):
         else:
             with zipfile.ZipFile(io.BytesIO(body)) as z:
                 document = ET.fromstring(z.read('word/document.xml')).find('{*}body')
-            rows = [[''.join(c.itertext()) for c in r.findall('{*}tc')]
-                    for r in document.findall('{*}tbl/{*}tr')]
-            require(parts[0]['tables'] == [{'start_block': 2, 'rows': rows}], 'table rows')
-            lines = [''.join(document[0].itertext()), *[' '.join(r) for r in rows], ''.join(document[2].itertext())]
+            # The synthetic writer uses explicit hard page breaks, never layout guesses.
+            require(len(document) == len(parts) * 4 - 1, 'page count')
+            for n, part in enumerate(parts):
+                offset = 4 * n
+                if n:
+                    br = document[offset-1].find('.//{*}br')
+                    require(br is not None and list(br.attrib.values()) == ['page'], 'page break')
+                rows = [[''.join(c.itertext()) for c in r.findall('{*}tc')]
+                        for r in document[offset+1].findall('{*}tr')]
+                require(part['tables'] == [{'start_block': 2, 'rows': rows}], 'table rows')
+                lines = [''.join(document[offset].itertext()), *[' '.join(r) for r in rows],
+                         ''.join(document[offset+2].itertext())]
+                require(part['address'] == f'page:{n+1}'
+                        and part['blocks'] == [[None, None, s] for s in lines], 'text order')
+            return
         require(len(parts) == 1 and parts[0]['address'] == 'page:1'
                 and parts[0]['blocks'] == [[None, None, s] for s in lines], 'text order')
     else:
@@ -203,6 +251,9 @@ def locations(gold):
                 loc[addr] = {addr}
                 if kind == 'block':
                     values[addr] = [p['blocks'][i][2]]
+        for table in p.get('tables', []):
+            for i, cells in enumerate(table['rows'], table['start_block']):
+                values[f'{key}/block:{i}'] = cells
         if 'rows' in p:
             for r, row in p['rows'].items():
                 for i, v in enumerate(row):
@@ -234,20 +285,58 @@ def verify_details(row, values):
             if token == 'руб.':
                 token = 'руб'
             require(any(token in s for s in strings), f"{key} at {row['address']}")
-    tokens = {Decimal(num) for s in strings for num in re.findall(r'-?\d+(?:\.\d+)?', s)}
+    tokens = {Decimal(num.replace(' ', '').replace(',', '.')) for s in strings
+              for num in re.findall(r'-?\d+(?: \d{3})*(?:[.,]\d+)?', s)}
     for key, target in row.items():
         if key == 'additional_cost':
             continue
         for value in target if isinstance(target, list) else [target]:
-            if type(value) in (int, float):
+            if type(value) in (int, float, Decimal):
                 require(Decimal(str(value)) in tokens, f"{key} at {row['address']}")
     if 'is_return' in row:
         require(str(row['is_return']).lower() in strings, 'return flag')
 
 
+def verify_columns(row, region, resolve, values):
+    columns = region.get('columns')
+    if columns is None:
+        return
+    span = resolve(row['address'])
+    sheet, line = row['address'].split('!')
+    number = re.match(r'[A-Z]+([0-9]+)', line)[1]
+    for key, column in columns.items():
+        cell = f'{sheet}!{column}{number}'
+        require(cell in span and key in row, f'{key} outside row at {cell}')
+        token = values[cell][0]
+        value = row[key]
+        if type(value) in (int, float):
+            require(type(token) in (int, float) and Decimal(str(token)) == Decimal(str(value)), cell)
+        else:
+            require(value == token, cell)
+
+
+def amount(row):
+    def dec(key):
+        return Decimal(str(row[key]))
+
+    if 'base_price' in row:
+        require(dec('base_price') * dec('quantity') == dec('base_amount'), row['address'])
+        value = dec('base_amount') * dec('index')
+    elif 'price' in row:
+        value = dec('quantity') * dec('price')
+    elif 'rate' in row:
+        value = dec('days') * dec('rate')
+    else:
+        return Decimal(0)
+    require(value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) == dec('amount'), row['address'])
+    return dec('amount')
+
+
 def verify_facts(gold, analyses):
     resolve, values = locations(gold)
     links = gold.get('links', [])
+    names = {part['name']: part['address'] for part in gold['parts'] if 'rows' in part}
+    require(len(names) == sum('rows' in p for p in gold['parts']), 'duplicate sheet name')
     for p in gold['parts']:
         for row_num, cells in p.get('rows', {}).items():
             for col, value in enumerate(cells):
@@ -259,13 +348,9 @@ def verify_facts(gold, analyses):
                     require(not targets and any(g['address'] == cell for g in gold['gaps']), 'unresolved formula')
                     continue
                 formula = value['formula']
-                directed = re.fullmatch(r"'([^']+)'!([A-Z][0-9]+)", formula)
-                if directed:
-                    parents = [q['address'] for q in gold['parts'] if q['name'] == directed[1]]
-                    require(len(parents) == 1 and targets == [parents[0] + '!' + directed[2]], cell)
-                else:
-                    refs = re.findall(r'[A-Z][0-9]+', formula)
-                    require(targets == [p['address'] + '!' + r for r in refs], cell)
+                refs = re.findall(r"(?:'([^']+)'!)?([A-Z][0-9]+)", formula)
+                require(all((name or p['name']) in names for name, _ in refs), 'unknown sheet')
+                require(targets == [names[name or p['name']] + '!' + addr for name, addr in refs], cell)
                 # Independent arithmetic on literals and caches. Never evaluate formula text.
                 nums = [Decimal(str(values[b][0])) for b in targets]
                 if len(nums) == 1:
@@ -305,11 +390,10 @@ def verify_facts(gold, analyses):
                     verify_details(fact, span)
                 if 'same_as' in row:
                     resolve(row['same_as'])
-                if 'price' in row or 'rate' in row:
-                    x, y = ('quantity', 'price') if 'price' in row else ('days', 'rate')
-                    value = Decimal(str(row[x])) * Decimal(str(row[y]))
-                    require(value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) == Decimal(str(row['amount'])), addr)
-                    subtotal += Decimal(str(row['amount']))
+                verify_columns(row, region, resolve, values)
+                subtotal += amount(row)
+                if 'first_day' in row:
+                    require(row['days'] == row['last_day'] - row['first_day'] + 1 > 0, addr)
                 if 'subtotal' in row:
                     require(subtotal == row['subtotal'], addr)
                 if 'opening' in row:
@@ -317,6 +401,21 @@ def verify_facts(gold, analyses):
                 if row.get('summary'):
                     for key in ('cumulative', 'year', 'delta'):
                         require(row[key] == sum(r[key] for r in region['rows'] if not r.get('summary')), addr)
+            if 'total_address' in region:
+                addr = region['total_address']
+                require(resolve(addr) <= cells, 'total address')
+                verify_details({'address': addr, 'subtotal': subtotal}, values[addr])
+            owners = [row['address'] for row in region['rows']]
+            for resource in region.get('resources', []):
+                addr = resource['address']
+                sheet, line = addr.split('!')
+                prior = [r for r in owners if r.startswith(sheet + '!')
+                         and int(re.search(r'!(?:[A-Z]+)([0-9]+)', r)[1]) < int(re.search(r'[0-9]+', line)[0])]
+                require(prior and prior[-1] == resource['owner'], 'resource owner')
+                require(resolve(addr) <= cells, addr)
+                verify_details(resource, [v for cell in resolve(addr) for v in values.get(cell, [])])
+                verify_columns(resource, region, resolve, values)
+                amount(resource)
             total += subtotal
         if 'total' in a:
             require(total == Decimal(str(a['total'])), 'wrong total')

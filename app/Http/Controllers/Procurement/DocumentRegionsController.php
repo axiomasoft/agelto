@@ -32,6 +32,8 @@ final class DocumentRegionsController extends Controller
         // документы исключаются до фильтрации, даже если SHA совпадает.
         $role = $request->query('analyzer');
         abort_if($role !== null && (! is_string($role) || ! preg_match('/^[a-z_]{1,32}$/D', $role)), 422);
+        $kind = $request->query('fact_kind');
+        abort_if($kind !== null && (! is_string($kind) || ! preg_match('/^[a-z_]{1,64}$/D', $kind)), 422);
         $page = $request->integer('page', 1);
         abort_unless($page > 0 && $page <= 10000, 422);
         $records = DocumentResource::ownerVisibilityQuery()
@@ -44,7 +46,11 @@ final class DocumentRegionsController extends Controller
                 continue;
             }
             $item = $candidate->id === $record->id ? $report : $reports->read($candidate);
-            if ($item === null || ($role !== null && ! in_array($role, array_column($item['regions'], 'analyzer'), true))) {
+            if ($item === null) {
+                continue;
+            }
+            if (($role !== null || $kind !== null) && ! array_any($item['regions'], static fn (array $region): bool => ($role === null || $role === $region['analyzer'])
+                && ($kind === null || ($region['current'] && in_array($kind, $region['fact_kinds'], true))))) {
                 continue;
             }
             $documents[] = ['document' => $candidate->id, ...$item];

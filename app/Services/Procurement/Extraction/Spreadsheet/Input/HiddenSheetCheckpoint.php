@@ -74,8 +74,7 @@ final readonly class HiddenSheetCheckpoint
             throw new RuntimeException('Недопустимая книга.');
         }
 
-        $options = new Options;
-        $options->SHOULD_PRESERVE_EMPTY_ROWS = true;
+        $options = new Options(SHOULD_PRESERVE_EMPTY_ROWS: true);
         $reader = new Reader($options);
         $reader->open($path);
         try {
@@ -94,8 +93,8 @@ final readonly class HiddenSheetCheckpoint
                     if ($row * 16384 <= $last) {
                         continue;
                     }
-                    foreach ($record->getCells() as $index => $cell) {
-                        if ($index < 0 || $index >= 16384) {
+                    foreach ($record->cells as $index => $cell) {
+                        if ($index >= 16384) {
                             throw new RuntimeException('Недопустимый номер столбца.');
                         }
                         $coordinate = ($row - 1) * 16384 + $index + 1;

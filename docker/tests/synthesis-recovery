@@ -38,7 +38,13 @@ done
 start_trial --network-alias trial-pg --tmpfs /var/lib/postgresql:size=1g \
     -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD=fixture agelto_postgres:19-partman
 pg=${containers[0]}
-start_trial --entrypoint sleep -e SYNTHESIS_FIXTURE=isolated -e APP_ENV=local \
+# Only source paths are mounted. Dependencies and runtime remain isolated in the container.
+start_trial --entrypoint sleep --tmpfs /probe:size=1m,nr_inodes=64 \
+    -v "$PWD/app:/var/www/html/app:ro" -v "$PWD/config:/var/www/html/config:ro" \
+    -v "$PWD/database/migrations:/var/www/html/database/migrations:ro" \
+    -v "$PWD/scripts/ops/measure-ir.php:/var/www/html/scripts/ops/measure-ir.php:ro" \
+    -v "$PWD/docker/tests/synthesis-pressure.php:/pressure.php:ro" -e INTEL_IR_ENABLED=true \
+    -e SYNTHESIS_FIXTURE=isolated -e APP_ENV=local \
     -e APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= -e CACHE_STORE=array -e LOG_CHANNEL=stderr \
     -e DB_HOST=trial-pg -e DB_DATABASE=synthesis_receipt -e DB_USERNAME=fixture -e DB_PASSWORD=fixture \
     -e PROXYMA_WIRE_DIGEST_KEY=core-test-only-deterministic-wire-digest-key \
@@ -53,6 +59,22 @@ done
 docker exec "$pg" createdb -U fixture synthesis_receipt
 docker exec "$php" php artisan migrate --force --quiet
 docker exec "$php" php /receipt.php
+docker exec "$php" php /pressure.php
+measure_db() {
+    local label=$1 database=$2 start=$3
+    docker exec "$pg" psql -X -U fixture -d "$database" -Atc "SELECT json_build_object(
+        'stage','$label','db',current_database(),'database_bytes',pg_database_size(current_database()),
+        'wal_bytes',pg_wal_lsn_diff(pg_current_wal_insert_lsn(),'$start'),
+        'temp_bytes', (SELECT temp_bytes FROM pg_stat_database WHERE datname=current_database()),
+        'relations_bytes',sum(pg_total_relation_size(relid)), 'indexes_bytes',sum(pg_indexes_size(relid)))
+        FROM pg_stat_user_tables WHERE relname IN ('prc_documents','prc_document_versions',
+        'prc_document_version_runtime_states','prc_document_representations','prc_document_blobs','intel_document_ir')"
+    docker exec "$php" sh -ec 'grep "^usage_usec " /sys/fs/cgroup/cpu.stat; cat /sys/fs/cgroup/memory.peak'
+    docker exec "$pg" df -B1 --output=used,iused -- /var/lib/postgresql
+}
+wal_position() {
+    docker exec "$pg" psql -X -U fixture -Atc 'SELECT pg_current_wal_insert_lsn()'
+}
 for mode in single group; do
     db=intel_synthesis_bench_$mode
     docker exec "$pg" createdb -U fixture "$db"
@@ -63,6 +85,8 @@ for mode in single group; do
         (require "bootstrap/app.php")->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
         (require "database/migrations/intel/2026_12_21_000007_create_intel_document_ir_table.php")->up();'
     for round in 1 2; do
+        start=$(wal_position)
+        measure_db "before-$round" "$db" "$start"
         echo "$mode round $round"
         pids=()
         for i in {0..7}; do
@@ -76,22 +100,31 @@ print(json.dumps(row))' "$i" "$round" &
             pids+=($!)
         done
         for pid in "${pids[@]}"; do wait "$pid"; done
+        measure_db "after-$round" "$db" "$start"
         docker exec "$pg" psql -U fixture -d "$db" -Atc "SELECT count(*),sum(ir_bytes_compressed),
             pg_total_relation_size('intel_document_ir'),pg_indexes_size('intel_document_ir') FROM intel_document_ir"
     done
 done
 for stage in fill drain; do
     if [[ $stage == fill ]]; then
+        core=synthesis_receipt
         offset=0
         db=intel_synthesis_bench_group
     else
         docker stop "$cache" "$silo" >/dev/null
+        core=synthesis_core_restore
+        start=$(wal_position)
+        docker exec "$pg" createdb -U fixture "$core"
+        docker exec "$pg" pg_dump -U fixture -Fc synthesis_receipt |
+            docker exec -i "$pg" pg_restore --exit-on-error -U fixture -d "$core"
+        measure_db restored "$core" "$start"
         docker exec "$pg" createdb -U fixture intel_synthesis_restore
         docker exec "$pg" pg_dump -U fixture -Fc intel_synthesis_bench_group |
             docker exec -i "$pg" pg_restore --exit-on-error -U fixture -d intel_synthesis_restore
+        docker exec -e "DB_DATABASE=$core" -e INTEL_DB_DATABASE=intel_synthesis_restore "$php" php /trial.php offline
         for i in 0 1; do
             docker run --rm --pull never --network none -v "${volumes[i]}:/src:ro" -v "${volumes[i+2]}:/dst" \
-                --entrypoint sh "$redis_image" -ec 'du -sk /src; cp -a /src/. /dst/'
+                --entrypoint sh "$image" -ec 'du -s -B1 /src; du --inodes -s /src; cp -a /src/. /dst/'
         done
         offset=2
         db=intel_synthesis_restore
@@ -106,7 +139,7 @@ for stage in fill drain; do
             [[ $(docker exec "$cache" redis-cli ping) == PONG ]]; then break; fi
         sleep 1
     done
-    probe=(docker exec -e "INTEL_DB_DATABASE=$db" "$php" php /trial.php)
+    probe=(docker exec -e "DB_DATABASE=$core" -e "INTEL_DB_DATABASE=$db" "$php" php /trial.php)
     if [[ $stage == drain ]]; then
         # Later probes and the final drain require the original queue depth and order.
         for alias in trial-pg trial-redis trial-silo; do
@@ -119,6 +152,9 @@ for stage in fill drain; do
             expect_trial_failure drain "$alias"
             docker network connect --alias "$alias" "$net" "$service"
         done
+        "${probe[@]}" stale
+        expect_trial_failure drain 'Restored core receipt and IR disagree'
+        "${probe[@]}" reissue
         "${probe[@]}" remove
         expect_trial_failure drain NoSuchKey
         "${probe[@]}" damage
@@ -126,5 +162,8 @@ for stage in fill drain; do
         "${probe[@]}" repair
         expect_trial_failure crash 'before acknowledgement'
     fi
+    start=$(wal_position)
+    measure_db "before-$stage" "$core" "$start"
     "${probe[@]}" "$stage"
+    measure_db "after-$stage" "$core" "$start"
 done

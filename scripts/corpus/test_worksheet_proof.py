@@ -11,7 +11,7 @@ import zipfile
 from build_synthetic import workbook
 from rar_review import inspect_book, validate_proof
 from structure import Unsafe
-from worksheet_proof import worksheet_proof
+from worksheet_proof import worksheet_proof, xml_proof
 
 
 def parts():
@@ -110,3 +110,48 @@ class TestWorksheetProof(unittest.TestCase):
                        dict(bytes=90), dict(filename='private'), dict(sha256='invalid')):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 validate_proof([row | change], plan)
+
+
+def xml_stats(entries):
+    with zipfile.ZipFile(io.BytesIO(pack(entries))) as archive:
+        return xml_proof(archive)
+
+
+class TestXmlProof(unittest.TestCase):
+    def test_zip_order_nested_relationships_and_raw_bytes(self):
+        entries = {
+            'docProps/foo.xml': b'<ignored/>',
+            'xl/media/opaque.bin': b'not XML',
+            'xl/worksheets/_rels/test.xml.ReLs': b'<Relationships/>',
+            'xl/test.XML': b'<test>\r\n</test>',
+        }
+        expected = (b'xl/worksheets/_rels/test.xml.ReLs\0' + hashlib.sha256(b'<Relationships/>').hexdigest().encode()
+                    + b'\nxl/test.XML\0' + hashlib.sha256(b'<test>\r\n</test>').hexdigest().encode() + b'\n')
+        proof = xml_stats(entries)
+        self.assertEqual(hashlib.sha256(expected).hexdigest(), proof['xml_digest'])
+        self.assertEqual(len(b'<Relationships/><test>\r\n</test>'), proof['xml_bytes'])
+        self.assertEqual(2, proof['xml_count'])
+        self.assertNotEqual(proof, xml_stats(dict(reversed(entries.items()))))
+        self.assertNotEqual(proof, xml_stats(entries | {'xl/test.XML': b'<test>\n</test>'}))
+
+    def test_physical_counts_and_indices_even_if_tables_come_last(self):
+        from universal_inputs import shared_book
+        with zipfile.ZipFile(io.BytesIO(shared_book())) as archive:
+            entries = {n: archive.read(n) for n in reversed(archive.namelist())}
+        proof = xml_stats(entries)
+        self.assertEqual((9, 11, 1, 2, 4, 1, 1, 1),
+                         tuple(proof[k] for k in ('shared_strings', 'shared_refs', 'rich_strings', 'style_count',
+                                                  'style_refs', 'custom_formats', 'hidden_column_ranges', 'xml_merges')))
+        sheet = 'xl/worksheets/sheet1.xml'
+        entries['xl/sharedStrings.xml'] = entries['xl/sharedStrings.xml'].replace(b'uniqueCount="9"', b'uniqueCount="30"')
+        entries['xl/styles.xml'] = entries['xl/styles.xml'].replace(b'count="2"', b'count="30"')
+        for before, after in [(b's="1"', b's="2"'), (b'<v>8</v>', b'<v>9</v>'),
+                              (b'<v>8</v>', b'<v>-1</v>'), (b'<v>8</v>', b'<v/>')]:
+            with self.subTest(after=after), self.assertRaises(Unsafe):
+                xml_stats(entries | {sheet: entries[sheet].replace(before, after)})
+
+    def test_ambiguous_paths_unsafe_xml_and_empty_inventory(self):
+        for entries in ({'xl/../test.xml': b'<t/>'}, {'xl/a.xml': b'<a/>', 'xl/A.xml': b'<b/>'},
+                        {'xl/theme/test.xml': b'<!DOCTYPE t><t/>'}, {'xl/media/pic.bin': b'opaque'}):
+            with self.subTest(entries=entries), self.assertRaises(Unsafe):
+                xml_stats(entries)

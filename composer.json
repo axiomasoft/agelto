@@ -191,6 +191,7 @@
         "laravel/tinker": "^3.0",
         "league/flysystem-aws-s3-v3": "^3.35",
         "mpdf/mpdf": "^8.2",
+        "openspout/openspout": "5.16.2 as 4.99.99",
         "opis/json-schema": "2.6.0",
         "php": "^8.6",
         "phpoffice/phpspreadsheet": "^5.4",
@@ -287,11 +288,6 @@
         "allow-plugins": {
             "pestphp/pest-plugin": true,
             "php-http/discovery": true
-        },
-        "audit": {
-            "ignore": {
-                "PKSA-kwst-yd6p-pksp": "Transitive filament/actions dependency; CSV CharsetConverter is not used."
-            }
         }
     },
     "minimum-stability": "stable",

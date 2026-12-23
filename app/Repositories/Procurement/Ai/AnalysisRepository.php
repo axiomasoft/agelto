@@ -25,6 +25,7 @@ use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\Execution\PreparedAnalysisQuery;
+use App\Repositories\Procurement\Ai\Execution\PreparedIrInput;
 use App\Repositories\Procurement\Ai\Recipes\AnalysisRecipeRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -118,6 +119,9 @@ final class AnalysisRepository
         if (! $this->lockPreparedSource($documentId, $run, $manual)) {
             return false;
         }
+        if (str_starts_with($run->requestedReason, PreparedIrInput::PREFIX) && ! PreparedIrInput::matchesLocked($run)) {
+            return false;
+        }
         $this->storeRunLocked($run);
 
         return true;
@@ -139,6 +143,13 @@ final class AnalysisRepository
     ): bool {
         CallerTransaction::require('Reused analysis planning');
         if (! $this->lockPreparedSource($documentId, $run, $manual)) {
+            return false;
+        }
+        // План мог появиться после чтения источника копирования.
+        if (str_starts_with($run->requestedReason, PreparedIrInput::PREFIX)
+            || (config()->boolean('intel.ir.enabled') && config()->boolean('intel.ir.region_dispatch')
+                && DB::table('prc_analysis_regions')->where('document_version_id', $run->documentVersionId)
+                    ->where('prepared_hash', $run->representationHash->hex)->exists())) {
             return false;
         }
         if ($run->runRole !== AnalysisRunRole::Default) {

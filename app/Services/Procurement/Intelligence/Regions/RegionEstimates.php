@@ -23,9 +23,29 @@ final readonly class RegionEstimates
     /** @return list<Table> */
     public function parse(DocumentIrEnvelope $ir): array
     {
-        if ($ir->piiState !== PiiState::Clean || $ir->ocrQuality === DocumentIrEnvelope::OCR_LOW
-            || ($ir->meta['gaps'] ?? null) !== []) {
+        return ($ir->meta['gaps'] ?? null) === [] ? $this->inspect($ir) : [];
+    }
+
+    /**
+     * A supplemental sheet can supply context for review only. The publication
+     * path calls parse() and always rejects a gap in the prepared representation.
+     *
+     * @return list<Table>
+     */
+    public function inspect(DocumentIrEnvelope $ir): array
+    {
+        $gaps = $ir->meta['gaps'] ?? null;
+        if ($ir->piiState !== PiiState::Clean || $ir->ocrQuality === DocumentIrEnvelope::OCR_LOW || ! is_array($gaps)) {
             return [];
+        }
+        if ($gaps !== []) {
+            $sheets = $ir->supplementalRows();
+            foreach ($gaps as $gap) {
+                if (! is_string($gap) || ! preg_match('/^supplemental_sheet:(\d+)$/D', $gap, $match)
+                    || ! isset($sheets[(int) $match[1]])) {
+                    return [];
+                }
+            }
         }
         $tables = [];
         $seen = [];
@@ -82,6 +102,11 @@ final readonly class RegionEstimates
                     || ! preg_match('/^[1-9]\d{0,6}$/D', $cells[0]) || (int) $cells[0] !== count($rows) + 1
                     || ! preg_match('/\pL/u', $cells[1]) || trim($cells[2]) === '' || count($seen) >= 1000) {
                     return [];
+                }
+                // An OOXML cache can retain formatting zeros beyond the monetary scale.
+                // Do not round a nonzero fraction of a kopeck.
+                if (preg_match('/^(\d{1,12}[.,]\d{2})0{1,11}$/D', $cells[5], $scaled)) {
+                    $cells[5] = $scaled[1];
                 }
                 [$number, $name, $unit, $quantity, $price, $amount] = array_map(static fn (string $s) => trim($s), $cells);
                 foreach ([3 => 7, 4 => 6, 5 => 2] as $i => $scale) {
