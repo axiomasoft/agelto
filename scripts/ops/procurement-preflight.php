@@ -9,6 +9,7 @@ use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\User;
 use App\Repositories\Procurement\Crawler\ProfileBindingRepository;
+use App\Repositories\Procurement\Document\Admission\ResumeBudget;
 use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
 use App\Services\Procurement\Acquisition\Listing\AcquisitionProfiles;
@@ -126,7 +127,7 @@ $check('disk and inode guard', static function () use ($collection): bool {
     // A deliberate stop of documents must not hide either disk margin.
     $guard = app(DocumentBackpressure::class);
 
-    return $collection ? $guard->collectionDiskReady() : $guard->diskReady();
+    return $collection ? $guard->collectionStop() === null : $guard->diskReady();
 });
 if (! $annual) {
     $check('pilot GC disabled', static fn () => ! config()->boolean('documents.retention.enabled')
@@ -134,7 +135,18 @@ if (! $annual) {
 }
 if ($annual) {
     if (! $collection) {
-        $check('bounded quarantine', static fn () => config()->integer('documents.backpressure.quarantine_bytes') > 0);
+        $check('space to finish one archive', static function (): bool {
+            $required = ResumeBudget::largestArchiveBytes();
+            $limits = config()->array('documents.backpressure');
+
+            return $required <= $limits['prepare_bytes'] - $limits['download_bytes']
+                && $limits['resume_bytes'] >= $required;
+        });
+        $check('bounded quarantine', static function (): bool {
+            $quarantine = config()->integer('documents.backpressure.quarantine_bytes');
+
+            return $quarantine > 0 && $quarantine < config()->integer('documents.backpressure.download_bytes');
+        });
         $check('download admission', static fn () => app(DocumentBackpressure::class)->snapshot(4)->downloadStop === null);
         $check('analysis consumers', static fn () => app(DocumentBackpressure::class)->consumersReady());
     }

@@ -78,7 +78,19 @@ final class WorkFeeder
             return 0;
         }
 
-        $limit = $this->pressure->grantLimit($parentLane, $parent->refillMax, $parent->outstanding);
+        if ($parentLane === 'acquisition') {
+            $stop = $this->pressure->collectionStop();
+            if ($stop !== null) {
+                // Release already stored imports at the logical cap. Under physical pressure
+                // even this fan-out (listing -> detail -> documents) must wait.
+                return $stop === 'storage_limit'
+                    ? $this->grantTargets($parentLane, BrowseHubWorkRepository::uploadedAcquisitions($parent->refillMax), $stages, $heartbeat)
+                    : 0;
+            }
+            $limit = $parent->refillMax;
+        } else {
+            $limit = $this->pressure->grantLimit($parentLane, $parent->refillMax, $parent->outstanding);
+        }
         if ($limit === 0) {
             // Uploaded bytes already consume space. Finalize them through normal fenced admission.
             return $parentLane === 'download'

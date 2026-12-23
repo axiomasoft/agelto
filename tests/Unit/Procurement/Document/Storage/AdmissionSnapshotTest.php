@@ -105,6 +105,8 @@ test('измерение общего тома учитывает оба дис�
     $budget = new DiskBudget(1, 1, 1, 1, 1, 1);
     expect($budget->check('{"local":[1,1],"s3":[1,1]}'))->toBe(['download' => null, 'prepare' => null])
         ->and($budget->check('{"remote":[1,1]}')['prepare'])->toBe('capacity_unknown')
+        ->and($budget->check('{"local":[2,1],"s3":[-1,1]}')['download'])->toBe('capacity_unknown')
+        ->and($budget->check('{"local":[9223372036854775807,1],"s3":[1,1]}')['download'])->toBe('capacity_unknown')
         ->and($budget->check('{"local":[9223372036854775807,1]}')['download'])->toBe('bytes');
 });
 

@@ -489,7 +489,7 @@ final readonly class PrepareHandler implements StageHandler
         $output = app(ArchiveStrategy::class)->extractExistingMember($version, $path, $format, $directory,
             $restore->archiveMemberPath ?? throw new \LogicException('Expected an archive restore.'), $blob->sizeBytes, $deadline, $execution);
         $execution->tick();
-        $reservation = app(StorageCapacityRepository::class)->reserveStoredUpload(disk: $blob->disk, sizeBytes: $blob->sizeBytes);
+        $reservation = app(StorageCapacityRepository::class)->reserveStoredUpload(disk: $blob->disk, sizeBytes: $blob->sizeBytes, prepareOutput: true);
         try {
             $stream = fopen($output, 'rb');
             if (! is_resource($stream)) {

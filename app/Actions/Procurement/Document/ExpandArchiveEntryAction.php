@@ -72,7 +72,7 @@ final readonly class ExpandArchiveEntryAction
                 filename: basename($entryPath),
                 localPath: $localPath,
             );
-            $reservation = $this->capacity->reserveStoredUpload(disk: $this->locations->currentDocumentsDisk(), sizeBytes: $sizeBytes);
+            $reservation = $this->capacity->reserveStoredUpload(disk: $this->locations->currentDocumentsDisk(), sizeBytes: $sizeBytes, prepareOutput: true);
             $upload = $this->blobs->put(
                 reservation: new StoredBlobUpload(reservation: $reservation, hash: $hash, sizeBytes: $sizeBytes),
                 source: $stream,

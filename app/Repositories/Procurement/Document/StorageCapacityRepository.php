@@ -77,7 +77,7 @@ final readonly class StorageCapacityRepository
         return $domain->id;
     }
 
-    public function reserveStoredUpload(string $disk, int $sizeBytes): StorageReservationRequest
+    public function reserveStoredUpload(string $disk, int $sizeBytes, bool $prepareOutput = false): StorageReservationRequest
     {
         if (DB::transactionLevel() !== 0) {
             throw new \LogicException('Stored upload reservation requires its own transaction.');
@@ -94,9 +94,9 @@ final readonly class StorageCapacityRepository
             phase: StoragePhase::Prepare,
             disk: $disk,
         );
-        $this->transactions->run(function () use ($request): void {
+        $this->transactions->run(function () use ($request, $prepareOutput): void {
             $this->lockDomains([$request->domainId]);
-            if (! $this->reserveLocked(request: $request, useHighWatermark: true)) {
+            if (! $this->reserveLocked(request: $request, useHighWatermark: true, prepareOutput: $prepareOutput)) {
                 throw new ArtifactUnavailable('Stored object capacity unavailable.');
             }
         });
@@ -147,7 +147,7 @@ final readonly class StorageCapacityRepository
     }
 
     /** Caller holds this domain in the complete early capacity tier. False means storage_capacity. */
-    public function reserveLocked(StorageReservationRequest $request, bool $useHighWatermark = false): bool
+    public function reserveLocked(StorageReservationRequest $request, bool $useHighWatermark = false, bool $prepareOutput = false): bool
     {
         CallerTransaction::require('Storage reservation');
         $existing = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=?', [$request->id->value]);
@@ -160,7 +160,7 @@ final readonly class StorageCapacityRepository
         $used = LedgerRow::one("SELECT COALESCE(SUM(byte_upper_bound),0)::bigint AS bytes FROM prc_storage_reservations WHERE domain_id=? AND status IN ('reserved','writing','staged','cleaning')", [$request->domainId->value])?->int('bytes') ?? 0;
         $limit = $useHighWatermark ? $domain->int('high_watermark_bytes') : $domain->int('capacity_bytes');
         $available = $limit - $domain->int('accounted_durable_bytes') - $used;
-        if ($request->byteUpperBound > $available || ! (new DocumentBackpressure)->fitsLocked($request)) {
+        if ($request->byteUpperBound > $available || ! (new DocumentBackpressure)->fitsLocked($request, $prepareOutput)) {
             return false;
         }
         DB::insert("INSERT INTO prc_storage_reservations(id,domain_id,work_id,attempt_id,operation_id,upload_intent_id,owner_token,generation,byte_upper_bound,phase,status,disk,object_key,created_at)

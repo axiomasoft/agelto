@@ -30,7 +30,14 @@ final class AgeltoProcessCoreTaskGate implements TaskLeaseGate
     {
         $alias = self::trustedAlias($tasksAlias);
         $this->applyOwnerFilter($query, $alias, claiming: true);
-        if (app(DocumentBackpressure::class)->paused('download')) {
+        $pressure = app(DocumentBackpressure::class);
+        if ($pressure->paused('acquisition')) {
+            $query->where(static function (Builder $conditions) use ($alias): void {
+                $conditions->where($alias.'.status', '<>', 'pending')
+                    ->orWhereNotIn($alias.'.consumer_key', ['agelto:listing_csv', 'agelto:detail_part']);
+            });
+        }
+        if ($pressure->paused('download')) {
             $query->where(static function (Builder $conditions) use ($alias): void {
                 $conditions->where($alias.'.status', '<>', 'pending')
                     ->orWhere($alias.'.consumer_key', '<>', 'agelto:document');

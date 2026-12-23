@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Repositories\Procurement\Document\Admission\DocumentHolds;
+use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
 use Illuminate\Contracts\Console\Kernel;
@@ -38,6 +39,8 @@ $groups = DB::connection('pgsql')->select(<<<'SQL'
 $bytes = DB::connection('pgsql')->scalar(DocumentHolds::quarantineBytes(), [DocumentIrEnvelope::BUILDER_VERSION]);
 $limit = config()->integer('documents.backpressure.quarantine_bytes');
 echo json_encode([
+    'guard_disk' => config()->boolean('documents.backpressure.guard_disk'),
+    'collection_stop' => app(DocumentBackpressure::class)->collectionStop(),
     'recorded_blobs' => $groups,
     'quarantine_source_bytes' => $bytes,
     'quarantine_stop_bytes' => $limit,

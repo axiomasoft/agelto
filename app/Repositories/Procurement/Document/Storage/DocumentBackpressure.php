@@ -57,17 +57,25 @@ final readonly class DocumentBackpressure
     /** Probe physical capacity independently of intentional operator pauses. */
     public function collectionDiskReady(): bool
     {
-        if (! Config::boolean('documents.backpressure.guard_disk')) {
-            return false;
-        }
-        $charges = DB::scalar(<<<'SQL'
-            SELECT coalesce(jsonb_object_agg(disk,jsonb_build_array(bytes,n)),'{}'::jsonb)::text
-            FROM (SELECT disk,sum(byte_upper_bound)::bigint AS bytes,count(*) AS n
-                FROM prc_storage_reservations
-                WHERE status IN ('reserved','writing','staged','cleaning') GROUP BY disk) pending
-            SQL);
+        return Config::boolean('documents.backpressure.guard_disk') && $this->collectionStop(physicalOnly: true) === null;
+    }
 
-        return is_string($charges) && DiskBudget::configured()->collectionReady($charges);
+    /** Collection shares storage with document imports, even with documents paused. */
+    public function collectionStop(bool $physicalOnly = false): ?string
+    {
+        if (! Config::boolean('documents.backpressure.guard_disk')) {
+            return null;
+        }
+        $row = LedgerRow::one($this->storageSql(true), $this->domains());
+        if ($row === null || (! $physicalOnly && $row->int('provisioned') !== count(array_unique($this->domains())))) {
+            return 'capacity_unknown';
+        }
+        $stop = DiskBudget::configured()->collectionStop($row->string('charges'), ResumeBudget::forPending($row));
+        if ($stop !== null || $physicalOnly) {
+            return $stop;
+        }
+
+        return $row->int('bytes') >= $this->thresholds(true)[0] ? 'storage_limit' : null;
     }
 
     public function diskReady(): bool
@@ -114,6 +122,9 @@ final readonly class DocumentBackpressure
 
     public function grantLimit(string $lane, int $requested, int $outstanding): int
     {
+        if ($lane === 'acquisition') {
+            return $this->collectionStop() === null ? $requested : 0;
+        }
         if (! in_array($lane, ['download', 'prepare'], true)) {
             return $requested;
         }
@@ -196,7 +207,10 @@ final readonly class DocumentBackpressure
         $sql .= 'SELECT floor(extract(epoch FROM statement_timestamp())*1000)::bigint AS db_ms, ('
             .DocumentAccessReadRepository::DOWNLOAD_UNPAUSED_SQL.') AS unpaused';
         if ($quarantine > 0 || $report) {
-            $sql .= ', ('.DocumentHolds::quarantineBytes().') AS quarantine_bytes';
+            // Do not scan document history on every browser poll in collection-only mode.
+            $bytes = '('.DocumentHolds::quarantineBytes().')';
+            $sql .= ', '.($report ? $bytes : 'CASE WHEN ('.DocumentAccessReadRepository::DOWNLOAD_UNPAUSED_SQL.
+                ') THEN '.$bytes.' ELSE 0 END').' AS quarantine_bytes';
             $bindings[] = DocumentIrEnvelope::BUILDER_VERSION;
         }
         if ($maxDownloaded > 0 || $report) {
@@ -303,7 +317,7 @@ final readonly class DocumentBackpressure
     }
 
     /** Serialize the shared budget across independent import, durable and temporary domains. */
-    public function fitsLocked(StorageReservationRequest $request): bool
+    public function fitsLocked(StorageReservationRequest $request, bool $prepareOutput = false): bool
     {
         if (! Config::boolean('documents.backpressure.guard_disk')) {
             return true;
@@ -313,7 +327,7 @@ final readonly class DocumentBackpressure
             return false;
         }
         $row = LedgerRow::one($this->storageSql(true), $this->domains());
-        $resume = $request->phase === StoragePhase::Prepare && $request->workId !== null;
+        $resume = $request->phase === StoragePhase::Prepare && ($request->workId !== null || $prepareOutput);
 
         return $row !== null && $request->byteUpperBound <= ($resume ? $prepare : $download) - $row->int('bytes')
             && $this->diskStops($row, $request)[$resume ? 'prepare' : 'download'] === null;

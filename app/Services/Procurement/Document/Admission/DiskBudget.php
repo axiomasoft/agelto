@@ -59,12 +59,13 @@ final readonly class DiskBudget
         return $this->measure($reservations, $disks, $request, $pending);
     }
 
-    public function collectionReady(string $reservations): bool
+    /** @param  array<string,array{int,int}>  $pending */
+    public function collectionStop(string $reservations, array $pending): ?string
     {
         // Keep existing reservations charged, including work issued before the document pause.
-        $disks = ['local', Config::string('acquisition.raw_html_disk')];
+        $disks = ['local', Config::string('acquisition.raw_html_disk'), Config::string('documents.disk'), ...array_keys($pending)];
 
-        return $this->measure($reservations, $disks, null, [])['download'] === null;
+        return $this->measure($reservations, $disks, null, $pending)['download'];
     }
 
     /**
@@ -91,9 +92,11 @@ final readonly class DiskBudget
         foreach ($charges as $disk => $charge) {
             $path = $paths[$disk] ?? null;
             if (! is_string($path) || ! str_starts_with($path, '/') || ! is_array($charge)
-                || ! is_int($charge[0] ?? null) || ! is_int($charge[1] ?? null)) {
+                || ! is_int($charge[0] ?? null) || ! is_int($charge[1] ?? null) || min($charge[0], $charge[1]) < 0) {
                 return $unknown;
             }
+            // The same long-lived worker may observe a replacement mount.
+            clearstatcache(true, $path);
             $stat = @stat($path);
             if ($stat === false) {
                 return $unknown;
@@ -101,6 +104,10 @@ final readonly class DiskBudget
             $dev = $stat['dev'];
             $volumes[$dev] ??= [$path, 0, 0, 0, 0];
             $new = $request !== null && $request->disk === (string) $disk;
+            if ($charge[0] > PHP_INT_MAX - $volumes[$dev][1] - ($new ? $request->byteUpperBound : 0)
+                || $charge[1] > PHP_INT_MAX - $volumes[$dev][2] - (int) $new) {
+                return $unknown;
+            }
             $volumes[$dev][1] += $charge[0] + ($new ? $request->byteUpperBound : 0);
             $volumes[$dev][2] += $charge[1] + (int) $new;
             $volumes[$dev][3] += $pending[$disk][0] ?? 0;
