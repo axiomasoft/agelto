@@ -3,15 +3,18 @@
 declare(strict_types=1);
 
 use App\Dto\Procurement\Parsing\Primitives\RegexPattern;
+use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Enums\Procurement\Parsing\AutoHealMode;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Models\Procurement\Platform\Platform;
+use App\Services\Procurement\Document\Download\DownloadContext;
 use App\Services\Procurement\Parsing\Healing\ParsingRuleAutoHealer;
 use App\Services\Procurement\Parsing\ParsingRuleManager;
 use App\Services\Procurement\Parsing\Validation\SafeRegex;
+use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Screening\PdfPageSlicer;
@@ -204,7 +207,10 @@ test('без немедленной эскалации в браузер Downloa
     // Immediate browser escalation is the default and is covered in DownloadHandlerTest.
     $settings = app(DocumentAcquisitionSettings::class);
     $settings->eis_anubis_immediate_browser_fallback = false;
-    $settings->save();
+    app()->instance(DocumentAcquisitionSettings::class, $settings);
+    $definition = app(PlatformRegistry::class)->get(new PlatformCode('eis'));
+    $policy = DownloadContext::acquisitionSettings($definition);
+    expect($policy['challengeImmediate'])->toBeFalse();
     $wire = new WireFixture;
     try {
         $wire->respond('/document', '<!doctype html><html><head><title>Making sure you\'re not a bot!</title></head><body><script id="anubis_challenge"></script></body></html>', status: 200, headers: ['Content-Type' => 'text/html; charset=utf-8']);
@@ -212,7 +218,8 @@ test('без немедленной эскалации в браузер Downloa
         [$input, , $context] = $f->running();
         ProxymaCallerFixtures::install($wire);
 
-        $outcome = $f->handler(ProxymaCallerFixtures::gate($f->network->routeId->value))->execute($input, $context);
+        $outcome = $f->handler(ProxymaCallerFixtures::gate($f->network->routeId->value), acquisitionSettings: $policy)
+            ->execute($input, $context);
         expect($outcome)->toBeInstanceOf(StageDeferred::class)
             ->and($outcome->reason)->toBe(DeferralReason::TargetCooldown);
     } finally {
