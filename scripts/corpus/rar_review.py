@@ -66,11 +66,21 @@ def inspect_book(data):
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         names, expected = worksheet_proof(z)
     path = Path('/tmp/checked.xlsx')
+    if path.exists() or path.with_name('cells.bin').exists():
+        raise ValueError('unclean sandbox')
     try:
-        path.write_bytes(data)
-        proof = subprocess.run(['php', '-d', 'memory_limit=192M', '/check.php'],
-                               input=json.dumps(names).encode(), capture_output=True, timeout=18, check=True)
-        observed = json.loads(proof.stdout)
+        with path.open('xb') as source:
+            source.write(data)
+        php = ['php', '-d', 'memory_limit=192M', '-d', 'open_basedir=/tmp:/reader:/check.php', '/check.php']
+        write = subprocess.run([*php, 'write'], input=json.dumps(names).encode(),
+                               capture_output=True, timeout=18, check=True)
+        observed = json.loads(write.stdout)
+        path.unlink()
+        # Reopen the compressed stream in a fresh process, with only the index, source SHA and sheet count.
+        payload = dict(index=observed.pop('index'), sha256=hashlib.sha256(data).hexdigest(), sheets=len(names))
+        restore = subprocess.run([*php, 'restore'], input=json.dumps(payload).encode(),
+                                 capture_output=True, timeout=18, check=True)
+        observed.update(json.loads(restore.stdout))
         for k in ('catalog', 'complete', 'observed', 'observed_formulas',
                   'frames_complete', 'frames_cells', 'frames_formulas', 'frames_bytes', 'packed_bytes'):
             result[k] = int(observed[k])
@@ -81,6 +91,7 @@ def inspect_book(data):
         )
     finally:
         path.unlink(missing_ok=True)
+        path.with_name('cells.bin').unlink(missing_ok=True)
     return result
 
 
@@ -134,7 +145,25 @@ def validate_proof(observations, reservation):
         raise ValueError('incomplete or unverified review')
 
 
-def run(root):
+def verify_saved(folder, plan):
+    # Pin the existing allocation before reading any members. Never fill an
+    # empty reservation from the network journal in read-only mode.
+    saved = {}
+    for row in plan:
+        if not row['allowed']:
+            continue
+        target = folder / f"review-{row['id']}.json"
+        if target.is_symlink() or not target.is_file() or target.stat().st_size > 1024**2:
+            raise ValueError('missing saved review')
+        items = json.loads(target.read_text())
+        validate_proof(items, row)
+        saved[row['id']] = [(item['sha256'], item['bytes']) for item in items]
+    if sum(map(len, saved.values())) != COUNT:
+        raise ValueError('incomplete reserved set')
+    return saved
+
+
+def run(root, verify_existing=False):
     import wave_guard
     import time
     folder = root / 'fetched'
@@ -144,6 +173,8 @@ def run(root):
         if (lock.read() != wave_guard.DIGEST + ' online' or
                 wave_guard.available(entries, time.time(), int((folder / 'wave-start').read_text()))):
             raise ValueError('require a closed wave')
+        if verify_existing:
+            wave_guard.verify_closed_sources(root, entries)
         plan = []
         count, size = COUNT, CAP
         for r in entries:
@@ -160,21 +191,28 @@ def run(root):
                 size -= inv['size']
             plan.append(dict(id=r['id'], sha=path.name, allowed=allowed, **inv))
         allocation = folder / 'rar-allocation.json'
+        if allocation.is_symlink() or (verify_existing and not allocation.is_file()):
+            raise ValueError('missing saved allocation')
         if not allocation.exists():
             with allocation.open('x') as f:
                 json.dump(plan, f)
         if plan != json.loads(allocation.read_text()):
             raise ValueError('reservation drift')
+        saved = verify_saved(folder, plan) if verify_existing else {}
         for r in plan:
             summary = Counter()
             if r['allowed']:
                 observations = sandbox(folder / 'objects' / r['sha'], 'read', r['members'], r['size'])
                 validate_proof(observations, r)
-                target = folder / f"review-{r['id']}.json"
-                temp = target.with_suffix('.tmp')
-                with temp.open('x') as stream:
-                    json.dump(observations, stream)
-                temp.replace(target)
+                if verify_existing:
+                    if saved[r['id']] != [(item['sha256'], item['bytes']) for item in observations]:
+                        raise ValueError('member version or order changed')
+                else:
+                    target = folder / f"review-{r['id']}.json"
+                    temp = target.with_suffix('.tmp')
+                    with temp.open('x') as stream:
+                        json.dump(observations, stream)
+                    temp.replace(target)
                 for item in observations:
                     summary.update({k: v for k, v in item.items() if type(v) is int})
             print(json.dumps(dict(id=r['id'], members=r['members'], checked=r['allowed'], **summary)))
@@ -187,7 +225,10 @@ if __name__ == '__main__':
     else:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument('root', type=Path)
+        parser.add_argument('--verify-existing', action='store_true',
+                            help='require the closed 32-book sample and never write host files')
+        args = parser.parse_args()
         try:
-            run(parser.parse_args().root)
-        except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+            run(args.root, args.verify_existing)
+        except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as error:
             sys.exit('Private inspection failed: ' + type(error).__name__)

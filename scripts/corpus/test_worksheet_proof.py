@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 from build_synthetic import workbook
@@ -84,7 +84,18 @@ class TestWorksheetProof(unittest.TestCase):
                 patch('rar_review.subprocess.run') as invoke:
             for changes in ({}, {'frames_digest': '0' * 64}, {'frames_complete': 0},
                             {'frames_cells': 1}, {'frames_formulas': 1}, {'frames_bytes': 1}):
-                invoke.return_value.stdout = json.dumps(proof | changes).encode()
+                def process(command, **kwargs):
+                    staged = Path(sandbox) / 'book'
+                    if command[-1] == 'write':
+                        self.assertEqual(body, staged.read_bytes())
+                        return Mock(stdout=b'{"index":{"blocks":[]}}')
+                    self.assertEqual('restore', command[-1])
+                    self.assertFalse(staged.exists())
+                    self.assertEqual(json.loads(kwargs['input']), {
+                        'sha256': hashlib.sha256(body).hexdigest(), 'index': {'blocks': []}, 'sheets': 2})
+                    return Mock(stdout=json.dumps(proof | changes).encode())
+
+                invoke.side_effect = process
                 result = inspect_book(body)
                 self.assertEqual(int(not changes), result['frames_verified'])
                 self.assertTrue(all(type(v) is int for v in result.values()))

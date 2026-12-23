@@ -206,5 +206,67 @@ class RarMembersTest(unittest.TestCase):
                 rar_review.members(listing)
 
 
+class ReadOnlyReviewTest(unittest.TestCase):
+    def test_missing_failure_or_changed_order_cannot_reopen_a_closed_sample(self):
+        rows = [receipt(row) for row in list(guard._selection().values())[:3]]
+        rows.append(failed(list(guard._selection().values())[3]))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'candidates.csv').write_bytes(guard.CANDIDATES.read_bytes())
+            for bad in (rows[:-1], rows[::-1], [*rows, rows[0]]):
+                with self.assertRaisesRegex(ValueError, 'unexpected closed selection'):
+                    guard.verify_closed_sources(root, bad)
+
+    def test_existing_selection_requires_real_allocation_and_identical_members(self):
+        import json
+        from contextlib import redirect_stdout
+        from io import StringIO
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / 'fetched'
+            folder.mkdir()
+            (folder / 'objects').mkdir()
+            sha = hashlib.sha256(RAR).hexdigest()
+            (folder / 'objects' / sha).write_bytes(RAR)
+            (folder / 'wave-start').write_text('100')
+            (folder / 'selection').write_text(guard.DIGEST + ' online')
+            entry = dict(id=1, status='received', bytes=len(RAR), sha256=sha,
+                         same_size=True, same_sha=True, same_name=True, same_container=True)
+            (folder / 'journal.jsonl').write_text(json.dumps(entry))
+            allocation = folder / 'rar-allocation.json'
+            inventory = dict(members=32, size=3200)
+            plan = [dict(id=1, sha=sha, allowed=True, **inventory)]
+            cached = folder / 'review-1.json'
+            items = [dict(profiled=1, frames_complete=1, frames_verified=1, sheets=1, catalog=1,
+                          sha256=hashlib.sha256(str(i).encode()).hexdigest(), bytes=100) for i in range(32)]
+
+            def verify():
+                with redirect_stdout(StringIO()):
+                    rar_review.run(root, verify_existing=True)
+
+            def state():
+                return {f: (f.stat().st_mtime_ns, f.read_bytes()) for f in folder.rglob('*') if f.is_file()}
+
+            with patch.object(guard, 'verify_closed_sources'), patch.object(guard, 'available', return_value=False), \
+                    patch.object(rar_review, 'sandbox') as inspect:
+                inspect.return_value = inventory
+                with self.assertRaises(ValueError):
+                    verify()
+                self.assertFalse(allocation.exists())
+                allocation.write_text(json.dumps(plan))
+                with self.assertRaises(ValueError):
+                    verify()
+                self.assertFalse(cached.exists())
+                cached.write_text(json.dumps(items))
+                before = state()
+                inspect.side_effect = [inventory, items[::-1]]
+                with self.assertRaises(ValueError):
+                    verify()
+                self.assertEqual(before, state())
+                inspect.side_effect = [inventory, items]
+                verify()
+                self.assertEqual(before, state())
+
+
 if __name__ == '__main__':
     unittest.main()

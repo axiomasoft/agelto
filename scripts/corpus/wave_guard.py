@@ -120,14 +120,8 @@ def guard(output, rows, snapshot, requested):
     selection = _selection()
     if len(requested) != 48 or set(requested) != set(selection):
         raise ValueError('incomplete wave')
-    expected = {key for key, row in selection.items() if row['origin'] == 'version'}
-    if snapshot.is_symlink() or not snapshot.is_file():
-        raise ValueError('invalid version inventory')
-    lines = snapshot.read_text().splitlines()
-    hashes = dict(line.split('|') for line in lines)
-    if (len(lines) != 34 or set(hashes) != expected or len(set(hashes.values())) != 34
-            or any(not SHA.fullmatch(sha) for sha in hashes.values())):
-        raise ValueError('invalid version inventory')
+    hashes = version_hashes(snapshot, selection)
+    lines = [key + '|' + value for key, value in hashes.items()]
     now = time.time()
     pinned = output / 'wave-start'
     seal = output / 'wave-inventory'
@@ -157,3 +151,28 @@ def guard(output, rows, snapshot, requested):
     elif not seal.is_file() or seal.read_text() != fingerprint or not rows:
         raise ValueError('missing receipts or version inventory drift')
     return start, hashes
+
+
+def version_hashes(snapshot, selection):
+    expected = {key for key, row in selection.items() if row['origin'] == 'version'}
+    if snapshot.is_symlink() or not snapshot.is_file():
+        raise ValueError('invalid version inventory')
+    lines = snapshot.read_text().splitlines()
+    hashes = dict(line.split('|') for line in lines)
+    if (len(lines) != 34 or set(hashes) != expected or len(set(hashes.values())) != 34
+            or any(not SHA.fullmatch(sha) for sha in hashes.values())):
+        raise ValueError('invalid version inventory')
+    return hashes
+
+
+def verify_closed_sources(root, rows):
+    selection = _selection()
+    csv_path = root / 'candidates.csv'
+    expected = [(5419, 'received'), (17513, 'received'), (21168, 'received'), (19439, 'attempts_exhausted')]
+    if (csv_path.is_symlink() or hashlib.sha256(csv_path.read_bytes()).hexdigest() != DIGEST
+            or [(r['id'], r['status']) for r in rows] != expected):
+        raise ValueError('unexpected closed selection')
+    hashes = version_hashes(root / 'versions', selection)
+    if any(str(r['id']) not in hashes for r in rows if r['status'] == 'received'):
+        raise ValueError('missing historical version')
+    _verify_objects(root / 'fetched', rows, hashes, selection)
