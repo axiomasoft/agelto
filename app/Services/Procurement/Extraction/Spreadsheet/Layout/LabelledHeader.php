@@ -19,14 +19,17 @@ final class LabelledHeader
      */
     public static function detect(array $rows): ?array
     {
-        $limit = min(256, count($rows));
-        for ($i = 0; $i < $limit; $i++) {
-            $top = $rows[$i]['cells'];
-            if (preg_match('/наименован/iu', implode(' ', $top)) !== 1) {
+        foreach (array_slice($rows, 0, 256) as $i => $entry) {
+            $top = $entry['cells'];
+            if (preg_match('/наименован|(?:виды?|описание|название|перечень)\s+работ/iu', implode(' ', $top)) !== 1) {
                 continue;
             }
 
             $next = $rows[$i + 1]['cells'] ?? [];
+            $summary = self::summary($top, $next, $rows, $i);
+            if ($summary !== null) {
+                return $summary;
+            }
             $hasSubheaders = count(array_filter($next)) >= 2
                 && preg_match('/(?:по порядку|на ед|коэф|всего|за ед|стоимость|количество)/iu', implode(' ', $next)) === 1
                 && ! array_any($next, static fn (string $v): bool => CellValue::number($v) !== null);
@@ -121,6 +124,67 @@ final class LabelledHeader
         return ColumnMapperColumns::fromPartial($fields);
     }
 
+    /**
+     * В сводном расчёте нет единицы и количества. Вложенные стоимости
+     * строительных, монтажных работ и оборудования не заменяют общий итог.
+     *
+     * @param  list<string>  $top
+     * @param  list<string>  $next
+     * @param  list<array{excel_row:int,cells:list<string>}>  $rows
+     * @return array{columns:ColumnMapperColumns,grid:string,start:int,end:int}|null
+     */
+    private static function summary(array $top, array $next, array $rows, int $start): ?array
+    {
+        $title = self::label(implode(' ', $top));
+        if (! preg_match('/сметн\pL*\s+стоимост/u', $title) || ! preg_match('/глав|объект|номера?\s+смет/u', $title)) {
+            return null;
+        }
+        $end = $start;
+        if (! array_any($next, static fn (string $v): bool => CellValue::number($v) !== null)
+            && preg_match('/строительн|монтажн|оборудован|прочих\s+затрат/iu', implode(' ', $next))) {
+            $end++;
+        }
+        $fields = [];
+        foreach (array_slice($rows, $start, $end - $start + 1) as $entry) {
+            foreach ($entry['cells'] as $index => $cell) {
+                $label = self::label($cell);
+                $role = match (true) {
+                    preg_match('/^(?:общая|итого|всего)\s*(?:сметная\s+)?стоимост|^всего(?:,?\s*тыс\.?\s*руб\.?)?$/u', $label) === 1 => 'total',
+                    preg_match('/^(?:номера?|№+)\s*(?:объектных\s+)?смет|^обоснование/u', $label) === 1 => 'code',
+                    str_starts_with($label, 'наименован') => 'name',
+                    self::field($label) === 'position_no' => 'position_no',
+                    default => null,
+                };
+                if ($role !== null) {
+                    if (isset($fields[$role]) && $fields[$role] !== $index) {
+                        return null;
+                    }
+                    $fields[$role] = $index;
+                }
+            }
+        }
+        if (! isset($fields['total'], $fields['name'], $fields['position_no']) || count(array_unique($fields)) !== count($fields)
+            || (str_contains($title, 'базисн') && str_contains($title, 'текущ')) || str_contains($title, 'млн')) {
+            return null;
+        }
+        if (self::numbered($rows[$end + 1]['cells'] ?? [])) {
+            $end++;
+        }
+        foreach (array_slice($rows, $end + 1, 40) as $row) {
+            $cells = $row['cells'];
+            if (preg_match('/^\d+(?:\.\d+)*\.?$/D', $cells[$fields['position_no']] ?? '')
+                && preg_match('/\pL/u', $cells[$fields['name']] ?? '')
+                && CellValue::number($cells[$fields['total']] ?? '') !== null) {
+                $fields[str_contains($title, 'базисн') ? 'total_price_base' : 'total_price_curr'] = $fields['total'];
+                unset($fields['total']);
+
+                return ['columns' => ColumnMapperColumns::fromPartial($fields), 'grid' => 'summary', 'start' => $start, 'end' => $end];
+            }
+        }
+
+        return null;
+    }
+
     private static function label(string $raw): string
     {
         return trim((string) preg_replace('/\s+/u', ' ', mb_strtolower($raw)));
@@ -128,19 +192,31 @@ final class LabelledHeader
 
     private static function field(string $label): ?string
     {
-        if (preg_match('/^(?:по порядку|номер по порядку|№\s*п\s*[.\/]\s*п\.?)$/uD', $label)) {
+        if (preg_match('/^(?:№\s*№?|n)\s*(?:п\s*[.\/]?\s*п\.?|по\s+порядку)?$/uD', $label)) {
+            return 'position_no';
+        }
+        if (preg_match('/^(?:виды?\s+работ|описание\s+работ|название\s+работ|перечень\s+работ)/u', $label)) {
+            return 'name';
+        }
+        if (preg_match('/^(?:ед\.?\s*измер(?:ения)?\.?|единиц[аы]\s+изм\.?|ед\.?\s*изм\.?)$/uD', $label)) {
+            return 'unit';
+        }
+        if (preg_match('/^кол[.\s\-]*во\b/u', $label)) {
+            return 'quantity';
+        }
+        if (preg_match('/^(?:по порядку|номер по порядку)$/uD', $label)) {
             return 'position_no';
         }
         if (preg_match('/^(?:№\s*)?позиции по смете$/uD', $label)) {
             return 'estimate_position_no';
         }
-        if (preg_match('/^(?:ед\.?\s*изм\.?|единица изм\.?)$/uD', $label)) {
-            return 'unit';
-        }
         if (preg_match('/^ссылк[аи] на /u', $label)) {
             return 'vor_project_link';
         }
-        if (preg_match('/^(?:стоимость|итого|всего)(?:,?\s*руб\.?)?$/uD', $label)) {
+        if (preg_match('/^(?:стоимость|цена)\s+(?:за|на)\s+(?:1\s*)?(?:единицу|ед\.?|шт\.?)(?:\s|,|$)/u', $label)) {
+            return str_contains($label, 'баз') ? 'unit_price_base' : 'unit_price_curr';
+        }
+        if (preg_match('/^(?:стоимость|итого|всего)(?:\s+(?:работ|товар[аов]*|услуг|материалов|оборудования))?(?:\s+(?:с|без)\s+ндс)?(?:,?\s*\(?руб\.?\)?)?$/uD', $label)) {
             return 'total_price_curr';
         }
 

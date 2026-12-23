@@ -14,7 +14,12 @@ final readonly class SheetTotals
 
     public function consume(EstimateRow $row, SheetState $state): bool
     {
-        if ($row->ordinal !== null) {
+        // В сводном расчёте название отдельной сметы может совпасть
+        // с подписью статьи итогов («Временные здания» и др.).
+        if ($row->ordinal !== null || ($row->sheet->estimateType === EstimateType::SummaryEstimate
+            && ! $row->inTotalsBlock && $row->rawName !== ''
+            && preg_match('/^(?:(?:ЛСР|ОСР|ЛС|ОС)\s*№?\s*)?\d+(?:[-.]\d+)+$/iuD', $row->rawCode)
+            && ! preg_match('/^(?:итого|всего)\b/iu', $row->rawName))) {
             return false;
         }
 

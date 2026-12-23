@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Document;
 
 use App\Dto\Procurement\Document\Storage\BlobDeletion;
 use App\Enums\Procurement\Document\RetentionMode;
+use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
 use App\Repositories\Procurement\Document\Storage\RetentionStorageSnapshot;
 use App\Repositories\Procurement\Document\Storage\VerifiedPublication;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -33,17 +34,12 @@ final readonly class EvictedDocumentRepository
     public function archiveReleased(int $versionId, BlobRetentionPolicy $policy, bool $verifyBytes = false): bool
     {
         // Legacy expansions and skipped files lack evidence for releasing the parent.
-        if (LedgerRow::one(<<<'SQL'
+        $inventory = ArchiveInventory::COMPLETE;
+        if (LedgerRow::one(<<<SQL
             SELECT i.document_version_id
             FROM prc_document_version_runtime_states i
             WHERE i.document_version_id=? AND i.namespace='archive_inventory'
-              AND i.payload->'complete'='true'::jsonb AND i.payload->'skipped'='0'::jsonb AND i.expires_at IS NULL
-              AND i.payload->'exclusions'='[]'::jsonb
-              AND i.payload->'expected'=to_jsonb((SELECT count(*) FROM prc_document_versions v WHERE v.parent_version_id=i.document_version_id))
-              AND NOT EXISTS (SELECT FROM prc_document_version_runtime_states mv WHERE mv.document_version_id=i.document_version_id
-                  AND mv.namespace IN ('multivolume_archive_manifest','multivolume_archive_companion'))
-              AND i.payload->'children'=(SELECT jsonb_agg(v.document_id ORDER BY v.document_id)
-                  FROM prc_document_versions v WHERE v.parent_version_id=i.document_version_id)
+              AND ({$inventory})
             SQL, [$versionId]) === null) {
             return false;
         }

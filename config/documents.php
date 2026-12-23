@@ -43,6 +43,7 @@ return [
         'max_prepared' => filter_var(env('DOCUMENTS_MAX_PENDING_PREPARED', 256), FILTER_VALIDATE_INT),
         'download_bytes' => filter_var(env('DOCUMENTS_DOWNLOAD_STOP_BYTES', 0), FILTER_VALIDATE_INT),
         'prepare_bytes' => filter_var(env('DOCUMENTS_PREPARE_STOP_BYTES', 0), FILTER_VALIDATE_INT),
+        'quarantine_bytes' => filter_var(env('DOCUMENTS_QUARANTINE_STOP_BYTES', 0), FILTER_VALIDATE_INT),
     ],
     'retention' => [
         'platform' => 'eis',

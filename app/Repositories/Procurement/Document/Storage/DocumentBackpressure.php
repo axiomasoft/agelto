@@ -16,6 +16,7 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\Admission\AdmissionSnapshot;
 use App\Services\Procurement\Document\Admission\DiskBudget;
 use App\Services\Procurement\Document\AutomaticDownloadPolicy;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Process\Diagnostics\StageQueueInspector;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Illuminate\Support\Facades\Cache;
@@ -40,13 +41,30 @@ final readonly class DocumentBackpressure
     /** Recheck after reservations. Their bytes are already charged, so do not debit them again. */
     public function transferReady(): bool
     {
+        $quarantine = $this->limit('quarantine_bytes');
+        $check = $quarantine > 0 ? ' AND ('.DocumentHolds::quarantineBytes().') < ?' : '';
+
         return $this->consumersReady()
-            && LedgerRow::one('SELECT 1 WHERE '.DocumentAccessReadRepository::DOWNLOAD_UNPAUSED_SQL) !== null;
+            && LedgerRow::one('SELECT 1 WHERE ('.DocumentAccessReadRepository::DOWNLOAD_UNPAUSED_SQL.')'.$check,
+                $quarantine > 0 ? [DocumentIrEnvelope::BUILDER_VERSION, $quarantine] : []) !== null;
     }
 
     public function paused(string $lane): bool
     {
         return $this->grantLimit($lane, 1, 0) === 0;
+    }
+
+    /** Probe physical capacity independently of intentional operator pauses. */
+    public function diskReady(): bool
+    {
+        if (! Config::boolean('documents.backpressure.guard_disk') || Config::integer('documents.prepare.raster_batch_bytes') <= 0) {
+            return false;
+        }
+        [$download] = $this->thresholds(true);
+        $row = LedgerRow::one($this->storageSql(true), $this->domains());
+
+        return $row !== null && $row->int('bytes') < $download
+            && $this->diskStops($row) === ['download' => null, 'prepare' => null];
     }
 
     /** Compare both policies at the same PostgreSQL statement timestamp, without granting work. */
@@ -107,7 +125,7 @@ final readonly class DocumentBackpressure
         $now = LedgerRow::one('SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS db_ms')
             ?? throw new \LogicException('Missing database clock.');
         $millis = $now->int('db_ms');
-        $key = 'documents:admission:v1:'.hash('sha256', serialize([Config::array('documents.backpressure'),
+        $key = 'documents:admission:v2:'.hash('sha256', serialize([Config::array('documents.backpressure'),
             Config::array('documents.download'), Config::array('documents.prepare'), $seconds, intdiv($millis, 1000 * $seconds)]));
         try {
             $cached = Cache::get($key);
@@ -140,6 +158,7 @@ final readonly class DocumentBackpressure
         [$download, $prepare] = $this->thresholds($strict);
         $maxDownloaded = $this->limit('max_downloaded');
         $maxPrepared = $this->limit('max_prepared');
+        $quarantine = $this->limit('quarantine_bytes');
         $ttl = Config::integer('process.daemons.feed.tick_seconds') * 1000;
         if ($strict && Config::integer('documents.prepare.raster_batch_bytes') <= 0) {
             throw new \InvalidArgumentException('A measured OCR raster bound is required for disk protection.');
@@ -149,7 +168,7 @@ final readonly class DocumentBackpressure
         }
         $holds = $classified || $shadow;
         $version = $classified ? 'classified/1' : ($shadow ? 'shadow/1' : 'legacy/1');
-        if (! $report && ! $holds && $initialLimit === 0 && max($maxDownloaded, $maxPrepared, $download, $prepare) === 0) {
+        if (! $report && ! $holds && $initialLimit === 0 && max($maxDownloaded, $maxPrepared, $download, $prepare, $quarantine) === 0) {
             return new AdmissionSnapshot($version, null, $ttl, 0, 0, 0, 0, 0, 0, 0);
         }
 
@@ -161,6 +180,10 @@ final readonly class DocumentBackpressure
         }
         $sql .= 'SELECT floor(extract(epoch FROM statement_timestamp())*1000)::bigint AS db_ms, ('
             .DocumentAccessReadRepository::DOWNLOAD_UNPAUSED_SQL.') AS unpaused';
+        if ($quarantine > 0 || $report) {
+            $sql .= ', ('.DocumentHolds::quarantineBytes().') AS quarantine_bytes';
+            $bindings[] = DocumentIrEnvelope::BUILDER_VERSION;
+        }
         if ($maxDownloaded > 0 || $report) {
             $sql .= ', (SELECT count(*) FROM (SELECT 1 '.self::DOWNLOADED.' LIMIT ?) buf) AS downloaded';
             $bindings[] = $report ? null : $maxDownloaded;
@@ -231,6 +254,8 @@ final readonly class DocumentBackpressure
         }
         $paused = ! $row->bool('unpaused');
         $disk = $strict ? $this->diskStops($row) : null;
+        $held = $row->nullableInt('quarantine_bytes') ?? 0;
+        $quarantineStop = $quarantine > 0 && $held >= $quarantine ? 'quarantine_full' : null;
 
         return new AdmissionSnapshot(
             policyVersion: $version, dbMillis: $row->int('db_ms'), ttlMillis: $ttl,
@@ -239,7 +264,7 @@ final readonly class DocumentBackpressure
             bytes: $row->nullableInt('bytes') ?? 0, downloadBytes: $download, prepareBytes: $prepare,
             operator: $operators, awaitingResume: $awaiting, automaticStop: $stop, diskStop: $disk['prepare'] ?? null,
             batchLimit: $classified || $initialLimit > 0 ? max(1, $row->int('batch_limit')) : PHP_INT_MAX,
-            downloadStop: $paused ? 'paused' : ($disk['download'] ?? null),
+            downloadStop: $paused ? 'paused' : ($disk['download'] ?? $quarantineStop),
             initialOccupied: $row->nullableInt('occupied') ?? 0,
             initialDownloads: $row->nullableInt('initial_downloads') ?? 0,
             manualDownloads: $row->nullableInt('manual_downloads') ?? 0,
@@ -250,6 +275,7 @@ final readonly class DocumentBackpressure
             initialScreening: $row->nullableInt('initial_screening') ?? 0,
             legacyPrepared: $row->nullableInt('legacy_prepared'),
             unknownCodes: $row->nullableInt('unknown_codes') ?? 0,
+            quarantineBytes: $held,
         );
     }
 

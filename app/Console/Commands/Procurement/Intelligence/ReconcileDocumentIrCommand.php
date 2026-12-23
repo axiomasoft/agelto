@@ -9,6 +9,7 @@ use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
+use App\Services\Procurement\Intelligence\Ir\PreparedIrBytes;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
@@ -49,7 +50,8 @@ final class ReconcileDocumentIrCommand extends Command
             AND NOT EXISTS (SELECT FROM prc_document_version_runtime_states proof
                 WHERE proof.document_version_id=v.id AND proof.namespace='document_ir_receipt'
                   AND proof.expires_at IS NULL AND proof.payload->>'source'=encode(v.content_hash,'hex')
-                  AND proof.payload->>'prepared'=encode(r.content_hash,'hex') AND proof.payload->>'builder'=?)
+                  AND proof.payload->>'prepared'=encode(r.content_hash,'hex') AND proof.payload->>'builder'=?
+                  AND jsonb_typeof(proof.payload->'structure_checked')='boolean')
             SQL : '';
         $counts = ['exact' => 0, 'repaired' => 0, 'unresolved' => 0, 'failed' => 0];
         $bindings = [$after, $end];
@@ -81,7 +83,14 @@ final class ReconcileDocumentIrCommand extends Command
         foreach ($rows as $row) {
             $after = $row->id;
             try {
-                if ($row->prepared !== null && $proof->recover($row->id, $row->source, $row->prepared) !== null) {
+                $existing = $row->prepared === null ? null : $proof->verifiedEnvelope($row->id, $row->source, $row->prepared);
+                if ($pending && $existing !== null && $existing->builderVersion !== DocumentIrEnvelope::BUILDER_VERSION) {
+                    $counts['unresolved']++;
+                    $this->warn("legacy version={$after}");
+
+                    continue;
+                }
+                if ($row->prepared !== null && $existing !== null && PreparedIrBytes::restore($existing, $row->prepared) !== null) {
                     $counts['exact']++;
 
                     continue;

@@ -55,19 +55,27 @@ final readonly class PricedItem
             $laborHours = $splitLabor['bottom'] ?? $splitLabor['top'];
         }
 
+        $name = $row->displayName;
         $mdsBreakdown = null;
         if ($row->sheet->formVariant === EstimateFormVariant::Mds8135_11Col) {
             $offset = $columns->position_no ?? 0;
             $col6 = $row->cell($offset + 5);
             $col7 = $row->cell($offset + 6);
-            $col10 = $row->cell($offset + 9);
+            $compact = $columns->total_price_base === $offset + 6;
+            $price = MappedCells::twoAmounts($row->cell($columns->unit_price_base));
+            $unitPriceBase = $price['top'] ?? $unitPriceBase;
+            if ($unit === '' && preg_match('/^(.+?)\s*\(((?:\d+\h*)?(?:м[²³23]?|шт\.?|кг|т|л|км|га|компл\.?|чел\.-ч|маш\.-ч))\)(?:\s*(?:НР|СП)\b.*)?$/isuD', $name, $parts)) {
+                $name = trim($parts[1]);
+                $unit = $parts[2];
+            }
+            $machineTotal = $row->cell($offset + ($compact ? 8 : 9));
             $emUnit = Column10SwapInspector::splitTwoStoryCell($row->sheet->mdsCols6And7Swapped ? $col7 : $col6);
-            $emTotal = Column10SwapInspector::splitTwoStoryCell($col10);
+            $emTotal = Column10SwapInspector::splitTwoStoryCell($machineTotal);
             $mdsBreakdown = [
-                'unit_labor' => CellValue::number($row->sheet->mdsCols6And7Swapped ? $col6 : $col7),
+                'unit_labor' => $compact ? ($price['bottom'] ?? null) : CellValue::number($row->sheet->mdsCols6And7Swapped ? $col6 : $col7),
                 'unit_machines' => $emUnit['top'],
                 'unit_machinist_salary' => $emUnit['bottom'],
-                'total_labor' => $row->number($offset + 8),
+                'total_labor' => $row->number($offset + ($compact ? 7 : 8)),
                 'total_machines' => $emTotal['top'],
                 'total_machinist_salary' => $emTotal['bottom'],
             ];
@@ -98,7 +106,7 @@ final readonly class PricedItem
             'num' => $row->rawPosNo,
             'estimate_position_no' => CellValue::nullableNonEmpty($row->cell($columns->estimate_position_no)),
             'code' => $row->rawCode,
-            'name' => $row->displayName,
+            'name' => $name,
             'unit' => $unit,
             'quantity' => $quantity,
             'unit_price' => $unitPriceCurr ?? $unitPriceBase,
@@ -117,6 +125,7 @@ final readonly class PricedItem
             'vor_project_link' => CellValue::nullableNonEmpty($row->cell($columns->vor_project_link)),
             'ks3_amounts' => null,
             'mds_breakdown' => $mdsBreakdown,
+            ...($name === $row->displayName ? [] : ['mds_source_name' => $row->displayName]),
             'resources' => [],
             'cost_elements' => [],
         ]);

@@ -123,11 +123,13 @@ test('новый режим учитывает временный домен и 
     ]);
     $pressure = new DocumentBackpressure;
     DocumentStorageFixtures::reservation($tmp, 7);
-    expect($pressure->snapshot()->bytes)->toBe(7)
+    expect($pressure->diskReady())->toBeTrue()
+        ->and($pressure->snapshot()->bytes)->toBe(7)
         ->and(fn () => DocumentStorageFixtures::reservation($durable, 4))->toThrow(RuntimeException::class, 'Fixture capacity exhausted.');
     DocumentStorageFixtures::reservation($durable, 3);
     expect($pressure->paused('download'))->toBeTrue()->and($pressure->paused('prepare'))->toBeFalse();
     config(['documents.prepare.temporary_domain' => 'missing']);
-    expect($pressure->snapshot()->reason('prepare'))->toBe('capacity_unknown')
+    expect($pressure->diskReady())->toBeFalse()
+        ->and($pressure->snapshot()->reason('prepare'))->toBe('capacity_unknown')
         ->and($pressure->paused('publication'))->toBeFalse();
 });

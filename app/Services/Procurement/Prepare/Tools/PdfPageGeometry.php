@@ -131,14 +131,14 @@ final class PdfPageGeometry
         foreach ($boxes as $i => [$value,$x1,$y1,$x2,$y2]) {
             if ($aligned) {
                 $n = $i;
-            } elseif (($inputCounts[$value] ?? 0) === 1 && $boxCounts[$value] === 1) {
+            } elseif (isset($index[$value]) && ($inputCounts[$value] ?? 0) === 1 && ($boxCounts[$value] ?? 0) === 1) {
                 $n = $index[$value];
-            } elseif (isset($rows[$i]) && ($inputCounts[$value] ?? 0) === $boxCounts[$value]) {
+            } elseif (isset($rows[$i], $inputCounts[$value], $boxCounts[$value]) && $inputCounts[$value] === $boxCounts[$value]) {
                 $n = $rows[$i];
             } else {
                 continue;
             }
-            $page['words'][] = [$offsets[$n], strlen($value), $x1, $y1, $x2, $y2];
+            $page['words'][] = [$offsets[$n] ?? throw new \LogicException('Missing PDF token offset.'), strlen($value), $x1, $y1, $x2, $y2];
         }
         if (! $aligned) {
             usort($page['words'], static fn (array $a, array $b): int => $a[0] <=> $b[0]);
@@ -169,30 +169,33 @@ final class PdfPageGeometry
             }
         }
 
-        $order = array_keys($boxes);
-        usort($order, static fn (int $a, int $b): int => $boxes[$a][2] <=> $boxes[$b][2]);
+        uasort($boxes, static fn (array $a, array $b): int => $a[2] <=> $b[2]);
         $bottom = 0;
         $line = -1;
         $groups = [];
-        foreach ($order as $index) {
-            if ($boxes[$index][2] >= $bottom) {
+        $top = 0;
+        foreach ($boxes as $index => $box) {
+            // floor(top) и ceil(bottom) могут дать общий пункт у соседних
+            // строк. Для мелких фрагментов оставляем строгую границу.
+            $rounding = min($bottom - $top, $box[4] - $box[2]) >= 5 ? 1 : 0;
+            if ($box[2] >= $bottom - $rounding) {
                 $line++;
+                $top = $box[2];
             }
-            $groups[$line][] = $index;
-            $bottom = max($bottom, $boxes[$index][4]);
+            $groups[$line][$index] = $box;
+            $bottom = max($bottom, $box[4]);
         }
 
         $visual = [];
-        foreach ($groups as $indices) {
-            if (count($indices) < 2) {
+        foreach ($groups as $group) {
+            if (count($group) < 2) {
                 continue;
             }
-            usort($indices, static fn (int $a, int $b): int => $boxes[$a][1] <=> $boxes[$b][1]);
+            uasort($group, static fn (array $a, array $b): int => $a[1] <=> $b[1]);
             $right = $top = 0;
             $bottom = PHP_INT_MAX;
             $values = [];
-            foreach ($indices as $index) {
-                [$value,$x1,$y1,$x2,$y2] = $boxes[$index];
+            foreach ($group as [$value,$x1,$y1,$x2,$y2]) {
                 $top = max($top, $y1);
                 $bottom = min($bottom, $y2);
                 if ($right > $x1 || $top >= $bottom) {
@@ -203,13 +206,13 @@ final class PdfPageGeometry
             }
             $key = serialize($values);
             if (($layout[$key] ?? -1) >= 0) {
-                $visual[$key] = isset($visual[$key]) ? [] : $indices;
+                $visual[$key] = isset($visual[$key]) ? [] : array_keys($group);
             }
         }
         $matches = [];
         foreach ($visual as $key => $indices) {
             foreach ($indices as $n => $index) {
-                $matches[$index] = $layout[$key] + $n;
+                $matches[$index] = ($layout[$key] ?? throw new \LogicException('Missing PDF row offset.')) + $n;
             }
         }
 

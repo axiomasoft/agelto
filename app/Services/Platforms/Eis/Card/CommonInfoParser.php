@@ -325,7 +325,7 @@ final readonly class CommonInfoParser
                 $extraInfo = $cells->length > 5 ? $cellAt(5) : '';
 
                 $okpd2Code = preg_match_all('/\b\d{2}(?:\.\d{1,3}){1,3}\b/u', $okpd2Cell, $matches) === 1
-                    ? $matches[0][0] : null;
+                    ? ($matches[0][0] ?? null) : null;
                 $okvedCode = $this->extractFirstClassifierCode($okvedCell);
                 $okpd2FromItems ??= $okpd2Code;
                 $okvedFromItems ??= $okvedCode;

@@ -20,6 +20,7 @@ use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Estimate\Item;
 use App\Models\User;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
+use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Services\Cleanup\CleanupPipeline;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
@@ -94,6 +95,8 @@ test('проверенная смета освобождает оба объек
     expect($cleanup->run(only: [$handler], dryRun: false)[$handler]->deleted)->toBe(0);
     DB::table('prc_estimates')->where('id', $estimate->id)->update(['verified_at' => now()->subSecond()]);
     expect($cleanup->run(only: [$handler], dryRun: false)[$handler]->deleted)->toBe(1);
+    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+    expect($cleanup->run(only: [$handler], dryRun: false)[$handler]->deleted)->toBe(0);
     $rep = DB::table('prc_document_representations')->where('id', $f->run->representationId)->sole();
     Storage::disk($rep->disk)->assertMissing($rep->storage_path);
     Storage::shouldReceive('disk')->never();
@@ -112,6 +115,7 @@ test('отзыв после отбора блокирует удаление п�
         ->where('namespace', DocumentIrProof::KEY);
     expect($receipt->sole()->expires_at)->toBeNull();
     $receipt->update(['expires_at' => now()->addDay()]);
+    expect(app(DocumentIrProof::class)->recover($f->version->id, $sha, $sha))->toBeNull();
     $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
     $f->assertRetained();
     $receipt->update(['expires_at' => null]);
@@ -175,21 +179,39 @@ test('prepare подтверждает только прочитанный ар�
         ->and($proof->recover($version->id, $version->content_hash, $version->content_hash))->toBeNull();
 });
 
-test('плановый повтор после потери публикации проверяет байты и не дублирует запись', function (): void {
+test('плановый повтор после потери публикации проверяет байты и не дублирует запись', function (bool $plain): void {
     $text = "[page:1]\nПротокол приёмки";
-    $f = new BlobRetentionFixture('ignore', $text);
+    $f = new BlobRetentionFixture('ignore', $text, reversible: $plain);
     $sha = hash('sha256', $f->original);
     $hash = hash('sha256', $text);
     $proof = app(DocumentIrProof::class);
+    if ($plain) {
+        // Сбой после записи слепка в intel до записи квитанции в основной БД.
+        $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text, 'txt');
+        expect(app(DocumentIrStore::class)->put($sha, $ir))->toBeTrue();
+    }
+    config(['documents.backpressure.quarantine_bytes' => strlen($f->original)]);
+    $pressure = app(DocumentBackpressure::class);
+    expect($pressure->snapshot()->quarantineBytes)->toBe(strlen($f->original))
+        ->and($pressure->snapshot()->reason('download'))->toBe('quarantine_full')
+        ->and($pressure->snapshot()->initialLimit(4, true))->toBe(0)
+        ->and($pressure->snapshot()->initialLimit(4, false))->toBe(0)
+        ->and($pressure->transferReady())->toBeFalse()
+        ->and($pressure->paused('prepare'))->toBeFalse()
+        ->and($pressure->paused('publication'))->toBeFalse();
     $command = 'intel:ir:reconcile --pending --limit=5';
     $this->artisan($command)->expectsOutputToContain('"unresolved":1')->assertFailed();
     expect($proof->recover($f->version->id, $sha, $hash))->toBeNull();
     $this->artisan($command.' --apply')->expectsOutputToContain('"repaired":1')->assertSuccessful();
+    // Сохранённые байты текста PDF без геометрии остаются в карантине.
+    expect($pressure->snapshot()->quarantineBytes)->toBe($plain ? 0 : strlen($f->original))
+        ->and($pressure->transferReady())->toBe($plain)
+        ->and($pressure->paused('download'))->toBe(! $plain);
     expect($proof->recover($f->version->id, $sha, $hash))->toBe($text);
     $this->artisan($command.' --apply')->expectsOutputToContain('"checked":0')->assertSuccessful();
     $this->artisan('intel:ir:reconcile')->expectsOutputToContain('"exact":1')->assertSuccessful();
     $f->assertRetained();
-});
+})->with(['PDF без геометрии' => false, 'TXT без квитанции' => true]);
 
 test('пропуск или пустая страница скана запрещает освобождение даже при совпадении хеша текста', function (string $text): void {
     $f = new BlobRetentionFixture('ignore', $text);
@@ -233,6 +255,8 @@ test('совместимое чтение 1.1 не подтверждает ст
         ->toThrow(RuntimeException::class, 'IR revoked or builder/content conflict.');
     expect($proof->verifyExisting($version, $sha, $sha))->toBeTrue()
         ->and($proof->verifiedEnvelope($version, $sha, $sha)?->builderVersion)->toBe('ir-builder/1.1');
+    $this->artisan('intel:ir:reconcile --pending')->expectsOutputToContain('legacy version=')
+        ->expectsOutputToContain('"unresolved":1')->assertFailed();
     foreach ([1, 2] as $attempt) {
         $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
         $f->assertRetained();

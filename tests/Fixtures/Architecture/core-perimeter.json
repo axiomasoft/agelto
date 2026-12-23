@@ -528,12 +528,20 @@
             "path": "app/Services/Procurement/Extraction/Spreadsheet/Classification/RowClassifier.php"
         },
         {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Input\\HiddenSheetCheckpoint",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Input/HiddenSheetCheckpoint.php"
+        },
+        {
             "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Input\\SpreadsheetFileReader",
             "path": "app/Services/Procurement/Extraction/Spreadsheet/Input/SpreadsheetFileReader.php"
         },
         {
             "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Input\\TextGridCodec",
             "path": "app/Services/Procurement/Extraction/Spreadsheet/Input/TextGridCodec.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Layout\\ActHeader",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Layout/ActHeader.php"
         },
         {
             "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Layout\\ColumnNumbering",
@@ -550,6 +558,10 @@
         {
             "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Layout\\HeaderRoles",
             "path": "app/Services/Procurement/Extraction/Spreadsheet/Layout/HeaderRoles.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Layout\\LabelledHeader",
+            "path": "app/Services/Procurement/Extraction/Spreadsheet/Layout/LabelledHeader.php"
         },
         {
             "class": "App\\Services\\Procurement\\Extraction\\Spreadsheet\\Layout\\MidSheetHeader",
@@ -930,6 +942,10 @@
         {
             "class": "App\\Services\\Procurement\\Screening\\ComplexityGuard",
             "path": "app/Services/Procurement/Screening/ComplexityGuard.php"
+        },
+        {
+            "class": "App\\Services\\Procurement\\Screening\\EstimateCandidateScanner",
+            "path": "app/Services/Procurement/Screening/EstimateCandidateScanner.php"
         },
         {
             "class": "App\\Services\\Procurement\\Screening\\ExtractionRoutePolicy",

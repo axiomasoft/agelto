@@ -36,6 +36,7 @@ use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\BlobRetentionRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
+use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\PartitionCoverage;
@@ -397,4 +398,7 @@ test('после отбора архив защищают закрепление
     };
     expect($repo->claim($candidate, $policy))->toBeNull();
     Storage::disk($f->archive->blob->disk)->assertExists($f->archive->blob->objectKey);
+    $held = in_array($change, ['no_inventory', 'skipped', 'missing_child', 'wrong_count', 'excluded'], true);
+    expect(app(DocumentBackpressure::class)->snapshot(report: true)->quarantineBytes)
+        ->toBe($held ? $f->archive->blob->sizeBytes : 0);
 })->with(['pinned', 'child_pin', 'ready', 'no_inventory', 'missing_child', 'skipped', 'wrong_count', 'excluded']);

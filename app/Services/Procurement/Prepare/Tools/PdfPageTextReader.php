@@ -100,7 +100,8 @@ final readonly class PdfPageTextReader
                 return null;
             }
             if (($keys[$seen] ?? null) === $key) {
-                $lines[$i] = $original[$seen++];
+                $lines[$i] = $original[$seen] ?? throw new \LogicException("Missing native line at index {$seen}.");
+                $seen++;
             } elseif (isset($index[$key])) {
                 return null;
             } else {

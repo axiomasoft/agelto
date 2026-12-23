@@ -95,6 +95,10 @@ final readonly class ItemResources
     public function resource(EstimateRow $row, SheetState $state): bool
     {
         $columns = $row->sheet->columns;
+        if ($row->sheet->estimateType === EstimateType::SummaryEstimate) {
+            // Следующий объект или затрата не является ресурсом предыдущей сметы.
+            return false;
+        }
 
         // Resource / Equipment / Deductible sub-row under current item (never swallows top-level integer ordinals!)
         // «N.k» — ресурс только под позицией N. В ВОР и коммерческих сметах «1.1, 1.2, 1.3» —
@@ -109,6 +113,8 @@ final readonly class ItemResources
             && $row->ordinal === null
             && (
                 ($isChildOrdinal && ! preg_match('/^(?:ГЭСН|ФЕР|ТЕР)/iu', $row->rawCode))
+                || ($row->sheet->rim && preg_match('/^(?:П\s*,\s*)?Н$/iuD', $row->trimmedPosNo)
+                    && $row->rawCode !== '' && $row->rawName !== '' && ! preg_match('/^(?:ГЭСН|ФЕР|ТЕР)/iu', $row->rawCode))
                 || (trim($row->rawPosNo) === '' && (
                     // В актах печатают и пустые статьи затрат. Они не продолжают название работы.
                     ($row->sheet->estimateType === EstimateType::Act
@@ -124,6 +130,9 @@ final readonly class ItemResources
         if ($isResourceSubRow) {
             $resQty = $row->quantity();
             $resUnitBase = $row->number($columns->unit_price_base);
+            if ($row->sheet->formVariant === EstimateFormVariant::Mds8135_11Col) {
+                $resUnitBase = MappedCells::twoAmounts($row->cell($columns->unit_price_base))['top'] ?? $resUnitBase;
+            }
             $resUnitCurr = $row->number($columns->unit_price_curr);
             $resTotalCurr = $row->number($columns->total_price_curr);
             $resTotalBase = $row->number($columns->total_price_base);
@@ -174,7 +183,18 @@ final readonly class ItemResources
             && ! $row->hasNumericData()
             && ! $row->hasFormulaError()) {
             $item = $state->activeItem();
-            $item['name'] = trim($item['name'].' '.$row->rawName);
+            if (preg_match('/^(?:объ[её]м(?:\s+работ)?|количество|V)\s*[:=]\s*(.+)$/isuD', $row->rawName, $matches)
+                && preg_match('/\d/', $matches[1])) {
+                if ($item['vor_formula'] !== null && $item['vor_formula'] !== $matches[1]) {
+                    $state->reportAnomaly($row, 'ambiguous_quantity_formula');
+
+                    return true;
+                }
+                $item['vor_formula'] = $matches[1];
+                $item['quantity_formula_anchor'] = $row->anchor;
+            } else {
+                $item['name'] = trim($item['name'].' '.$row->rawName);
+            }
             $state->updateItem($item);
 
             return true;

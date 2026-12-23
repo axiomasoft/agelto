@@ -40,6 +40,10 @@ final readonly class DocumentIrProof
         }
 
         $exact = PreparedIrBytes::restore($read, $preparedHash) !== null;
+        // A late reuse request for a different preparation cannot invalidate a good receipt.
+        if (! $exact && $expected === null) {
+            return false;
+        }
         $this->states->putDocumentVersionState($version, self::KEY,
             json_encode($this->receipt($read, $sha, $preparedHash, $exact), JSON_THROW_ON_ERROR), ttlDays: null);
 
@@ -60,7 +64,7 @@ final readonly class DocumentIrProof
         }
         try {
             TransactionGuard::forbidActive('Document IR recovery');
-            $json = $this->states->getDocumentVersionState($version, self::KEY);
+            $json = $this->states->getDocumentVersionState($version, self::KEY, permanentOnly: true);
             if ($json === null) {
                 return null;
             }

@@ -10,6 +10,8 @@ use App\Enums\Procurement\Intelligence\Contract\PiiState;
  * Предварительные позиции для ручной проверки. Табличный адрес указывает на
  * [часть, блок, графа], текстовый на [часть, блок, смещение в байтах, длина].
  *
+ * @phpstan-import-type Row from FlowTableGeometry
+ *
  * @phpstan-type Address array{int,int}
  * @phpstan-type Block array{text:string,line:int,role?:string,cells?:list<array{raw:string}>,header?:Address,continuation_of?:Address,continues_at?:Address}
  * @phpstan-type Item array<string,mixed>
@@ -48,6 +50,9 @@ final class FlowEstimateParser
                 return ['items' => [], 'issues' => 1];
             }
             $seen[$i] = true;
+        }
+        $tables = (new FlowTableGeometry)->rows($ir, array_keys($seen), $issues);
+        foreach (array_keys($seen) as $i) {
             foreach ($pages[$i] as $j => $block) {
                 if (isset($block['continuation_of'])) {
                     continue;
@@ -62,7 +67,14 @@ final class FlowEstimateParser
                 if (count($items) >= 10000) {
                     return ['items' => $items, 'issues' => $issues + 1];
                 }
-                if (isset($block['header'])) {
+                if (isset($tables[$i][$j])) {
+                    $item = $this->geometric($tables[$i][$j], $issues);
+                    if ($item === null) {
+                        $issues++;
+
+                        continue;
+                    }
+                } elseif (isset($block['header'])) {
                     $item = $this->linked($pages, $i, $j, $block['header'], $issues);
                     if ($item === null) {
                         $issues++;
@@ -115,7 +127,7 @@ final class FlowEstimateParser
             }
         }
         foreach ($pages[$header[0]][$header[1]]['cells'] ?? [] as $k => $cell) {
-            $field = $this->field($cell['raw']);
+            $field = self::field($cell['raw']);
             if ($field === null) {
                 continue;
             }
@@ -144,25 +156,48 @@ final class FlowEstimateParser
                 }
             }
         }
-        if (! isset($fields['source_position_number'], $fields['name'], $fields['quantity'])) {
+        if (! isset($fields['source_position_number'], $fields['name'])
+            || ! isset($fields['quantity']) && ! isset($fields['total_price_curr']) && ! isset($fields['total_price_base'])) {
             return null;
         }
 
         return $fields + ['header' => $header, 'raw' => $raw, 'cells' => $sources];
     }
 
-    private function field(string $label): ?string
+    /**
+     * @param  Row  $row
+     * @return Item|null
+     */
+    private function geometric(array $row, int &$issues): ?array
+    {
+        $item = $row;
+        foreach ($row['raw'] as $key => $value) {
+            if (in_array($key, ['source_position_number', 'name', 'unit', 'code'], true)) {
+                $item[$key] = $key === 'source_position_number' ? rtrim($value, '.)') : $value;
+            } else {
+                $item[$key] = FlowStructure::decimal($value);
+                if ($item[$key] === null) {
+                    $issues++;
+                }
+            }
+        }
+
+        return isset($item['name'], $item['source_position_number'])
+            && (isset($item['quantity']) || isset($item['total_price_curr']) || isset($item['total_price_base'])) ? $item : null;
+    }
+
+    public static function field(string $label): ?string
     {
         $label = preg_replace('/[.\s]+/u', ' ', mb_strtolower($label)) ?? '';
 
         return match (trim($label)) {
-            '№', 'номер', '№ п/п', 'п/п' => 'source_position_number',
+            '№', 'номер', '№ п/п', '№п/п', '№ п / п', 'п/п' => 'source_position_number',
             'обоснование', 'шифр', 'код' => 'code',
-            'наименование', 'наименование работ', 'работа', 'наименование работ и затрат' => 'name',
+            'наименование', 'наименование работ', 'работа', 'наименование работ и затрат', 'наименование работ и ресурсов', 'наименование затрат', 'наименование глав, объектов, работ и затрат' => 'name',
             'ед изм', 'единица', 'единица измерения', 'ед' => 'unit',
-            'кол-во', 'количество', 'объем', 'объём' => 'quantity',
-            'цена', 'цена за единицу', 'текущая цена' => 'unit_price_curr',
-            'сумма', 'стоимость', 'текущая стоимость' => 'total_price_curr',
+            'кол-во', 'кол во', 'объем работ', 'объём работ', 'количество', 'объем', 'объём' => 'quantity',
+            'цена', 'цена за единицу', 'текущая цена', 'цена, руб', 'цена за единицу, руб' => 'unit_price_curr',
+            'сумма', 'стоимость', 'текущая стоимость', 'сумма, руб', 'общая стоимость', 'общая стоимость, руб', 'всего', 'всего, руб' => 'total_price_curr',
             'базисная цена' => 'unit_price_base',
             'базисная стоимость' => 'total_price_base',
             default => null,

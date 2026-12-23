@@ -76,7 +76,7 @@ final readonly class DocumentIrStore
         // Быстрая проверка без повторного сжатия и без лишнего S3 PUT при дедупе / отзыве.
         $existing = $this->repository->findMetaBySha256($sha);
         if ($existing !== null) {
-            if (! $existing['redacted']) {
+            if (! $existing['redacted'] && $existing['last_seen_month'] < $month) {
                 $this->repository->touchLastSeen($sha, $month);
             }
 
@@ -105,7 +105,9 @@ final readonly class DocumentIrStore
 
         if ($mode === self::MODE_S3_BUNDLE) {
             $diskName = $this->resolveDiskName();
-            $ref = sprintf('ir/%s/%s.ir.%s', substr($sha, 0, 2), $sha, $extension);
+            // Две подготовки одного исходника могут дать разные слепки. До фиксации
+            // в intel каждая попытка владеет только своим объектом.
+            $ref = sprintf('ir/%s/%s.%s.ir.%s', substr($sha, 0, 2), $sha, bin2hex(random_bytes(16)), $extension);
             $disk = $this->resolveDisk($diskName);
 
             if (! $disk->put($ref, $compressed)) {
@@ -138,8 +140,9 @@ final readonly class DocumentIrStore
             ]);
 
             if (! $stored) {
-                // Конкурентный отзыв по 152-ФЗ между findMeta и upsert — убираем только что записанный объект.
+                // Конкурирующая запись или отзыв. При неизвестном исходе INSERT удалять нельзя.
                 $this->deleteObjectIdempotently($diskName, $ref);
+                $this->repository->touchLastSeen($sha, $month);
             }
 
             return $stored;
@@ -292,6 +295,7 @@ final readonly class DocumentIrStore
             && is_string($previous['ir_disk']) && $previous['ir_disk'] !== ''
             && is_string($previous['ir_ref']) && $previous['ir_ref'] !== '') {
             $this->deleteObjectIdempotently($previous['ir_disk'], $previous['ir_ref']);
+            $this->repository->confirmObjectDeletion($sha, $previous['ir_disk'], $previous['ir_ref']);
         }
     }
 
@@ -406,7 +410,9 @@ final readonly class DocumentIrStore
         $disk = $this->resolveDisk($diskName);
 
         try {
-            $disk->delete($ref);
+            if (! $disk->delete($ref) && ! $disk->missing($ref)) {
+                throw new RuntimeException('IR object deletion failed.');
+            }
         } catch (UnableToDeleteFile $exception) {
             if (! $disk->missing($ref)) {
                 throw $exception;

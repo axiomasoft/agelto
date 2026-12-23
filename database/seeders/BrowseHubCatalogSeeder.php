@@ -44,7 +44,7 @@ final class BrowseHubCatalogSeeder extends Seeder
             'stations.*.profiles' => 'required|array|list|min:1',
             'stations.*.profiles.*' => 'array:name,namespace,route,driver',
             'stations.*.profiles.*.name' => 'required|string|max:48',
-            'stations.*.profiles.*.namespace' => 'required|in:eis',
+            'stations.*.profiles.*.namespace' => 'required|in:'.BrowseHubProfilesSeeder::PROFILE_NAMESPACE,
             'stations.*.profiles.*.route' => 'required|string|max:191',
             'stations.*.profiles.*.driver' => 'required|in:chromium_cdp,yandex_mv3',
         ])->validate();

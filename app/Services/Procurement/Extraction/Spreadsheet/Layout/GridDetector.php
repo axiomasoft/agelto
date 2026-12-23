@@ -36,7 +36,7 @@ final readonly class GridDetector
 
         for ($i = 0; $i < $limit; $i++) {
             $row = $rows[$i] ?? throw new \LogicException("Missing grid row at index {$i}.");
-            $act = $i > 0 ? ActHeader::columns($row['cells'], $rows[$i - 2]['cells'] ?? [], $rows[$i - 1]['cells']) : null;
+            $act = $i > 0 ? ActHeader::columns($row['cells'], $rows[$i - 2]['cells'] ?? [], $rows[$i - 1]['cells'] ?? []) : null;
             if ($act !== null) {
                 $count = $act->estimate_position_no === null ? 1 : 2;
                 $headerRows = array_column(array_slice($rows, $i - $count, $count + 1), 'cells');
@@ -58,7 +58,7 @@ final readonly class GridDetector
 
             $numbering = ColumnNumbering::numbering($row['cells']);
             // Неполная форма акта 1..12 не становится 12-графкой ЛСР.
-            if ($numbering !== null && $i > 0 && ActHeader::hasDualNumbers($rows[$i - 1]['cells'])) {
+            if ($numbering !== null && $i > 0 && ActHeader::hasDualNumbers($rows[$i - 1]['cells'] ?? [])) {
                 return null;
             }
             if ($numbering === null) {
@@ -124,12 +124,22 @@ final readonly class GridDetector
 
             if ($gridCode === 'mds_81_35_11') {
                 $mds = $inspector->inspectMds11ColHeaders($mergedHeaders, $offset);
+                $columns = ColumnMapperColumns::forMds8135_11Col($offset);
+                // Форма с двухстрочной ценой и оплатой труда под ней имеет
+                // две графы на единицу и три графы общей стоимости.
+                $laborHeader = $mergedHeaders[$offset + 7] ?? '';
+                if (preg_match('/общая\s+стоимост|стоимость\s+всего/iu', $mergedHeaders[$offset + 6] ?? '')
+                    && preg_match('/оплат[аы]\s+труда|зарплат|\bот\b/iu', $laborHeader)
+                    && ! preg_match('/общая\s+стоимост/iu', $laborHeader)
+                    && preg_match('/машин|экспл\.|\bэм\b/iu', $mergedHeaders[$offset + 5] ?? '')) {
+                    $columns = $columns->withOverrides(['total_price_base' => $offset + 6]);
+                }
 
                 return [
                     'grid' => 'mds_81_35_11',
                     'form_variant' => EstimateFormVariant::Mds8135_11Col,
                     'calc_method' => CalcMethod::BaseIndex,
-                    'columns' => ColumnMapperColumns::forMds8135_11Col($offset),
+                    'columns' => $columns,
                     'inspection' => null,
                     'mds_swapped' => $mds['swapped'],
                     'data_start_position' => $i + 1,
@@ -174,7 +184,7 @@ final readonly class GridDetector
             'header_signatures' => HeaderBaseline::buildHeaderRepeatSignatures($headerRows),
             'header_positional_signatures' => HeaderBaseline::buildHeaderPositionalSignatures($headerRows),
             'header_rows' => $headerRows,
-            'initial_numbering' => ColumnNumbering::numberingSpan($rows[$end]['cells']),
+            'initial_numbering' => ColumnNumbering::numberingSpan($rows[$end]['cells'] ?? []),
         ];
     }
 

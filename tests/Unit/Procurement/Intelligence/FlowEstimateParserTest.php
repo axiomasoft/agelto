@@ -115,3 +115,154 @@ test('повторы строк, наложения и неполные стро
         expect(decodeFlowTestPage($text, $boxes)['unmapped'])->toBe($expected);
     }
 });
+
+/** @param list<list<list<array{string,int}>>> $pages */
+function geometricFlowDocument(array $pages, string $source = 'native', int $angle = 0): DocumentIrEnvelope
+{
+    $content = '';
+    $geometry = [];
+    foreach ($pages as $index => $lines) {
+        $boxes = [];
+        $text = [];
+        foreach ($lines as $row => $words) {
+            $text[] = implode(' ', array_column($words, 0));
+            foreach ($words as [$value, $x]) {
+                $boxes[] = [$value, $x, 10 + 18 * $row];
+            }
+        }
+        $body = implode("\n", $text);
+        $page = decodeFlowTestPage($body, $boxes);
+        $page['page'] = $index + 1;
+        $page['source'] = $source;
+        $page['rotation'] = $angle;
+        $geometry[] = $page;
+        $content .= '[page:'.($index + 1)."]\n".$body."\n";
+    }
+
+    return (new DocumentIrBuilder)->build(
+        $source === 'ocr' ? RepresentationKind::PdfOcr : RepresentationKind::Text,
+        rtrim($content),
+        'pdf',
+        meta: ['page_geometry' => $geometry],
+    );
+}
+
+test('таблица без разделителей использует адреса слов, поворот, повтор шапки и перенос описания', function (string $source, int $angle): void {
+    $heading = [['№', 5], ['Наименование', 70], ['Ед.', 170], ['Кол-во', 250], ['Цена', 320], ['Сумма', 400]];
+    $ir = geometricFlowDocument([
+        [$heading, [['1.', 4], ['Монтаж', 65], ['шт', 175], ['2', 260], ['1', 312], ['550,00', 336], ['3100,00', 400]], [['панелей', 74]]],
+        [$heading, [['2.', 4], ['Покраска', 65], ['м2', 175], ['2', 260], ['3100,00', 320], ['6200,00', 400]]],
+    ], $source, $angle);
+    $parser = new FlowEstimateParser;
+    $result = $parser->parse($ir);
+    expect($result['issues'])->toBe(0)
+        ->and(array_column($result['items'], 'name'))->toBe(['Монтаж панелей', 'Покраска'])
+        ->and(array_column($result['items'], 'unit_price_curr'))->toBe(['1550.00', '3100.00'])
+        ->and(array_column($result['items'], 'total_price_curr'))->toBe(['3100.00', '6200.00'])
+        ->and($result['items'][1]['geometry_header']['name'][0][0])->toBe(1);
+    foreach ($result['items'] as $item) {
+        foreach ($item['geometry_spans'] as $field => $spans) {
+            $values = [];
+            foreach ($spans as [$i, $j, $offset, $length]) {
+                $values[] = substr($ir->parts[$i]['blocks'][$j]['text'], $offset, $length);
+            }
+            expect(implode(' ', $values))->toBe($item['raw'][$field]);
+        }
+    }
+    $restored = DocumentIrEnvelope::fromDecoded(json_decode($ir->toCanonicalJson(), true, flags: JSON_THROW_ON_ERROR),
+        $ir->structuralFingerprint, $ir->piiState, $ir->redactorVersion, $ir->kindFlags, $ir->ocrQuality, $ir->builderVersion, $ir->sourceExt);
+    expect($parser->parse($restored))->toBe($result);
+})->with([['native', 0], ['ocr', 90], ['native', 180], ['ocr', 270]]);
+
+test('двухстрочная шапка переходит на следующие листы по напечатанным номерам', function (): void {
+    $pages = [];
+    for ($i = 1; $i <= 5; $i++) {
+        $lines = [[['Лист', 10], [(string) $i, 40], ['из', 70], ['5', 100]]];
+        if ($i === 1) {
+            $lines[] = [['№', 5], ['Наименование', 75], ['Единица', 180], ['Количество', 290]];
+            $lines[] = [['п/п', 5], ['работ', 75], ['измерения', 180]];
+        }
+        $lines[] = [[(string) $i, 5], ['Замена', 75], ['шт', 180], ['2,50', 290]];
+        $pages[] = $lines;
+    }
+    [$pages[0], $pages[4]] = [$pages[4], $pages[0]];
+    $analysis = (new FlowEstimateParser)->parse(geometricFlowDocument($pages));
+    expect($analysis['issues'])->toBe(0)
+        ->and(array_column($analysis['items'], 'source_position_number'))->toBe(['1', '2', '3', '4', '5'])
+        ->and($analysis['items'][4]['geometry_header']['unit'])->toHaveCount(2)
+        ->and($analysis['items'][4]['geometry_header']['name'][0][0])->toBe(4)
+        ->and($analysis['items'][4]['geometry_spans']['quantity'][0][0])->toBe(0);
+});
+
+test('сводная смета без количества распознаёт сумму, соседняя таблица не наследует цену', function (): void {
+    $ir = geometricFlowDocument([[
+        [['№', 5], ['Наименование', 90], ['Сумма', 270]],
+        [['1', 5], ['Фундамент', 90], ['12,30', 270]],
+        [['Итого', 5], ['12,30', 270]],
+        [['2', 5], ['Прочее', 90], ['12,30', 270]],
+    ]]);
+    $analysis = (new FlowEstimateParser)->parse($ir);
+    expect(array_column($analysis['items'], 'name'))->toBe(['Фундамент'])
+        ->and($analysis['items'][0]['total_price_curr'])->toBe('12.30')
+        ->and($analysis['items'][0])->not->toHaveKey('quantity');
+});
+
+test('не присваивает суммы при конфликте слоёв, дублирующихся графах и пересечении границ', function (): void {
+    $header = [['№', 5], ['Наименование', 90], ['Сумма', 270]];
+    foreach ([
+        [$header, [['1', 5], ['Фундамент', 90], ['10', 270], ['20', 275]]],
+        [[...$header, ['Сумма', 340]], [['1', 5], ['Фундамент', 90], ['10', 270], ['20', 340]]],
+        [$header, [['1', 5], ['Фундамент', 90], ['10', 180]]],
+    ] as $page) {
+        expect((new FlowEstimateParser)->parse(geometricFlowDocument([$page]))['items'])->toBe([]);
+    }
+});
+
+test('округление Poppler на один пункт не объединяет строки с одинаковыми числами в RTF', function (): void {
+    $body = "№ Наименование Количество Сумма\n1 Монтаж 2 50\n2 Замена 2 50";
+    $page = decodeFlowTestPage($body, [
+        ['№', 75, 72.38], ['1', 75, 82.73], ['2', 75, 93.08],
+        ['Наименование', 110, 72.38], ['Монтаж', 110, 82.73], ['Замена', 110, 93.08],
+        ['Количество', 285, 72.38], ['2', 285, 82.73], ['2', 285, 93.08],
+        ['Сумма', 400, 72.38], ['50', 400, 82.73], ['50', 400, 93.08],
+    ]);
+    expect($page['unmapped'])->toBe(0);
+    $ir = (new DocumentIrBuilder)->build(RepresentationKind::Text, "[page:1]\n".$body, 'rtf', meta: ['page_geometry' => [$page]]);
+    $rows = (new FlowEstimateParser)->parse($ir)['items'];
+    expect(array_column($rows, 'name'))->toBe(['Монтаж', 'Замена'])
+        ->and(array_column($rows, 'total_price_curr'))->toBe(['50', '50'])
+        ->and($rows[0]['geometry_spans']['quantity'][0][1])->toBe(1)
+        ->and($rows[1]['geometry_spans']['quantity'][0][1])->toBe(2);
+});
+
+test('продолжение по координатам дополняет пропуски, конкурирующее число не заменяет значение', function (): void {
+    $ir = geometricFlowDocument([
+        [
+            [['Лист', 10], ['1', 40], ['из', 70], ['2', 100]],
+            [['№', 5], ['Наименование', 75], ['Количество', 250], ['Сумма', 350]],
+            [['1', 5], ['Ремонт', 75], ['3', 250]],
+        ],
+        [
+            [['Лист', 10], ['2', 40], ['из', 70], ['2', 100]],
+            [['кровли', 75], ['61,25', 350]],
+            [['10', 250]],
+        ],
+    ]);
+    $analysis = (new FlowEstimateParser)->parse($ir);
+    expect($analysis['issues'])->toBe(1)
+        ->and($analysis['items'])->toHaveCount(1)
+        ->and($analysis['items'][0]['name'])->toBe('Ремонт кровли')
+        ->and($analysis['items'][0]['quantity'])->toBe('3')
+        ->and($analysis['items'][0]['total_price_curr'])->toBe('61.25')
+        ->and($analysis['items'][0]['geometry_spans']['quantity'][0][0])->toBe(0)
+        ->and($analysis['items'][0]['geometry_spans']['total_price_curr'][0][0])->toBe(1);
+});
+
+test('явная сводная таблица допускает подписанную сумму без вымышленного объёма', function (): void {
+    $body = "№ | Наименование затрат | Общая стоимость, руб.\n1 | Обустройство | 234,50";
+    $ir = (new DocumentIrBuilder)->build(RepresentationKind::Text, "[page:1]\n".$body, 'rtf');
+    $analysis = (new FlowEstimateParser)->parse($ir);
+    expect($analysis['items'][0]['total_price_curr'])->toBe('234.50')
+        ->and($analysis['items'][0]['cells']['total_price_curr'])->toBe([[0, 1, 2]])
+        ->and($analysis['items'][0])->not->toHaveKey('quantity');
+});

@@ -15,6 +15,8 @@ return [
     ],
 
     'ir' => [
+        'region_target' => env('INTEL_IR_REGION_TARGET'),
+        'region_calls_per_version' => (int) env('INTEL_IR_REGION_CALLS_PER_VERSION', 0),
         'enabled' => (bool) env('INTEL_IR_ENABLED', false),
         'storage' => env('INTEL_IR_STORAGE', 'inline_zstd'),
         'disk' => env('INTEL_IR_DISK', 'intel_s3'),

@@ -25,6 +25,7 @@ use OpenSpout\Reader\ODS\Sheet as OdsSheet;
 use OpenSpout\Reader\XLSX\Options as XlsxOptions;
 use OpenSpout\Reader\XLSX\Reader as XlsxReader;
 use OpenSpout\Reader\XLSX\Sheet as XlsxSheet;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use RuntimeException;
 
 final readonly class SpreadsheetFileReader
@@ -80,6 +81,7 @@ final readonly class SpreadsheetFileReader
 
             $xlsxOptions = new XlsxOptions;
             $xlsxOptions->SHOULD_PRESERVE_EMPTY_ROWS = true;
+            $xlsxOptions->SHOULD_LOAD_MERGE_CELLS = true;
             // Без этого ODS RowIterator пропускает пустые строки и нумерует только непустые:
             // номер строки расходится с RawSpreadsheetNumericReader, и точное число
             // подставляется из чужой строки, а source_location смещается.
@@ -184,7 +186,7 @@ final readonly class SpreadsheetFileReader
 
     /**
      * @param  array<int, array<int, string>>  $sheetRawNumerics
-     * @return array{rows: list<array{excel_row: int, cells: list<string>}>, row_limit_exceeded: bool}
+     * @return array{rows: list<array{excel_row: int, cells: list<string>, merge_anchors?:array<int,int>}>, row_limit_exceeded: bool}
      */
     private function readOpenSpoutSheetRows(
         OdsSheet|XlsxSheet $sheet,
@@ -196,6 +198,16 @@ final readonly class SpreadsheetFileReader
         $iterated = 0;
         $emptyRow = null;
         $limitExceeded = false;
+
+        $merges = [];
+        if ($sheet instanceof XlsxSheet) {
+            foreach ($sheet->getMergeCells() as $range) {
+                [[$left, $top], [$right, $bottom]] = Coordinate::rangeBoundaries($range);
+                if ($top === $bottom && $left < $right && $top <= $maxRowsPerSheet) {
+                    $merges[$top][$right - 1] = $left - 1;
+                }
+            }
+        }
 
         foreach ($sheet->getRowIterator() as $rowIndex => $row) {
             $iterated++;
@@ -244,6 +256,7 @@ final readonly class SpreadsheetFileReader
             $rows[] = [
                 'excel_row' => $excelRow,
                 'cells' => $cells,
+                'merge_anchors' => $merges[$excelRow] ?? [],
             ];
         }
 

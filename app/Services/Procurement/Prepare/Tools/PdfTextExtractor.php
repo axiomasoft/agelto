@@ -72,7 +72,7 @@ final readonly class PdfTextExtractor
             $sources[] = match ($status->status) {
                 PageTextStatus::ProvedBlank => 'blank',
                 PageTextStatus::OcrText => 'ocr',
-                default => isset($needsOcrFallback[$index]) ? (trim($pages[$index]) === '' ? 'ocr' : 'mixed') : 'native',
+                default => isset($needsOcrFallback[$index]) ? (trim($pages[$index] ?? throw new \LogicException("Missing page text at index {$index}.")) === '' ? 'ocr' : 'mixed') : 'native',
             };
         }
         if ($needsOcrFallback !== [] && $allowOcrFallback) {
@@ -150,8 +150,8 @@ final readonly class PdfTextExtractor
             $chosen = $native;
             $recognized = [];
             foreach ($pages as $index => $text) {
-                if (in_array($sources[$index], ['mixed', 'ocr'], true)) {
-                    $merged = PdfPageTextReader::mixedText($native[$index], $text);
+                if (in_array($sources[$index] ?? throw new \LogicException("Missing source at index {$index}."), ['mixed', 'ocr'], true)) {
+                    $merged = PdfPageTextReader::mixedText($native[$index] ?? throw new \LogicException("Missing native page text at index {$index}."), $text);
                     if ($merged !== null) {
                         $chosen[$index] = $recognized[$index] = $merged;
                     }

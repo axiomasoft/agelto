@@ -5,12 +5,46 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Document\Admission;
 
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
+use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\Admission\BlockRegistry;
 
 /** Rebuildable from current heads. A work item may have only a window FK. */
 final class DocumentHolds
 {
+    /** Logical bytes per current source, independently of analysis disposition and deduplication.
+     * Do not fetch intel or S3 from the admission transaction. GC always rechecks the payload.
+     */
+    public static function quarantineBytes(): string
+    {
+        $inventory = ArchiveInventory::COMPLETE;
+
+        return <<<SQL
+            SELECT coalesce(sum(v.size_bytes),0)::bigint
+            FROM prc_documents d
+            JOIN prc_document_versions v ON v.id=d.current_version_id
+            JOIN prc_document_blobs b ON b.id=v.blob_id AND b.evicted_at IS NULL
+            WHERE d.status='unprocessable' OR d.failed_permanently OR d.deduplication_reason='archive_companion'
+              OR (d.status='expanded' AND NOT EXISTS (
+                  SELECT FROM prc_document_version_runtime_states i
+                  WHERE i.document_version_id=v.id AND i.namespace='archive_inventory' AND ({$inventory})))
+              OR (
+                d.status='prepared' AND NOT EXISTS (
+                    SELECT FROM prc_document_version_runtime_states p
+                    WHERE p.document_version_id=v.id AND p.namespace='document_ir_receipt'
+                      AND p.expires_at IS NULL AND p.payload->>'builder'=?
+                      AND p.payload @> '{"exact":true,"structure_checked":true}'::jsonb
+                      AND p.payload->>'source'=encode(v.content_hash,'hex')
+                      AND p.payload->>'prepared'=(
+                          SELECT encode(r.content_hash,'hex') FROM prc_document_representations r
+                          WHERE r.document_version_id=v.id AND r.range_key='complete'
+                            AND (v.current_analysis_run_id IS NULL OR r.id=(
+                                SELECT a.representation_id FROM prc_analysis_runs a
+                                WHERE a.id=v.current_analysis_run_id AND a.document_version_id=v.id))
+                          ORDER BY r.id DESC LIMIT 1)))
+            SQL;
+    }
+
     public const string PREPARED = "FROM prc_documents d
         JOIN prc_document_versions v ON v.id=d.current_version_id
         LEFT JOIN prc_analysis_runs a ON a.id=v.current_analysis_run_id

@@ -34,12 +34,16 @@ final readonly class EstimateRow
     /** @var array{since_start: ?numeric-string, since_year_start: ?numeric-string, reporting_period: ?numeric-string}|null */
     public ?array $ks3RowAmounts;
 
-    /** @param list<string> $cells */
+    /**
+     * @param  list<string>  $cells
+     * @param  array<int,int>  $mergeAnchors  Последняя графа объединения → первая, с нуля.
+     */
     public function __construct(
         public SheetContext $sheet,
         public int $excelRow,
         public array $cells,
         public bool $inTotalsBlock,
+        public array $mergeAnchors = [],
     ) {
         $columns = $sheet->columns;
         $this->anchor = $sheet->anchor($excelRow);

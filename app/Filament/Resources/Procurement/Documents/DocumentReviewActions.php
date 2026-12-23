@@ -22,18 +22,18 @@ use Throwable;
 
 final class DocumentReviewActions
 {
-    private const int MAX_KIB = 8192;
+    private const int MAX_KIB = LocalDocumentReview::UPLOAD_KIB;
 
     public static function upload(): Action
     {
         return Action::make('reviewUpload')
             ->label('Проверить файл на смету')
             ->authorize(static fn (): bool => self::allowed() && self::localUploads())
-            ->modalDescription('Локальная проверка без платного ИИ и публикации. До 60 секунд. Файл не добавляется в закупки или эталоны. После проверки временная копия удаляется. Позиции из PDF, RTF, TXT и CSV требуют ручной проверки.')
+            ->modalDescription('Локальная проверка без платного ИИ и публикации. До двух минут. Файл не добавляется в закупки или эталоны. После проверки временная копия удаляется. Позиции из текстовых документов и PDF требуют ручной проверки.')
             ->modalSubmitActionLabel('Проверить')
             ->schema([
                 FileUpload::make('source')->label('Документ')
-                    ->helperText('XLS, XLSX, GSFX, GGE, ARPS, TXT, CSV. Для PDF и RTF до 12 страниц. Размер до 8 МиБ.')
+                    ->helperText('XLS, XLSX, GSFX, GGE, ARPS, TXT, CSV. Для PDF, DOC, DOCX, ODT и RTF до 16 страниц. Размер до 12 МиБ.')
                     ->disk('local')->visibility('private')->previewable(false)->fetchFileInformation(false)
                     ->mutateStateForValidationUsing(static fn (mixed $state): array => is_array($state)
                         && count($state) === 1 && reset($state) instanceof TemporaryUploadedFile ? $state : [])

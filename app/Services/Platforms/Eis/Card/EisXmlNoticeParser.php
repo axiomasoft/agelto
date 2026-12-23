@@ -1056,8 +1056,8 @@ final readonly class EisXmlNoticeParser
             }
 
             $fields = $this->classifierFields($xpath, $objectNode);
-            $okpd2Code = $this->joinedCodes($fields['xml.OKPD2.OKPDCode'], $fields['xml.OKPD2.code']);
-            $ktruCode = $this->joinedCodes($fields['xml.KTRU.code']);
+            $okpd2Code = $this->joinedCodes($fields['xml.OKPD2.OKPDCode'] ?? [], $fields['xml.OKPD2.code'] ?? []);
+            $ktruCode = $this->joinedCodes($fields['xml.KTRU.code'] ?? []);
             if ($ktruCode === null && $okpd2Code !== null) {
                 [$okpd2Code, $ktruCode] = CardDomHelper::splitClassifierCode($okpd2Code);
             } elseif ($okpd2Code === null && $ktruCode !== null) {

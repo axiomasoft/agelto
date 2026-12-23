@@ -60,7 +60,7 @@ final class PdfBatchArtifact
             return $end;
         }
         $size = unpack('Nsize', $bytes);
-        $length = $size === false ? null : $size['size'];
+        $length = $size['size'] ?? null;
         if (! is_int($length) || $length <= 0 || $length > self::MAX_GEOMETRY_BYTES || $length + $footer >= $batchSize) {
             throw new ArtifactUnavailable('PDF batch geometry length invalid.');
         }

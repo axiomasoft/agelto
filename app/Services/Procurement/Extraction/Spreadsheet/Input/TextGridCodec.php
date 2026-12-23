@@ -43,7 +43,7 @@ final readonly class TextGridCodec
      * Each range is [first row, first grid column, last row, last grid column], 1-based.
      *
      * @param  list<array{excel_row:int,cells:list<string>}>  $rows
-     * @return list<array{excel_row:int,cells:list<string>}>
+     * @return list<array{excel_row:int,cells:list<string>,merge_anchors?:array<int,int>}>
      */
     public static function withoutMergeCopies(array $rows, mixed $ranges): array
     {
@@ -57,6 +57,7 @@ final readonly class TextGridCodec
         if (count($byRow) !== count($rows)) {
             throw new \UnexpectedValueException('Ambiguous merged row.');
         }
+        $horizontal = [];
         foreach ($ranges as $range) {
             if (! is_array($range) || ! array_is_list($range) || count($range) !== 4) {
                 throw new \UnexpectedValueException('Invalid spreadsheet merge range.');
@@ -70,16 +71,21 @@ final readonly class TextGridCodec
             if ($anchor === '') {
                 throw new \UnexpectedValueException('Missing spreadsheet merge anchor.');
             }
+            if ($top === $bottom && $left < $right) {
+                // Единственная копия значения остаётся слева. Запоминаем, где
+                // заканчивается объединение, для проверки итоговых граф.
+                $horizontal[$top][$right - 1] = $left - 1;
+            }
             for ($row = $top; $row <= $bottom; $row++) {
                 $index = $byRow[$row] ?? null;
-                if ($index === null || $right > count($rows[$index]['cells'])) {
+                if ($index === null || ! isset($rows[$index]) || $right > count($rows[$index]['cells'])) {
                     throw new \UnexpectedValueException('Incomplete spreadsheet merge.');
                 }
                 for ($column = $left; $column <= $right; $column++) {
                     if ($row === $top && $column === $left) {
                         continue;
                     }
-                    if ($rows[$index]['cells'][$column - 1] !== $anchor) {
+                    if (($rows[$index]['cells'][$column - 1] ?? null) !== $anchor) {
                         throw new \UnexpectedValueException('Conflicting spreadsheet merge value.');
                     }
                     $rows[$index]['cells'][$column - 1] = '';
@@ -91,7 +97,10 @@ final readonly class TextGridCodec
         foreach ($rows as $entry) {
             $cells = $entry['cells'];
             if (! CellValue::isEmpty($cells)) {
-                $result[] = ['excel_row' => $entry['excel_row'], 'cells' => $cells];
+                if (isset($horizontal[$entry['excel_row']])) {
+                    $entry['merge_anchors'] = $horizontal[$entry['excel_row']];
+                }
+                $result[] = $entry;
             }
         }
 

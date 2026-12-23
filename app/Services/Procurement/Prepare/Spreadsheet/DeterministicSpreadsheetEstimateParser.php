@@ -119,7 +119,7 @@ final class DeterministicSpreadsheetEstimateParser
         }
         foreach ($decodedSheets as $index => $sheet) {
             if ($gridMerges !== null) {
-                $sheet['rows'] = TextGridCodec::withoutMergeCopies($sheet['rows'], $gridMerges[$index]);
+                $sheet['rows'] = TextGridCodec::withoutMergeCopies($sheet['rows'], $gridMerges[$index] ?? null);
             }
             $name = $sheet['name'];
             $explicitlyMapped = $columnMap?->sheetByName($name);

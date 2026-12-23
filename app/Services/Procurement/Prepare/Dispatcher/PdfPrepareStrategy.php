@@ -325,7 +325,7 @@ final readonly class PdfPrepareStrategy
             $meta = $this->buildPdfMeta($progress, $assembled);
             $meta['page_geometry'] = $geometry;
             $meta['geometry_incomplete'] = count($geometry) !== $progress->originalPages
-                || array_any($geometry, static fn (array $page): bool => $page['unmapped'] !== 0);
+                || array_any($geometry, static fn (array $page): bool => ($page['unmapped'] ?? null) !== 0);
             if (! rewind($assembled)) {
                 throw new ArtifactUnavailable('Prepare assembly stream cannot be rewound.');
             }

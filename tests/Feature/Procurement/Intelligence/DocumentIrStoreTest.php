@@ -329,6 +329,14 @@ test('AC-2: inline_zstd, дедупликация по content_sha256, конк�
         ->and($secondRow['last_seen_month'])->toBe('2026-12-01')
         ->and($secondRow['ir_sha256'])->toBe($firstRow['ir_sha256']);
 
+    $revision = static fn () => DB::connection('intel')->scalar(
+        'SELECT xmin::text FROM intel_document_ir WHERE content_sha256=?', [$sha],
+    );
+    $before = $revision();
+    expect($store->put($sha, $envelope, '2026-12-31'))->toBeFalse()
+        ->and($store->put($sha, $envelope, '2026-11-01'))->toBeFalse()
+        ->and($revision())->toBe($before);
+
     // Конкурентный прямой upsertIdempotent обновляет только last_seen_month без UniqueViolation и без перезаписи тела.
     $updated = $repo->upsertIdempotent([
         'content_sha256' => $sha,
@@ -690,6 +698,7 @@ test('IR восстанавливает байты и координаты TextG
         ->and($ir->parts[0]['row_numbers'])->toBe([0, 1, 3, 4])
         ->and($proof->recover($version->id, $sha, $hash))->toBeNull()
         ->and($proof->publish($version->id, $sha, $hash, $ir))->toBeTrue()
+        ->and($proof->verifyExisting($version->id, $sha, hash('sha256', $text.'.')))->toBeFalse()
         ->and($proof->recover($version->id, $sha, $hash))->toBe($text)
         ->and($proof->recover($version->id, $sha, hash('sha256', $text.'.')))->toBeNull();
     expect(fn () => $proof->publish($version->id, $sha, $hash, $builder->build(RepresentationKind::Text, 'other')))->toThrow(RuntimeException::class);
@@ -863,3 +872,53 @@ test('два поля CSV сохраняются, оборванная запи�
     expect($ir->parts[0]['blocks'][1]['cells'][1]['decimal'])->toBe('2.5')
         ->and($ir->meta['gaps'])->toContain('unparsed_record:0:2');
 });
+
+test('поздний PUT другого слепка не перезаписывает подтверждённый объект того же исходника', function (): void {
+    $repo = app(DocumentIrRepository::class);
+    $disk = Storage::fake('intel_ir_race');
+    $first = new DocumentIrStore($repo, DocumentIrStore::MODE_S3_BUNDLE, 'intel_ir_race');
+    $sha = hash('sha256', 'concurrent-ir');
+    $builder = app(DocumentIrBuilder::class);
+    $committed = $builder->build(RepresentationKind::Text, 'Первая подготовка');
+    $other = $builder->build(RepresentationKind::Text, 'Повторная подготовка');
+    $delayed = Mockery::mock($disk)->makePartial();
+    $delayed->shouldReceive('put')->once()->andReturnUsing(
+        static function (string $path, string $contents) use ($first, $sha, $committed, $disk): bool {
+            expect($first->put($sha, $committed))->toBeTrue();
+
+            return $disk->put($path, $contents);
+        },
+    );
+    $second = new DocumentIrStore($repo, DocumentIrStore::MODE_S3_BUNDLE, 'intel_ir_race', diskResolver: static fn (): Filesystem => $delayed);
+    expect($second->put($sha, $other))->toBeFalse()
+        ->and($first->get($sha)?->toCanonicalJson())->toBe($committed->toCanonicalJson())
+        ->and($disk->allFiles())->toBe([$repo->findBySha256($sha)['ir_ref']]);
+});
+
+test('потеря подтверждения DELETE оставляет отзыв в силе и допускает повтор', function (bool $deleted): void {
+    $repo = app(DocumentIrRepository::class);
+    $disk = Storage::fake('intel_ir_timeout');
+    $store = new DocumentIrStore($repo, DocumentIrStore::MODE_S3_BUNDLE, 'intel_ir_timeout');
+    $sha = hash('sha256', 'redact-retry');
+    $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, 'Образец');
+    expect($store->put($sha, $ir))->toBeTrue();
+    $ref = $repo->findBySha256($sha)['ir_ref'];
+    $fault = Mockery::mock($disk)->makePartial();
+    $fault->shouldReceive('delete')->once()->andReturnUsing(static function (string $path) use ($deleted, $disk): bool {
+        if ($deleted) {
+            $disk->delete($path);
+            throw new RuntimeException('lost response');
+        }
+
+        return false;
+    });
+    $worker = new DocumentIrStore($repo, DocumentIrStore::MODE_S3_BUNDLE, 'intel_ir_timeout', diskResolver: static fn (): Filesystem => $fault);
+    expect(fn () => $worker->redact($sha))->toThrow(RuntimeException::class, $deleted ? 'lost response' : 'IR object deletion failed.')
+        ->and($store->get($sha))->toBeNull()
+        ->and($store->put($sha, $ir))->toBeFalse()
+        ->and($repo->findBySha256($sha)['ir_ref'])->toBe($ref)
+        ->and($disk->exists($ref))->toBe(! $deleted);
+    $store->redact($sha);
+    expect($repo->findBySha256($sha)['ir_ref'])->toBeNull()
+        ->and($disk->exists($ref))->toBeFalse();
+})->with([false, true]);

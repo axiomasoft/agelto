@@ -40,7 +40,7 @@ final readonly class SheetParser
     }
 
     /**
-     * @param  list<array{excel_row: int, cells: list<string>}>  $rows
+     * @param  list<array{excel_row: int, cells: list<string>, merge_anchors?:array<int,int>}>  $rows
      * @return array{
      *     sheet_name: string,
      *     sheet_number: int,
@@ -120,6 +120,10 @@ final readonly class SheetParser
             $sheetGrid = $detected['grid'];
             if ($sheetGrid === 'act') {
                 $estimateType = EstimateType::Act;
+            } elseif ($sheetGrid === 'summary') {
+                $estimateType = EstimateType::SummaryEstimate;
+                $labels = implode(' ', array_merge(...$detected['header_rows']));
+                $unitScaleRub = preg_match('/тыс\.?\s*руб/iu', $labels) ? 1000 : 1;
             } elseif ($sheetGrid === 'quantities') {
                 $estimateType = EstimateType::BillOfQuantities;
             }
@@ -190,7 +194,7 @@ final readonly class SheetParser
             $sourceRowStart ??= $excelRow;
             $sourceRowEnd = $excelRow;
 
-            $this->dataRows->consume(new EstimateRow($context, $excelRow, $cells, $inTotalsBlock), $state);
+            $this->dataRows->consume(new EstimateRow($context, $excelRow, $cells, $inTotalsBlock, $row['merge_anchors'] ?? []), $state);
         }
 
         $this->arithmetic->validate($context, $state);

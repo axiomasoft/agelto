@@ -97,7 +97,7 @@ final readonly class LibreOfficeTextPreparer
                 'page_count' => $extracted['page_count'],
                 'page_geometry' => $extracted['page_geometry'],
                 'geometry_incomplete' => count($extracted['page_geometry']) !== $extracted['page_count']
-                    || array_any($extracted['page_geometry'], static fn (array $page): bool => $page['unmapped'] !== 0),
+                    || array_any($extracted['page_geometry'], static fn (array $page): bool => ($page['unmapped'] ?? null) !== 0),
             ],
             pageCount: $extracted['page_count'],
             toolVersion: 'libreoffice+pdftotext',

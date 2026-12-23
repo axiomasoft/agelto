@@ -24,7 +24,7 @@ final readonly class WorkbookParser
     }
 
     /**
-     * @param  list<array{name: string, sheet_number?: int, rows: list<array{excel_row: int, cells: list<string>}>, row_limit_exceeded: bool}>  $rawSheets
+     * @param  list<array{name: string, sheet_number?: int, rows: list<array{excel_row: int, cells: list<string>, merge_anchors?:array<int,int>}>, row_limit_exceeded: bool}>  $rawSheets
      * @param  list<string>  $filteredServiceSheets
      * @param  list<string>  $hiddenStructuredSheets
      * @return array<string, mixed>

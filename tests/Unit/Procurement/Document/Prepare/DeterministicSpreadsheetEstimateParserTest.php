@@ -1160,3 +1160,109 @@ test('сохраняет пробелы в имени листа после ед
     expect(array_column($sheets, 'name'))->toBe(['Смета', 'Смета ', ' Смета '])
         ->and(array_column($sheets, 'sheet_number'))->toBe([1, 2, 3]);
 });
+
+test('по совпадению двух подписей и цене в два этажа отличает короткий блок МДС от трёх граф цены', function (): void {
+    $grid = implode("\n", [
+        '## TEXT_GRID_FORMAT: escaped_v1',
+        '## SHEET: Смещение',
+        "1\t\t№ п/п\tШифр\tНаименование\tКоличество\tСтоимость ед.\tЭксплуатация машин\tОбщая стоимость, руб.\tОплата труда\tЭкспл. машин\tНа ед.\tВсего",
+        "2\t\t".implode("\t", range(1, 11)),
+        "3\t\t1\tТЕР\tКладка (100 м3)\\nНР 20%\t0,25\t400,40\\n60,20\t140\\n50\t100,10\t15,05\t35\\n12,5\t12\t3",
+        "4\t\t2\tТЕР\tУкладка (по месту)\t1\t25\\nн/д\t\t25\t5",
+        "5\t\t\t\tИтого по разделу\t\t\t\t125,10\t20,05",
+    ]);
+    $parsed = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid);
+    expect($parsed['sheets'][0]['columns']['total_price_base'])->toBe(7)
+        ->and($parsed['items'][0])->toMatchArray([
+            'quantity' => '0.25', 'name' => 'Кладка', 'unit' => '100 м3', 'unit_price_base' => '400.40', 'total_price_base' => '100.10',
+            'mds_source_name' => "Кладка (100 м3)\nНР 20%",
+            'mds_breakdown' => ['unit_labor' => '60.20', 'unit_machines' => '140', 'unit_machinist_salary' => '50', 'total_labor' => '15.05', 'total_machines' => '35', 'total_machinist_salary' => '12.5'],
+        ])
+        ->and($parsed['items'][1]['name'])->toBe('Укладка (по месту)')
+        ->and($parsed['items'][1]['unit_price_base'])->toBeNull()
+        ->and($parsed['totals'][0]['amount'])->toBe('125.10')
+        ->and($parsed['anomalous_ranges'])->toBe([4]);
+});
+
+test('РИМ восстанавливает итог строго по объединению с коэффициентом и различает пустое поле и конфликт', function (): void {
+    $book = new Spreadsheet;
+    $sheet = $book->getActiveSheet();
+    $sheet->fromArray([
+        ['№ п/п', 'Обоснование', 'Наименование работ', 'Ед. изм.', 'На ед.', 'Коэфф.', 'Всего', 'На ед. в баз. ценах', 'Индекс (ГОСР)', 'На ед. в текущем уровне цен', 'Коэффициенты', 'Всего в текущем уровне цен'],
+        range(1, 12),
+        [1, 'ГЭСН01', 'Кладка', 'м3', 1, 1, 1],
+        ['', '', 'Объём = 4/4'],
+        ['', '', 'ОТ', '', '', '', '', '', '', '', '', 10],
+        ['Н', '01.02', 'Раствор', 'т', '', '', 1, '', '', 20, '', 20],
+        ['', '', 'Всего по позиции', '', '', '', '', '', '', '', 30],
+        [2, 'ГЭСН02', 'Сборка', 'м3', 1, 1, 1, '', '', '', '', 42],
+        ['', '', 'Всего по позиции', '', '', '', '', '', '', '', 43],
+        [3, 'ГЭСН03', 'Ремонт', 'м3', 1, 1, 1, '', '', '', '', 50],
+        ['', '', 'Всего по позиции', '', '', '', '', '', '', '', 1],
+    ]);
+    $sheet->mergeCells('K7:L7')->mergeCells('K9:L9');
+    $path = tempnam(sys_get_temp_dir(), 'merged_rim_');
+    try {
+        (new Xlsx($book))->save($path);
+        $parser = new DeterministicSpreadsheetEstimateParser;
+        $direct = $parser->parse($path, 'xlsx');
+        $render = (new TextGridRenderer(new XlsxResourceGuard))->render($path, 'xlsx', allowRust: false);
+        $grid = $parser->parseTextGrid($render['text'], gridMerges: $render['workbook_manifest']['grid_merges']);
+        expect($direct['items'])->toHaveCount(3)->toBe($grid['items'])
+            ->and($direct['items'][0])->toMatchArray([
+                'name' => 'Кладка', 'amount' => '30', 'total_anchor' => 'sheet:1:row:7', 'vor_formula' => '4/4', 'quantity_formula_anchor' => 'sheet:1:row:4',
+            ])
+            ->and(array_column($direct['items'][0]['resources'], 'name'))->toBe(['Раствор'])
+            ->and(array_column($direct['items'][0]['cost_elements'], 'name'))->toBe(['ОТ'])
+            ->and(array_column($direct['items'], 'total_price_curr'))->toBe(['30', '42', '50'])
+            ->and($direct['anomalous_ranges'])->toBe([9, 11])->toBe($grid['anomalous_ranges'])
+            ->and(array_column($direct['sheets'][0]['row_diagnostics'], 'reason'))->toBe(['ambiguous_item_total', 'ambiguous_item_total']);
+    } finally {
+        unlink($path);
+    }
+});
+
+test('сводная смета читает только общую стоимость в тысячах, не делает соседние объекты ресурсами', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: Сводная',
+        "1\t№ п/п\tНомера смет\tНаименование глав, объектов, работ и затрат\tСметная стоимость, тыс. руб.\t\t\t\tОбщая сметная стоимость, тыс. руб.",
+        "2\t\t\t\tстроительных работ\tмонтажных работ\tоборудования\tпрочих затрат",
+        "3\t".implode("\t", range(1, 8)),
+        "4\t\t\tГлава 1. Подготовка",
+        "5\t1\t01-01\tПлощадка\t1\t2\t3\t4\t10,0000",
+        "6\t\t01-02\tВременные здания\t2\t3\t4\t5\t14",
+        "7\t\t\tИтого по главе 1\t3\t5\t7\t9\t24",
+    ]);
+    $parser = new DeterministicSpreadsheetEstimateParser;
+    $parsed = $parser->parseTextGrid($grid);
+    expect($parsed['sheets'][0])->toMatchArray(['estimate_type' => 'summary_estimate', 'unit_scale_rub' => 1000])
+        ->and(array_column($parsed['items'], 'amount'))->toBe(['10.0000', '14'])
+        ->and($parsed['items'][1])->toMatchArray(['name' => 'Временные здания', 'code' => '01-02', 'quantity' => null, 'source_location' => 'sheet:1:row:6'])
+        ->and($parsed['totals'][0]['amount'])->toBe('24')
+        ->and($parsed['anomalous_ranges'])->toBe([]);
+    $ambiguous = str_replace('прочих затрат', 'Всего', $grid);
+    expect($parser->parseTextGrid($ambiguous)['requires_header_fallback'])->toBeTrue();
+});
+
+test('в ведомости различает единицу и количество с сокращениями, пропускает повтор шапки', function (): void {
+    $title = "№ п.п.\tВиды работ\tЕд. измер.\tКол. во\tФормула подсчёта";
+    $grid = implode("\n", ['## SHEET: Перечень', "1\t".$title, "2\t1\tВыемка\tм³\t4\t2*2", "3\t".$title, "4\t2\tНасыпь\tм³\t6"]);
+    $parsed = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid);
+    expect(array_column($parsed['items'], 'name'))->toBe(['Выемка', 'Насыпь'])
+        ->and($parsed['items'][0])->toMatchArray(['quantity' => '4', 'unit' => 'м³', 'vor_formula' => '2*2'])
+        ->and($parsed['anomalous_ranges'])->toBe([]);
+});
+
+test('коммерческая таблица с ценой за штуку и отдельным НДС не путает итог с ценой, две суммы требуют карты', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: Предложение',
+        "1\t№\tНаименование товара\tЕд. измерения\tКол-во\tЦена за 1 шт., руб.\tНДС, руб.\tСтоимость товара с НДС, руб.",
+        "2\t1\tПанель\tшт\t2\t100\t20\t200",
+    ]);
+    $parser = new DeterministicSpreadsheetEstimateParser;
+    $parsed = $parser->parseTextGrid($grid);
+    expect($parsed['items'][0])->toMatchArray(['name' => 'Панель', 'quantity' => '2', 'unit_price_curr' => '100', 'amount' => '200'])
+        ->and($parsed['anomalous_ranges'])->toBe([]);
+    $duplicate = str_replace("\tНДС, руб.", "\tСтоимость без НДС, руб.", $grid);
+    expect($parser->parseTextGrid($duplicate)['requires_header_fallback'])->toBeTrue();
+});

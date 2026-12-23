@@ -152,3 +152,38 @@ test('разовая загрузка RTF через LibreOffice извлека�
         ->and(Storage::disk('tmp-for-tests')->allFiles('livewire-tmp'))->toBe([]);
     Http::assertNothingSent();
 });
+
+test('разовая загрузка DOCX использует преобразование таблицы без создания версии', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'docx-');
+    try {
+        $zip = new ZipArchive;
+        expect($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE))->toBeTrue();
+        $zip->addFromString('[Content_Types].xml', <<<'XML'
+        <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+            <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+            <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+        </Types>
+        XML);
+        $zip->addFromString('_rels/.rels', <<<'XML'
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+        </Relationships>
+        XML);
+        $zip->addFromString('word/document.xml', <<<'XML'
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+          <w:tbl><w:tblGrid><w:gridCol w:w="8000"/></w:tblGrid>
+          <w:tr><w:tc><w:p><w:r><w:t>1 Монтаж шт 17</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+        </w:body></w:document>
+        XML);
+        $zip->close();
+        $before = DocumentVersion::count();
+        Livewire::test(ListDocuments::class)
+            ->callAction('reviewUpload', ['source' => UploadedFile::fake()->createWithContent('таблица.dat', file_get_contents($path))])
+            ->assertNotified('Нужна ручная проверка');
+        expect(DocumentVersion::count())->toBe($before)
+            ->and(Storage::disk('tmp-for-tests')->allFiles('livewire-tmp'))->toBe([]);
+        Http::assertNothingSent();
+    } finally {
+        unlink($path);
+    }
+});

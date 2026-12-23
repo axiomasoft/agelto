@@ -34,13 +34,15 @@ use RuntimeException;
  */
 final readonly class LocalDocumentReview
 {
+    public const int UPLOAD_KIB = 12288;
+
     private const int LIMIT = 8388608;
 
     /** @return Review */
     public function file(string $path): array
     {
         if (str_contains($path, '://') || is_link($path) || ! is_file($path)
-            || ! is_int($size = filesize($path)) || $size < 1 || $size > self::LIMIT) {
+            || ! is_int($size = filesize($path)) || $size < 1 || $size > self::UPLOAD_KIB * 1024) {
             throw new RuntimeException('Локальный документ недоступен или превышает лимит.');
         }
 
@@ -54,7 +56,7 @@ final readonly class LocalDocumentReview
                 throw new RuntimeException('Не удалось прочесть файл.');
             }
             $ext = DocumentExtensionDetector::fromContent(MimeDetector::of($head), $head, localPath: $staged);
-            if (! in_array($ext, ['xlsx', 'xls', 'pdf', 'rtf', 'gsfx', 'gge', 'arps', 'xml', 'txt', 'csv'], true)) {
+            if (! in_array($ext, ['xlsx', 'xls', 'pdf', 'rtf', 'doc', 'docx', 'odt', 'gsfx', 'gge', 'arps', 'xml', 'txt', 'csv'], true)) {
                 throw new RuntimeException('Формат не поддерживается в локальной проверке.');
             }
             $input = $staged.'.'.$ext;
@@ -62,7 +64,7 @@ final readonly class LocalDocumentReview
                 throw new RuntimeException('Не удалось определить источник.');
             }
             $ctx = app(LocalEstimateSourcePreparer::class)->syntheticExecutionContext(new WorkId(ProcessUuid::random()), new ContentHash($sha));
-            $end = microtime(true) + 60;
+            $end = microtime(true) + 120;
             if ($ext === 'xls' || $ext === 'xlsx') {
                 $grid = app(TextGridRenderer::class)->render($input, $ext, $end, $ctx);
                 if (! $grid || $grid['rows'] === 0) {
@@ -79,19 +81,20 @@ final readonly class LocalDocumentReview
                 $kind = RepresentationKind::Text;
                 $text = $read['text'];
                 $meta = $read['meta'];
-            } elseif ($ext === 'pdf' || $ext === 'rtf') {
+            } elseif (in_array($ext, ['pdf', 'rtf', 'doc', 'docx', 'odt'], true)) {
                 $tools = app(PdfPreparationTools::class);
                 $deadline = Monotonic::seconds() + max(0, $end - microtime(true));
-                if ($ext === 'rtf') {
+                $objects = OfficeObjects::inspect($input, $ext);
+                if ($ext !== 'pdf') {
                     $input = app(LibreOfficeConverter::class)->toPdf($input, $dir, $end, $ctx);
                 }
                 $count = $tools->pageCount($input, $dir, $ctx, $deadline);
-                if ($count < 1 || $count > 12) {
-                    throw new RuntimeException('Локальная проверка PDF и RTF ограничена 12 страницами.');
+                if ($count < 1 || $count > 16) {
+                    throw new RuntimeException('Локальная проверка ограничена 16 страницами.');
                 }
                 $kind = RepresentationKind::Text;
                 $text = '';
-                $meta = ['page_count' => $count, 'page_geometry' => [], 'ocr_quality' => 'native', 'proved_blank_pages' => []];
+                $meta = ['office_objects' => $objects, 'page_count' => $count, 'page_geometry' => [], 'ocr_quality' => 'native', 'proved_blank_pages' => []];
                 $remainingWords = PdfPageGeometry::MAX_WORDS;
                 for ($i = 0; $i < $count; $i += 4) {
                     $batch = $tools->batch($input, $dir, new PrepareRange($i, min($i + 4, $count)), $ctx, $deadline);

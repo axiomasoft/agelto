@@ -50,6 +50,7 @@ test('detail publication atomically hands references to pending document intent 
     app(WorkFinalizer::class)->finish($lease, new StageSucceeded(new DetailResult($s, new DetailProgress, SnapshotConsistency::BoundedRevalidated, new DateTimeImmutable)));
     $document = DB::table('prc_documents')->first();
     expect($document)->not->toBeNull()->and($document->source_url)->toBeNull()
+        ->and($document->first_seen_revision_id)->not->toBeNull()->toBe($f['p']->fresh()->current_revision_id)
         ->and($document->access_descriptor_version)->toBe(1)
         ->and(DB::table('prc_procurement_documents')->count())->toBe(1)
         ->and(DB::table('prc_operation_intents')->where('stage', 'download')->value('state'))->toBe('pending')
@@ -64,6 +65,7 @@ test('detail publication atomically hands references to pending document intent 
         app(DocumentCatalogRepository::class)->upsertReference($f['p'], $rotated, ContentHash::of('access'));
     });
     expect(DB::table('prc_documents')->count())->toBe(1)
+        ->and(DB::table('prc_documents')->value('first_seen_revision_id'))->toBe($document->first_seen_revision_id)
         ->and(DB::table('prc_documents')->value('access_descriptor_version'))->toBe(2)
         ->and(DB::table('prc_operation_intents')->where('stage', 'download')->count())->toBe(1)
         ->and(json_decode(DB::table('prc_documents')->value('access_descriptor'), true)['url'])->toBe('https://example.org/a?token=second');

@@ -202,7 +202,7 @@ final class PageBatchOcr implements PdfPreparationTools
                     foreach ($layout as $number => $body) {
                         $i = $number - 1;
                         $currentAll = $all[$i] ?? throw new \LogicException("Missing OCR page text at index {$i}.");
-                        if (isset($mixed[$i]) ? PdfPageTextReader::preservesLayer($native[$i], $body)
+                        if (isset($mixed[$i]) ? PdfPageTextReader::preservesLayer($native[$i] ?? throw new \LogicException("Missing native page text at index {$i}."), $body)
                         : $this->nonWhitespaceLength($body) > $this->nonWhitespaceLength($currentAll)) {
                             $all[$i] = $body;
                         }

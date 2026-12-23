@@ -289,8 +289,10 @@ final readonly class StageQueueInspector
                 if (! is_string($key) || ! is_numeric($count)) {
                     continue;
                 }
-                [$poolConnection, $names] = str_contains($key, ':') ? explode(':', $key, 2) : [$connection, $key];
-                if (is_string($names) && $poolConnection === $route->connection && array_intersect($targets, explode(',', $names)) !== []) {
+                $separator = strpos($key, ':');
+                $poolConnection = $separator === false ? $connection : substr($key, 0, $separator);
+                $names = $separator === false ? $key : substr($key, $separator + 1);
+                if ($poolConnection === $route->connection && array_intersect($targets, explode(',', $names)) !== []) {
                     $total += max(0, (int) $count);
                 }
             }

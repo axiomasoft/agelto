@@ -45,8 +45,13 @@ final class ActHeader
             $roles[$number] = HeaderRoles::classifyHeaderCellRole($labels[$number]);
         }
 
+        if (! isset($printed[1], $printed[2], $printed[3], $printed[4], $printed[5], $printed[6])) {
+            return null;
+        }
+
         if ($legacy) {
-            if (array_values($roles) !== ['num', 'code', 'name', 'unit', 'qty', 'unit_price', 'coef', 'total']
+            if (! isset($printed[7], $printed[8], $labels[8])
+                || array_values($roles) !== ['num', 'code', 'name', 'unit', 'qty', 'unit_price', 'coef', 'total']
                 || ! str_contains($labels[8], 'текущ')) {
                 return null;
             }
@@ -58,7 +63,8 @@ final class ActHeader
             ]);
         }
 
-        if ($labels[1] !== 'по порядку' || $labels[2] !== 'позиции по смете'
+        if (! isset($printed[13], $labels[1], $labels[2], $labels[13], $roles[13])
+            || $labels[1] !== 'по порядку' || $labels[2] !== 'позиции по смете'
             || array_slice($roles, 2, 4) !== ['code', 'name', 'unit', 'qty_per_unit']
             || HeaderRoles::classifyHeaderCellRole(self::label($upper[$printed[6]] ?? '')) !== 'qty'
             || $roles[13] !== 'total' || ! str_contains($labels[13], 'текущ')) {

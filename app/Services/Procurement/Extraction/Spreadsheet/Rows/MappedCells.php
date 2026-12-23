@@ -169,6 +169,19 @@ final readonly class MappedCells
         return false;
     }
 
+    /** @return array{top:numeric-string,bottom:numeric-string}|null */
+    public static function twoAmounts(string $raw): ?array
+    {
+        $lines = preg_split('/\R/u', trim($raw));
+        if (! is_array($lines) || count($lines) !== 2) {
+            return null;
+        }
+        $top = CellValue::number($lines[0]);
+        $bottom = CellValue::number($lines[1]);
+
+        return $top !== null && $bottom !== null ? ['top' => $top, 'bottom' => $bottom] : null;
+    }
+
     /**
      * Detects corrupted non-numeric text sitting in strict money/price/total columns.
      *
@@ -196,6 +209,10 @@ final readonly class MappedCells
             }
             $raw = CellValue::cellAt($cells, $col);
             if ($raw === '' || $raw === '-' || $raw === '—' || $raw === '–') {
+                continue;
+            }
+            if ($formVariant === EstimateFormVariant::Mds8135_11Col && $col === $columns->unit_price_base
+                && self::twoAmounts($raw) !== null) {
                 continue;
             }
             if (CellValue::number($raw) === null) {
