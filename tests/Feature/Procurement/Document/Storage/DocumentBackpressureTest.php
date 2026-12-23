@@ -132,4 +132,10 @@ test('новый режим учитывает временный домен и 
     expect($pressure->diskReady())->toBeFalse()
         ->and($pressure->snapshot()->reason('prepare'))->toBe('capacity_unknown')
         ->and($pressure->paused('publication'))->toBeFalse();
+    config(['documents.download.disk' => 'offline', 'documents.prepare.disk' => 'offline']);
+    expect($pressure->collectionDiskReady())->toBeTrue();
+    config(['documents.backpressure.min_free_inodes' => PHP_INT_MAX]);
+    expect($pressure->collectionDiskReady())->toBeFalse();
+    config(['documents.backpressure.min_free_inodes' => 1, 'acquisition.raw_html_disk' => 'unmapped']);
+    expect($pressure->collectionDiskReady())->toBeFalse();
 });

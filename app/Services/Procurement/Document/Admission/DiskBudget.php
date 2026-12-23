@@ -53,14 +53,35 @@ final readonly class DiskBudget
      */
     public function check(string $reservations, ?StorageReservationRequest $request = null, array $pending = []): array
     {
+        $disks = array_map(static fn (string $key): string => Config::string('documents.'.$key),
+            ['download.disk', 'download.temporary_disk', 'prepare.disk', 'prepare.temporary_disk']);
+
+        return $this->measure($reservations, $disks, $request, $pending);
+    }
+
+    public function collectionReady(string $reservations): bool
+    {
+        // Keep existing reservations charged, including work issued before the document pause.
+        $disks = ['local', Config::string('acquisition.raw_html_disk')];
+
+        return $this->measure($reservations, $disks, null, [])['download'] === null;
+    }
+
+    /**
+     * @param  list<string>  $disks
+     * @param  array<string,array{int,int}>  $pending
+     * @return array{download:?string, prepare:?string}
+     */
+    private function measure(string $reservations, array $disks, ?StorageReservationRequest $request, array $pending): array
+    {
         $unknown = ['download' => 'capacity_unknown', 'prepare' => 'capacity_unknown'];
         $stops = ['download' => null, 'prepare' => null];
         $charges = json_decode($reservations, true, flags: JSON_THROW_ON_ERROR);
         if (! is_array($charges)) {
             return $unknown;
         }
-        foreach (['download.disk', 'download.temporary_disk', 'prepare.disk', 'prepare.temporary_disk'] as $key) {
-            $charges[Config::string('documents.'.$key)] ??= [0, 0];
+        foreach ($disks as $disk) {
+            $charges[$disk] ??= [0, 0];
         }
         if ($request !== null) {
             $charges[$request->disk] ??= [0, 0];

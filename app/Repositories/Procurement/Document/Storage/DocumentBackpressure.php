@@ -55,6 +55,21 @@ final readonly class DocumentBackpressure
     }
 
     /** Probe physical capacity independently of intentional operator pauses. */
+    public function collectionDiskReady(): bool
+    {
+        if (! Config::boolean('documents.backpressure.guard_disk')) {
+            return false;
+        }
+        $charges = DB::scalar(<<<'SQL'
+            SELECT coalesce(jsonb_object_agg(disk,jsonb_build_array(bytes,n)),'{}'::jsonb)::text
+            FROM (SELECT disk,sum(byte_upper_bound)::bigint AS bytes,count(*) AS n
+                FROM prc_storage_reservations
+                WHERE status IN ('reserved','writing','staged','cleaning') GROUP BY disk) pending
+            SQL);
+
+        return is_string($charges) && DiskBudget::configured()->collectionReady($charges);
+    }
+
     public function diskReady(): bool
     {
         if (! Config::boolean('documents.backpressure.guard_disk') || Config::integer('documents.prepare.raster_batch_bytes') <= 0) {

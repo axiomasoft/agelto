@@ -114,7 +114,7 @@ if (! $collection) {
             && $settings['prepare_bytes'] > $settings['download_bytes'];
     });
 }
-$check('disk and inode guard', static function (): bool {
+$check('disk and inode guard', static function () use ($collection): bool {
     $settings = config()->array('documents.backpressure');
     if (! $settings['guard_disk'] || $settings['min_free_bytes'] < 1 || $settings['min_free_inodes'] < 1
         || $settings['resume_bytes'] < 1 || $settings['resume_inodes'] < 1) {
@@ -122,7 +122,9 @@ $check('disk and inode guard', static function (): bool {
     }
 
     // A deliberate stop of documents must not hide either disk margin.
-    return app(DocumentBackpressure::class)->diskReady();
+    $guard = app(DocumentBackpressure::class);
+
+    return $collection ? $guard->collectionDiskReady() : $guard->diskReady();
 });
 if (! $annual) {
     $check('pilot GC disabled', static fn () => ! config()->boolean('documents.retention.enabled')
