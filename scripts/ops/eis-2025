@@ -1,71 +1,14 @@
 #!/usr/bin/env bash
-# First local run only. Never allocate work without an explicit --start and pause revision.
+# Pinned first run. No option overrides or additional runs through this preset.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-mode=${1:---check}
-case "$mode" in
-    --check) [[ $# -le 1 ]] || exit 2 ;;
-    --rehearse|--start) [[ $# == 2 && $2 =~ ^[1-9][0-9]*$ ]] || exit 2 ;;
-    *) echo 'Use --check, --rehearse VERSION or --start VERSION' >&2; exit 2 ;;
+if [[ $# == 0 ]]; then set -- --check; fi
+case "$1" in
+    --check|--check-ready) [[ $# == 1 ]] || exit 2 ;;
+    --rehearse|--start) [[ $# == 2 ]] || exit 2 ;;
+    *) echo 'Use --check, --check-ready, --rehearse VERSION or --start VERSION' >&2; exit 2 ;;
 esac
-[[ $(docker context show) == default && -z ${DOCKER_HOST:-} ]]
-exec 9>local/eis/first-run.lock
-flock -n 9
-eis_app() { scripts/ops/eis-local exec -T app php "$@"; }
-eis_read() {
-    scripts/ops/eis-local exec -T -e PGOPTIONS=-cdefault_transaction_read_only=on postgres \
-        psql -XAt -v ON_ERROR_STOP=1 -U agelto_clean_app -d agelto_eis2025 -c "$1"
-}
-eis_pending_version() {
-    eis_read "SELECT control_version FROM prc_control_scopes
-        WHERE scope_key='acquisition' AND desired_mode='paused'
-        AND (SELECT count(*) FROM prc_control_scopes WHERE scope_key IN ('documents','monitoring') AND desired_mode='paused')=2
-        AND (SELECT payload::text FROM prc_settings WHERE name='auto_analysis_enabled')='false'
-        AND NOT EXISTS (SELECT FROM prc_process_runs)
-        AND NOT EXISTS (SELECT FROM prc_process_work)
-        AND NOT EXISTS (SELECT FROM bh_tasks)
-        AND NOT EXISTS (SELECT FROM prc_procurements)
-        AND NOT EXISTS (SELECT FROM prc_documents)"
-}
-eis_ack_count() {
-    eis_read "SELECT count(*) FROM bh_profile_bindings b JOIN bh_workstations w ON w.id=b.workstation_id
-        WHERE b.namespace='eis' AND w.enabled AND b.apply_status='applied'
-        AND b.desired_generation=b.applied_generation AND b.metadata->>'desired_running'='true'
-        AND least(b.last_seen_at,w.last_seen_at)>now()-interval '4 minutes'
-        AND b.last_seen_at IS NOT NULL AND w.last_seen_at IS NOT NULL"
-}
-version=$(eis_pending_version)
-[[ $version =~ ^[1-9][0-9]*$ ]] || { echo 'Check pauses, automation and existing work. Refusing first run.' >&2; exit 1; }
-echo "acquisition paused v$version, documents and monitoring paused, automation off"
-systemctl --user is-active --quiet browsehub-worker.service
-eis_app artisan app:readiness
-eis_app artisan ops:budget audit
-plan=(artisan process:run 1 --kind=archive --from=2025-01-01 --to=2025-12-31 --expect-profile-version=1
-      --command-id=950c72cd-2943-4815-a75e-378c9a2d3b4e)
-eis_app "${plan[@]}" --preview
-count=$(eis_ack_count)
-echo "Recent BrowseHub ACK $count/7"
-if [[ $mode == --check ]]; then exit 0; fi
-scripts/ops/eis-local-verify
-[[ $version == "$2" ]] || { echo 'Pause revision changed.' >&2; exit 1; }
-# The worker acknowledges configuration changes, not every heartbeat.
-if [[ $count != 7 ]]; then
-    systemctl --user restart browsehub-worker.service
-    for ((i=0; i<30; i++)); do
-        if [[ $(eis_ack_count) == 7 ]]; then break; fi
-        sleep 2
-    done
-fi
-[[ $(eis_ack_count) == 7 && $(eis_pending_version) == "$version" ]]
-eis_pause_again() {
-    eis_app artisan process:control pause acquisition --user=eis-local@example.invalid \
-        --expected="$((version+1))" --reason="Окончание проверки или ошибка запуска ЕИС"
-}
-eis_app artisan process:control resume acquisition --user=eis-local@example.invalid \
-    --expected="$version" --reason="Локальная проверка перед первым обходом ЕИС"
-trap eis_pause_again EXIT
-eis_app scripts/ops/procurement-preflight.php --annual --collection
-if [[ $mode == --start ]]; then
-    eis_app "${plan[@]}"
-    trap - EXIT
-fi
+export AGELTO_INSTANCE=eis
+exec scripts/ops/local-run "$@" --preset=eis-2025 --platform=eis --profile=1 --expect-profile-version=1 \
+    --kind=archive --from=2025-01-01 --to=2025-12-31 --command-id=950c72cd-2943-4815-a75e-378c9a2d3b4e \
+    --user=eis-local@example.invalid --browsehub-acks=7 --refresh-worker=yes
