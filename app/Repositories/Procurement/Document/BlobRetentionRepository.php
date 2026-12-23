@@ -22,6 +22,7 @@ use App\Repositories\Procurement\Document\Storage\VerifiedPublication;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\CatalogDocumentAccess;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
+use App\Services\Procurement\Document\Retention\RetentionPlatforms;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Prepare\Archive\ArchiveEntryPath;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
@@ -57,15 +58,18 @@ final readonly class BlobRetentionRepository
               AND page.retention_pinned_at IS NULL AND page.removed_at IS NULL
             ORDER BY page.id LIMIT ?
             SQL;
-        $platform = Config::string('documents.retention.platform');
+        $platforms = RetentionPlatforms::configured();
+        $platform = $platforms->binding();
         foreach ([[$start, $lastId], [0, $start]] as [$cursor, $end]) {
             while ($cursor < $end && $limit > 0) {
                 $size = min(self::PAGE_SIZE, $limit);
                 $rows = LedgerRow::all($sql, [$platform, $cursor, $end, $size]);
-                $targets = $rows === [] ? [] : $this->targets($rows[0]->int('platform_id'));
+                $targets = [];
                 foreach ($rows as $row) {
                     $cursor = $row->int('document_id');
-                    yield $cursor => $this->candidate($row, $policy, $targets);
+                    $platformId = $row->int('platform_id');
+                    $targets[$platformId] ??= $this->targets($platformId);
+                    yield $cursor => $this->candidate($row, $policy, $targets[$platformId], $platforms);
                 }
                 $limit -= count($rows);
                 if (count($rows) < $size) {
@@ -81,7 +85,7 @@ final readonly class BlobRetentionRepository
         if ($policy->mode !== RetentionMode::AfterProcessing || $versionId < 1) {
             return null;
         }
-        $row = LedgerRow::one($this->selection($policy)." AND d.status='prepared' AND v.id=?", [Config::string('documents.retention.platform'), $versionId]);
+        $row = LedgerRow::one($this->selection($policy)." AND d.status='prepared' AND v.id=?", [RetentionPlatforms::configured()->binding(), $versionId]);
 
         return $row === null ? null : $this->candidate($row, $policy, $this->targets($row->int('platform_id')));
     }
@@ -157,7 +161,7 @@ final readonly class BlobRetentionRepository
                 }
             }
             RetentionStorageSnapshot::lock($blob->id, $candidate->representation?->id, $candidate->archive?->id);
-            $row = LedgerRow::one($this->selection($policy).' AND d.id=?', [Config::string('documents.retention.platform'), $candidate->documentId]);
+            $row = LedgerRow::one($this->selection($policy).' AND d.id=?', [RetentionPlatforms::configured()->binding(), $candidate->documentId]);
             if ($row === null || $this->candidate($row, $policy, $this->targets($row->int('platform_id'), lock: true)) != $candidate) {
                 return null;
             }
@@ -238,7 +242,7 @@ final readonly class BlobRetentionRepository
     }
 
     /** @param  array<string, list<LedgerRow>>  $targets */
-    private function candidate(LedgerRow $row, BlobRetentionPolicy $policy, array $targets): ?BlobRetentionCandidate
+    private function candidate(LedgerRow $row, BlobRetentionPolicy $policy, array $targets, ?RetentionPlatforms $platforms = null): ?BlobRetentionCandidate
     {
         try {
             $url = new SafeUrl($row->string('source'));
@@ -269,7 +273,7 @@ final readonly class BlobRetentionRepository
         if ((! $published && ! $policy->due($status, $classification, $procurementStatus, $closed,
             $finished === null ? null : CarbonImmutable::parse($finished), Config::integer('documents.retention.after_analysis_hours'), $now))
             || $url->origin->scheme !== 'https' || $url->origin->port !== 443
-            || ! in_array($url->origin->host, Config::array('documents.allowed_hosts'), true)) {
+            || ! ($platforms ?? RetentionPlatforms::configured())->permits($row->string('platform_code'), $url->origin->host)) {
             return null;
         }
 
@@ -387,7 +391,7 @@ final readonly class BlobRetentionRepository
             JOIN prc_operation_intents prior ON prior.subject_kind='prc_documents' AND prior.subject_id=src.id::text
                 AND prior.stage='download' AND prior.state='terminal' AND prior.cycle_seq=src.acquisition_cycle_seq
                 AND prior.expected_head_generation IN (src.head_generation-1,src.head_generation)
-            JOIN prc_platforms pl ON pl.id=d.platform_id AND pl.code=?
+            JOIN prc_platforms pl ON pl.id=d.platform_id AND pl.code IN (SELECT jsonb_array_elements_text(?::jsonb))
             JOIN prc_procurements p ON p.id=d.procurement_id AND p.platform_id=d.platform_id
             JOIN prc_procurement_documents pd ON pd.document_id=d.id AND pd.procurement_id=p.id AND pd.removed_at IS NULL
             JOIN prc_document_versions v ON v.id=d.current_version_id AND v.document_id=d.id

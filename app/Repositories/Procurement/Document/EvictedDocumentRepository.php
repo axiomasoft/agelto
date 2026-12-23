@@ -11,6 +11,7 @@ use App\Repositories\Procurement\Document\Storage\RetentionStorageSnapshot;
 use App\Repositories\Procurement\Document\Storage\VerifiedPublication;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
+use App\Services\Procurement\Document\Retention\RetentionPlatforms;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\Config;
@@ -97,7 +98,8 @@ final readonly class EvictedDocumentRepository
         concat_ws(' ',d.title,d.kind,v.filename,d.extension,v.extension,v.normalized_entry_path,parent.title,pv.filename) AS names,
         COALESCE((d.current_version_id=v.id AND d.removed_at IS NULL
           AND d.retention_pinned_at IS NULL AND parent.retention_pinned_at IS NULL
-          AND (v.parent_version_id IS NULL OR (parent.id=pv.document_id AND parent.current_version_id=pv.id))
+          AND (v.parent_version_id IS NULL OR (parent.id=pv.document_id AND parent.current_version_id=pv.id
+              AND parent.platform_id=d.platform_id AND parent.procurement_id=d.procurement_id))
           AND NOT EXISTS (SELECT FROM prc_storage_reservations os WHERE os.id=original.id
               AND (os.status<>'transferred' OR os.repair_attempt_id IS NOT NULL))
           AND ({$published} OR NOT EXISTS (SELECT FROM prc_estimates e WHERE e.document_version_id=v.id))
@@ -135,7 +137,7 @@ final readonly class EvictedDocumentRepository
     public function representations(int $limit, int $after = 0, ?int $versionId = null, int $hours = 0): array
     {
         $filter = $versionId === null ? '' : ' AND v.id=?';
-        $bindings = [Config::string('documents.retention.platform')];
+        $bindings = [RetentionPlatforms::configured()->binding()];
         if ($versionId !== null) {
             $bindings[] = $versionId;
         }
@@ -175,7 +177,7 @@ final readonly class EvictedDocumentRepository
             LedgerRow::one('SELECT id FROM prc_document_versions WHERE id=? FOR UPDATE', [$candidate->int('version_id')]);
             RetentionStorageSnapshot::lock($blob->id, null);
             $row = LedgerRow::one($this->selection($hours).' AND r.id=?',
-                [Config::string('documents.retention.platform'), $candidate->int('representation_id')]);
+                [RetentionPlatforms::configured()->binding(), $candidate->int('representation_id')]);
             if ($row === null || $row != $candidate || ! self::eligible($row)) {
                 return null;
             }
@@ -205,7 +207,7 @@ final readonly class EvictedDocumentRepository
             FROM prc_document_representations r
             JOIN prc_document_versions v ON v.id=r.document_version_id
             {$owners}
-            JOIN prc_platforms pl ON pl.id=d.platform_id AND pl.code=?
+            JOIN prc_platforms pl ON pl.id=d.platform_id AND pl.code IN (SELECT jsonb_array_elements_text(?::jsonb))
             JOIN prc_document_blobs b ON b.id=r.blob_id AND b.content_hash=r.content_hash AND b.size_bytes=r.size_bytes
                 AND b.disk=r.disk AND b.object_key=r.storage_path
             JOIN prc_storage_reservations s ON s.id=b.id AND s.status='transferred' AND s.repair_attempt_id IS NULL

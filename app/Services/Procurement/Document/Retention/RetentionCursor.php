@@ -19,12 +19,17 @@ final readonly class RetentionCursor
 
     public static function representations(int $days): self
     {
-        return new self('documents.retention.representations.cursor.'.$days);
+        return self::scoped('documents.retention.representations.cursor.'.$days);
     }
 
     public static function evictedRepresentations(): self
     {
-        return new self('documents.retention.evicted_representations.cursor');
+        return self::scoped('documents.retention.evicted_representations.cursor');
+    }
+
+    private static function scoped(string $key): self
+    {
+        return new self(config('documents.retention.platforms') === null ? $key : $key.'.'.RetentionPlatforms::configured()->cursorKey());
     }
 
     public function position(): int

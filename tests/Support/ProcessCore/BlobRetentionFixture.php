@@ -52,21 +52,25 @@ final readonly class BlobRetentionFixture
 
     public string $original;
 
-    public function __construct(string $scenario = 'ignore', ?string $body = null, ?Carbon $finished = null, string $summary = 'Протокол', bool $reversible = false, bool $sameDomain = false)
+    public function __construct(string $scenario = 'ignore', ?string $body = null, ?Carbon $finished = null, string $summary = 'Протокол', bool $reversible = false, bool $sameDomain = false, ?Procurement $procurement = null, string $host = 'zakupki.gov.ru')
     {
-        $procurement = Procurement::factory()->create();
-        expect(DB::table('prc_platforms')->where('id', $procurement->platform_id)->value('code'))->toBe('eis');
+        $default = $procurement === null;
+        $procurement ??= Procurement::factory()->create();
+        $code = DB::table('prc_platforms')->where('id', $procurement->platform_id)->soleValue('code');
+        if ($default) {
+            expect($code)->toBe('eis');
+        }
         $profile = TransportFixtures::profile(['response_kind' => 'binary', 'max_text_bytes' => null, 'charset_default' => null]);
-        app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions('eis', [
-            new SourceTargetDefinition('card', 'download', CanonicalOrigin::fromUrl('https://zakupki.gov.ru/'), [$profile], new OriginBudgetPolicy(600, 1, 2)),
+        app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions($code, [
+            new SourceTargetDefinition('card', 'download', CanonicalOrigin::fromUrl('https://'.$host.'/'), [$profile], new OriginBudgetPolicy(600, 1, 2)),
         ]));
         $this->document = Document::factory()->create([
             'procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id,
-            'source_url' => null, 'source_document_key' => 'eis:document:'.$procurement->id,
+            'source_url' => null, 'source_document_key' => $code.':document:'.$procurement->id,
             'source_key_version' => 1, 'access_schema_version' => 1, 'access_descriptor_version' => 1,
             'reference_observed_at' => now(), 'acquisition_cycle_seq' => 1,
             'access_descriptor' => json_encode([
-                'url' => 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid='.$procurement->id,
+                'url' => 'https://'.$host.'/44fz/filestore/public/1.0/download/priz/file.html?uid='.$procurement->id,
                 'expires_at' => null,
             ], JSON_THROW_ON_ERROR),
         ]);

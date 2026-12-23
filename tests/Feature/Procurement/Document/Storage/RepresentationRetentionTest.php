@@ -268,3 +268,16 @@ test('TTL сверяет результат публикации даже при
     Storage::disk($f->live->disk)->assertExists($f->live->objectKey);
     expect(app(DocumentIrProof::class)->recover($f->version->id, $sha, $f->live->hash->hex))->toBe('new');
 });
+
+test('явный список площадок ограничивает TTL и отзывается после отбора', function (): void {
+    $f = new RepresentationRetentionFixture;
+    $f->publish();
+    $code = DB::table('prc_platforms')->where('id', $f->doc->platform_id)->soleValue('code');
+    config(['documents.retention.platforms' => [$code], 'platforms.'.$code.'.documents_allowed_hosts' => ['files.second.test']]);
+    $repo = app(RepresentationRetentionRepository::class);
+    $candidate = $repo->candidates(7, 1)[0];
+    config(['documents.retention.platforms' => []]);
+    expect($repo->candidates(7, 1))->toBe([])
+        ->and($repo->retireVerified($candidate, 7))->toBeFalse();
+    $this->assertDatabaseHas('prc_document_representations', ['id' => $f->old]);
+});

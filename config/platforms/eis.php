@@ -1,7 +1,9 @@
 <?php
 
 declare(strict_types=1);
+
 use App\Enums\Procurement\Platform\SourceTransport;
+use App\Services\Platforms\Eis\Documents\EisDocumentHosts;
 use App\Services\Procurement\Document\CatalogDocumentAccess;
 
 // Config-only Definition policy, used by validation and explicit catalog sync.
@@ -39,12 +41,7 @@ return [
         // помечается «не обойдено» в отчёте команды.
         'max_requests' => 20,
     ],
-    'documents_allowed_hosts' => [
-        'zakupki.gov.ru',
-        'filestore.zakupki.gov.ru',
-        'epz.zakupki.gov.ru',
-        'storage.zakupki.gov.ru',
-    ],
+    'documents_allowed_hosts' => EisDocumentHosts::ALLOWED,
 
     'block_size' => 500,
     'document_access_resolver' => CatalogDocumentAccess::class,
