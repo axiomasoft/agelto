@@ -73,9 +73,9 @@ final readonly class PricedItem
             // и коэффициент. Для составных выражений сохраняем исходный текст.
             if ($name !== $row->displayName) {
                 foreach (['НР' => 'nr_rate_applied', 'СП' => 'sp_rate_applied'] as $marker => $field) {
-                    if (preg_match_all('/^\h*'.$marker.'\h*[:=]?\h*(\d+(?:[.,]\d+)?)\h*%\h*$/ium', $row->displayName, $matches) === 1
+                    if (preg_match('/^\h*'.$marker.'\h*[:=]?\h*(\d+(?:[.,]\d+)?)\h*%\h*$/ium', $row->displayName, $matches) === 1
                         && preg_match_all('/\b'.$marker.'\b/iu', $row->displayName) === 1) {
-                        $mdsRates[$field] = CellValue::number($matches[1][0]);
+                        $mdsRates[$field] = CellValue::number($matches[1]);
                     }
                 }
             }
