@@ -101,9 +101,17 @@ final class ArchiveInventory
 
     public static function currentOwner(int $version): ?LedgerRow
     {
-        return LedgerRow::one('SELECT d.procurement_id FROM prc_documents d
-            JOIN prc_document_versions v ON v.document_id=d.id AND d.current_version_id=v.id
-            WHERE v.id=? AND d.removed_at IS NULL', [$version]);
+        return LedgerRow::one(<<<'SQL'
+            SELECT d.id AS document_id, d.procurement_id, d.platform_id, d.parent_document_id,
+                   v.parent_version_id, encode(v.content_hash,'hex') AS sha
+              FROM prc_documents d JOIN prc_document_versions v ON v.document_id=d.id AND d.current_version_id=v.id
+              JOIN prc_platforms p ON p.id=d.platform_id AND p.is_public
+             WHERE d.deduplicated_by_document_id IS NULL AND d.procurement_id IS NOT NULL
+               AND v.id=? AND d.removed_at IS NULL AND v.content_hash IS NOT NULL
+               AND (NOT EXISTS (SELECT FROM prc_procurement_documents l WHERE l.document_id=d.id)
+                    OR EXISTS (SELECT FROM prc_procurement_documents l WHERE l.document_id=d.id
+                        AND l.procurement_id=d.procurement_id AND l.removed_at IS NULL))
+            SQL, [$version]);
     }
 
     /** Check the concrete member observation and both heads before dereferencing a child IR. */

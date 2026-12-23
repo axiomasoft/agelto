@@ -23,6 +23,7 @@ return [
         'region_dispatch' => false, // До приёмки P0-A запускать только в изолированных тестах.
         'schedule_replay' => (bool) env('INTEL_IR_SCHEDULE_REPLAY', false),
         'private_workbooks' => (bool) env('INTEL_IR_PRIVATE_WORKBOOKS', false),
+        'private_preparations' => (bool) env('INTEL_IR_PRIVATE_PREPARATIONS', false),
         'group_frames' => (bool) env('INTEL_IR_GROUP_FRAMES', false),
         'zstd_level' => (int) env('INTEL_IR_ZSTD_LEVEL', 9),
     ],

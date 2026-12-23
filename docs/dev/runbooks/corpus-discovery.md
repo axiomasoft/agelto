@@ -154,4 +154,6 @@ scripts/ops/synthesis-local agelto/worker-prepare:local-dba6a3545-p4
 make core-quality
 ```
 
+Для отдельной сверки 42 входов выполните `python3 -B scripts/corpus/legacy_landmarks.py`, затем `python3 -B scripts/corpus/replay_legacy_books.py`. [Результаты и ограничения](../legacy-landmarks.md). В `synthesis-local` для недоступных открытому повтору входов включается закрытое хранение с одноразовым ключом. Показатели `private_bytes` и `private_nonempty` учитываются отдельно. [Повтор без оригиналов](../document-replay.md).
+
 Для автономного сравнения используйте доверенный корпус. Временный PostgreSQL восстанавливается во вторую БД. При повторе каталог источников пуст, PATH закрыт, функции запуска программ отключены. Ненулевой статус при известных расхождениях нужно отличать от обрыва. Проверьте последний объект summary в обоих JSONL, полноту comparison.csv и пять строк codecs.jsonl. Удалите созданный временный каталог после сохранения обезличенных результатов.

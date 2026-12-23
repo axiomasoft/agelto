@@ -199,3 +199,26 @@ test('общий расход и карантин видит только опе
     Livewire::test(ListDocuments::class)->assertActionHidden('storageReport');
     Http::assertNothingSent();
 });
+
+test('закрытая копия доступна в панели только для проверки и не попадает в аудит', function (): void {
+    config(['intel.ir.private_preparations' => true]);
+    $version = DocumentVersion::factory()->create();
+    $text = "[page:1]\nПроверка private@example.org\n";
+    $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::Text, $text);
+    expect(app(DocumentIrProof::class)->publish($version->id, $version->content_hash, hash('sha256', $text), $ir, $text))->toBeFalse();
+    $audit = [];
+    Event::listen(MessageLogged::class, static function (MessageLogged $event) use (&$audit): void {
+        if (str_starts_with($event->message, 'document.local_review.')) {
+            $audit[$event->message] = $event->context;
+        }
+    });
+    $view = Livewire::test(ViewDocument::class, ['record' => $version->document_id]);
+    $view->callAction('reviewStored')->assertNotified('Частичная проверка закрытой копии')
+        ->assertDontSee('private@example.org');
+    expect($audit['document.local_review.finished']['status'])->toBe('private_review')
+        ->and($audit['document.local_review.finished']['digest'])->toBeNull()
+        ->and(json_encode($audit))->not->toContain('private@example.org');
+    config(['intel.ir.private_preparations' => false]);
+    $view->callAction('reviewStored')->assertNotified('Не удалось проверить документ');
+    Http::assertNothingSent();
+});

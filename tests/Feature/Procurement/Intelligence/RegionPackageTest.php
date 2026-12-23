@@ -13,6 +13,7 @@ use App\Repositories\Procurement\Intelligence\Regions\RegionPlanRepository;
 use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrBuilder;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
+use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
 use App\Services\Procurement\Intelligence\Ir\LocalDocumentReview;
 use App\Services\Procurement\Intelligence\Regions\RegionEstimates;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
@@ -29,7 +30,7 @@ uses(WithoutTestTransaction::class, RefreshesIntelDatabase::class);
 
 require_once __DIR__.'/../../../../scripts/ops/universal-prepare.php';
 
-test('копия в архиве и две закупки используют один IR книги, редакция и отзыв локальны', function (): void {
+test('копия в архиве и две закупки используют один IR книги, редакция и отзыв локальны', function (bool $replaceArchive): void {
     StoredDocumentFixtures::reset();
     DB::connection()->setTransactionManager(app('db.transactions'));
     config(['documents.disk' => 'local', 'documents.download.disk' => 'local', 'intel.ir.enabled' => true,
@@ -89,6 +90,19 @@ test('копия в архиве и две закупки используют �
     expect(DB::table('prc_analysis_regions')->whereIn('document_version_id', $ids)->where('analyzer', 'estimate')->count())->toBe(6);
 
     $this->actingAs($operator);
+    $locate = fn (int $document, int $version, string $value) => $this->postJson(
+        route('filament.admin.procurement.documents.locate', ['document' => $document]), compact('version', 'value'));
+    $locate($a->id, $original->id, 'ВЫСОТА')->assertOk()->assertExactJson([
+        'version' => $original->id, 'scope' => 'display_cells_and_page_blocks', 'truncated' => false,
+        'scanned' => 43,
+        'addresses' => ['sheet:1!A4'],
+    ]);
+    $locate($a->id, $original->id, 'Локальная смета')->assertOk()->assertJsonPath('addresses', ['sheet:2!A1', 'sheet:2!A5']);
+    $locate($a->id, $original->id, '600')->assertOk()->assertJsonPath('addresses', ['sheet:1!F3', 'sheet:2!F3', 'sheet:2!F7']);
+    $locate($copy->document_id, $copy->id, 'штраф')->assertOk()->assertJsonPath('addresses', ['sheet:3!A3']);
+    $locate($a->id, $other->id, 'высота')->assertNotFound();
+    $locate($a->id, $original->id, '')->assertStatus(422);
+    $locate($a->id, $original->id, '.*')->assertOk()->assertJsonPath('addresses', []);
     $url = static fn (int $id) => route('filament.admin.procurement.documents.regions', ['document' => $id]);
     $directory = $this->getJson($url($archive->id).'?export=1')->assertOk()
         ->assertJsonPath('directory_coverage', 'complete')->assertJsonPath('exact_replay', false)
@@ -104,6 +118,7 @@ test('копия в архиве и две закупки используют �
     $receipt($other->id)->update(['payload' => $receipt($original->id)->soleValue('payload')]);
     expect(app(RegionPlanRepository::class)->forVersion($other->id, $prepared))->toBe([]);
     $this->getJson($url($b->id))->assertNotFound();
+    $locate($b->id, $other->id, 'штраф')->assertNotFound();
     expect($proof->verifyExisting($other->id, $source, $prepared))->toBeTrue();
     $this->getJson($url($b->id))->assertOk()->assertJsonCount(4, 'regions');
 
@@ -114,6 +129,9 @@ test('копия в архиве и две закупки используют �
     expect($proof->publish($amendment->id, hash('sha256', $pdf), $replacement->meta['prepared_sha256'], $replacement))->toBeTrue();
     $this->getJson($url($a->id))->assertOk()->assertJsonPath('version', $amendment->id)->assertJsonPath('revision', 2);
     $this->getJson($url($b->id))->assertOk()->assertJsonPath('version', $other->id);
+    $locate($a->id, $original->id, 'высота')->assertNotFound();
+    $locate($a->id, $amendment->id, 'высота')->assertOk()->assertJsonPath('addresses', ['page:1/block:3']);
+    $locate($a->id, $amendment->id, 'окраска')->assertOk()->assertJsonPath('addresses', ['page:2/block:2']);
     foreach ([[$amendment->id, hash('sha256', $pdf)], [$other->id, $source]] as $i => [$version, $sha]) {
         $tables = app(RegionEstimates::class)->parse($proof->verifiedEnvelope($version, $sha));
         $total = '0';
@@ -124,11 +142,24 @@ test('копия в архиве и две закупки используют �
         }
         expect(bccomp($total, (string) $gold[$i]['expected_total'], 2))->toBe(0);
     }
+    // Отзыв или замена ZIP закрывает дочерний путь, хотя SHA книги ещё разрешён.
+    if ($replaceArchive) {
+        $observe(new DocumentHead($archive->id, $archive->head_generation, $parent), $pdf);
+    } else {
+        app(DocumentIrStore::class)->redact(hash('sha256', $load('MIX-ZIP-001.zip')));
+    }
+    expect(fn () => $reviews->stored($copy->id, $source))->toThrow(RuntimeException::class)
+        ->and($reviews->stored($other->id, $source))->toBe($manual);
+    $locate($copy->document_id, $copy->id, 'штраф')->assertNotFound();
+    $locate($b->id, $other->id, 'штраф')->assertOk()->assertJsonPath('addresses', ['sheet:3!A3']);
+    $this->getJson($url($copy->document_id))->assertNotFound();
+    $this->getJson($url($b->id))->assertOk();
     app(IntelTakedownRepository::class)->recordTakedown($archive->procurement_id, now()->startOfMonth()->toDateString());
     expect(fn () => $reviews->stored($copy->id, $source))->toThrow(RuntimeException::class)
         ->and($reviews->stored($other->id, $source))->toBe($manual);
+    $locate($a->id, $amendment->id, 'высота')->assertNotFound();
     $this->getJson($url($archive->id).'?export=1')->assertNotFound();
     $this->getJson($url($a->id))->assertNotFound();
     $this->getJson($url($copy->document_id))->assertNotFound();
     $this->getJson($url($b->id))->assertOk()->assertJsonCount(4, 'regions');
-});
+})->with(['новая версия архива' => true, 'отзыв архива' => false]);

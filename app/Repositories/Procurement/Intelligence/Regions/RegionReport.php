@@ -6,9 +6,9 @@ namespace App\Repositories\Procurement\Intelligence\Regions;
 
 use App\Models\Procurement\Document\Document;
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
+use App\Repositories\Procurement\Document\Storage\SourceVisibility;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
 use App\Repositories\Procurement\Intelligence\Ir\InspectionResults;
-use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
@@ -20,7 +20,7 @@ final readonly class RegionReport
 {
     public function __construct(
         private PipelineRunStateRepository $states,
-        private IntelTakedownRepository $takedowns,
+        private SourceVisibility $visibility,
         private DocumentIrRepository $store,
         private ZipTreeReader $zip,
     ) {}
@@ -46,7 +46,7 @@ final readonly class RegionReport
         }
         $sha = $version->string('sha');
         try {
-            if ($this->takedowns->isTakedownActive($document->procurement_id, $id)) {
+            if (! $this->visibility->visible($id, $document->procurement_id, $document->id)) {
                 return null;
             }
             $meta = $this->store->findMetaBySha256($sha);

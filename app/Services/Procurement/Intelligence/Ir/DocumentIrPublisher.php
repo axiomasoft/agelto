@@ -120,7 +120,7 @@ final readonly class DocumentIrPublisher
                     manifest: $prepared->manifest,
                 );
 
-                app(DocumentIrProof::class)->publish($version->id, $contentSha256, $prepared->text->hash->hex, $envelope);
+                app(DocumentIrProof::class)->publish($version->id, $contentSha256, $prepared->text->hash->hex, $envelope, $content);
             } catch (\Throwable $failure) {
                 try {
                     DocumentIrIssues::failure($version->id, $failure);
@@ -169,7 +169,7 @@ final readonly class DocumentIrPublisher
             $ir = ZipDocumentIr::build(ZipInventory::prepared($path, $result));
             $this->runOutsidePgsqlTransaction(static function () use ($version, $sha, $ir): void {
                 try {
-                    $digest = $ir->meta['prepared_sha256'];
+                    $digest = $ir->meta['prepared_sha256'] ?? null;
                     if (is_string($digest)) {
                         app(DocumentIrProof::class)->publish($version, $sha, $digest, $ir);
                     }

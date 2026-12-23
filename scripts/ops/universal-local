@@ -73,11 +73,13 @@ require "vendor/autoload.php";
 (require "database/migrations/intel/2026_12_23_000001_create_intel_workbook_blocks.php")->up();
 (require "database/migrations/intel/2026_12_23_000002_create_intel_workbook_staging.php")->up();'
 python3 -B scripts/ops/score_universal.py "$dir" --inputs >"$dir/index.json"
-docker run -i -v "$dir/inputs:/inputs:ro" "${source_args[@]}" \
+python3 -B scripts/ops/snapshot_cost.py "$pg" intel_universal_source "$dir" -i -v "$dir/inputs:/inputs:ro" "${source_args[@]}" \
     -d memory_limit=512M scripts/ops/universal.php source <"$dir/index.json" >"$dir/measurement.jsonl"
 docker exec "$pg" pg_dump -U fixture -Fc intel_universal_source |
+    tee >(wc -c >"$dir/dump-size.txt") |
     docker exec -i "$pg" pg_restore --exit-on-error -U fixture -d intel_universal_restored
 docker exec "$pg" dropdb -U fixture intel_universal_source
+python3 -B scripts/ops/snapshot_cost.py "$pg" intel_universal_restored "$dir"
 docker exec "$pg" psql -U fixture -d intel_universal_restored -c \
     "SELECT count(*),pg_table_size('intel_document_ir'),pg_indexes_size('intel_document_ir') FROM intel_document_ir"
 docker run -i "${common[@]}" --network none -e INTEL_DB_DATABASE=intel_universal_restored \

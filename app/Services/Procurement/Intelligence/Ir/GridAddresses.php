@@ -10,6 +10,18 @@ use UnexpectedValueException;
 /** Translate compact prepared grids back into physical source coordinates, once. */
 final class GridAddresses
 {
+    public static function column(int $number): string
+    {
+        $name = '';
+        while ($number > 0) {
+            $number--;
+            $name = chr(65 + $number % 26).$name;
+            $number = intdiv($number, 26);
+        }
+
+        return $name;
+    }
+
     /**
      * @param  list<array<string,mixed>>  $parts
      * @param  list<array{name:string,grid:?int,columns:list<int>,row_count:?int}>  $sheets
@@ -68,6 +80,9 @@ final class GridAddresses
      */
     public static function rows(array $part): \Generator
     {
+        if (! isset($part['rows'], $part['row_numbers'], $part['source_columns'], $part['grid_number'], $part['escaped'])) {
+            throw new UnexpectedValueException('Missing grid coordinates.');
+        }
         /** @var list<list<array{int,string,mixed,mixed}>> $rows */
         $rows = $part['rows'];
         /** @var list<int> $numbers */
@@ -85,9 +100,9 @@ final class GridAddresses
 
                 continue;
             }
-            $number = $anchor ?? ($numbers[$index] + 1);
+            $number = $anchor ?? (($numbers[$index] ?? throw new UnexpectedValueException('Missing row number.')) + 1);
             if ($number <= $previous || $number > 1048576 || ($part['escaped'] && $anchor === null)
-                || ($anchor !== null && ($row[0][0] !== 0 || $row[0][1] !== (string) $anchor))) {
+                || ($anchor !== null && (! isset($row[0]) || $row[0][0] !== 0 || $row[0][1] !== (string) $anchor))) {
                 throw new UnexpectedValueException('Mismatched row anchor.');
             }
             $result = [];

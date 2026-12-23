@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Intelligence\Regions;
 
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
+use App\Services\Procurement\Intelligence\Ir\GridAddresses;
 
 /**
  * Only anchored headings start a new hypothesis. Ordinary references to an estimate
@@ -85,7 +86,10 @@ final class RegionPlanner
                 $form = CurrentPriceEstimate::read($ir, $i);
                 if ($form !== null) {
                     $regions[] = $form['region'];
-                    $last = (int) explode(':L', $form['region']['addresses'][1])[1];
+                    if (! preg_match('/:L([1-9][0-9]*)$/D', $form['region']['addresses'][1] ?? '', $match)) {
+                        throw new \LogicException('Invalid current price table boundary.');
+                    }
+                    $last = (int) $match[1];
                     $rows = array_values(array_filter($rows, static fn (array $row): bool => $row['index'] > $last));
                 }
             }
@@ -157,14 +161,7 @@ final class RegionPlanner
 
     public static function column(int $number): string
     {
-        $name = '';
-        while ($number > 0) {
-            $number--;
-            $name = chr(65 + $number % 26).$name;
-            $number = intdiv($number, 26);
-        }
-
-        return $name;
+        return GridAddresses::column($number);
     }
 
     /** @return array{sources:array<string,array<int,true>>,targets:array<string,array<int,true>>,edges:list<array{string,int,string,int}>} */

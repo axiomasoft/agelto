@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Intelligence\Ir;
 
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrIssues;
 use App\Repositories\Procurement\Intelligence\Ir\IrReceiptRepository;
+use App\Repositories\Procurement\Intelligence\Ir\PrivatePreparation;
 use App\Repositories\Procurement\Intelligence\Regions\RegionPlanRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\Database\TransactionGuard;
@@ -19,7 +20,7 @@ final readonly class DocumentIrProof
 
     public function __construct(private DocumentIrStore $store, private IrReceiptRepository $receipts) {}
 
-    public function publish(int $version, string $sha, string $preparedHash, DocumentIrEnvelope $ir): bool
+    public function publish(int $version, string $sha, string $preparedHash, DocumentIrEnvelope $ir, #[\SensitiveParameter] ?string $privateBytes = null): bool
     {
         TransactionGuard::forbidActive('Document IR verification');
         if (! $this->store->isEnabled() || ! $this->receipts->matches($version, $sha)) {
@@ -30,7 +31,13 @@ final readonly class DocumentIrProof
         }
         $this->store->put($sha, $ir);
 
-        return $this->verifyExisting($version, $sha, $preparedHash, $ir);
+        $exact = $this->verifyExisting($version, $sha, $preparedHash, $ir);
+        if (! $exact && $privateBytes !== null && ($storage = PrivatePreparation::forEnvelope($sha, $ir)) !== null
+            && app(CurrentDocumentIr::class)->read($version, $sha) == $ir) {
+            $storage->persist($privateBytes);
+        }
+
+        return $exact;
     }
 
     public function verifyExisting(int $version, string $sha, string $preparedHash, ?DocumentIrEnvelope $expected = null): bool

@@ -6,6 +6,8 @@ status: living
 
 # База данных
 
+В intel новая таблица `intel_private_preparations` хранит зашифрованные части закрытой подготовки по паре из SHA исходника и порядкового номера. При отзыве общего слепка триггер удаляет все её строки для этого SHA. Условие доступа и ограничения изложены в [отчёте о повторе](document-replay.md).
+
 [Повторная запись](workbook-write.md) использует промежуточную таблицу intel_workbook_staging в intel. В core таблицы prc_workbook_amount_checks и prc_workbook_formula_checks связаны с курсором версии. Независимые закрытые наблюдения хранятся в prc_vor_observations, prc_requirement_observations и prc_specification_observations с привязкой к версии, хешу слепка, рецепту и адресу. [Условия доступа и восстановления](document-replay.md).
 
 Соответствие статусов площадки имеет ровно одну область: умолчание площадки либо точное

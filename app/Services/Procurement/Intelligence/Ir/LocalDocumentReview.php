@@ -10,6 +10,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Repositories\Procurement\Intelligence\Ir\PrivatePreparation;
 use App\Services\Procurement\Analyzers\Estimate\Eval\LocalEstimateSourcePreparer;
 use App\Services\Procurement\Document\DocumentExtensionDetector;
 use App\Services\Procurement\Extraction\Tracks\NativeEstimateTrack;
@@ -135,12 +136,23 @@ final readonly class LocalDocumentReview
     /** @return Review */
     public function stored(int $versionId, string $sha): array
     {
-        $ir = app(CurrentDocumentIr::class)->read($versionId, $sha, requireExact: true);
-        if ($ir === null) {
+        $current = app(CurrentDocumentIr::class);
+        $ir = $current->read($versionId, $sha, requireExact: true);
+        if ($ir !== null) {
+            return $this->review($ir);
+        }
+        if (! config()->boolean('intel.ir.private_preparations') || ! ($ir = $current->read($versionId, $sha))
+            || ($bytes = PrivatePreparation::forEnvelope($sha, $ir)?->read()) === null) {
             throw new RuntimeException('Нет подтверждённого слепка текущей версии.');
         }
+        $result = $this->analyse($ir, $bytes, null);
+        if ($current->read($versionId, $sha) != $ir) {
+            throw new RuntimeException('Версия отозвана во время проверки.');
+        }
+        $result['status'] = 'private_review';
+        $result['gaps'] = max(1, $result['gaps']);
 
-        return $this->review($ir);
+        return $result;
     }
 
     /** @return Review */
@@ -148,6 +160,13 @@ final readonly class LocalDocumentReview
     {
         $hash = $ir->meta['prepared_sha256'] ?? null;
         $text = is_string($hash) ? PreparedIrBytes::restore($ir, $hash) : null;
+
+        return $this->analyse($ir, $text, $deadline);
+    }
+
+    /** @return Review */
+    private function analyse(DocumentIrEnvelope $ir, #[\SensitiveParameter] ?string $text, ?float $deadline): array
+    {
         $gaps = is_array($ir->meta['gaps'] ?? null) ? count($ir->meta['gaps']) : 1;
         $summary = ['status' => 'insufficient', 'positions' => 0, 'resources' => 0, 'signals' => 0, 'gaps' => $gaps, 'digest' => null];
         if ($text === null || strlen($text) > self::LIMIT) {

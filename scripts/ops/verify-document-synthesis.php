@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
+use App\Repositories\Procurement\Intelligence\Ir\PrivatePreparation;
 use App\Services\Procurement\Document\DocumentExtensionDetector;
 use App\Services\Procurement\Extraction\Tracks\Native\GsfxEstimateMapper;
 use App\Services\Procurement\Fixture\CorpusSource;
@@ -147,7 +148,7 @@ function verifyCorpusSource(array $fixture, array &$result, ?DocumentIrStore $st
         }
         unset($direct);
     }
-    unset($source, $meta, $text);
+    unset($source, $meta);
     $json = $ir->toCanonicalJson();
     $result['json_bytes'] = strlen($json);
     $hash = hash('sha256', $json);
@@ -180,6 +181,7 @@ function verifyCorpusSource(array $fixture, array &$result, ?DocumentIrStore $st
         if (! $store->put($id, $ir) || $store->put($id, $ir)) {
             throw new UnexpectedValueException('dedup');
         }
+        PrivatePreparation::forEnvelope($id, $ir)?->persist($text);
         $decoded = $store->get($id);
         if ($decoded === null) {
             throw new UnexpectedValueException('db_missing');
@@ -192,7 +194,7 @@ function verifyCorpusSource(array $fixture, array &$result, ?DocumentIrStore $st
             }
         }
     }
-    unset($ir);
+    unset($ir, $text);
     if (! hash_equals($hash, hash('sha256', $decoded->toCanonicalJson()))) {
         throw new UnexpectedValueException('ir_digest');
     }
@@ -236,7 +238,10 @@ function verifyCorpusSource(array $fixture, array &$result, ?DocumentIrStore $st
     $result['restored'] = $bytes !== null;
     if ($bytes === null) {
         $result['gaps'][] = $result['pii'] === 'redacted' ? 'redacted' : 'restore';
-    } elseif (isset($before['digest'])) {
+        $bytes = $store ? PrivatePreparation::forEnvelope($fixture['sha256'], $decoded)?->read() : null;
+        $result['private_bytes'] = $bytes !== null;
+    }
+    if ($bytes !== null && isset($before['digest'])) {
         $after = analyseCorpusInput($kind, $bytes, $decoded->meta['grid_merges'] ?? [], $decoded);
         if (isset($batches)) {
             $result['batches_same'] = $batches === signalBatches($bytes);
@@ -363,7 +368,11 @@ function replayCorpusSnapshot(array $fixture, array &$result, DocumentIrStore $s
     if ($text === null) {
         $result['gaps'][] = $result['pii'] === 'redacted' ? 'redacted' : 'restore';
 
-        return [];
+        $text = PrivatePreparation::forEnvelope($fixture['sha256'], $ir)?->read();
+        $result['private_bytes'] = $text !== null;
+        if ($text === null) {
+            return [];
+        }
     }
     $kind = RepresentationKind::from($ir->meta['representation']);
     $after = analyseCorpusInput($kind, $text, $ir->meta['grid_merges'] ?? [], $ir);

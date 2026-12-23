@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+import re
 from pathlib import Path
 
 
@@ -12,6 +13,27 @@ def load(path, replay):
     if end['replay'] != replay or len(indexed) != len(rows) or len(rows) != end['summary']['all']['files']:
         raise ValueError(f'Incomplete or duplicate records in {path}')
     return indexed
+
+
+def verified_replay(row, replay):
+    code = row['code']
+    for outcome in (row, replay):
+        if type(outcome.get('restored')) is not bool or type(outcome.get('private_bytes', False)) is not bool:
+            raise ValueError(f'{code} invalid restoration flag')
+        if outcome['restored'] and outcome.get('private_bytes'):
+            raise ValueError(f'{code} ambiguous recovery source')
+    if row['restored'] != replay['restored'] or row.get('private_bytes') != replay.get('private_bytes'):
+        raise ValueError(f'{code} recovery source mismatch')
+    if not row['restored'] and not row.get('private_bytes'):
+        return False
+    if row.get('analysis_same') is not True or row.get('batches_same', True) is not True:
+        raise ValueError(f'{code} local mismatch')
+    digest = row.get('analysis_digest')
+    if not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest) or digest != replay.get('analysis_digest'):
+        raise ValueError(f'{code} digest mismatch')
+    if type(row.get('positions')) is not int or row['positions'] < 0 or row['positions'] != replay.get('positions'):
+        raise ValueError(f'{code} position count mismatch')
+    return True
 
 
 def compare(old, new, restored, additions):
@@ -27,9 +49,7 @@ def compare(old, new, restored, additions):
                 raise ValueError(f'{code} changed {field}')
         if not (row.get('verified') and row.get('db_read') and replay.get('db_read')) or row['restored'] != replay['restored']:
             raise ValueError(f"{code} failed verification: {row.get('gaps')} / {replay.get('gaps')}")
-        if row['restored']:
-            if not row['analysis_same'] or row['analysis_digest'] != replay['analysis_digest']:
-                raise ValueError(f'{code} digest mismatch')
+        if verified_replay(row, replay):
             for field in metrics[:-2]:
                 if row.get(field) != replay.get(field):
                     raise ValueError(f'{code} replay mismatch for {field}')
@@ -44,6 +64,9 @@ def compare(old, new, restored, additions):
         row['split'] = previous['split'] if previous else additions[code]
         row['cohort'] = 'baseline' if previous else 'synthetic'
         row['restore_digest_same'] = True if row['restored'] else None
+        if row.get('private_bytes'):
+            row['private_digest_same'] = True
+            row['private_nonempty'] = row['positions'] > 0
         row.update(row.pop('page_status', {}))
         row['gaps'] = '|'.join(row['gaps'])
         for field in metrics:

@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Intelligence\Ir;
 
-use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
+use App\Repositories\Procurement\Document\Storage\SourceVisibility;
 use App\Repositories\Procurement\Intelligence\Ir\IrReceiptRepository;
 use App\Repositories\Procurement\Intelligence\Ir\WorkbookBlocks;
 use App\Repositories\Procurement\Intelligence\Ir\WorkbookCursor;
-use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Services\Procurement\Prepare\Spreadsheet\XlsxCellIndex;
 use Closure;
 use RuntimeException;
@@ -18,7 +17,7 @@ final readonly class CurrentDocumentIr
 {
     public function __construct(
         private DocumentIrProof $proof,
-        private IntelTakedownRepository $takedowns,
+        private SourceVisibility $visibility,
         private IrReceiptRepository $receipts,
     ) {}
 
@@ -81,7 +80,7 @@ final readonly class CurrentDocumentIr
             }
             $next = WorkbookCursor::advance($version, $receipt, $consumer, $count,
                 function (int $number) use ($version, $sha, $receipt, $storage, $blocks, $writeFacts): void {
-                    $bytes = $storage->cells($number, $blocks[$number]);
+                    $bytes = $storage->cells($number, $blocks[$number] ?? throw new RuntimeException('Workbook cursor outside catalog.'));
                     $this->checkReceipt($version, $sha, $receipt);
                     $writeFacts($number, $bytes);
                     $storage->assertActive();
@@ -138,8 +137,7 @@ final readonly class CurrentDocumentIr
         if (! config()->boolean('intel.ir.enabled')) {
             return false;
         }
-        $owner = ArchiveInventory::currentOwner($version);
 
-        return $owner !== null && ! $this->takedowns->isTakedownActive($owner->nullableInt('procurement_id'), $version);
+        return $this->visibility->visible($version);
     }
 }

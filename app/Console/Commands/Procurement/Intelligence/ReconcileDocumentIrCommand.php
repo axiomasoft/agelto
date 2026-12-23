@@ -127,12 +127,12 @@ final class ReconcileDocumentIrCommand extends Command
                             || count($coverage['pages']) !== ($coverage['source_units'] ?? null)) {
                             throw new RuntimeException('OCR checkpoint required');
                         }
-                        $meta['page_count'] = $coverage['source_units'];
+                        $meta['page_count'] = count($coverage['pages']);
                         $meta['ocr_quality'] ??= ($meta['ocr_conf'] ?? 1) < 0.7 ? 'ocr_low' : 'ocr_high';
                     }
                     /** @var array<string,mixed> $meta */
                     $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::from($row->kind), $bytes, $row->extension, $row->mime, $meta);
-                    if ($proof->publish($row->id, $row->source, $row->prepared, $ir)) {
+                    if ($proof->publish($row->id, $row->source, $row->prepared, $ir, $bytes)) {
                         $counts['repaired']++;
 
                         continue;

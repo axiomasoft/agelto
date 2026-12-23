@@ -1464,7 +1464,8 @@
         "full_resolution",
         "ocr",
         "vector_paths"
-      ]
+      ],
+      "embedded_files": 0
     },
     {
       "code": "NEG-PDF-DRAWING-001",
@@ -1491,7 +1492,8 @@
         "full_resolution",
         "ocr",
         "vector_paths"
-      ]
+      ],
+      "embedded_files": 0
     },
     {
       "code": "NEG-PDF-DRAWING-002",
@@ -1532,7 +1534,8 @@
         "full_resolution",
         "ocr",
         "vector_paths"
-      ]
+      ],
+      "embedded_files": 0
     },
     {
       "code": "NEG-PDF-JOURNAL-001",
@@ -1601,7 +1604,8 @@
         "full_resolution",
         "ocr",
         "vector_paths"
-      ]
+      ],
+      "embedded_files": 0
     },
     {
       "code": "NEG-PDF-VOLUME-001",
@@ -1628,7 +1632,8 @@
         "full_resolution",
         "ocr",
         "vector_paths"
-      ]
+      ],
+      "embedded_files": 0
     },
     {
       "code": "NEG-XLS-AOSR-001",
@@ -2519,7 +2524,8 @@
         "full_resolution",
         "ocr",
         "vector_paths"
-      ]
+      ],
+      "embedded_files": 0
     },
     {
       "code": "EST-PDF-SSR-002",
@@ -2546,7 +2552,8 @@
         "full_resolution",
         "ocr",
         "vector_paths"
-      ]
+      ],
+      "embedded_files": 0
     },
     {
       "code": "EST-PDF-COM-001",
@@ -2573,7 +2580,8 @@
         "full_resolution",
         "ocr",
         "vector_paths"
-      ]
+      ],
+      "embedded_files": 0
     },
     {
       "code": "EST-XLS-SSR-001",
@@ -2655,7 +2663,8 @@
         "full_resolution",
         "ocr",
         "vector_paths"
-      ]
+      ],
+      "embedded_files": 0
     },
     {
       "code": "EST-XLSX-LSR-004",
@@ -3056,7 +3065,8 @@
         "full_resolution",
         "ocr",
         "vector_paths"
-      ]
+      ],
+      "embedded_files": 0
     },
     {
       "code": "EST-XLS-SSR-002",

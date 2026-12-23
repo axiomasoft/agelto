@@ -1,6 +1,7 @@
 """One-off, networkless restore drill for the closed allocation. No host dumps."""
 from base64 import b64encode
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -11,8 +12,41 @@ def docker(*args, **options):
     return subprocess.run(['docker', *args], capture_output=True, check=True, timeout=120, **options).stdout
 
 
+def sql(db, query, database='books_fixture'):
+    return docker('exec', db, 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', '-U', 'trial',
+                  '-d', database, '-c', query).strip()
+
+
+def volume(db):
+    line = docker('exec', db, 'df', '-B1', '--output=size,avail,itotal,iavail', '/var/lib/postgresql').splitlines()[-1]
+    size, available, inodes, free = map(int, line.split())
+    return dict(size=size, available=available, inodes=inodes, free_inodes=free)
+
+
+def write_metrics(db):
+    values = json.loads(sql(db, """
+        SELECT json_build_object(
+            'replays', count(*), 'reused', sum(reused), 'write_wal', sum(write_wal),
+            'replay_wal', sum(replay_wal), 'staging_max_before_publish', max(staging),
+            'staging_rows', (SELECT count(*) FROM intel_workbook_staging),
+            'staging', pg_total_relation_size('intel_workbook_staging'),
+            'staging_indexes', pg_indexes_size('intel_workbook_staging'),
+            'published', (SELECT count(*) FROM intel_workbook_blocks),
+            'blocks', pg_total_relation_size('intel_workbook_blocks'),
+            'indexes', pg_indexes_size('intel_workbook_blocks'),
+            'envelopes', pg_total_relation_size('intel_document_ir'),
+            'database', pg_database_size(current_database()))
+        FROM write_metrics
+    """))
+    if (not all(type(v) is int and v >= 0 for v in values.values()) or values['staging_rows']
+            or not values['published'] or values['reused'] != values['published']):
+        raise ValueError('inconsistent storage metrics')
+    sql(db, 'DROP TABLE write_metrics')
+    return values
+
+
 @contextmanager
-def fixture(*, restart_trial=False):
+def fixture(*, restart_trial=False, legacy=False):
     root = Path(__file__).resolve().parents[2]
     socket = docker('volume', 'create').decode().strip()
     db = None
@@ -42,23 +76,38 @@ def fixture(*, restart_trial=False):
         php = ['agelto/worker-prepare:local-dba6a3545-p4', '-d', 'memory_limit=192M',
                '-d', 'disable_functions=exec,proc_open,shell_exec,passthru,system,popen', 'scripts/corpus/private_workbooks.php']
         source = ['-e', 'INTEL_DB_DATABASE=books_fixture']
+        measure = not restart_trial and os.environ.get('WORKBOOK_STORAGE_METRICS') == '1'
+        if measure:
+            source.extend(['-e', 'WORKBOOK_STORAGE_METRICS=1'])
         docker(*cmd, *source, *php, 'init')
         if restart_trial:
             yield cmd + source + ['-i', '--init'] + php
             return
+        if measure:
+            baseline = int(sql(db, 'SELECT pg_database_size(current_database())'))
+            initial_volume = volume(db)
         yield args + source
+        if measure:
+            metrics = write_metrics(db)
+            metrics.update(initial_database=baseline, volume_start=initial_volume, volume_written=volume(db))
         dump = docker('exec', db, 'pg_dump', '-U', 'trial', '-Fc', 'books_fixture')
         docker('exec', '-i', db, 'pg_restore', '--exit-on-error', '-U', 'trial', '-d', 'books_restored', input=dump)
+        if measure:
+            metrics.update(dump=len(dump), volume_both=volume(db),
+                           restored_database=int(sql(db, 'SELECT pg_database_size(current_database())', 'books_restored')))
         docker('exec', db, 'dropdb', '-U', 'trial', 'books_fixture')
         result = docker(*cmd, '-e', 'INTEL_DB_DATABASE=books_restored', '-e', 'PGOPTIONS=-cdefault_transaction_read_only=on',
-                        *php, 'restore')
-        import json
+                        *php, 'restore-legacy' if legacy else 'restore')
         summary = json.loads(result)
         checks = {'dictionary', 'references', 'cached', 'uncached', 'cached_errors', 'uncached_errors', 'literal_errors'}
         if set(summary) != {'books', 'cells', 'formulas', 'parts', 'bytes', 'blocks', 'storage', 'indexes', 'peak'} | checks or not all(
                 type(v) is int and (v >= 0 if k in checks else v > 0) for k, v in summary.items()):
             raise ValueError('unexpected restore result')
+        if measure and metrics['replays'] != summary['books']:
+            raise ValueError('incomplete replay metrics')
         print(json.dumps(summary))
+        if measure:
+            print(json.dumps({'workbook_storage': metrics}))
     finally:
         if db:
             docker('rm', '-fv', db)
@@ -69,7 +118,6 @@ def check_restart():
     """Kill the isolated writer after two different commits on a generated two-sheet workbook."""
     import hashlib
     import io
-    import json
     import zipfile
     from worksheet_proof import worksheet_proof, xml_proof
 

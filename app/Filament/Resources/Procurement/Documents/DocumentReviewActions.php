@@ -128,10 +128,11 @@ final class DocumentReviewActions
 
             return;
         }
-        Log::notice('document.local_review.finished', $audit + ['status' => $result['status'], 'digest' => $result['digest']]);
+        Log::notice('document.local_review.finished', $audit + ['status' => $result['status'], 'digest' => $result['status'] === 'private_review' ? null : $result['digest']]);
         $summary = match ($result['status']) {
             'provisional' => 'Предварительный разбор',
             'review' => 'Нужна ручная проверка',
+            'private_review' => 'Частичная проверка закрытой копии',
             default => 'Недостаточно данных для разбора',
         };
         $origin = $version === null ? 'Временный файл' : 'Слепок версии №'.$version;

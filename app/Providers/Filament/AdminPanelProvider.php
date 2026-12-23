@@ -11,6 +11,7 @@ use App\Guards\Admin\Permissions\System\DocumentationPermission;
 use App\Http\Controllers\Procurement\DocumentRegionsController;
 use App\Http\Controllers\Procurement\DownloadDocumentController;
 use App\Http\Controllers\Procurement\DownloadEstimateController;
+use App\Http\Controllers\Procurement\LocateDocumentValueController;
 use App\Services\Procurement\ControLlm\Filament\GoldenEvalGateFilamentExtension;
 use AzGuard\Filament\AzGuardPlugin;
 use BrowseHub\Filament\BrowseHubPlugin;
@@ -156,6 +157,9 @@ class AdminPanelProvider extends PanelProvider
 
                 Route::get('procurement/documents/{document}/regions', DocumentRegionsController::class)
                     ->whereNumber('document')->name('procurement.documents.regions');
+
+                Route::post('procurement/documents/{document}/locate', LocateDocumentValueController::class)
+                    ->middleware('throttle:20,1')->whereNumber('document')->name('procurement.documents.locate');
 
                 Route::get('procurement/documents/{document}/download', DownloadDocumentController::class)
                     ->whereNumber('document')->name('procurement.documents.download');

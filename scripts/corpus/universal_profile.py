@@ -15,6 +15,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 INSIDE = __name__ == '__main__' and sys.argv[1:] == ['--inside']
@@ -112,6 +113,19 @@ def package(data, fmt):
             elif '/media/' in name or '/embeddings/' in name:
                 metadata['binary_object'] = True
             yield part(address, raw, member=ordinal, **metadata)
+
+
+def embedded_count(data):
+    # pdfdetach needs seekable input. The private file stays on the worker tmpfs.
+    # Read only the count. Names and attachment bytes must not enter the profile.
+    with tempfile.NamedTemporaryFile() as document:
+        document.write(data)
+        document.flush()
+        output = command(['pdfdetach', '-list', document.name], b'')
+    header = re.match(rb'([0-9]{1,6}) embedded files?\r?\n', output)
+    if not header:
+        raise Unsafe('attachment_inventory')
+    return int(header[1])
 
 
 def pdf(data):
@@ -264,6 +278,8 @@ def inside():
             parts = describe(data, physical, stats)
             check(parts and len({p['address'] for p in parts}) == len(parts))
             record = dict(code=code, sha256=sha(data), declared=fmt, format=physical, parts=parts, unverified=LIMITS[physical])
+            if physical == 'pdf':
+                record['embedded_files'] = embedded_count(data)
         except Exception as error:
             record = dict(code=code, failed=str(error) if isinstance(error, Unsafe) else type(error).__name__)
         print(json.dumps(record, separators=(',', ':')))

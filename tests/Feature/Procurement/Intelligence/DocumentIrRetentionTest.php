@@ -37,6 +37,7 @@ use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrPublisher;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
 use App\Services\Procurement\Intelligence\Ir\FlowEstimateParser;
+use App\Services\Procurement\Intelligence\Ir\LocalDocumentReview;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Support\Facades\DB;
@@ -390,4 +391,27 @@ test('чужая или неполная квитанция сохраняет �
         ->and($cleanup->run(only: [$handler], dryRun: false)[$handler]->deleted)->toBe(0)
         ->and($proof->recover($version, $sha, $sha))->toBe($text);
     $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+});
+
+test('сверка достраивает закрытую копию по сохранённому представлению и сохраняет запрет очистки', function (): void {
+    $text = "[page:1]\nСправки: private@example.org\n";
+    $f = new BlobRetentionFixture('ignore', $text, reversible: true);
+    $sha = hash('sha256', $text);
+    $version = $f->version->id;
+    $table = DB::connection('intel')->table('intel_private_preparations');
+    $proof = app(DocumentIrProof::class);
+    $this->artisan('intel:ir:reconcile --apply')->expectsOutputToContain('"unresolved":1')->assertFailed();
+    expect($table->count())->toBe(0);
+    config(['intel.ir.private_preparations' => true]);
+    $this->artisan('intel:ir:reconcile')->assertFailed();
+    expect($table->count())->toBe(0);
+    foreach ([1, 2] as $i) {
+        $this->artisan('intel:ir:reconcile --apply')->expectsOutputToContain('"unresolved":1')->assertFailed();
+        expect($table->count())->toBe(1)
+            ->and($proof->recover($version, $sha, $sha))->toBeNull();
+        $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('evicted=0')->assertSuccessful();
+        $f->assertRetained();
+    }
+    Storage::shouldReceive('disk')->never();
+    expect(app(LocalDocumentReview::class)->stored($version, $sha)['status'])->toBe('private_review');
 });

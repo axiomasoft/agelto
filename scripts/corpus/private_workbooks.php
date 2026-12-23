@@ -17,7 +17,8 @@ require 'vendor/autoload.php';
 (require 'bootstrap/app.php')->make(Kernel::class)->bootstrap();
 $db = DB::connection('intel');
 $mode = $argv[1];
-$database = $mode === 'restore' ? 'books_restored' : 'books_fixture';
+$measure = getenv('WORKBOOK_STORAGE_METRICS') === '1';
+$database = in_array($mode, ['restore', 'restore-legacy'], true) ? 'books_restored' : 'books_fixture';
 if (! app()->environment('testing') || $db->scalar('select current_database()') !== $database
     || $db->scalar('select inet_client_addr()') !== null || ! file_exists('/.dockerenv')) {
     throw new RuntimeException('Private fixture required.');
@@ -27,6 +28,9 @@ if ($mode === 'init') {
     (require 'database/migrations/intel/2026_12_23_000001_create_intel_workbook_blocks.php')->up();
     (require 'database/migrations/intel/2026_12_23_000002_create_intel_workbook_staging.php')->up();
     $db->statement('CREATE TABLE source_proofs (sha char(64) PRIMARY KEY, cells text, xml text, inspection jsonb NOT NULL)');
+    if ($measure) {
+        $db->statement('CREATE UNLOGGED TABLE write_metrics (staging bigint NOT NULL, reused bigint NOT NULL, write_wal bigint NOT NULL, replay_wal bigint NOT NULL)');
+    }
 
     exit;
 }
@@ -92,17 +96,41 @@ if ($mode === 'write') {
     $ir = app(DocumentIrBuilder::class)->build(RepresentationKind::TextGrid, '', 'xlsx', meta: [
         'workbook_manifest' => ['cell_index' => $index],
     ]);
+    $start = $measure ? $db->scalar('SELECT pg_current_wal_insert_lsn()') : null;
     $store->put($sha, $ir);
     if ($store->get($sha)?->toCanonicalJson() !== $ir->toCanonicalJson()) {
         throw new RuntimeException('Incomplete IR write.');
     }
-    WorkbookBlocks::forEnvelope($sha, $ir)->persist($path, $index);
+    $storage = WorkbookBlocks::forEnvelope($sha, $ir);
+    $staging = null;
+    $storage->persist($path, $index, $measure ? static function (string $stream, int $ordinal) use ($db, &$staging): void {
+        if ($stream === 'directory' && $ordinal === 0) {
+            $staging = $db->scalar("SELECT pg_total_relation_size('intel_workbook_staging')");
+        }
+    } : null);
+    if ($measure) {
+        $snapshot = static fn () => $db->table('intel_workbook_blocks')->where('content_sha256', $sha)
+            ->selectRaw("stream || ':' || ordinal AS part, xmin::text AS version")
+            ->orderBy('stream')->orderBy('ordinal')->pluck('version', 'part')->all();
+        $versions = $snapshot();
+        $written = $db->scalar('SELECT pg_current_wal_insert_lsn()');
+        if ($store->put($sha, $ir)) {
+            throw new RuntimeException('Unexpected duplicate envelope.');
+        }
+        $storage->persist($path, $index, static fn () => throw new RuntimeException('Unexpected duplicate write.'));
+        $replayed = $db->scalar('SELECT pg_current_wal_insert_lsn()');
+        if ($versions === [] || $versions !== $snapshot() || $db->table('intel_workbook_staging')->exists()) {
+            throw new RuntimeException('Published blocks changed on replay.');
+        }
+        $db->insert('INSERT INTO write_metrics VALUES (?, ?, pg_wal_lsn_diff(?, ?), pg_wal_lsn_diff(?, ?))',
+            [$staging, count($versions), $written, $start, $replayed, $written]);
+    }
     $proof['inspection'] = json_encode($proof['inspection'], JSON_THROW_ON_ERROR);
     $db->table('source_proofs')->insert($proof);
 
     exit;
 }
-if ($mode !== 'restore' || file_exists('/input') || file_exists('/tmp/checked.xlsx')
+if (! in_array($mode, ['restore', 'restore-legacy'], true) || file_exists('/input') || file_exists('/tmp/checked.xlsx')
     || $db->scalar('show transaction_read_only') !== 'on') {
     throw new RuntimeException('Restore requires an isolated read-only copy.');
 }
@@ -190,7 +218,7 @@ foreach ($db->table('source_proofs')->get() as $proof) {
     $formulas += $index['formulas'];
     $books++;
 }
-if ($books !== 32) {
+if ($books !== ($mode === 'restore-legacy' ? 18 : 32)) {
     throw new RuntimeException('Missing private fixtures.');
 }
 echo json_encode(compact('books', 'cells', 'formulas', 'parts', 'bytes', 'blocks') + $totals + [

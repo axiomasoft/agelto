@@ -9,7 +9,7 @@ import zipfile
 
 from structure import Unsafe
 from universal_inputs import shared_book
-from universal_profile import INVENTORY, ROOT, biff, describe, detect, differences, pdf
+from universal_profile import INVENTORY, ROOT, biff, describe, detect, differences, embedded_count, pdf
 
 
 class LegacyProfileTest(unittest.TestCase):
@@ -38,6 +38,16 @@ class LegacyProfileTest(unittest.TestCase):
                         self.assertTrue(len(v) == 2 and all(type(n) in (int, float) for n in v))
                     elif k != 'address':
                         self.assertTrue(v is None or type(v) in (bool, int))
+
+    @patch('universal_profile.command')
+    def test_pdf_attachment_count_excludes_filenames_and_rejects_bad_headers(self, invoke):
+        for count, reply in [(0, b'0 embedded files\n'), (1, b'1 embedded file\n1: private.xlsx\n')]:
+            invoke.return_value = reply
+            self.assertEqual(count, embedded_count(b'synthetic'))
+            self.assertEqual(['pdfdetach', '-list'], invoke.call_args.args[0][:2])
+        invoke.return_value = b'error\n0 embedded files\n'
+        with self.assertRaises(Unsafe):
+            embedded_count(b'synthetic')
 
     def test_addressed_changes_even_if_all_counts_match(self):
         data = shared_book()
