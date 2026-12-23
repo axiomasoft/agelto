@@ -19,6 +19,10 @@ use ZipArchive;
 /** Rejects unsafe XML in office ZIP containers inside a bounded subprocess before readers open them. */
 final class XlsxResourceGuard
 {
+    private const int MAX_COLUMNS = 16_384;
+
+    private const int MAX_SPACES_PER_ROW = 32_767;
+
     public function __construct(
         private readonly ?BoundedToolProcess $tools = null,
     ) {}
@@ -857,7 +861,13 @@ final class XlsxResourceGuard
                     return false;
                 }
 
-                if ($reader->nodeType === XMLReader::ELEMENT && $reader->localName === 'c' && ++$cells > $maxCells) {
+                if ($reader->nodeType !== XMLReader::ELEMENT) {
+                    continue;
+                }
+                if ($reader->localName === 'row' && ! self::validColumnSpans($reader->getAttribute('spans'))) {
+                    return false;
+                }
+                if ($reader->localName === 'c' && ++$cells > $maxCells) {
                     return false;
                 }
             }
@@ -866,10 +876,34 @@ final class XlsxResourceGuard
         });
     }
 
+    private static function validColumnSpans(?string $spans): bool
+    {
+        if ($spans === null) {
+            return true;
+        }
+        if (strlen($spans) > self::MAX_COLUMNS * 12) {
+            return false;
+        }
+        $ranges = preg_split('/\s+/', trim($spans));
+        if ($ranges === false || count($ranges) > self::MAX_COLUMNS) {
+            return false;
+        }
+        foreach ($ranges as $range) {
+            if (! preg_match('/^([1-9][0-9]{0,4}):([1-9][0-9]{0,4})$/D', $range, $match)
+                || (int) $match[1] > (int) $match[2] || (int) $match[2] > self::MAX_COLUMNS) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private function countOdsCells(ZipArchive $zip, string $name, int &$cells, int $maxCells, int $maxDecoded, bool $checkXmlEntities): bool
     {
         return $this->withSanitizedXmlReader($zip, $name, $maxDecoded, $checkXmlEntities, static function (XMLReader $reader) use (&$cells, $maxCells): bool {
             $rowRepeat = 1;
+            $spaces = 0;
+            $textNs = 'urn:oasis:names:tc:opendocument:xmlns:text:1.0';
             $tableNs = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
 
             while ($reader->read()) {
@@ -888,11 +922,20 @@ final class XlsxResourceGuard
                 }
 
                 if ($reader->localName === 'table-row') {
+                    $spaces = 0;
                     $attr = $reader->getAttribute('table:number-rows-repeated')
                         ?? $reader->getAttributeNs('number-rows-repeated', $tableNs);
                     $rowRepeat = $reader->isEmptyElement ? 1 : max(1, (int) ($attr ?? 1));
 
                     continue;
+                }
+
+                if ($reader->localName === 's') {
+                    $count = $reader->getAttribute('text:c') ?? $reader->getAttributeNs('c', $textNs) ?? '1';
+                    if (! preg_match('/^[1-9][0-9]{0,4}$/D', $count) || (int) $count > self::MAX_SPACES_PER_ROW - $spaces) {
+                        return false;
+                    }
+                    $spaces += (int) $count;
                 }
 
                 if ($reader->localName === 'table-cell' || $reader->localName === 'covered-table-cell') {
