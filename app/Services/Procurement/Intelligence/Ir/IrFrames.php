@@ -43,7 +43,15 @@ final class IrFrames
             $body .= $frame;
         }
 
-        return ($grouped ? self::GROUPED : self::MAGIC).pack('N', strlen($directory)).hash('sha256', $directory, true).$directory.$body;
+        $prefix = ($grouped ? self::GROUPED : self::MAGIC).pack('N', strlen($directory));
+
+        return $prefix.self::directoryHash($prefix, $directory).$directory.$body;
+    }
+
+    private static function directoryHash(string $prefix, string $directory): string
+    {
+        // Keep IRF1 byte-compatible. Bind IRF2 addressing to the directory even on a range read.
+        return hash('sha256', str_starts_with($prefix, self::GROUPED) ? $prefix.$directory : $directory, true);
     }
 
     public static function directorySize(string $header): int
@@ -71,7 +79,7 @@ final class IrFrames
         $grouped = str_starts_with($header, self::GROUPED);
         $target = $index === null ? null : intdiv($index, $grouped ? self::GROUP_SIZE : 1) + 1;
         $directory = $read(self::HEADER, $size);
-        if (strlen($directory) !== $size || ! hash_equals(substr($header, 8), hash('sha256', $directory, true))) {
+        if (strlen($directory) !== $size || ! hash_equals(substr($header, 8), self::directoryHash(substr($header, 0, 8), $directory))) {
             throw new PayloadIntegrityException('Invalid IR directory.');
         }
         $offset = 0;

@@ -23,6 +23,10 @@ test('старые и групповые кадры читаются полно�
     foreach ($ir->parts as $index => $part) {
         expect(json_decode($read($index), true))->toBe($part);
     }
+    $blob[3] = $grouped ? '1' : '2';
+    expect(fn () => $read(0))->toThrow(PayloadIntegrityException::class)
+        ->and(fn () => $read())->toThrow(PayloadIntegrityException::class);
+    $blob[3] = $grouped ? '2' : '1';
     $blob[-1] = chr(ord($blob[-1]) ^ 1);
     expect(json_decode($read(0), true))->toBe($ir->parts[0])
         ->and(fn () => $read(10))->toThrow(PayloadIntegrityException::class)
