@@ -48,11 +48,15 @@ docker run "${source_args[@]}" -d memory_limit=768M scripts/ops/verify-document-
 ((status <= 1))
 docker exec "$pg" pg_dump -U fixture -Fc intel_synthesis_source |
     docker exec -i "$pg" pg_restore --exit-on-error -U fixture -d intel_synthesis_restored
-docker run "${common[@]}" --network none -e INTEL_DB_DATABASE=intel_synthesis_restored -e PGOPTIONS=-cdefault_transaction_read_only=on \
-    --tmpfs /var/www/html/resources/corpus/estimates/sources:ro,size=1m --entrypoint sh "$image" -ec '
+restore_args=("${common[@]}" --network none -e INTEL_DB_DATABASE=intel_synthesis_restored -e PGOPTIONS=-cdefault_transaction_read_only=on
+    --tmpfs "/var/www/html/resources/corpus/estimates/sources:ro,size=1m")
+docker run "${restore_args[@]}" --entrypoint sh "$image" -ec '
     test -z "$(ls -A resources/corpus/estimates/sources)"
     PATH=/none /usr/local/bin/php -d disable_functions=exec,proc_open,shell_exec,passthru,system,popen \
         -d memory_limit=768M scripts/ops/verify-document-synthesis.php --read-only-intel' >"$dir/restore.jsonl" || status=$?
 ((status <= 1))
 python3 scripts/ops/compare-synthesis.py docs/dev/synthesis-phase3.csv "$dir/measurement.jsonl" "$dir/restore.jsonl" "$dir/comparison.csv"
+docker run "${restore_args[@]}" -v "$PWD/docker/tests/synthesis-codecs.php:/codecs.php:ro" \
+    --entrypoint php "$image" -d memory_limit=768M /codecs.php >"$dir/codecs.jsonl"
+[[ $(wc -l <"$dir/codecs.jsonl") == 5 ]]
 exit "$status"
