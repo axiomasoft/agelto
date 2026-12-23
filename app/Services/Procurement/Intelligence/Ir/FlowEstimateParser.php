@@ -24,7 +24,7 @@ final class FlowEstimateParser
     public function parse(DocumentIrEnvelope $ir): array
     {
         if ($ir->piiState !== PiiState::Clean || $ir->ocrQuality === DocumentIrEnvelope::OCR_LOW
-            || $ir->builderVersion !== DocumentIrEnvelope::BUILDER_VERSION) {
+            || ! in_array($ir->builderVersion, [DocumentIrEnvelope::BUILDER_VERSION, 'ir-builder/1.2'], true)) {
             return ['items' => [], 'issues' => 1];
         }
         $items = [];

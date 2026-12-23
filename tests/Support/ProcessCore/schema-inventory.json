@@ -421,8 +421,8 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "41cd5db547b42468ac7e081e98ab516201dbf0518d28bb60941d5a30ef557780",
-            "ddl_sha256": "5e60ef2752a4f8d7e5c3c590248d7e51373365ecca93608b5ce14de44a009f9d",
+            "migration_sha256": "00749c535fde883e12cda7d2ad3e177e1e1c3458ef31e70ad13b366eda80ffc7",
+            "ddl_sha256": "f9c5e6aee2e1f7dcee6dff582af10cca2ed1c5b8b8121c9d05db804a52f1d599",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
         }
@@ -1313,6 +1313,13 @@
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Сохранение исходных полей классификации и источника позиции независимо от полноты справочника."
+        },
+        {
+            "path": "database/migrations/2026_12_23_100000_create_document_analysis_regions.php",
+            "action": "keep",
+            "owner_item": "P0-A",
+            "reason": "Области общего IR, дочерние прогоны и предметные результаты.",
+            "sha256": "3065df2a27388ba1a20ccb8a4c53f0fc112cec8ead5612299f6a278156cd60fc"
         }
     ],
     "baseline": {
@@ -42152,6 +42159,508 @@
                         "indexname": "prc_process_failures_work_gen_idx",
                         "schemaname": "public",
                         "tablename": "prc_process_failures"
+                    }
+                ]
+            },
+            "prc_analysis_regions": {
+                "owner": "P0-A / Repositories/Procurement/Intelligence/Regions",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_analysis_regions (\n    id bigint NOT NULL,\n    document_version_id bigint NOT NULL,\n    prepared_hash text NOT NULL,\n    ir_hash text NOT NULL,\n    planner text NOT NULL,\n    analyzer text NOT NULL,\n    addresses jsonb NOT NULL,\n    evidence text NOT NULL,\n    input_hash text NOT NULL,\n    input_bytes integer NOT NULL,\n    CONSTRAINT prc_analysis_regions_addresses_check CHECK ((jsonb_array_length(addresses) > 0)),\n    CONSTRAINT prc_analysis_regions_input_bytes_check CHECK ((input_bytes > 0)),\n    CONSTRAINT prc_analysis_regions_input_hash_check CHECK ((input_hash ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT prc_analysis_regions_ir_hash_check CHECK ((ir_hash ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT prc_analysis_regions_prepared_hash_check CHECK ((prepared_hash ~ '^[0-9a-f]{64}$'::text))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_analysis_regions",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "document_version_id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_analysis_regions",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "prepared_hash",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_analysis_regions",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "ir_hash",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_analysis_regions",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "planner",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "prc_analysis_regions",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "analyzer",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 6,
+                        "table_name": "prc_analysis_regions",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "addresses",
+                        "data_type": "jsonb",
+                        "is_nullable": "NO",
+                        "ordinal_position": 7,
+                        "table_name": "prc_analysis_regions",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "evidence",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 8,
+                        "table_name": "prc_analysis_regions",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "input_hash",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 9,
+                        "table_name": "prc_analysis_regions",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "input_bytes",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 10,
+                        "table_name": "prc_analysis_regions",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "CHECK ((jsonb_array_length(addresses) > 0))",
+                        "name": "prc_analysis_regions_addresses_check",
+                        "schema": "public",
+                        "table_name": "prc_analysis_regions",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)",
+                        "name": "prc_analysis_regions_document_version_id_fkey",
+                        "schema": "public",
+                        "table_name": "prc_analysis_regions",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "UNIQUE (document_version_id, prepared_hash, ir_hash, planner, analyzer, input_hash)",
+                        "name": "prc_analysis_regions_document_version_id_prepared_hash_ir_h_key",
+                        "schema": "public",
+                        "table_name": "prc_analysis_regions",
+                        "type": "u"
+                    },
+                    {
+                        "definition": "UNIQUE (id, document_version_id)",
+                        "name": "prc_analysis_regions_id_document_version_id_key",
+                        "schema": "public",
+                        "table_name": "prc_analysis_regions",
+                        "type": "u"
+                    },
+                    {
+                        "definition": "CHECK ((input_bytes > 0))",
+                        "name": "prc_analysis_regions_input_bytes_check",
+                        "schema": "public",
+                        "table_name": "prc_analysis_regions",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((input_hash ~ '^[0-9a-f]{64}$'::text))",
+                        "name": "prc_analysis_regions_input_hash_check",
+                        "schema": "public",
+                        "table_name": "prc_analysis_regions",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((ir_hash ~ '^[0-9a-f]{64}$'::text))",
+                        "name": "prc_analysis_regions_ir_hash_check",
+                        "schema": "public",
+                        "table_name": "prc_analysis_regions",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (id)",
+                        "name": "prc_analysis_regions_pkey",
+                        "schema": "public",
+                        "table_name": "prc_analysis_regions",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "CHECK ((prepared_hash ~ '^[0-9a-f]{64}$'::text))",
+                        "name": "prc_analysis_regions_prepared_hash_check",
+                        "schema": "public",
+                        "table_name": "prc_analysis_regions",
+                        "type": "c"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_analysis_regions_document_version_id_prepared_hash_ir_h_key ON public.prc_analysis_regions USING btree (document_version_id, prepared_hash, ir_hash, planner, analyzer, input_hash)",
+                        "indexname": "prc_analysis_regions_document_version_id_prepared_hash_ir_h_key",
+                        "schemaname": "public",
+                        "tablename": "prc_analysis_regions"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_analysis_regions_id_document_version_id_key ON public.prc_analysis_regions USING btree (id, document_version_id)",
+                        "indexname": "prc_analysis_regions_id_document_version_id_key",
+                        "schemaname": "public",
+                        "tablename": "prc_analysis_regions"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_analysis_regions_pkey ON public.prc_analysis_regions USING btree (id)",
+                        "indexname": "prc_analysis_regions_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_analysis_regions"
+                    }
+                ]
+            },
+            "prc_region_runs": {
+                "owner": "P0-A / Repositories/Procurement/Intelligence/Regions",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_region_runs (\n    region_id bigint NOT NULL,\n    document_version_id bigint NOT NULL,\n    parent_run_id uuid NOT NULL,\n    analysis_run_id uuid,\n    reason text,\n    CONSTRAINT prc_region_runs_check CHECK (((analysis_run_id IS NULL) = (reason IS NOT NULL)))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "region_id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_region_runs",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "document_version_id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_region_runs",
+                        "table_schema": "public",
+                        "udt_name": "int8"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "parent_run_id",
+                        "data_type": "uuid",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_region_runs",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "analysis_run_id",
+                        "data_type": "uuid",
+                        "is_nullable": "YES",
+                        "ordinal_position": 4,
+                        "table_name": "prc_region_runs",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "reason",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 5,
+                        "table_name": "prc_region_runs",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "FOREIGN KEY (analysis_run_id, document_version_id) REFERENCES prc_analysis_runs(id, document_version_id)",
+                        "name": "prc_region_runs_analysis_run_id_document_version_id_fkey",
+                        "schema": "public",
+                        "table_name": "prc_region_runs",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "CHECK (((analysis_run_id IS NULL) = (reason IS NOT NULL)))",
+                        "name": "prc_region_runs_check",
+                        "schema": "public",
+                        "table_name": "prc_region_runs",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (parent_run_id, document_version_id) REFERENCES prc_analysis_runs(id, document_version_id)",
+                        "name": "prc_region_runs_parent_run_id_document_version_id_fkey",
+                        "schema": "public",
+                        "table_name": "prc_region_runs",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (parent_run_id, region_id)",
+                        "name": "prc_region_runs_pkey",
+                        "schema": "public",
+                        "table_name": "prc_region_runs",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (region_id, document_version_id) REFERENCES prc_analysis_regions(id, document_version_id)",
+                        "name": "prc_region_runs_region_id_document_version_id_fkey",
+                        "schema": "public",
+                        "table_name": "prc_region_runs",
+                        "type": "f"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_region_runs_child ON public.prc_region_runs USING btree (analysis_run_id) WHERE (analysis_run_id <> parent_run_id)",
+                        "indexname": "prc_region_runs_child",
+                        "schemaname": "public",
+                        "tablename": "prc_region_runs"
+                    },
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_region_runs_pkey ON public.prc_region_runs USING btree (parent_run_id, region_id)",
+                        "indexname": "prc_region_runs_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_region_runs"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_region_runs_region ON public.prc_region_runs USING btree (region_id)",
+                        "indexname": "prc_region_runs_region",
+                        "schemaname": "public",
+                        "tablename": "prc_region_runs"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_region_runs_run ON public.prc_region_runs USING btree (analysis_run_id)",
+                        "indexname": "prc_region_runs_run",
+                        "schemaname": "public",
+                        "tablename": "prc_region_runs"
+                    }
+                ]
+            },
+            "prc_technical_requirements": {
+                "owner": "P0-A / Repositories/Procurement/Intelligence/Regions",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_technical_requirements (\n    analysis_run_id uuid NOT NULL,\n    ordinal integer NOT NULL,\n    fact_kind text NOT NULL,\n    source_address text NOT NULL,\n    fact jsonb NOT NULL,\n    CONSTRAINT prc_technical_requirements_ordinal_check CHECK ((ordinal >= 0)),\n    CONSTRAINT prc_technical_requirements_source_address_check CHECK ((source_address <> ''::text))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "analysis_run_id",
+                        "data_type": "uuid",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_technical_requirements",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "ordinal",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_technical_requirements",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "fact_kind",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_technical_requirements",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "source_address",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_technical_requirements",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "fact",
+                        "data_type": "jsonb",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "prc_technical_requirements",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id)",
+                        "name": "prc_technical_requirements_analysis_run_id_fkey",
+                        "schema": "public",
+                        "table_name": "prc_technical_requirements",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "CHECK ((ordinal >= 0))",
+                        "name": "prc_technical_requirements_ordinal_check",
+                        "schema": "public",
+                        "table_name": "prc_technical_requirements",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (analysis_run_id, ordinal)",
+                        "name": "prc_technical_requirements_pkey",
+                        "schema": "public",
+                        "table_name": "prc_technical_requirements",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "CHECK ((source_address <> ''::text))",
+                        "name": "prc_technical_requirements_source_address_check",
+                        "schema": "public",
+                        "table_name": "prc_technical_requirements",
+                        "type": "c"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_technical_requirements_pkey ON public.prc_technical_requirements USING btree (analysis_run_id, ordinal)",
+                        "indexname": "prc_technical_requirements_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_technical_requirements"
+                    }
+                ]
+            },
+            "prc_contract_terms": {
+                "owner": "P0-A / Repositories/Procurement/Intelligence/Regions",
+                "retention": "business",
+                "definition": "CREATE TABLE public.prc_contract_terms (\n    analysis_run_id uuid NOT NULL,\n    ordinal integer NOT NULL,\n    fact_kind text NOT NULL,\n    source_address text NOT NULL,\n    fact jsonb NOT NULL,\n    CONSTRAINT prc_contract_terms_ordinal_check CHECK ((ordinal >= 0)),\n    CONSTRAINT prc_contract_terms_source_address_check CHECK ((source_address <> ''::text))\n);",
+                "columns": [
+                    {
+                        "column_default": null,
+                        "column_name": "analysis_run_id",
+                        "data_type": "uuid",
+                        "is_nullable": "NO",
+                        "ordinal_position": 1,
+                        "table_name": "prc_contract_terms",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "ordinal",
+                        "data_type": "integer",
+                        "is_nullable": "NO",
+                        "ordinal_position": 2,
+                        "table_name": "prc_contract_terms",
+                        "table_schema": "public",
+                        "udt_name": "int4"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "fact_kind",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 3,
+                        "table_name": "prc_contract_terms",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "source_address",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 4,
+                        "table_name": "prc_contract_terms",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "fact",
+                        "data_type": "jsonb",
+                        "is_nullable": "NO",
+                        "ordinal_position": 5,
+                        "table_name": "prc_contract_terms",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "definition": "FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id)",
+                        "name": "prc_contract_terms_analysis_run_id_fkey",
+                        "schema": "public",
+                        "table_name": "prc_contract_terms",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "CHECK ((ordinal >= 0))",
+                        "name": "prc_contract_terms_ordinal_check",
+                        "schema": "public",
+                        "table_name": "prc_contract_terms",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (analysis_run_id, ordinal)",
+                        "name": "prc_contract_terms_pkey",
+                        "schema": "public",
+                        "table_name": "prc_contract_terms",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "CHECK ((source_address <> ''::text))",
+                        "name": "prc_contract_terms_source_address_check",
+                        "schema": "public",
+                        "table_name": "prc_contract_terms",
+                        "type": "c"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "indexdef": "CREATE UNIQUE INDEX prc_contract_terms_pkey ON public.prc_contract_terms USING btree (analysis_run_id, ordinal)",
+                        "indexname": "prc_contract_terms_pkey",
+                        "schemaname": "public",
+                        "tablename": "prc_contract_terms"
                     }
                 ]
             }

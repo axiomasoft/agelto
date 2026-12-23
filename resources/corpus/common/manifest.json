@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "origin": "synthetic",
+  "generator": "scripts/corpus/universal_inputs.py",
+  "fixtures": [
+    {
+      "code": "MIX-XLSX-001",
+      "source_path": "sources/MIX-XLSX-001.xlsx.gz",
+      "source_format": "xlsx",
+      "sha256": "8601f359eee37c8749abb9d19e8aabe9fcf7de23306dfa4ceb5bcf6cd16134f6",
+      "size_bytes": 7051,
+      "gold": "gold/MIX-XLSX-001.json",
+      "analyses": [
+        "contracts/MIX-XLSX-001.json",
+        "mixed_packages/MIX-XLSX-001.json",
+        "technical_specs/MIX-XLSX-001.json"
+      ]
+    },
+    {
+      "code": "MIX-PDF-001",
+      "source_path": "sources/MIX-PDF-001.pdf.gz",
+      "source_format": "pdf",
+      "sha256": "eecc1f5cc935dc768b30c37dac3557f3ed97982e8c9b053d887cea268e0b3010",
+      "size_bytes": 4546,
+      "gold": "gold/MIX-PDF-001.json",
+      "analyses": [
+        "contracts/MIX-PDF-001.json",
+        "mixed_packages/MIX-PDF-001.json",
+        "technical_specs/MIX-PDF-001.json"
+      ]
+    },
+    {
+      "code": "MIX-ZIP-001",
+      "source_path": "sources/MIX-ZIP-001.zip.gz",
+      "source_format": "zip",
+      "sha256": "c29683ad8b6c81e0cb280a12d07f5bf11f991009d1845eadd3afe755f1a287a5",
+      "size_bytes": 7167,
+      "gold": "gold/MIX-ZIP-001.json",
+      "analyses": [
+        "archives/MIX-ZIP-001.json"
+      ]
+    },
+    {
+      "code": "ARC-ZIP-001",
+      "source_path": "sources/ARC-ZIP-001.zip.gz",
+      "source_format": "zip",
+      "sha256": "516bbd2b4e7df668708a1351387220a5b3ce57d837dbd29b2043a532fe2e460d",
+      "size_bytes": 423,
+      "gold": "gold/ARC-ZIP-001.json",
+      "analyses": [
+        "archives/ARC-ZIP-001.json"
+      ]
+    },
+    {
+      "code": "DRAW-PDF-001",
+      "source_path": "sources/DRAW-PDF-001.pdf.gz",
+      "source_format": "pdf",
+      "sha256": "ee9f34594050035c288f60028586adb844f78c13a72a505e3f3631f9386fec4d",
+      "size_bytes": 3022,
+      "gold": "gold/DRAW-PDF-001.json",
+      "analyses": [
+        "drawings/DRAW-PDF-001.json"
+      ]
+    },
+    {
+      "code": "ACT-XLSX-001",
+      "source_path": "sources/ACT-XLSX-001.xlsx.gz",
+      "source_format": "xlsx",
+      "sha256": "f770abb5408be6b1128b8e29b5ce9fc9a08cb7b9d73a93473c4a9a001fbe1f87",
+      "size_bytes": 3652,
+      "gold": "gold/ACT-XLSX-001.json",
+      "analyses": [
+        "acts/ACT-XLSX-001.json"
+      ]
+    },
+    {
+      "code": "SPEC-XLSX-001",
+      "source_path": "sources/SPEC-XLSX-001.xlsx.gz",
+      "source_format": "xlsx",
+      "sha256": "8d57d95aa277d7c21b827cdf4785b1967fe4aac54e3094607816a9f8bdafc46e",
+      "size_bytes": 4789,
+      "gold": "gold/SPEC-XLSX-001.json",
+      "analyses": [
+        "specifications/SPEC-XLSX-001.json",
+        "technical_specs/SPEC-XLSX-001.json"
+      ]
+    },
+    {
+      "code": "UNKNOWN-BIN-001",
+      "source_path": "sources/UNKNOWN-BIN-001.bin.gz",
+      "source_format": "bin",
+      "sha256": "5c47ef2681f064419b029faac090d6e2e738ac63f3a19382f327dc583cce2ff1",
+      "size_bytes": 8,
+      "gold": "gold/UNKNOWN-BIN-001.json",
+      "analyses": [
+        "mixed_packages/UNKNOWN-BIN-001.json"
+      ]
+    }
+  ]
+}

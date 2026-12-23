@@ -16,7 +16,7 @@ final readonly class DocumentIrEnvelope
 {
     public const string SCHEMA = 'document-ir/1';
 
-    public const string BUILDER_VERSION = 'ir-builder/1.2';
+    public const string BUILDER_VERSION = 'ir-builder/1.3';
 
     public const int KIND_FLOW = 1;
 
@@ -94,6 +94,26 @@ final readonly class DocumentIrEnvelope
             'outline' => $this->outline,
             'parts' => $this->parts,
         ];
+    }
+
+    /**
+     * Physical, one-based coordinates. Neither framing rows nor the leading
+     * Excel row number are document cells. A flow row denotes a single block.
+     *
+     * @return iterable<int,array<int,string>>
+     */
+    public function sourceRows(int $partIndex): iterable
+    {
+        $part = $this->parts[$partIndex] ?? [];
+        if (($part['kind'] ?? null) === 'flow' && is_array($part['blocks'] ?? null)) {
+            foreach (array_values($part['blocks']) as $index => $block) {
+                if (is_array($block) && is_string($block['text'] ?? null)) {
+                    yield $index + 1 => [1 => $block['text']];
+                }
+            }
+        } elseif (($part['kind'] ?? null) === 'grid' && isset($part['source_sheet'])) {
+            yield from GridAddresses::rows($part);
+        }
     }
 
     public function toCanonicalJson(): string

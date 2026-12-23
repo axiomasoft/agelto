@@ -87,7 +87,7 @@ final readonly class DocumentIrStore
         $irBytesRaw = strlen($rawJson);
         $irSha256 = hash('sha256', $rawJson);
         $mode = $this->resolveStorageMode();
-        if ($mode === self::MODE_INLINE_ZSTD && count($envelope->parts) >= 5 && count($envelope->parts) < 100000) {
+        if ($mode === self::MODE_INLINE_ZSTD && count($envelope->parts) >= 2 && count($envelope->parts) < 100000) {
             $codec = $this->shouldUseZstd() ? DocumentIrEnvelope::CODEC_ZSTD : DocumentIrEnvelope::CODEC_GZIP;
             $compressed = IrFrames::pack($envelope, function (string $json) use ($codec): string {
                 [$frame, $actual] = $this->compress($json);
@@ -96,7 +96,7 @@ final readonly class DocumentIrStore
                 }
 
                 return $frame;
-            }, $irBytesRaw <= 262144 && config()->boolean('intel.ir.group_frames'));
+            }, $irBytesRaw <= 262144 && count($envelope->parts) >= 5 && config()->boolean('intel.ir.group_frames'));
             $extension = '';
         } else {
             [$compressed, $codec, $extension] = $this->compress($rawJson);

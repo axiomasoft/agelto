@@ -254,6 +254,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_21_180000_create_eis_analytics_dictionaries.php` | keep | H1c: аналитические справочники ЕИС (ref_okei, ref_oktmo, ref_etp, ref_eis_doc_kinds, ref_eis_requirements, ref_pp615_work_types, ref_budget_levels, ref_okopf). |
 | `2026_12_22_100000_preserve_reference_snapshot_fields.php` | keep | Срезы справочников ЕИС сохраняют происхождение, длинные наименования и отсутствие даты действия или национального обозначения. |
 | `2026_12_22_110000_preserve_item_classifier_evidence.php` | keep | Сохранение исходных полей классификации и источника позиции независимо от полноты справочника. |
+| `2026_12_23_100000_create_document_analysis_regions.php` | keep | Области общего IR, дочерние прогоны и предметные результаты. |
 
 Параметры Process Outbox — `PARTITION BY RANGE (created_at);`
 
@@ -8640,5 +8641,105 @@ Indexes:
 - `prc_process_failures_finished_idx`: `CREATE INDEX prc_process_failures_finished_idx ON public.prc_process_failures USING btree (finished_at DESC, attempt_id)`
 - `prc_process_failures_pkey`: `CREATE UNIQUE INDEX prc_process_failures_pkey ON public.prc_process_failures USING btree (attempt_id)`
 - `prc_process_failures_work_gen_idx`: `CREATE INDEX prc_process_failures_work_gen_idx ON public.prc_process_failures USING btree (work_id, generation)`
+
+#### prc_analysis_regions
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| prepared_hash | text / text | NO | text NOT NULL |
+| ir_hash | text / text | NO | text NOT NULL |
+| planner | text / text | NO | text NOT NULL |
+| analyzer | text / text | NO | text NOT NULL |
+| addresses | jsonb / jsonb | NO | jsonb NOT NULL |
+| evidence | text / text | NO | text NOT NULL |
+| input_hash | text / text | NO | text NOT NULL |
+| input_bytes | integer / int4 | NO | integer NOT NULL |
+
+Constraints:
+- `prc_analysis_regions_addresses_check`: `CHECK ((jsonb_array_length(addresses) > 0))`
+- `prc_analysis_regions_document_version_id_fkey`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)`
+- `prc_analysis_regions_document_version_id_prepared_hash_ir_h_key`: `UNIQUE (document_version_id, prepared_hash, ir_hash, planner, analyzer, input_hash)`
+- `prc_analysis_regions_id_document_version_id_key`: `UNIQUE (id, document_version_id)`
+- `prc_analysis_regions_input_bytes_check`: `CHECK ((input_bytes > 0))`
+- `prc_analysis_regions_input_hash_check`: `CHECK ((input_hash ~ '^[0-9a-f]{64}$'::text))`
+- `prc_analysis_regions_ir_hash_check`: `CHECK ((ir_hash ~ '^[0-9a-f]{64}$'::text))`
+- `prc_analysis_regions_pkey`: `PRIMARY KEY (id)`
+- `prc_analysis_regions_prepared_hash_check`: `CHECK ((prepared_hash ~ '^[0-9a-f]{64}$'::text))`
+
+Indexes:
+- `prc_analysis_regions_document_version_id_prepared_hash_ir_h_key`: `CREATE UNIQUE INDEX prc_analysis_regions_document_version_id_prepared_hash_ir_h_key ON public.prc_analysis_regions USING btree (document_version_id, prepared_hash, ir_hash, planner, analyzer, input_hash)`
+- `prc_analysis_regions_id_document_version_id_key`: `CREATE UNIQUE INDEX prc_analysis_regions_id_document_version_id_key ON public.prc_analysis_regions USING btree (id, document_version_id)`
+- `prc_analysis_regions_pkey`: `CREATE UNIQUE INDEX prc_analysis_regions_pkey ON public.prc_analysis_regions USING btree (id)`
+
+#### prc_region_runs
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| region_id | bigint / int8 | NO | bigint NOT NULL |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| parent_run_id | uuid / uuid | NO | uuid NOT NULL |
+| analysis_run_id | uuid / uuid | YES | uuid |
+| reason | text / text | YES | text |
+
+Constraints:
+- `prc_region_runs_analysis_run_id_document_version_id_fkey`: `FOREIGN KEY (analysis_run_id, document_version_id) REFERENCES prc_analysis_runs(id, document_version_id)`
+- `prc_region_runs_check`: `CHECK (((analysis_run_id IS NULL) = (reason IS NOT NULL)))`
+- `prc_region_runs_parent_run_id_document_version_id_fkey`: `FOREIGN KEY (parent_run_id, document_version_id) REFERENCES prc_analysis_runs(id, document_version_id)`
+- `prc_region_runs_pkey`: `PRIMARY KEY (parent_run_id, region_id)`
+- `prc_region_runs_region_id_document_version_id_fkey`: `FOREIGN KEY (region_id, document_version_id) REFERENCES prc_analysis_regions(id, document_version_id)`
+
+Indexes:
+- `prc_region_runs_child`: `CREATE UNIQUE INDEX prc_region_runs_child ON public.prc_region_runs USING btree (analysis_run_id) WHERE (analysis_run_id <> parent_run_id)`
+- `prc_region_runs_pkey`: `CREATE UNIQUE INDEX prc_region_runs_pkey ON public.prc_region_runs USING btree (parent_run_id, region_id)`
+- `prc_region_runs_region`: `CREATE INDEX prc_region_runs_region ON public.prc_region_runs USING btree (region_id)`
+- `prc_region_runs_run`: `CREATE INDEX prc_region_runs_run ON public.prc_region_runs USING btree (analysis_run_id)`
+
+#### prc_technical_requirements
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| analysis_run_id | uuid / uuid | NO | uuid NOT NULL |
+| ordinal | integer / int4 | NO | integer NOT NULL |
+| fact_kind | text / text | NO | text NOT NULL |
+| source_address | text / text | NO | text NOT NULL |
+| fact | jsonb / jsonb | NO | jsonb NOT NULL |
+
+Constraints:
+- `prc_technical_requirements_analysis_run_id_fkey`: `FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id)`
+- `prc_technical_requirements_ordinal_check`: `CHECK ((ordinal >= 0))`
+- `prc_technical_requirements_pkey`: `PRIMARY KEY (analysis_run_id, ordinal)`
+- `prc_technical_requirements_source_address_check`: `CHECK ((source_address <> ''::text))`
+
+Indexes:
+- `prc_technical_requirements_pkey`: `CREATE UNIQUE INDEX prc_technical_requirements_pkey ON public.prc_technical_requirements USING btree (analysis_run_id, ordinal)`
+
+#### prc_contract_terms
+
+Retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| analysis_run_id | uuid / uuid | NO | uuid NOT NULL |
+| ordinal | integer / int4 | NO | integer NOT NULL |
+| fact_kind | text / text | NO | text NOT NULL |
+| source_address | text / text | NO | text NOT NULL |
+| fact | jsonb / jsonb | NO | jsonb NOT NULL |
+
+Constraints:
+- `prc_contract_terms_analysis_run_id_fkey`: `FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id)`
+- `prc_contract_terms_ordinal_check`: `CHECK ((ordinal >= 0))`
+- `prc_contract_terms_pkey`: `PRIMARY KEY (analysis_run_id, ordinal)`
+- `prc_contract_terms_source_address_check`: `CHECK ((source_address <> ''::text))`
+
+Indexes:
+- `prc_contract_terms_pkey`: `CREATE UNIQUE INDEX prc_contract_terms_pkey ON public.prc_contract_terms USING btree (analysis_run_id, ordinal)`
 
 <!-- schema-inventory:end -->

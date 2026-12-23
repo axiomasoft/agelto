@@ -1,0 +1,8 @@
+{
+  "mixed-001": {"split": "tune", "members": ["MIX-XLSX-001", "MIX-PDF-001", "MIX-ZIP-001"]},
+  "nested-crc": {"split": "tune", "members": ["ARC-ZIP-001"]},
+  "graphic-scan": {"split": "holdout", "hard": true, "members": ["DRAW-PDF-001"]},
+  "act-cumulative": {"split": "holdout", "members": ["ACT-XLSX-001"]},
+  "spec-exclusion": {"split": "holdout", "hard": true, "members": ["SPEC-XLSX-001"]},
+  "unknown-binary": {"split": "tune", "members": ["UNKNOWN-BIN-001"]}
+}

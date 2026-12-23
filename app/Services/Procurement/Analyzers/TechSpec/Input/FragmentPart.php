@@ -29,6 +29,7 @@ final readonly class FragmentPart
         public bool $isContextOnly = false,
         public bool $checked = true,
         public ?string $repeatsFragmentId = null,
+        public ?string $sourceAddress = null,
     ) {
         if ($this->id === '') {
             throw new InvalidArgumentException('Fragment ID must not be empty.');
@@ -72,6 +73,10 @@ final readonly class FragmentPart
 
         if ($this->navigationType === FragmentNavigationType::VerifiedOriginalPage && $this->originalPage !== null) {
             $base['page'] = $this->originalPage;
+        }
+
+        if ($this->sourceAddress !== null) {
+            $base['source_address'] = $this->sourceAddress;
         }
 
         return $base;

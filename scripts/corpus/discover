@@ -5,6 +5,11 @@ umask 077
 history=${1:?history.dump}
 out=${2:?new private directory}
 full=${3:-}
+closed=${4:-}
+if [[ -n $closed && ( -z $full || -z ${PREFLIGHT_IMAGE:-} ) ]]; then
+    echo "Offline second selection requires both dumps and PREFLIGHT_IMAGE" >&2
+    exit 2
+fi
 mkdir -m 700 -- "$out"
 here=$(dirname "$(realpath "$0")")
 pg=$(docker run --pull never --network none --log-driver none --memory 4g --rm -d \
@@ -48,4 +53,8 @@ python3 -B "$here/export.py" "${args[@]}" "$out/rows.jsonl"
 python3 -B "$here/scan.py" "$out/rows.jsonl" "$out" --audit "$out/signals.jsonl"
 if [[ -n $full && -n ${PREFLIGHT_IMAGE:-} ]]; then
     python3 -B "$here/preflight.py" "${args[@]}" --image "$PREFLIGHT_IMAGE" "$out/candidates.csv" > "$out/plans.csv"
+fi
+if [[ -n $closed ]]; then
+    python3 -B "$here/wave2.py" "$closed" "$out" > "$out/wave2.csv"
+    python3 -B "$here/preflight.py" "${args[@]}" --image "$PREFLIGHT_IMAGE" "$out/wave2.csv" > "$out/wave2-plans.csv"
 fi

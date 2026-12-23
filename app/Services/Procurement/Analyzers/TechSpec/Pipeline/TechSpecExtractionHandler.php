@@ -54,6 +54,7 @@ use App\Services\Procurement\Analyzers\TechSpec\Validation\TechSpecProposalValid
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
+use App\Services\Procurement\Intelligence\Regions\RegionInput;
 use App\Services\Procurement\Intelligence\Storage\AnalysisPayloadStore;
 use App\Services\Procurement\Intelligence\Storage\PayloadIntegrityException;
 use App\Services\Procurement\Intelligence\Storage\StoredPayloadRef;
@@ -160,15 +161,21 @@ final readonly class TechSpecExtractionHandler implements StageHandler
         if ($metadata === null) {
             return new StageBlocked(BlockedReason::ExtractionIncomplete);
         }
-        if ($metadata->kind !== RepresentationKind::Text->value
+        $regional = str_starts_with($run->requestedReason, 'ir-region:');
+        if ($metadata->contentHash !== $run->representationHash->hex || (! $regional && ($metadata->kind !== RepresentationKind::Text->value
             || $metadata->sizeBytes === null
             || $metadata->sizeBytes <= 0
-            || $metadata->sizeBytes > $this->eligibility->maxTextBytes()) {
+            || $metadata->sizeBytes > $this->eligibility->maxTextBytes()))) {
             return new StageBlocked(BlockedReason::DocumentQuality);
         }
 
         try {
-            $text = $this->representation->text($run, $execution);
+            $text = $regional
+                ? app(RegionInput::class)->text($run->id->value)
+                : $this->representation->text($run, $execution);
+            if ($text === null) {
+                return new StageBlocked(BlockedReason::ExtractionIncomplete);
+            }
         } catch (DependencyUnavailable) {
             return $this->deferred(DeferralReason::StorageUnavailable);
         } catch (\InvalidArgumentException|OperationDenied) {
@@ -180,7 +187,10 @@ final readonly class TechSpecExtractionHandler implements StageHandler
         }
 
         try {
-            $manifest = FragmentManifest::fromMetadata($ownership['subject_ref'], $metadata, $text);
+            $manifest = $regional
+                ? FragmentManifest::fromRegion($ownership['subject_ref'], $run->documentVersionId, $run->representationId,
+                    $text, substr($run->requestedReason, strlen('ir-region:')))
+                : FragmentManifest::fromMetadata($ownership['subject_ref'], $metadata, $text);
         } catch (ManifestHashDriftException|\InvalidArgumentException) {
             return new StageBlocked(BlockedReason::ExtractionIncomplete);
         }
@@ -235,7 +245,7 @@ final readonly class TechSpecExtractionHandler implements StageHandler
                 expectedRepresentationId: $run->representationId,
                 expectedDocumentVersionId: $run->documentVersionId,
                 expectedSubject: $ownership['subject_ref'],
-                currentContentHash: $run->representationHash->hex,
+                currentContentHash: $manifest->contentHash,
                 responseTruncated: $responseTruncated,
             ),
         );

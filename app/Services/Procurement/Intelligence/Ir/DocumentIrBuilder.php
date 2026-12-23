@@ -170,10 +170,20 @@ final readonly class DocumentIrBuilder
             $gaps[] = 'geometry_incomplete';
         }
         if ($kind === RepresentationKind::TextGrid) {
+            array_push($gaps, ...GridAddresses::bind($cleanParts, $inventory));
             if ($inventory === []) {
                 $gaps[] = 'missing_sheet_inventory';
             }
             foreach ($inventory as $number => $sheet) {
+                if ($sheet['observations_incomplete']) {
+                    $gaps[] = 'cell_inventory_incomplete:'.($number + 1);
+                }
+                foreach ($sheet['formulas'] as [, , $formula]) {
+                    if (str_contains($formula, '[') || str_contains($formula, '#REF!')) {
+                        $gaps[] = 'unresolved_formula:'.($number + 1);
+                        break;
+                    }
+                }
                 if ($sheet['truncated'] || $sheet['grid'] === null) {
                     $gaps[] = 'supplemental_sheet:'.($number + 1);
                 }

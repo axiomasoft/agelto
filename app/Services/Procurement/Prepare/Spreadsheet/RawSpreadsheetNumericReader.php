@@ -21,7 +21,7 @@ final class RawSpreadsheetNumericReader
     /**
      * @return array<string, array<int, array<int, string>>> map[sheetName][1-basedRow][1-basedCol] => exact numeric string
      */
-    public static function extract(string $filePath, string $extension): array
+    public static function extract(string $filePath, string $extension, ?XlsxObservations $observations = null): array
     {
         $ext = strtolower(trim($extension));
         if (! in_array($ext, ['xlsx', 'ods'], true) || ! is_file($filePath)) {
@@ -35,7 +35,7 @@ final class RawSpreadsheetNumericReader
 
         try {
             return match ($ext) {
-                'xlsx' => self::extractFromXlsx($zip),
+                'xlsx' => self::extractFromXlsx($zip, $observations),
                 'ods' => self::extractFromOds($zip),
             };
         } catch (\Throwable) {
@@ -48,7 +48,7 @@ final class RawSpreadsheetNumericReader
     /**
      * @return array<string, array<int, array<int, string>>>
      */
-    private static function extractFromXlsx(ZipArchive $zip): array
+    private static function extractFromXlsx(ZipArchive $zip, ?XlsxObservations $observations): array
     {
         $workbookXml = $zip->getFromName('xl/workbook.xml');
         $relsXml = $zip->getFromName('xl/_rels/workbook.xml.rels');
@@ -69,6 +69,7 @@ final class RawSpreadsheetNumericReader
                 continue;
             }
 
+            $observations?->inspect($sheetName, $sheetXml);
             $rows = self::parseXlsxSheetXml($sheetXml);
             if ($rows !== []) {
                 $result[$sheetName] = $rows;

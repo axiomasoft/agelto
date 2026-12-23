@@ -32,6 +32,7 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
+use App\Repositories\Procurement\Intelligence\Regions\RegionDispatch;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -249,8 +250,10 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             $effectiveTrack = ComplexityGuard::TRACK_2B_EXCEL_LLM;
         }
 
-        $successors = [];
-        if ($decision->disposition === ScreeningDisposition::Extract) {
+        [$regional, $successors] = config()->boolean('intel.ir.enabled') && config()->boolean('intel.ir.region_dispatch')
+            ? app(RegionDispatch::class)->schedule($run, $screening->document_type, $decision)
+            : [false, []];
+        if (! $regional && $decision->disposition === ScreeningDisposition::Extract) {
             $pipeline = $this->policy->pipeline($screening->document_type)
                 ?? throw new PublicationBlocked(BlockedReason::InvalidRecipeConfiguration);
             if (! $pipeline->usesWindowPlan()) {

@@ -42,7 +42,7 @@ final class PreparedIrBytes
     {
         $gaps = $ir->meta['separators'] ?? null;
         if ($ir->piiState !== PiiState::Clean || $ir->redactorVersion !== PiiRedactor::REDACTOR_VERSION
-            || ! in_array($ir->builderVersion, [DocumentIrEnvelope::BUILDER_VERSION, 'ir-builder/1.1'], true)
+            || ! in_array($ir->builderVersion, [DocumentIrEnvelope::BUILDER_VERSION, 'ir-builder/1.2', 'ir-builder/1.1'], true)
             || ($ir->meta['prepared_sha256'] ?? $preparedHash) !== $preparedHash
             || ($ir->meta['builder_version'] ?? null) !== $ir->builderVersion
             || ($ir->meta['pii_state'] ?? null) !== $ir->piiState->value

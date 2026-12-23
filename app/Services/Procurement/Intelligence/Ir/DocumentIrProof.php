@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Intelligence\Ir;
 
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
+use App\Repositories\Procurement\Intelligence\Regions\RegionPlanRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\Database\TransactionGuard;
 use RuntimeException;
@@ -41,11 +42,16 @@ final readonly class DocumentIrProof
 
         $exact = PreparedIrBytes::restore($read, $preparedHash) !== null;
         // A late reuse request for a different preparation cannot invalidate a good receipt.
-        if (! $exact && $expected === null) {
+        // A partial snapshot is still useful when its input hash matches.
+        if (! $exact && ($read->meta['prepared_sha256'] ?? null) !== $preparedHash) {
             return false;
         }
         $this->states->putDocumentVersionState($version, self::KEY,
             json_encode($this->receipt($read, $sha, $preparedHash, $exact), JSON_THROW_ON_ERROR), ttlDays: null);
+
+        if (config()->boolean('intel.ir.region_dispatch')) {
+            app(RegionPlanRepository::class)->record($version, $preparedHash, $read);
+        }
 
         return $exact;
     }
@@ -58,6 +64,12 @@ final readonly class DocumentIrProof
     }
 
     public function verifiedEnvelope(int $version, string $sha, ?string $preparedHash = null): ?DocumentIrEnvelope
+    {
+        return $this->readableEnvelope($version, $sha, $preparedHash, requireExact: true);
+    }
+
+    /** A verified partial snapshot may be inspected, never used as evidence for eviction. */
+    public function readableEnvelope(int $version, string $sha, ?string $preparedHash = null, bool $requireExact = false): ?DocumentIrEnvelope
     {
         if (! $this->store->isEnabled()) {
             return null;
@@ -77,7 +89,11 @@ final readonly class DocumentIrProof
             if (! is_string($preparedHash)) {
                 return null;
             }
-            $expected = $this->receipt($ir, $sha, $preparedHash, true);
+            $exact = ($proof['exact'] ?? false) === true;
+            if (! $exact && ($requireExact || ($ir->meta['prepared_sha256'] ?? null) !== $preparedHash)) {
+                return null;
+            }
+            $expected = $this->receipt($ir, $sha, $preparedHash, $exact);
             ksort($expected);
             ksort($proof);
             if ($proof !== $expected) {
@@ -99,7 +115,8 @@ final readonly class DocumentIrProof
             'source' => $sha, 'prepared' => $preparedHash, 'builder' => $ir->builderVersion,
             'digest' => hash('sha256', $ir->toCanonicalJson()), 'parts' => count($ir->parts),
             'quality' => $ir->ocrQuality, 'exact' => $exact,
-            ...($ir->builderVersion === DocumentIrEnvelope::BUILDER_VERSION
+            ...($ir->builderVersion === DocumentIrEnvelope::BUILDER_VERSION ? ['schema' => $ir->schema] : []),
+            ...(in_array($ir->builderVersion, [DocumentIrEnvelope::BUILDER_VERSION, 'ir-builder/1.2'], true)
                 ? ['structure_checked' => $exact && ($ir->meta['gaps'] ?? null) === []]
                 : []),
         ];

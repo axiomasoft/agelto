@@ -17,6 +17,7 @@ use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
 use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
 use App\Services\Procurement\Prepare\Spreadsheet\RawSpreadsheetNumericReader;
 use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
+use App\Services\Procurement\Prepare\Spreadsheet\XlsxObservations;
 use App\Settings\DocumentAcquisitionSettings;
 use App\Support\Config\TypedConfig;
 use App\Support\Time\Monotonic;
@@ -639,8 +640,9 @@ final readonly class TextGridRenderer
                 return false;
             }
 
+            $observations = $extension === 'xlsx' ? new XlsxObservations : null;
             $rawNumerics = in_array($extension, ['xlsx', 'ods'], true)
-                ? RawSpreadsheetNumericReader::extract($realPath, $extension)
+                ? RawSpreadsheetNumericReader::extract($realPath, $extension, $observations)
                 : [];
 
             /** @var array<int, array{values: array<int, array<int, string>>, columns: list<int>}> $sheetCache */
@@ -741,6 +743,9 @@ final readonly class TextGridRenderer
                 $inventory = [
                     'name' => $sheet->getTitle(), 'state' => $sheet->getSheetState(),
                     'grid' => $gridIndex === false ? null : $gridIndex + 1,
+                    'row_count' => count($cached['values']),
+                    'observations' => $observations?->sheet($sheet->getTitle()) ?? [],
+                    'observations_incomplete' => $observations?->incomplete($sheet->getTitle()) ?? true,
                     'columns' => $cached['columns'], 'extra' => [], 'formulas' => [], 'truncated' => false,
                 ];
                 foreach ($sheet->getCellCollection()->getCoordinates() as $address) {

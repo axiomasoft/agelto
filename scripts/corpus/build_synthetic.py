@@ -54,7 +54,7 @@ def cell(address, value):
     return f'<c r="{address}">{formula}<v>{value}</v></c>'
 
 
-def workbook(*sheets, hidden_rows=(), hidden_columns=()):
+def workbook(*sheets, hidden_rows=(), hidden_columns=(), default_style=False):
     paths = []
     listing = ''
     parts = {}
@@ -77,10 +77,20 @@ def workbook(*sheets, hidden_rows=(), hidden_columns=()):
             columns = f'<cols><col min="{start}" max="{end}" hidden="1"/></cols>'
         parts['xl/' + paths[-1]] = ('spreadsheetml.worksheet',
                                     f'<worksheet xmlns="{SHEET}">{columns}<sheetData>{rows}</sheetData>{spans}</worksheet>')
+    links = relations('worksheet', paths)
+    if default_style:
+        parts['xl/styles.xml'] = ('spreadsheetml.styles',
+                                  f'<styleSheet xmlns="{SHEET}"><fonts count="1"><font><sz val="11"/>'
+                                  '<name val="Calibri"/></font></fonts><fills count="1"><fill>'
+                                  '<patternFill patternType="none"/></fill></fills><borders count="1">'
+                                  '<border/></borders><cellXfs count="1"><xf numFmtId="0" '
+                                  'fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>')
+        links = links.replace('</Relationships>', f'<Relationship Id="rId{len(paths) + 1}" '
+                              f'Type="{REL}/styles" Target="styles.xml"/></Relationships>')
     return package('xl/workbook.xml', {
         'xl/workbook.xml': ('spreadsheetml.sheet.main',
                             f'<workbook xmlns="{SHEET}" xmlns:r="{REL}"><sheets>{listing}</sheets></workbook>'),
-        'xl/_rels/workbook.xml.rels': (None, relations('worksheet', paths)),
+        'xl/_rels/workbook.xml.rels': (None, links),
         **parts,
     })
 
