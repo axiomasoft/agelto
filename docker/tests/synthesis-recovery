@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# A quiescent restore test on a private Docker network with fresh volumes.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+image=${1:?Specify agelto/app:local-eis-...}
+[[ $image == agelto/app:local-eis-* ]]
+redis_image=redis:8.12-alpine
+silo_image=pgsty/silo:RELEASE.2026-12-16T00-00-00Z-distroless@sha256:48f08ae4e9e666cd609b71261c87d339b7f7b05ca9678296f5e19f954cc03cbb
+docker image inspect "$image" "$redis_image" "$silo_image" agelto_postgres:19-partman >/dev/null
+net=$(docker network create --internal "synthesis-$(cat /proc/sys/kernel/random/uuid)")
+containers=()
+volumes=()
+# shellcheck disable=SC2317
+cleanup_trial() {
+    if ((${#containers[@]})); then docker rm -fv "${containers[@]}" >/dev/null; fi
+    if ((${#volumes[@]})); then docker volume rm "${volumes[@]}" >/dev/null; fi
+    docker network rm "$net" >/dev/null
+}
+trap cleanup_trial EXIT
+start_trial() {
+    local id
+    id=$(docker run -d --pull never --network "$net" "$@")
+    containers+=("$id")
+}
+for i in {1..4}; do
+    volume=$(docker volume create)
+    volumes+=("$volume")
+done
+start_trial --network-alias trial-pg --tmpfs /var/lib/postgresql:size=1g \
+    -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD=fixture agelto_postgres:19-partman
+pg=${containers[0]}
+start_trial --entrypoint sleep -e SYNTHESIS_FIXTURE=isolated -e APP_ENV=local \
+    -e APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= -e CACHE_STORE=array -e LOG_CHANNEL=stderr \
+    -e INTEL_DB_HOST=trial-pg -e INTEL_DB_USERNAME=fixture -e INTEL_DB_PASSWORD=fixture \
+    -v "$PWD/docker/tests/synthesis-recovery.php:/trial.php:ro" "$image" infinity
+php=${containers[1]}
+for ((n=0;n<60;n++)); do
+    if docker exec "$pg" pg_isready -h 127.0.0.1 -U fixture >/dev/null; then break; fi
+    sleep 1
+done
+for mode in single group; do
+    db=intel_synthesis_bench_$mode
+    docker exec "$pg" createdb -U fixture "$db"
+    grouped=false
+    if [[ $mode == group ]]; then grouped=true; fi
+    run=(docker exec -e "INTEL_DB_DATABASE=$db" -e "INTEL_IR_GROUP_FRAMES=$grouped" "$php" php)
+    "${run[@]}" -r 'require "vendor/autoload.php";
+        (require "bootstrap/app.php")->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        (require "database/migrations/intel/2026_12_21_000007_create_intel_document_ir_table.php")->up();'
+    for round in 1 2; do
+        echo "$mode round $round"
+        pids=()
+        for i in {0..7}; do
+            "${run[@]}" scripts/ops/measure-ir.php "$i" &
+            pids+=($!)
+        done
+        for pid in "${pids[@]}"; do wait "$pid"; done
+        docker exec "$pg" psql -U fixture -d "$db" -Atc "SELECT count(*),sum(ir_bytes_compressed),
+            pg_total_relation_size('intel_document_ir'),pg_indexes_size('intel_document_ir') FROM intel_document_ir"
+    done
+done
+for stage in fill drain; do
+    if [[ $stage == fill ]]; then
+        offset=0
+        db=intel_synthesis_bench_group
+    else
+        docker stop "$cache" "$silo" >/dev/null
+        docker exec "$pg" createdb -U fixture intel_synthesis_restore
+        docker exec "$pg" pg_dump -U fixture -Fc intel_synthesis_bench_group |
+            docker exec -i "$pg" pg_restore --exit-on-error -U fixture -d intel_synthesis_restore
+        for i in 0 1; do
+            docker run --rm --pull never --network none -v "${volumes[i]}:/src:ro" -v "${volumes[i+2]}:/dst" \
+                --entrypoint sh "$redis_image" -ec 'du -sk /src; cp -a /src/. /dst/'
+        done
+        offset=2
+        db=intel_synthesis_restore
+    fi
+    start_trial --network-alias trial-redis -v "${volumes[offset]}:/data" "$redis_image" redis-server --appendonly yes
+    cache=${containers[-1]}
+    start_trial --network-alias trial-silo -v "${volumes[offset+1]}:/data" -e MINIO_ROOT_USER=core_test \
+        -e MINIO_ROOT_PASSWORD=core-test-only "$silo_image" server /data
+    silo=${containers[-1]}
+    for ((n=0;n<60;n++)); do
+        if docker exec "$silo" /usr/bin/silo healthcheck live >/dev/null 2>&1 &&
+            [[ $(docker exec "$cache" redis-cli ping) == PONG ]]; then break; fi
+        sleep 1
+    done
+    docker exec -e "INTEL_DB_DATABASE=$db" "$php" php /trial.php "$stage"
+done
