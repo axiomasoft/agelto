@@ -22,6 +22,15 @@ start_trial() {
     id=$(docker run -d --pull never --network "$net" "$@")
     containers+=("$id")
 }
+expect_trial_failure() {
+    local output result=0
+    output=$(timeout 25 "${probe[@]}" "$1" 2>&1) || result=$?
+    if [[ $result == 0 || $result == 124 || $output != *"$2"* || ( $1 == crash && $result != 137 ) ]]; then
+        printf 'Unexpected result for %s (%s)\n%s\n' "$2" "$result" "$output" >&2
+        return 1
+    fi
+    echo "Stopped before acknowledgement ($2)"
+}
 for i in {1..4}; do
     volume=$(docker volume create)
     volumes+=("$volume")
@@ -51,7 +60,13 @@ for mode in single group; do
         echo "$mode round $round"
         pids=()
         for i in {0..7}; do
-            "${run[@]}" scripts/ops/measure-ir.php "$i" &
+            "${run[@]}" scripts/ops/measure-ir.php "$i" | python3 -c '
+import json, sys
+row = json.load(sys.stdin)
+worker, trial = map(int, sys.argv[1:])
+if row["worker"] != worker or row["checked"] != 128 or row["inserted"] != (128 if trial == 1 else 0):
+    raise SystemExit("Incomplete IR benchmark")
+print(json.dumps(row))' "$i" "$round" &
             pids+=($!)
         done
         for pid in "${pids[@]}"; do wait "$pid"; done
@@ -85,5 +100,25 @@ for stage in fill drain; do
             [[ $(docker exec "$cache" redis-cli ping) == PONG ]]; then break; fi
         sleep 1
     done
-    docker exec -e "INTEL_DB_DATABASE=$db" "$php" php /trial.php "$stage"
+    probe=(docker exec -e "INTEL_DB_DATABASE=$db" "$php" php /trial.php)
+    if [[ $stage == drain ]]; then
+        # Later probes and the final drain require the original queue depth and order.
+        for alias in trial-pg trial-redis trial-silo; do
+            case "$alias" in
+                trial-pg) service=$pg ;;
+                trial-redis) service=$cache ;;
+                trial-silo) service=$silo ;;
+            esac
+            docker network disconnect "$net" "$service"
+            expect_trial_failure drain "$alias"
+            docker network connect --alias "$alias" "$net" "$service"
+        done
+        "${probe[@]}" remove
+        expect_trial_failure drain NoSuchKey
+        "${probe[@]}" damage
+        expect_trial_failure drain 'Object and IR disagree'
+        "${probe[@]}" repair
+        expect_trial_failure crash 'before acknowledgement'
+    fi
+    "${probe[@]}" "$stage"
 done

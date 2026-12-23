@@ -10,11 +10,16 @@ use Illuminate\Support\Facades\DB;
 
 require 'vendor/autoload.php';
 (require 'bootstrap/app.php')->make(Kernel::class)->bootstrap();
+// The framework's console exception renderer may finish a standalone script with status zero.
+set_exception_handler(static function (Throwable $failure): never {
+    fwrite(STDERR, $failure::class.' '.$failure->getMessage().PHP_EOL);
+    exit(1);
+});
 
 // Disposable fixture only. No original files, operational queue or production credentials.
 $fill = match ($argv[1]) {
     'fill' => true,
-    'drain' => false,
+    'drain', 'remove', 'damage', 'repair', 'crash' => false,
 };
 $database = $fill ? 'intel_synthesis_bench_group' : 'intel_synthesis_restore';
 if (getenv('SYNTHESIS_FIXTURE') !== 'isolated' || ! is_file('/.dockerenv')
@@ -55,6 +60,21 @@ if ($fill) {
         $client->putObject($bucket + ['Key' => $sha, 'Body' => $text]);
     }
 }
+if (in_array($argv[1], ['remove', 'damage', 'repair'], true)) {
+    // Exercise loss and corruption only for the first message of the disposable copy.
+    $first = $bucket + ['Key' => $keys[0]];
+    if ($argv[1] === 'remove') {
+        $client->deleteObject($first);
+    } else {
+        $text = $restore($keys[0]);
+        if ($argv[1] === 'damage') {
+            $text[0] = chr(ord($text[0]) ^ 1);
+        }
+        $client->putObject($first + ['Body' => $text]);
+    }
+
+    exit(0);
+}
 $start = hrtime(true);
 for ($i = 0; $i < 1024; $i++) {
     $sha = $keys[$i % 128];
@@ -71,11 +91,20 @@ for ($i = 0; $i < 1024; $i++) {
     if ($text !== (string) $client->getObject($bucket + ['Key' => $sha])['Body']) {
         throw new RuntimeException('Object and IR disagree.');
     }
+    if ($argv[1] === 'crash') {
+        fwrite(STDERR, "before acknowledgement\n");
+        posix_kill(getmypid(), SIGKILL);
+        throw new RuntimeException('Worker survived SIGKILL.');
+    }
     $bytes += strlen($text);
     if ($redis->lPop($queue) !== $item) {
         throw new RuntimeException('Invalid acknowledgement.');
     }
 }
-echo json_encode(['bytes' => $bytes, 'elapsed_ms' => (hrtime(true) - $start) / 1e6,
+$elapsed = (hrtime(true) - $start) / 1e6;
+if ($redis->lLen($queue) !== ($fill ? 1024 : 0) || $bytes <= 0) {
+    throw new RuntimeException('Incomplete trial.');
+}
+echo json_encode(['bytes' => $bytes, 'elapsed_ms' => $elapsed,
     'depth' => $redis->lLen($queue), 'peak' => memory_get_peak_usage(true),
     'aof' => $redis->info('persistence')['aof_current_size']], JSON_THROW_ON_ERROR).PHP_EOL;
