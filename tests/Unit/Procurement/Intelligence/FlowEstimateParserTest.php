@@ -266,3 +266,115 @@ test('явная сводная таблица допускает подписа
         ->and($analysis['items'][0]['cells']['total_price_curr'])->toBe([[0, 1, 2]])
         ->and($analysis['items'][0])->not->toHaveKey('quantity');
 });
+
+/** @return list<list<array{string,int}>> */
+function summaryFlowHeader(): array
+{
+    return [
+        [['№', 5], ['Номера', 60], ['Наименование', 140], ['глав', 170], ['Сметная', 245], ['Общая', 445]],
+        [['п/п', 5], ['смет', 60], ['и', 140], ['объектов', 170], ['стоимость,', 245], ['сметная', 445]],
+        [['тыс.', 235], ['руб.', 260], ['стоимость', 445]],
+        [['1', 5], ['2', 60], ['3', 150], ['4', 245], ['5', 295], ['6', 345], ['7', 395], ['8', 445]],
+    ];
+}
+
+test('сводный расчёт по восьми графам разделяет составляющие и общий итог, сохраняет адреса после повтора', function (): void {
+    $ir = geometricFlowDocument([[
+        ...summaryFlowHeader(),
+        [['Глава', 120], ['1.', 145], ['Подготовка', 175]],
+        [['1', 5], ['ЛС-1', 60], ['Ремонт', 120], ['12,5', 245], ['7,05', 295], ['19,55', 445]],
+        [['кровли', 130]],
+        [['Итого', 120], ['по', 145], ['главе', 170], ['19,55', 445]],
+        [['2', 5], ['ЛС-2', 60], ['Окраска', 120], ['5,03', 395], ['5,03', 445]],
+        [['Всего', 120], ['24,58', 445]],
+        [['3', 5], ['ЛС-3', 60], ['Лишнее', 120], ['5,03', 445]],
+    ]], 'ocr', 90);
+    $parser = new FlowEstimateParser;
+    $analysis = $parser->parse($ir);
+    expect(array_column($analysis['items'], 'name'))->toBe(['Ремонт кровли', 'Окраска'])
+        ->and(array_column($analysis['items'], 'total_price_curr'))->toBe(['19.55', '5.03'])
+        ->and($analysis['items'][0]['column_4'])->toBe('12.5')
+        ->and($analysis['items'][0]['column_5'])->toBe('7.05')
+        ->and($analysis['items'][0]['column_source'])->toBe('geometry')
+        ->and($analysis['items'][0]['unit_scale_rub'])->toBe(1000)
+        ->and($analysis['items'][0]['geometry_header']['total_price_curr'][1][1])->toBe(3);
+    foreach ($analysis['items'] as $item) {
+        foreach ($item['geometry_spans'] as $field => $addresses) {
+            $actual = [];
+            foreach ($addresses as [$i, $j, $offset, $len]) {
+                $actual[] = substr($ir->parts[$i]['blocks'][$j]['text'], $offset, $len);
+            }
+            expect(implode(' ', $actual))->toBe($item['raw'][$field]);
+        }
+    }
+    $restored = DocumentIrEnvelope::fromDecoded(json_decode($ir->toCanonicalJson(), true, flags: JSON_THROW_ON_ERROR),
+        $ir->structuralFingerprint, $ir->piiState, $ir->redactorVersion, $ir->kindFlags, $ir->ocrQuality, $ir->builderVersion, $ir->sourceExt);
+    expect($parser->parse($restored))->toBe($analysis);
+});
+
+test('сводный расчёт не подставляет составляющую вместо пустого итога и отвергает неоднозначную шапку', function (): void {
+    $missing = $ambiguous = $broken = summaryFlowHeader();
+    $missing[0][5] = ['Прочие', 445];
+    $ambiguous[2] = [['текущие', 125], ['базисные', 245]];
+    $broken[3][5] = ['5', 345];
+    $row = [['1', 5], ['ЛС-1', 60], ['Ремонт', 120], ['12,5', 245], ['7,05', 395]];
+    $parser = new FlowEstimateParser;
+    expect($parser->parse(geometricFlowDocument([[...summaryFlowHeader(), $row]]))['items'])->toBe([]);
+    foreach ([$missing, $ambiguous, $broken] as $header) {
+        expect($parser->parse(geometricFlowDocument([[...$header, [...$row, ['19,55', 445]]]]))['items'])->toBe([]);
+    }
+});
+
+test('разреженная сводная таблица сохраняет отступы Poppler при отсутствии привязки слов', function (string $ext): void {
+    // Вывод pdftotext -layout для синтетической таблицы LibreOffice.
+    $text = <<<'TEXT'
+[page:1]
+Пояснительная записка
+[page:2]
+№ п/п       Номера      Наименование глав, объектов, работ    Сметная                                     Общая
+           сметных                  и затрат                 стоимость,                                  сметная
+        расчетов и смет                                       тыс. руб.                                 стоимость,
+                                                                                                         тыс. руб.
+                                                             строительн монтажных оборудован   прочих
+                                                              ых работ    работ       ия       затрат
+ 1            2                          3                        4         5         6          7          8
+                               Глава 1. Территория
+ 1         ЛС 01-01           Подготовка основания             15,42                                      15,42
+ 2         ЛС 01-02      Установка арматуры и креплений        7,33       2,50                            9,83
+                                   перекрытия
+                                 Итого по главе 1              22,75      2,50                            25,25
+ 3         ЛС 02-01             Устройство дорог               7,32                                       7,32
+TEXT;
+    $ir = (new DocumentIrBuilder)->build(RepresentationKind::Text, $text, $ext);
+    $analysis = (new FlowEstimateParser)->parse($ir);
+    expect($analysis['issues'])->toBeGreaterThan(0)
+        ->and(array_column($analysis['items'], 'total_price_curr'))->toBe(['15.42', '9.83', '7.32'])
+        ->and(array_column($analysis['items'], 'code'))->toBe(['ЛС 01-01', 'ЛС 01-02', 'ЛС 02-01'])
+        ->and($analysis['items'][1]['name'])->toBe('Установка арматуры и креплений перекрытия')
+        ->and($analysis['items'][1]['column_source'])->toBe('layout')
+        ->and($analysis['items'][1]['geometry_spans']['total_price_curr'][0][0])->toBe(1)
+        ->and($ir->parts[1])->not->toHaveKey('geometry');
+})->with(['pdf', 'rtf', 'doc', 'docx']);
+
+test('коммерческая таблица различает стоимость и цену за единицу', function (): void {
+    $body = "№ п.п. | Наименование товара | Ед. изм. | Кол-во | Цена за ед. изм., руб. | Стоимость, руб.\n1 | Клапан | шт | 4 | 8,50 | 34,00";
+    $ir = (new DocumentIrBuilder)->build(RepresentationKind::Text, "[page:1]\n".$body, 'pdf');
+    $analysis = (new FlowEstimateParser)->parse($ir);
+    expect($analysis['items'][0]['unit_price_curr'])->toBe('8.50')
+        ->and($analysis['items'][0]['total_price_curr'])->toBe('34.00');
+});
+
+test('в плотном тексте пересекаются края рамок, совмещённые слои по-прежнему запрещены', function (): void {
+    $body = "№ Наименование Сумма\n1 Замена 50\n2 Ремонт 50";
+    foreach ([8, 7, 0] as $step) {
+        $page = decodeFlowTestPage($body, [
+            ['№', 5, 10], ['1', 5, 10 + $step], ['2', 5, 10 + 2 * $step],
+            ['Наименование', 110, 10], ['Замена', 110, 10 + $step], ['Ремонт', 110, 10 + 2 * $step],
+            ['Сумма', 300, 10], ['50', 300, 10 + $step], ['50', 300, 10 + 2 * $step],
+        ]);
+        $ir = (new DocumentIrBuilder)->build(RepresentationKind::Text, "[page:1]\n".$body, 'pdf', meta: ['page_geometry' => [$page]]);
+        $rows = (new FlowEstimateParser)->parse($ir)['items'];
+        expect($page['unmapped'])->toBe($step === 8 ? 0 : 2)
+            ->and(array_column($rows, 'name'))->toBe($step === 8 ? ['Замена', 'Ремонт'] : []);
+    }
+});

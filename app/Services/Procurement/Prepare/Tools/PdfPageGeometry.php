@@ -175,10 +175,11 @@ final class PdfPageGeometry
         $groups = [];
         $top = 0;
         foreach ($boxes as $index => $box) {
-            // floor(top) и ceil(bottom) могут дать общий пункт у соседних
-            // строк. Для мелких фрагментов оставляем строгую границу.
-            $rounding = min($bottom - $top, $box[4] - $box[2]) >= 5 ? 1 : 0;
-            if ($box[2] >= $bottom - $rounding) {
+            // У округлённых рамок и плотных шрифтов могут пересекаться
+            // края. Допускаем не более пятой части меньшей высоты.
+            // Ниже всё равно требуется точное совпадение строки целиком.
+            $overlap = $bottom - $box[2];
+            if (5 * $overlap <= min($bottom - $top, $box[4] - $box[2])) {
                 $line++;
                 $top = $box[2];
             }
