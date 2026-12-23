@@ -80,7 +80,7 @@ PostgreSQL `ENUM` не используются). `CHECK` проверяют т�
 
 | Таблица | Роль |
 |:--|:--|
-| `prc_documents` | Документ закупки; `procurement_id` допускает NULL (эталоны вне закупки, `estimate:dataset:import`); колонки аренды (защита идемпотентности) |
+| `prc_documents`, `prc_procurement_documents` | Непустой `source_document_key` уникален в пределах площадки. Связи с закупками допускают повторное использование документа. У эталона вне закупки `prc_documents.procurement_id` может быть NULL |
 | `prc_ai_analyses` | Сессия AI-анализа: шаг (`AnalysisStep`: screening, extraction, discovery), статус, `progress` (возобновление), `is_shadow`; для скрининга — индексированный `document_type` и версионированный `result` (факты провайдера + решение бэкенда) |
 | `llm_provider_requests`, `llm_provider_calls` | Логический запрос и каждый физический вызов провайдера: usage, стоимость, ссылки на квитанции ([LLM-провайдеры](llm-providers.md)) |
 | `llm_budget_*`, `llm_financial_actions` | Бюджетные счета и периоды, резервы под вызов и финансовые действия (пополнения) |
@@ -91,7 +91,7 @@ PostgreSQL `ENUM` не используются). `CHECK` проверяют т�
 | `prc_ai_dataset_examples` | Неизменяемые эталонные снимки — [обучающий контур](ai/training-loop.md) |
 | `prc_ai_fixtures` | Реестр эталонных документов |
 | `prc_ai_eval_runs`, `prc_ai_eval_results` | Прогоны `estimate:eval:run` и их метрики — [Golden Eval Gate](ai/golden-eval-gate.md) |
-| `prc_desktop_download_tasks` и таблицы станций | Резервное скачивание — [desktop-воркер](desktop-worker.md) |
+| `bh_tasks`, `prc_browsehub_task_links` | Задания [BrowseHub](desktop-worker.md) и их связь с работой Process Core, документом и загруженным объектом |
 | `prc_estimates`, `prc_estimate_items` | Разобранная смета и её позиции (не путать с `prc_items` — позициями лота закупки); `procurement_id` допускает NULL |
 | `prc_estimate_sections`, `prc_estimate_resources`, `prc_estimate_totals` | Иерархия разделов, ресурсы позиции (труд, машины, материалы, накладные) и дерево итогов. Строки, не являющиеся позициями (КС-3, печатные агрегаты, итог раздела), не материализуются: их величины остаются в `prc_ai_analyses.result` и в эталоне |
 | `prc_estimate_work_types` | Вид работ и его иерархия (`parent_id`, в рамках сметы), носитель нормативов НР/СП; полностью заполняется только веткой gsfx, на пути через модель создаётся по названию без нормативов |
@@ -122,7 +122,7 @@ PostgreSQL `ENUM` не используются). `CHECK` проверяют т�
 Прокси и маршруты принадлежат пакету Proxyma (таблицы `pxm_*`), а не схеме Agelto; старые
 `prc_proxies` и `prc_proxy_targets` удалены. Схема Agelto хранит только ссылки на профили:
 `prc_crawlers.route_profile_id` (профиль маршрутов краулера), `prc_proxyma_target_links` (связь
-целей пакета с площадками) и `route_profile_key` у задач [desktop-воркера](desktop-worker.md).
+целей пакета с площадками) и `bh_tasks.route_pool_key` у задач [BrowseHub](desktop-worker.md).
 Устройство слоя — [сетевой слой](network-layer.md).
 
 ## Адресация файлов: колонка `disk`
@@ -134,11 +134,10 @@ PostgreSQL `ENUM` не используются). `CHECK` проверяют т�
 `last_error`.
 
 `prc_document_versions` и `prc_document_representations` требуют явный непустой `disk` и полные
-метаданные содержимого; хеши версий и представлений хранятся как `bytea(32)`. Адреса и
-метаданные неизменяемы: подстановка по умолчанию и перенос диска «на месте» запрещены. Идентичность
-источника — ревизия, идентичность представления — `(version, recipe, kind, range)`, дедупликация
-блобов отдельна. `FileLocationResolver` читает записанный адрес; смена конфига историю не
-переписывает.
+метаданные содержимого. PostgreSQL хранит SHA-256 в `bytea` и проверяет длину в 32 байта.
+Версию определяет пара `(document_id, revision_no)`, представление — сочетание
+`(document_version_id, preparation_recipe_hash, kind, range_key)`. Адреса и метаданные
+неизменяемы. `FileLocationResolver` читает записанный адрес даже после смены конфигурации.
 
 У `prc_ai_fixtures.disk` и `prc_estimates.raw_result_disk` NULL означает «диск по текущему
 конфигу» (`ai.fixtures.disk`, `acquisition.raw_disk`): их адресация зависит от конфигурации на
@@ -149,6 +148,58 @@ PostgreSQL `ENUM` не используются). `CHECK` проверяют т�
 Имя диска в колонке — логическое и поколенческое (`<роль>_v<N>`, без драйвера, провайдера и
 региона). Текущие имена `s3`, `estimates`, `estimates_s3` этому соглашению не соответствуют и
 остаются как исторические.
+
+## Хранение документов и квитанций
+
+На схеме сплошная стрелка идёт от внешнего ключа к таблице, на которую он ссылается.
+Пунктир показывает связи, которые поддерживает приложение. Показаны основные ссылки
+для одного документа. [Порядок обработки](document-pipeline.md) и
+[условия очистки](gc-phase4.md) описаны отдельно.
+
+```mermaid
+flowchart TB
+    subgraph main["PostgreSQL · основная БД"]
+        E["prc_estimates"] -->|analysis_run_id| A["prc_analysis_runs"]
+        P["prc_analysis_run_states<br/>estimate_publication_v1"] -->|analysis_run_id| A
+        A -->|representation_id| R["prc_document_representations"]
+        R -->|document_version_id| V["prc_document_versions"]
+        Q["prc_document_version_runtime_states<br/>document_ir_receipt или archive_inventory"] -->|document_version_id| V
+        V -->|document_id| D["prc_documents"]
+        V -->|blob_id| B["prc_document_blobs"]
+        R -->|blob_id| B
+        L["prc_browsehub_task_links"] -.->|task_id| T["bh_tasks"]
+        L -->|uploaded_blob_id| B
+        L -->|document_id| D
+        B -->|storage_domain_id| H["prc_storage_domains"]
+        W["prc_storage_reservations"] -->|domain_id| H
+    end
+    subgraph intel["PostgreSQL · intel"]
+        I["intel_document_ir<br/>PK content_sha256"]
+        I -.->|ir_storage = 1| F["ir_zstd_inline · BYTEA<br/>поток, IRF1 или IRF2"]
+    end
+    V -.->|content_hash в hex| I
+    Q -.->|digest квитанции IR| I
+    B -.->|disk и object_key| O["Silo · оригинал или представление"]
+    I -.->|ir_storage = 2| S["Внешний объект IR<br/>ir_disk и ir_ref"]
+    G["GC оригиналов и представлений"] -.->|проверка версии| Q
+    G -.->|проверка сметы| P
+    G -.->|маркировка и учёт| B
+```
+
+Составные внешние ключи проверяют принадлежность текущей версии документу, а также
+совпадение версии и хеша представления с входом прогона анализа.
+В каталоге `prc_document_blobs` уникальны пары `(storage_domain_id, content_hash)` и `(disk, object_key)`.
+Несколько версий могут использовать один объект. Резерв относится к домену и хранит
+адрес записи. Успешная запись сама по себе не подтверждает готовность к очистке.
+При вытеснении используемого объекта сохраняются его строка и ссылки. Поле
+`deletion_marked_at` фиксирует начало удаления, `evicted_at` — подтверждённое отсутствие.
+Для сирот действует отдельное правило удаления строки после очистки хранилища.
+
+В `intel` ключ `content_sha256` — 64 шестнадцатеричных символа SHA-256 **исходника**.
+Номер версии, площадка и версия построителя в ключ не входят. Поле `ir_sha256` содержит
+SHA-256 канонического JSON до сжатия. Между базами нет внешнего ключа и общей транзакции.
+При восстановлении нужно согласовать основную БД, `intel` и указанные в них объекты,
+затем [сверить квитанции и содержимое](document-synthesis.md#формат-слепка-и-квитанции).
 
 ## Историчность закупки: сценарии, которые хранит схема
 
