@@ -1,6 +1,6 @@
 # Apply last, after docker-compose.prod.yml and docker/compose.eis.yml.
 x-local: &local
-  environment:
+  environment: &local-env
     EIS_LISTING_TRANSPORT: desktop_browser
     EIS_DETAIL_TRANSPORT: desktop_browser
     DOCUMENTS_QUARANTINE_STOP_BYTES: ${DOCUMENTS_QUARANTINE_STOP_BYTES:-1073741824}
@@ -14,7 +14,11 @@ x-local: &local
     OPS_DELIVERY_HEARTBEAT_URL: ""
 
 services:
-  app: *local
+  app:
+    environment:
+      <<: *local-env
+      # s6 must finish nginx readiness before it can handle the Compose stop signal.
+      HEALTHCHECK_PATH: /up
   horizon: *local
   horizon-prepare: *local
   scheduler: *local
