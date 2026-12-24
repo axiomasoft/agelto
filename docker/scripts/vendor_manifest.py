@@ -291,12 +291,13 @@ def composer_command():
 
 def run_composer_checks(root):
     command = composer_command()
-    # Same narrow upper-bound waiver as docker/php/Dockerfile (mpdf caps php at ~8.5.0).
-    environment = {**os.environ, "COMPOSER_IGNORE_PLATFORM_REQ": "php+"}
+    environment = os.environ.copy()
+    environment.pop("COMPOSER_IGNORE_PLATFORM_REQ", None)
+    environment.pop("COMPOSER_IGNORE_PLATFORM_REQS", None)
     container_command = [
         "docker", "compose", "-p", "agelto_core_test",
         "-f", str(Path(root) / "docker/compose.core-test.yml"),
-        "exec", "-T", "-e", "COMPOSER_IGNORE_PLATFORM_REQ=php+",
+        "exec", "-T",
         "-e", "COMPOSER_DISABLE_NETWORK=1", "app", "php", "/usr/bin/composer",
     ]
 

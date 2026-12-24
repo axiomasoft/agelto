@@ -1319,7 +1319,8 @@ class ComposerRuntimeTest(unittest.TestCase):
                 run.assert_not_called()
 
     def test_both_composer_checks_keep_the_selected_php_and_platform_checks(self):
-        with patch.object(self.module, "composer_command", return_value=["/tools/php8.6", "/tools/composer"]), \
+        with patch.dict(os.environ, {"COMPOSER_IGNORE_PLATFORM_REQ": "php+", "COMPOSER_IGNORE_PLATFORM_REQS": "1"}), \
+                patch.object(self.module, "composer_command", return_value=["/tools/php8.6", "/tools/composer"]), \
                 patch.object(self.module.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
             self.module.run_composer_checks(rig.ROOT)
             commands = [call.args[0] for call in run.call_args_list]
@@ -1328,9 +1329,9 @@ class ComposerRuntimeTest(unittest.TestCase):
             self.assertIn("--strict", commands[0])
             self.assertIn("--dry-run", commands[1])
             self.assertFalse(any(flag.startswith("--ignore-platform") for c in commands for flag in c))
-            # Only the PHP upper bound is waived; extension and lower-bound checks stay on.
-            self.assertTrue(all(call.kwargs["env"]["COMPOSER_IGNORE_PLATFORM_REQ"] == "php+"
-                                for call in run.call_args_list))
+            for call in run.call_args_list:
+                self.assertNotIn("COMPOSER_IGNORE_PLATFORM_REQ", call.kwargs["env"])
+                self.assertNotIn("COMPOSER_IGNORE_PLATFORM_REQS", call.kwargs["env"])
 
     def test_real_composer_checks_run_offline_with_a_compatible_installed_php(self):
         with patch.dict(os.environ, {"AGELTO_PHP_BINARY": "", "COMPOSER_DISABLE_NETWORK": "1"}):

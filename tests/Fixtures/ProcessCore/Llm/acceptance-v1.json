@@ -1,7 +1,7 @@
 {
     "format": "structured-ai-acceptance/v1",
     "captured_at": "2026-11-03",
-    "contract_hashes_refreshed_at": "2026-12-23",
+    "contract_hashes_refreshed_at": "2026-12-24",
     "provenance": "Synthetic orchestration contracts captured on 2026-11-03. 2026-12-23 inventory covers synthetic examples and pilot-derived structures and follows the checked-in manifest and eval splits. The host now uses the pinned ControLlm core implementations. PromptContextGenerator belongs to the host. Hashes refer to file contents only. Unpacked source sizes and digests match the manifest. Label quality has not been independently verified. No paid model runs.",
     "quality": {
         "status": "not_measured",
@@ -223,7 +223,7 @@
         },
         {
             "path": "app/Repositories/Procurement/Ai/PublicationRepository.php",
-            "sha256": "0b4834f3f41df4ba8594412ba445ac934e23a196229d740dfb99849d26de55e3"
+            "sha256": "6bdfead3be0023af1d2d6ff98d197e2495b135468ba773f6b57119662684a715"
         },
         {
             "path": "vendor/axiomasoft/controllm-core/src/Application/Execution/ReceiptStore.php",
@@ -322,7 +322,7 @@
         },
         {
             "path": "composer.lock",
-            "sha256": "78640c247a79a5c1a6635b511fdfa97dc8481da09d732cad6c0e9d5abd9aa06b",
+            "sha256": "a1c93d991ad965917ffd6b9785de27316230944b48c19b2bd813f84275ebfa1e",
             "original_sha256": "e5981e6030590ce94182e8d364f1b6c0dfa9ed571e2642bc899a98e3435d912f",
             "before_proxyma_runtime_removal_sha256": "261267132daf469821d596ae4a0a9ddd3f2c422800f7b40aec6727d80d4d5d05"
         },

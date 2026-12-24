@@ -30,14 +30,16 @@ final readonly class RawArtifactRetention
             if (! is_string($row->disk) || ! is_string($row->path) || ! str_starts_with($row->path, 'raw/')) {
                 throw new \LogicException('Invalid retired raw artifact address.');
             }
-            $deleted += self::withAddress($row->disk, $row->path, function () use ($row, $hours): int {
+            $diskName = $row->disk;
+            $path = $row->path;
+            $deleted += self::withAddress($diskName, $path, function () use ($row, $hours, $diskName, $path): int {
                 // The producer shares this gate and refreshes last_seen_at before object I/O.
                 $eligible = $this->artifacts->unchanged($row, $hours);
                 if (! $eligible) {
                     return 0;
                 }
-                $disk = Storage::disk($row->disk);
-                if (! $disk->delete($row->path) && $disk->exists($row->path)) {
+                $disk = Storage::disk($diskName);
+                if (! $disk->delete($path) && $disk->exists($path)) {
                     throw new \RuntimeException('Retired raw artifact deletion failed.');
                 }
 

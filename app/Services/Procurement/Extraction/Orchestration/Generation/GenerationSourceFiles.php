@@ -206,7 +206,6 @@ final readonly class GenerationSourceFiles
         }
         $hashCtx = hash_init('sha256');
         $firstChunk = true;
-        $totalBytes = 0;
         try {
             while (! feof($stream)) {
                 $execution?->tick();
@@ -223,7 +222,6 @@ final readonly class GenerationSourceFiles
                         return false;
                     }
                 }
-                $totalBytes += strlen($chunk);
                 hash_update($hashCtx, $chunk);
                 if (fwrite($out, $chunk) === false) {
                     return false;
@@ -234,6 +232,6 @@ final readonly class GenerationSourceFiles
             fclose($out);
         }
 
-        return ! $firstChunk && $totalBytes > 0 && hash_equals($expectedHash, hash_final($hashCtx));
+        return ! $firstChunk && hash_equals($expectedHash, hash_final($hashCtx));
     }
 }

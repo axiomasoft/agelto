@@ -307,7 +307,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                         $targetRequest = new TargetSelectionRequest(
                             docType: $screening->document_type->value,
                             purpose: TaskPurpose::Rows,
-                            tier: $effectiveTier ?? $guard->complexityTier,
+                            tier: $effectiveTier,
                             requiresRawPdfVision: $guard->requiresRawPdfVision,
                             estimatedInputTokens: $metrics->estimatedInputTokens,
                             pageCount: max(1, $metrics->pageCount),

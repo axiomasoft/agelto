@@ -62,7 +62,7 @@ final readonly class ProcurementTimelineBuilder
 
             $isInitialStatus = $activeStatus === null;
 
-            if ($activeStatus !== null && $activeSince !== null) {
+            if ($activeStatus !== null) {
                 $byStatus[$activeStatus->value] = ($byStatus[$activeStatus->value] ?? 0) + max(0, (int) abs($activeSince->diffInSeconds($this->occurredAt($event))));
             }
 

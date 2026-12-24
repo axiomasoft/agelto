@@ -6,11 +6,7 @@ FROM serversideup/php:8.6-fpm-nginx@sha256:672d413df0ca56e163a35fa7a9a30b5d70e62
 
 USER root
 
-# mpdf/mpdf 8.3.x still caps its php constraint at ~8.5.0 (upstream's development branch
-# already allows ~8.6.0). `php+` ignores only that upper bound; lower bounds and every
-# extension requirement stay enforced. Drop it once a tagged mpdf release allows PHP 8.6.
 ENV DEBIAN_FRONTEND=noninteractive \
-    COMPOSER_IGNORE_PLATFORM_REQ=php+ \
     PHP_UPLOAD_MAX_FILE_SIZE=260M \
     PHP_POST_MAX_SIZE=260M \
     PHP_MAX_EXECUTION_TIME=300
