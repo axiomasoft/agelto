@@ -3,6 +3,11 @@
 declare(strict_types=1);
 
 use App\Enums\Procurement\Health\PlatformCheckVerdict;
+use Tests\TestCase;
+
+test('автономная проверка вердикта выполняется без загрузки Laravel', function (): void {
+    expect($this)->not->toBeInstanceOf(TestCase::class);
+});
 
 test('вердикт правильно определяет ухудшение на всех парах', function (
     PlatformCheckVerdict $current,

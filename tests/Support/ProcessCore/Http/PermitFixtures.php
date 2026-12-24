@@ -23,6 +23,7 @@ use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerGate;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Infrastructure\Database\PackageSchema;
+use Tests\Support\Postgres\FixtureTables;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\NetworkFixtures;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
@@ -69,9 +70,9 @@ final class PermitFixtures
         }
         DB::table('prc_observation_applications')->whereIn('observation_id', DB::table('prc_observations')->select('observation_id')->whereIn('kind', ['adapter_validation', 'adapter_validation_reset']))->delete();
         DB::table('prc_observations')->whereIn('kind', ['adapter_validation', 'adapter_validation_reset'])->delete();
-        DB::statement('TRUNCATE prc_adapter_health, prc_source_targets, prc_outbound_operations, prc_proxyma_target_links CASCADE');
+        FixtureTables::truncateCascade(['prc_adapter_health', 'prc_source_targets', 'prc_outbound_operations', 'prc_proxyma_target_links']);
         if (DB::getSchemaBuilder()->hasTable('pxm_attempts')) {
-            DB::statement('TRUNCATE pxm_attempts CASCADE');
+            FixtureTables::truncateCascade(['pxm_attempts']);
         }
         DB::table('prc_control_scopes')->whereIn('scope_key', ['system', 'monitoring'])->update(['desired_mode' => 'enabled']);
     }

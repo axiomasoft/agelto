@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.scope || 'auto' }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.scope || 'auto' }}-${{ github.event_name == 'workflow_dispatch' && inputs.scope == 'full' && github.sha || 'shared' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -475,6 +475,8 @@ jobs:
           retention-days: 14
 
   tests:
+    env:
+      CORE_TEST_PG_TMPFS: '1'
     needs: [changes, fast-gate]
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
@@ -485,7 +487,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -498,7 +500,7 @@ jobs:
           CORE_TEST_PARALLEL: auto
           CORE_TEST_SEPARATE_UNIT: '1'
           PROCESS_CORE_SUITE_TIMEOUT: 1500
-          SHARD: ${{ matrix.shard }}/4
+          SHARD: ${{ matrix.shard }}/6
       - uses: ./.github/actions/collect-diagnostics
         if: failure()
         with:
@@ -525,7 +527,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -536,7 +538,7 @@ jobs:
       - run: make core-test-faults
         env:
           PROCESS_CORE_SUITE_TIMEOUT: 1800
-          SHARD: ${{ matrix.shard }}/2
+          SHARD: ${{ matrix.shard }}/3
       - uses: ./.github/actions/collect-diagnostics
         if: failure()
         with:
@@ -618,7 +620,7 @@ jobs:
         run: |
           shopt -s globstar nullglob
           reports=()
-          for producer in junit-docs junit-kit junit-unit junit-shard-{1..4} faults-{1..2}; do
+          for producer in junit-docs junit-kit junit-unit junit-shard-{1..6} faults-{1..3}; do
             files=("ci-artifacts/reports/$producer-$GITHUB_SHA"/**/junit*.xml)
             if (( ${#files[@]} == 0 )); then
               echo "Missing JUnit report for $producer at $GITHUB_SHA" >&2
@@ -638,6 +640,8 @@ jobs:
           retention-days: 14
 
   release-samples:
+    env:
+      CORE_TEST_PG_TMPFS: '1'
     needs: [changes, fast-gate]
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
@@ -662,6 +666,8 @@ jobs:
           label: ${{ matrix.sample }}
 
   coverage-shards:
+    env:
+      CORE_TEST_PG_TMPFS: '1'
     needs: [changes, fast-gate]
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
@@ -782,11 +788,10 @@ jobs:
     outputs:
       digest: ${{ steps.images.outputs.digest }}
       attempt: ${{ github.run_attempt }}
-    needs: [changes, preflight, dependencies]
+    needs: [changes, preflight]
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
       needs.preflight.result == 'success' &&
-      needs.dependencies.result == 'success' &&
       contains(fromJSON(needs.changes.outputs.jobs), 'build-security')
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -873,10 +878,10 @@ jobs:
           overwrite: true
 
   e2e:
-    needs: [changes, build-security]
+    needs: [changes, dependencies, build-security]
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
-      needs.build-security.result == 'success' &&
+      needs.dependencies.result == 'success' && needs.build-security.result == 'success' &&
       contains(fromJSON(needs.changes.outputs.jobs), 'e2e')
     runs-on: ubuntu-26.04
     timeout-minutes: 45

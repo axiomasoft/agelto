@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Http;
 use Proxyma\Application\Extensions\DefinitionRegistry;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Database\PackageSchema;
+use Tests\Support\ReleaseTimings;
 use Tests\Support\TestEnvironmentGuard;
 use Tests\Support\TestFilesystemIsolation;
 
@@ -26,6 +27,7 @@ abstract class TestCase extends BaseTestCase
 
     protected function setUp(): void
     {
+        $started = hrtime(true);
         parent::setUp();
 
         if (! $this->setUpHasRun) {
@@ -43,6 +45,7 @@ abstract class TestCase extends BaseTestCase
         $this->app->forgetInstance(DefinitionRegistry::class);
         $this->app['config']->set('testing.subprocess_coverage_test', hash('sha256', static::class.'::'.$this->nameWithDataSet()));
         $this->setUpInteractsWithAzGuard();
+        ReleaseTimings::record('setup', $started);
     }
 
     /**
@@ -51,11 +54,16 @@ abstract class TestCase extends BaseTestCase
      */
     public function createApplication(): Application
     {
+        $started = hrtime(true);
         $app = parent::createApplication();
+        ReleaseTimings::record('laravel', $started);
+
+        $started = hrtime(true);
 
         TestFilesystemIsolation::configure($app);
         TestEnvironmentGuard::assertBootstrapTestDatabase($app);
         TestEnvironmentGuard::assertIsolatedTestFilesystem($app);
+        ReleaseTimings::record('isolation', $started);
         Http::preventStrayRequests();
         $app['events']->listen(MigrationsStarted::class, static function (MigrationsStarted $event): void {
             $connection = DB::connection();

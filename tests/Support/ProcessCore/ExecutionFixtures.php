@@ -24,6 +24,7 @@ use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\Postgres\FixtureTables;
 
 /**
  * Fixture handlers и реальные ledger rows для admission/claim. Handler — только
@@ -235,7 +236,7 @@ final class ExecutionFixtures
     /** Очищает весь Process ledger isolated test DB после многопроцессного теста. */
     public static function truncateLedger(): void
     {
-        DB::statement('TRUNCATE '.implode(', ', self::LEDGER).' CASCADE');
+        FixtureTables::truncateCascade(self::LEDGER);
     }
 
     /**

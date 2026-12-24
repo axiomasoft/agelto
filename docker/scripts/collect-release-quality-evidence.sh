@@ -37,6 +37,9 @@ mkdir -p "$evidence_dir"
 if [[ "$project_name" == agelto_core_test ]]; then
     compose=(docker compose --project-directory "$root_dir/docker" --project-name "$project_name" \
         --env-file "$env_file" -f "$root_dir/docker/compose.core-test.yml")
+    if [[ "${CORE_TEST_PG_TMPFS:-0}" == 1 ]]; then
+        compose+=(-f "$root_dir/docker/compose.core-test-memory.yml")
+    fi
     app=("${compose[@]}" exec -T app)
 else
     # Retain the existing local release evidence carrier.
@@ -77,6 +80,9 @@ run_test() (
             "AGELTO_SUBPROCESS_COVERAGE_SHARD=$name"
             "AGELTO_SUBPROCESS_COVERAGE_SHA=$subproc_sha"
         )
+    fi
+    if [[ "$project_name" == agelto_core_test ]]; then
+        extra_env+=(AGELTO_RELEASE_TIMINGS=1)
     fi
     local started finished elapsed
     started=$(date +%s%3N)

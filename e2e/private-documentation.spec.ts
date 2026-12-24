@@ -1,8 +1,9 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { visitDiagramPages } from './documentation-pages';
 
 const documentationPrefix = '/documentation/';
 const representativeExtensions = ['.html', '.css', '.js', '.json', '.woff2'];
@@ -48,31 +49,34 @@ test('загружает закрытую документацию без browse
     ];
     let authenticatedSession = true;
 
-    page.on('pageerror', (error) => failures.push(`pageerror: ${error.message}`));
-    page.on('console', (message) => {
-        if (message.type() === 'error') {
-            failures.push(`console: ${message.text()}`);
-        }
-    });
-    page.on('response', (response) => {
-        const url = new URL(response.url());
+    const observe = (tab: Page) => {
+        tab.on('pageerror', (error) => failures.push(`pageerror: ${error.message}`));
+        tab.on('console', (message) => {
+            if (message.type() === 'error') {
+                failures.push(`console: ${message.text()}`);
+            }
+        });
+        tab.on('response', (response) => {
+            const url = new URL(response.url());
 
-        if (!url.pathname.startsWith(documentationPrefix)) {
-            return;
-        }
+            if (!url.pathname.startsWith(documentationPrefix)) {
+                return;
+            }
 
-        documentationResponses.push(`${response.status()} ${url.pathname}`);
+            documentationResponses.push(`${response.status()} ${url.pathname}`);
 
-        if (!authenticatedSession) {
-            return;
-        }
+            if (!authenticatedSession) {
+                return;
+            }
 
-        expect(response.status(), `documentation response: ${url.pathname}`).toBeGreaterThanOrEqual(200);
-        expect(response.status(), `documentation response: ${url.pathname}`).toBeLessThan(300);
-        expect(response.headers()['cache-control']).toContain('private');
-        expect(response.headers()['cache-control']).toContain('no-store');
-        expect(url.pathname).not.toContain('/public/');
-    });
+            expect(response.status(), `documentation response: ${url.pathname}`).toBeGreaterThanOrEqual(200);
+            expect(response.status(), `documentation response: ${url.pathname}`).toBeLessThan(300);
+            expect(response.headers()['cache-control']).toContain('private');
+            expect(response.headers()['cache-control']).toContain('no-store');
+            expect(url.pathname).not.toContain('/public/');
+        });
+    };
+    observe(page);
 
     await page.goto('/documentation/');
     await expect(page).toHaveURL(/\/documentation\/$/);
@@ -95,12 +99,12 @@ test('загружает закрытую документацию без browse
     expect(refreshedResponse?.status(), 'refreshed Mermaid page response').toBe(200);
     await expect(page.locator('.documentation-diagram img').first()).toBeVisible();
 
-    for (const directUrl of mermaidPaths) {
-        const diagramResponse = await page.goto(directUrl);
+    await visitDiagramPages(page, mermaidPaths, observe, async (tab, directUrl) => {
+        const diagramResponse = await tab.goto(directUrl);
 
         expect(diagramResponse?.status(), `Mermaid documentation response: ${directUrl}`).toBe(200);
-        await expect(page.locator('.documentation-diagram img').first(), `Mermaid diagram: ${directUrl}`).toBeVisible();
-    }
+        await expect(tab.locator('.documentation-diagram img').first(), `Mermaid diagram: ${directUrl}`).toBeVisible();
+    });
 
     const serverSetupResponse = await page.goto('/documentation/operators/production/server-setup');
     expect(serverSetupResponse?.status(), 'direct server-setup documentation response').toBe(200);

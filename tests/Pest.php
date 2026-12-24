@@ -24,8 +24,28 @@ pest()->extend(TestCase::class)
     ->use(RefreshTestDatabase::class)
     ->in('Feature');
 
-pest()->extend(TestCase::class)
-    ->in('Unit');
+// Only explicitly reviewed in-memory tests use Pest's plain PHPUnit base.
+// Keep the application and its fixture registrations for every new Unit file.
+$standalone = [
+    __DIR__.'/Unit/Health/PlatformCheckVerdictTest.php',
+    __DIR__.'/Unit/Llm/Accounting/CostMathAndPricingSnapshotTest.php',
+    __DIR__.'/Unit/Llm/AgentHub/AgentHubReceiptPolicyTest.php',
+    __DIR__.'/Unit/Procurement/BrowseHub/DesktopTaskErrorTest.php',
+    __DIR__.'/Unit/Procurement/Document/Archive/ArchiveEntryValidatorUnitTest.php',
+    __DIR__.'/Unit/Procurement/Document/Storage/BlobRetentionPolicyTest.php',
+    __DIR__.'/Unit/Procurement/Document/Storage/RepresentationEstimateSignalsTest.php',
+    __DIR__.'/Unit/Procurement/Extraction/ReferenceBundleTest.php',
+    __DIR__.'/Unit/Procurement/Intelligence/CanonicalUnitTest.php',
+    __DIR__.'/Unit/Procurement/Intelligence/PiiRedactorTest.php',
+    __DIR__.'/Unit/Procurement/Network/Proxyma/ProviderAdmissionPolicyTest.php',
+];
+$applicationUnits = [];
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(__DIR__.'/Unit')) as $file) {
+    if ($file->isFile() && $file->getExtension() === 'php' && ! in_array($file->getPathname(), $standalone, true)) {
+        $applicationUnits[] = $file->getPathname();
+    }
+}
+pest()->extend(TestCase::class)->in(...$applicationUnits);
 
 // Integration scenarios commit and start OS processes: under a parallel token they get that worker's database.
 pest()->extend(TestCase::class)
@@ -40,7 +60,7 @@ if (! TestIdentity::fromEnvironment()->isParallel()) {
 
 pest()->beforeEach(function (): void {
     app(ProviderCodecs::class)->register('fixture-provider', new GeminiWireCodec);
-})->in('Feature', 'Unit', 'Integration');
+})->in('Feature', 'Integration', ...$applicationUnits);
 
 pest()->tia()->locally()->baselined();
 

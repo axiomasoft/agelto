@@ -48,14 +48,19 @@ def validate_samples(group, directory):
         raise ValueError(f'{group} serialized coverage missing')
 
 
-def write(group, directory, root):
-    validate_samples(group, directory)
+def check_candidate(root):
     head = candidate()
     if subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all'], text=True).strip():
         raise ValueError('release samples require a clean worktree')
     runtime = json.loads((root / 'docker/tests/process-core/runtime-inputs/metadata.json').read_text())
     if runtime.get('candidate_head') != head:
         raise ValueError('runtime candidate differs from checkout')
+    return head, runtime
+
+
+def write(group, directory, root):
+    validate_samples(group, directory)
+    head, runtime = check_candidate(root)
     proof = {
         'format': 'release-quality-group/v1', 'group': group, 'candidate': head,
         'samples': WRITABLE_GROUPS[group], 'dependencies': runtime['dependencies'],
@@ -120,12 +125,14 @@ def verify_coverage_shards(proof, group_dir, directory, head, required):
 
 def main():
     root = Path.cwd()
-    if len(sys.argv) == 4 and sys.argv[1] == 'write' and sys.argv[2] in WRITABLE_GROUPS:
+    if sys.argv[1:] == ['preflight']:
+        check_candidate(root)
+    elif len(sys.argv) == 4 and sys.argv[1] == 'write' and sys.argv[2] in WRITABLE_GROUPS:
         write(sys.argv[2], Path(sys.argv[3]), root)
     elif len(sys.argv) in (4, 5) and sys.argv[1] == 'verify' and (len(sys.argv) == 4 or sys.argv[4] == '--require-coverage-shards'):
         verify(Path(sys.argv[2]), Path(sys.argv[3]), candidate(), root, require_coverage_shards=len(sys.argv) == 5)
     else:
-        raise ValueError('usage: release-quality-groups.py write GROUP DIR | verify GROUP_DIR OUTPUT_DIR [--require-coverage-shards]')
+        raise ValueError('usage: release-quality-groups.py preflight | write GROUP DIR | verify GROUP_DIR OUTPUT_DIR [--require-coverage-shards]')
 
 
 if __name__ == '__main__':

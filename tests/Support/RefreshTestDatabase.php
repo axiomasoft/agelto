@@ -26,6 +26,7 @@ trait RefreshTestDatabase
 
     protected function refreshTestDatabase(): void
     {
+        $started = hrtime(true);
         if (RefreshDatabaseState::$migrated && ! $this->databaseIsPristine()) {
             RefreshDatabaseState::$migrated = false;
         }
@@ -34,19 +35,25 @@ trait RefreshTestDatabase
         }
 
         $migrating = ! RefreshDatabaseState::$migrated;
+        $begin = hrtime(true);
         $this->migrateAndBeginTransaction();
+        ReleaseTimings::record($migrating ? 'migration_begin' : 'begin', $begin);
 
         if ($migrating) {
             foreach ($this->baselineConnections() as $connection) {
                 TestDatabaseBaseline::capture($connection);
             }
         }
+        ReleaseTimings::record('refresh', $started);
     }
 
     private function databaseIsPristine(): bool
     {
         foreach ($this->baselineConnections() as $connection) {
-            if (! TestDatabaseBaseline::isPristine($connection)) {
+            $before = hrtime(true);
+            $ok = TestDatabaseBaseline::isPristine($connection);
+            ReleaseTimings::record('pristine', $before);
+            if (! $ok) {
                 return false;
             }
         }
@@ -58,7 +65,10 @@ trait RefreshTestDatabase
     {
         TestEnvironmentGuard::assertActiveTestDatabase($this->app);
         foreach ($this->baselineConnections() as $connection) {
-            if (! TestDatabaseBaseline::restore($connection)) {
+            $before = hrtime(true);
+            $ok = TestDatabaseBaseline::restore($connection);
+            ReleaseTimings::record('restore', $before);
+            if (! $ok) {
                 return false;
             }
         }

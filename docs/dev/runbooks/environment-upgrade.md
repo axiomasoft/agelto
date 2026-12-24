@@ -143,7 +143,7 @@ Trivy сообщает CVE-2026-39414 для образа Silo по пути Go-
 
 ```bash
 make core-test-up && make core-test-install
-make core-test-shard SHARD=1/4   # и остальные шарды
+make core-test-shard SHARD=1/6   # и остальные шарды
 make core-quality
 ```
 

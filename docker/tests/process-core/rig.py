@@ -56,7 +56,7 @@ GSFX_FIXTURES = (
 # database connections. Transport, platform adapters and reconciliation have their own suites.
 # Suites that run one time-balanced slice of their tests: the shard suite always, the faults
 # suite only when SHARD is set.
-SHARDED_SUITES = {"shard": {"total": 4}, "faults": {"total": 2, "required": False}}
+SHARDED_SUITES = {"shard": {"total": 6}, "faults": {"total": 3, "required": False}}
 FAULTS_GROUP = "faults"
 WORKER_INI_SCAN_DIR = "PHP_INI_SCAN_DIR=/usr/local/etc/php/conf.d:/var/www/html/docker/tests/process-core/php.d"
 # One release-quality sample or coverage shard per CI job; docker/scripts/release-quality-groups.py
@@ -185,10 +185,25 @@ def run(argv, *, data=None, check=True, timeout=None):
     return result
 
 
+def memory_postgres():
+    mode = os.environ.get("CORE_TEST_PG_TMPFS", "0")
+    require(mode in {"0", "1"}, "CORE_TEST_PG_TMPFS must be 0 or 1")
+    return mode == "1"
+
+
+def check_volume_driver(name, driver, options):
+    # No caller-supplied path, mount flag or device. A disk-backed rig cannot
+    # accidentally adopt an ephemeral volume, or vice versa.
+    expected = {"type": "tmpfs", "device": "tmpfs", "o": "size=4g"} if (
+        name == "core-postgres" and memory_postgres()) else {}
+    require(driver == "local" and (options or {}) == expected, "foreign volume driver: " + name)
+
+
 def compose(*args, **kwargs):
+    override = ["-f", COMPOSE_FILE.with_name("compose.core-test-memory.yml")] if memory_postgres() else []
     return run(["docker", "compose", "--project-directory", COMPOSE_FILE.parent,
                 "--project-name", PROJECT, "--env-file", ENV_FILE,
-                "-f", COMPOSE_FILE, *args], **kwargs)
+                "-f", COMPOSE_FILE, *override, *args], **kwargs)
 
 
 def validate_config(config):
@@ -200,7 +215,8 @@ def validate_config(config):
     volumes = config.get("volumes", {})
     require(set(volumes) == VOLUMES, "unexpected volumes")
     for name, volume in volumes.items():
-        require(not volume.get("external") and not volume.get("driver_opts")
+        check_volume_driver(name, volume.get("driver", "local"), volume.get("driver_opts"))
+        require(not volume.get("external")
                 and volume.get("name") == f"{PROJECT}_{name}", "foreign volume: " + name)
     for name, service in config["services"].items():
         require(set(service.get("networks", {})) == {"core"}, "foreign network: " + name)
@@ -301,8 +317,9 @@ def identity(*, allow_empty=False):
         if probe.returncode == 0:
             item = json.loads(probe.stdout)[0]
             require((item.get("Labels") or {}).get("com.docker.compose.project") == PROJECT
-                    and not item.get("Options") and item.get("Driver") == "local",
+                    and (item.get("Labels") or {}).get("com.docker.compose.volume") == volume,
                     "foreign volume identity: " + volume)
+            check_volume_driver(volume, item.get("Driver"), item.get("Options"))
     network_probe = run(["docker", "network", "inspect", f"{PROJECT}_core"], check=False)
     if network_probe.returncode == 0:
         network = json.loads(network_probe.stdout)[0]
@@ -908,7 +925,7 @@ def load_width():
     return int(value)
 
 
-def shard_selection(total=4, required=True):
+def shard_selection(total, required=True):
     shard = os.environ.get("SHARD", "")
     if not shard and not required:
         return None
@@ -1254,6 +1271,7 @@ def release_quality(folder, sample=False):
     verify_fixture_inputs()
     prepare_runtime()
     result = run(["env", "COMPOSE_PROJECT_NAME=" + PROJECT, "ENV_FILE=" + str(ENV_FILE),
+                  "CORE_TEST_PG_TMPFS=" + ("1" if memory_postgres() else "0"),
                   "RELEASE_QUALITY_EVIDENCE_DIR=" + str(folder / "release-quality"),
                   "PROCESS_CORE_SUITE_TIMEOUT=" + str(suite_budget("regression")),
                   "bash", ROOT / "docker/scripts/collect-release-quality-evidence.sh", group], check=False)

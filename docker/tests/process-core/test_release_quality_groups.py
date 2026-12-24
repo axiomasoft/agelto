@@ -40,6 +40,22 @@ class ReleaseQualityGroupsTest(unittest.TestCase):
         (self.evidence / f'release-quality-group-{self.head}-coverage/coverage-clover.xml').write_text('<coverage/>')
         self.output = self.root / 'output'
 
+    def test_preflight_rejects_untracked_files_and_stale_runtime(self):
+        folder = self.root / 'docker/tests/process-core/runtime-inputs'
+        folder.mkdir(parents=True)
+        metadata = folder / 'metadata.json'
+        metadata.write_text(json.dumps({'candidate_head': self.head}))
+        with patch.object(groups, 'candidate', return_value=self.head), patch.object(
+                groups.subprocess, 'check_output', return_value='') as status:
+            self.assertEqual(groups.check_candidate(self.root)[0], self.head)
+            status.return_value = '?? tests/.pest/shards.sha256'
+            with self.assertRaisesRegex(ValueError, 'clean worktree'):
+                groups.check_candidate(self.root)
+            status.return_value = ''
+            metadata.write_text(json.dumps({'candidate_head': 'b' * 40}))
+            with self.assertRaisesRegex(ValueError, 'runtime candidate'):
+                groups.check_candidate(self.root)
+
     def test_all_groups_are_required_and_bound_to_one_candidate(self):
         groups.verify(self.evidence, self.output, self.head, self.root)
         self.assertTrue((self.output / 'serial-1.xml').is_file())

@@ -17,6 +17,7 @@ use Laravel\Pulse\Recorders\SlowQueries;
 use Laravel\Pulse\Recorders\UserRequests;
 use Laravel\Pulse\Storage\DatabaseStorage;
 use Laravel\Pulse\Value;
+use Pdo\Pgsql;
 use Tests\Support\ProcessCore\RedisFixtures;
 
 /**
@@ -52,6 +53,24 @@ function withPulseEnv(array $overrides, callable $callback): mixed
         $_SERVER = $previousServer;
     }
 }
+
+test('быстрая отправка параметров PostgreSQL ограничена изолированным стендом', function () {
+    $rig = [
+        'APP_ENV' => 'testing', 'PROCESS_CORE_TEST' => '1',
+        'DB_HOST' => 'core-postgres', 'INTEL_DB_HOST' => 'core-postgres',
+    ];
+    $options = static fn () => require config_path('database.php');
+    foreach (['pgsql', 'intel'] as $name) {
+        $host = $name === 'pgsql' ? 'DB_HOST' : 'INTEL_DB_HOST';
+        $connection = withPulseEnv($rig, $options)['connections'][$name];
+        expect($connection['options'][Pgsql::ATTR_DISABLE_PREPARES])->toBeTrue()
+            ->and(array_key_exists(PDO::ATTR_TIMEOUT, $connection['options']))->toBeTrue();
+        foreach (['APP_ENV' => 'production', 'PROCESS_CORE_TEST' => null, $host => 'postgres'] as $key => $value) {
+            $config = withPulseEnv([$key => $value] + $rig, $options);
+            expect(array_key_exists(Pgsql::ATTR_DISABLE_PREPARES, $config['connections'][$name]['options']))->toBeFalse();
+        }
+    }
+});
 
 test('config/database.php определяет выделенное pgsql-подключение pulse через PULSE_DB_* и $secret', function (): void {
     $defaultConfig = withPulseEnv([

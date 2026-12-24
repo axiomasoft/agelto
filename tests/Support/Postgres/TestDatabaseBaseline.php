@@ -8,6 +8,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\PostgresConnection;
 use LogicException;
 use Pdo\Pgsql;
+use Tests\Support\ReleaseTimings;
 
 /**
  * Restores a freshly migrated PostgreSQL test database without re-running every migration.
@@ -110,15 +111,27 @@ final class TestDatabaseBaseline
             if ($dirty !== []) {
                 // Keep TRUNCATE (~130 ms for ~30 tables): DELETE leaves dead tuples that slow every later EXISTS probe and
                 // the heap-page filter in nonEmpty().
+                $started = hrtime(true);
                 $connection->statement('TRUNCATE '.implode(', ', array_map(self::quote(...), $dirty)).' CASCADE');
+                ReleaseTimings::record('truncate', $started);
             }
+            $started = hrtime(true);
             foreach ($baseline->seeded as $table => $rows) {
                 if (! $pdo->copyFromArray(self::quote($table), $rows)) {
                     throw new LogicException("Test database baseline could not restore {$table}.");
                 }
             }
-            foreach ($baseline->sequences as $sequence => $position) {
-                $connection->select('SELECT setval(?::regclass, ?, ?)', [self::quote($sequence), $position['value'], $position['called']]);
+            ReleaseTimings::record('copy', $started);
+            // One round trip for all sequence positions, including uncalled sequences.
+            if ($baseline->sequences !== []) {
+                $values = [];
+                $bindings = [];
+                foreach ($baseline->sequences as $sequence => $position) {
+                    $values[] = '(?::regclass, ?::bigint, ?::boolean)';
+                    array_push($bindings, self::quote($sequence), $position['value'], $position['called']);
+                }
+                $connection->select('SELECT setval(seq, position_value, called) FROM (VALUES '
+                    .implode(', ', $values).') AS positions(seq, position_value, called)', $bindings);
             }
         });
 
@@ -131,12 +144,23 @@ final class TestDatabaseBaseline
      */
     private static function digests(Connection $connection, array $tables): array
     {
-        $digests = [];
-        foreach ($tables as $table) {
-            $digests[$table] = (string) $connection->scalar(
-                'SELECT md5(coalesce(string_agg(t::text, \'\' ORDER BY t::text), \'\')) FROM '.self::quote($table).' t'
-            );
+        if ($tables === []) {
+            return [];
         }
+
+        // Use the same row ordering and digest as the per-table queries, in one snapshot.
+        $queries = array_map(
+            static fn (string $table): string => 'SELECT ?::text AS relname, md5(coalesce(string_agg(t::text, \'\' ORDER BY t::text), \'\')) AS digest FROM '.self::quote($table).' t',
+            $tables,
+        );
+        $digests = [];
+        foreach ($connection->select(implode(' UNION ALL ', $queries), $tables) as $row) {
+            if (! is_object($row) || ! is_string($row->relname ?? null) || ! is_string($row->digest ?? null)) {
+                throw new LogicException('Invalid seed digest returned by PostgreSQL.');
+            }
+            $digests[$row->relname] = $row->digest;
+        }
+        ksort($digests);
 
         return $digests;
     }
@@ -225,45 +249,59 @@ final class TestDatabaseBaseline
     /** @return array<string, array{value: int, called: bool}> */
     private static function sequences(Connection $connection): array
     {
+        // pg_sequences.last_value is NULL for setval(..., false), even away from START.
+        $names = self::column($connection->select(
+            "SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'S' ORDER BY relname"
+        ));
+        if ($names === []) {
+            return [];
+        }
+
+        $queries = array_map(
+            static fn (string $name): string => 'SELECT ?::text AS name, last_value, is_called FROM '.self::quote($name),
+            $names,
+        );
         $positions = [];
-        foreach ($connection->select(
-            'SELECT sequencename, last_value, start_value FROM pg_sequences WHERE schemaname = current_schema() ORDER BY sequencename'
-        ) as $row) {
-            $called = $row->last_value !== null;
-            $positions[(string) $row->sequencename] = ['value' => (int) ($called ? $row->last_value : $row->start_value), 'called' => $called];
+        foreach ($connection->select(implode(' UNION ALL ', $queries), $names) as $row) {
+            $positions[(string) $row->name] = ['value' => (int) $row->last_value, 'called' => (bool) $row->is_called];
         }
 
         return $positions;
     }
 
     /**
-     * Relations, columns, constraints, indexes, triggers and functions of the test schema.
-     * Do not cache it behind a pg_class signature: that was measured and gave 0-8% on restore-heavy files, inside run-to-run noise.
+     * Compare the catalog definitions themselves within this database. OIDs and column ordinals
+     * are stable across TRUNCATE, unlike physical storage identifiers and planner statistics.
+     * Read every time, including after child processes and DDL that left no rows behind.
      */
     private static function fingerprint(Connection $connection): string
     {
-        return (string) $connection->scalar(<<<'SQL'
+        $started = hrtime(true);
+        $result = (string) $connection->scalar(<<<'SQL'
+            WITH relations AS (
+                SELECT oid, relname, relkind, relpersistence, relam, reloptions, relispartition, relpartbound
+                FROM pg_class WHERE relnamespace = current_schema()::regnamespace
+            )
             SELECT md5(concat_ws('|',
-                (SELECT string_agg(relname::text || ':' || relkind::text, ',' ORDER BY relname, relkind)
-                    FROM pg_class WHERE relnamespace = current_schema()::regnamespace),
-                (SELECT string_agg(c.relname::text || '.' || a.attnum::text || '.' || a.attname::text || ':' || format_type(a.atttypid, a.atttypmod)
-                        || ':' || a.attnotnull::text || ':' || coalesce(pg_get_expr(d.adbin, d.adrelid), ''), ',' ORDER BY c.relname, a.attnum)
-                    FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+                (SELECT string_agg(c::text, ',' ORDER BY c.oid) FROM relations c),
+                (SELECT string_agg((a.attrelid, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull,
+                        a.attidentity, a.attgenerated, a.attcollation, d.adbin)::text, ',' ORDER BY a.attrelid, a.attnum)
+                    FROM pg_attribute a JOIN relations c ON c.oid = a.attrelid
                     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-                    WHERE c.relnamespace = current_schema()::regnamespace AND a.attnum > 0 AND NOT a.attisdropped),
-                (SELECT string_agg(conrelid::regclass::text || '.' || conname::text || ':' || pg_get_constraintdef(oid), ',' ORDER BY conrelid::regclass::text, conname)
-                    FROM pg_constraint WHERE connamespace = current_schema()::regnamespace),
-                (SELECT string_agg(indexrelid::regclass::text || ':' || pg_get_indexdef(indexrelid), ',' ORDER BY indexrelid::regclass::text)
-                    FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid WHERE c.relnamespace = current_schema()::regnamespace),
-                (SELECT string_agg(c.relname::text || '.' || t.tgname::text || ':' || t.tgenabled::text || ':' || pg_get_triggerdef(t.oid), ',' ORDER BY c.relname, t.tgname)
-                    FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-                    WHERE c.relnamespace = current_schema()::regnamespace AND NOT t.tgisinternal),
-                (SELECT string_agg(proname::text || '(' || pg_get_function_identity_arguments(oid) || '):' || md5(prosrc), ',' ORDER BY proname, pg_get_function_identity_arguments(oid))
-                    FROM pg_proc WHERE pronamespace = current_schema()::regnamespace),
-                (SELECT string_agg(t.typname::text || ':' || e.enumlabel::text, ',' ORDER BY t.typname, e.enumsortorder)
-                    FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid WHERE t.typnamespace = current_schema()::regnamespace)
+                    WHERE a.attnum > 0 AND NOT a.attisdropped),
+                (SELECT string_agg(k::text, ',' ORDER BY k.oid) FROM pg_constraint k WHERE connamespace = current_schema()::regnamespace),
+                (SELECT string_agg(i::text, ',' ORDER BY i.indexrelid) FROM pg_index i JOIN relations c ON c.oid = i.indrelid),
+                (SELECT string_agg(t::text, ',' ORDER BY t.oid) FROM pg_trigger t JOIN relations c ON c.oid = t.tgrelid WHERE NOT t.tgisinternal),
+                (SELECT string_agg(p::text, ',' ORDER BY p.oid) FROM pg_proc p WHERE pronamespace = current_schema()::regnamespace),
+                (SELECT string_agg(t::text, ',' ORDER BY t.oid) FROM pg_type t WHERE typnamespace = current_schema()::regnamespace),
+                (SELECT string_agg(e::text, ',' ORDER BY e.oid) FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+                    WHERE t.typnamespace = current_schema()::regnamespace),
+                (SELECT string_agg(s::text, ',' ORDER BY s.seqrelid) FROM pg_sequence s JOIN relations c ON c.oid = s.seqrelid)
             ))
             SQL);
+        ReleaseTimings::record('fingerprint', $started);
+
+        return $result;
     }
 
     /**

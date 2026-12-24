@@ -33,10 +33,15 @@ make core-quality
 | После правки | изменённые файлы и их предметная группа | `make core-test-file TEST_FILE=tests/...`, `make core-test-<группа>` |
 | Перед пушем | наборы `Unit` и `Feature` параллельно | `make core-test-fast` |
 | Только чистые тесты | `tests/Unit` без миграций домена | `CORE_TEST_PARALLEL=4 make core-test-unit` |
-| CI на PR | наборы `Unit`, `Feature`, `Integration` (выбор по умолчанию в `phpunit.xml`) | `SHARD=1/4 make core-test-shard` … `4/4` |
+| CI на PR | наборы `Unit`, `Feature`, `Integration` (выбор по умолчанию в `phpunit.xml`) | `SHARD=1/6 make core-test-shard` … `6/6` |
 | Сбои процессов | `tests/Integration/Procurement/Faults` и связанные файлы | `make core-test-faults` |
 | Нагрузка | набор `Load`; в обычный выбор не входит | `make core-test-load` |
 | Полная регрессия | все наборы, включая `Load` на малом корпусе, и сверка исходных сценариев | `make core-test-regression` |
+
+Для нового файла Unit по умолчанию создаётся приложение Laravel. В списке `$standalone` в
+`tests/Pest.php` только самодостаточные тесты без контейнера, настроек, фасадов, БД и внешнего I/O.
+Они используют базовый класс PHPUnit и общий изолированный bootstrap. При добавлении зависимости
+от приложения уберите файл из списка. Состав тестов, их имена и группы Pest при этом сохраняются.
 
 `make core-test-fast` запускает столько процессов Pest, сколько ядер доступно (от 2 до 16).
 `CORE_TEST_PARALLEL=N` задаёт число явно, например `CORE_TEST_PARALLEL=3` на загруженной машине.

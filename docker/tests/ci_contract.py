@@ -45,6 +45,48 @@ def steps(job):
 
 
 class WorkflowContract(unittest.TestCase):
+    def test_only_manual_full_runs_are_grouped_by_candidate(self):
+        concurrency = workflows["ci"]["concurrency"]
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.scope == 'full' && github.sha || 'shared'",
+                      concurrency["group"])
+        self.assertIn("github.event.pull_request.number || github.ref", concurrency["group"])
+        self.assertEqual(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
+        for job in ("release-samples", "coverage-shards"):
+            script = "\n".join(step.get("run", "") for step in steps(jobs[job]))
+            self.assertLess(script.index("release-quality-groups.py preflight"), script.index("make core-test-release-sample"))
+            self.assertIn("docker/scripts/ci/summary.py", script)
+
+    def test_junit_timings_are_summed_by_safe_path(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            (path / "serial.xml").write_text("""<testsuite>
+              <testcase classname="Tests.Unit.SlowTest" time="2.25"/>
+              <testcase file="/var/www/html/tests/Unit/SlowTest.php" time="3.25"/>
+              <testcase classname="Tests.Unit.FastTest" time="1"/>
+              <testcase classname="Tests.Unit.InvalidTest" time="nan"/>
+              <testcase classname="Tests.Unit.BadTest" time="oops"/>
+              <testcase file="tests/Unit/Secret;Test.php" time="20"/>
+            </testsuite>""")
+            text = summary.summarize(path)
+            self.assertIn("Unit — 6.5 с", text)
+            self.assertIn("5.5 с  tests/Unit/SlowTest.php", text)
+            self.assertLess(text.index("SlowTest"), text.index("FastTest"))
+            self.assertNotRegex(text, "InvalidTest|BadTest|Secret|make core-test-file")
+
+    def test_only_numeric_timings_from_a_single_release_process_reach_the_summary(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            (path / "serial-1.xml").write_text('<testsuite><testcase classname="Tests.Unit.OneTest" time="3"/></testsuite>')
+            log = path / "serial-1.txt"
+            line = 'AGELTO_PHASES_NS {"laravel":[2,1250000000],"query":[2,12],"refresh":["secret",0],"begin":[1,-2]}\n'
+            log.write_text("untrusted\n" + line)
+            text = summary.summarize(path)
+            self.assertIn("| Загрузка Laravel | 2 | 1.250 |", text)
+            self.assertNotRegex(text, "untrusted|secret|query|Подготовка БД|Остальные обёртки")
+            for invalid in ("AGELTO_PHASES_NS {", line * 2, "AGELTO_PHASES_NS []"):
+                log.write_text(invalid)
+                self.assertNotIn("Загрузка Laravel", summary.summarize(path))
+
     def test_supply_chain_and_permissions(self):
         for bot in (".github/dependabot.y*ml", ".github/renovate.json*", "renovate.json*"):
             self.assertFalse(list(Path(".").glob(bot)))
@@ -316,8 +358,12 @@ class WorkflowContract(unittest.TestCase):
             shutil.copy(duplicate.with_name("junit.xml"), duplicate)
             self.assertIn("more than one routine report", rebuild().stderr)
             duplicate.unlink()
-            (reports / f"faults-2-{sha}").rename(reports / ("faults-2-" + "b" * 40))
-            self.assertIn("Missing JUnit report for faults-2", rebuild().stderr)
+            for producer in ("faults-3", "junit-shard-6"):
+                current = reports / f"{producer}-{sha}"
+                foreign = reports / (producer + "-" + "b" * 40)
+                current.rename(foreign)
+                self.assertIn(f"Missing JUnit report for {producer}", rebuild().stderr)
+                foreign.rename(current)
 
     def test_skip_canary_runs_the_actual_gate(self):
         canary = workflows["ci-canary"]["jobs"]["check"]
@@ -557,6 +603,20 @@ fi
         for job, suite in (("tests", "shard"), ("faults", "faults")):
             total = rig.SHARDED_SUITES[suite]["total"]
             self.assertEqual(list(map(int, jobs[job]["strategy"]["matrix"]["shard"])), list(range(1, total + 1)))
+
+            selectors = [step["env"]["SHARD"] for step in jobs[job]["steps"] if "SHARD" in step.get("env", {})]
+            self.assertEqual(selectors, ["${{ matrix.shard }}/" + str(total)])
+
+    def test_build_uses_its_own_inputs_and_e2e_needs_both_producers(self):
+        self.assertEqual(needs(jobs["build-security"]), {"changes", "preflight"})
+        self.assertNotIn("needs.dependencies", jobs["build-security"]["if"])
+        self.assertEqual(needs(jobs["e2e"]), {"changes", "dependencies", "build-security"})
+        for producer in ("dependencies", "build-security"):
+            self.assertIn(f"needs.{producer}.result == 'success'", jobs["e2e"]["if"])
+
+    def test_memory_database_only_for_disposable_matrix_jobs(self):
+        enabled = {job for job, spec in jobs.items() if spec.get("env", {}).get("CORE_TEST_PG_TMPFS") == "1"}
+        self.assertEqual(enabled, {"tests", "release-samples", "coverage-shards"})
 
     def test_evidence_and_manual_checks(self):
         samples = set(jobs["release-samples"]["strategy"]["matrix"]["sample"])

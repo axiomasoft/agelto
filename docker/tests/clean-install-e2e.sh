@@ -155,6 +155,7 @@ export IMAGE_TAG="$image_tag"
 
 cd "$candidate"
 pnpm install --frozen-lockfile
+node --test docker/tests/documentation-pages.test.mjs
 pnpm exec playwright install chromium
 COMPOSE_PROJECT_NAME="$project" IMAGE_TAG="$image_tag" make bootstrap MODE=prod-build ENV_FILE=.env.e2e
 
