@@ -4,13 +4,15 @@
 
 ## Резюме
 
+Исходная задача закрыта в `1c89c781b`: добавлены 12 enum и два объекта значений. Их выполненные карточки удалены из карты. Ниже — дополнительные предложения аудита; их выполнение целиком не подтверждено. До реализации сверить каждое с текущим кодом и обосновать пользу. Числа и пути относятся к исходному срезу.
+
 **Начать с реестра очистки, встроенных доменов хранения и пропущенных обращений к существующим enum.** Для составных ключей определить фабрики и сохранить строковые представления. Классификацию LLM и маршрутизацию очередей менять отдельно после проверки совместимости.
 
 В четырёх каталогах проверено 1 479 PHP-файлов. Ниже 171 карточка привязок. В 63 карточках используются 62 существующих типа или класса. `AnalysisStep` встречается в двух независимых контрактах. В число карточек входят уже защищённые связи, граничные адаптеры и локальные кандидаты для отбора. Число карточек не задаёт число новых классов.
 
 | Карта | Область | Карточек | Есть тип или класс | Вхождений | Риск | Решение |
 |---|---|---:|---:|---:|---|---|
-| [A](#map-a) | Очистка | 7 | 1 | 105 | средний | A1 и A3 первыми. Реестр открыт для расширения, TTL и порядок обязательны. |
+| [A](#map-a) | Очистка | 7 | 1 | 105 | средний | Проверить оставшиеся кандидаты. Реестр открыт для расширения, TTL и порядок обязательны. |
 | [B](#map-b) | Домены хранения и резервы | 8 | 1 | 148 | высокий | Два встроенных домена и импорт. Сохранить UUID, CAS и правила GC. |
 | [C](#map-c) | Стадии, полосы и управление | 11 | 8 | 621 | высокий | Существующие типы для стадий и причин. Составной ключ области требует VO. |
 | [D](#map-d) | Площадки, транспорт, BrowseHub и Proxyma | 31 | 10 | 765 | высокий | Коды площадок расширяемы. Режимы транспорта, владение и состояния разделить. |
@@ -212,14 +214,14 @@ ORDER BY outcome, receipt_state;
 | Порядок | Карточки | Проверка перед продвижением и существующие точки запуска |
 |---|---|---|
 | 0 | Все | Повторить подсчёты и сверку SHA, получить эталонные скалярные результаты, проверить сериализацию, лимит каталогов и прежние некорректные входы. `tests/Unit/Architecture/DirectorySizeGuardTest.php` |
-| 1 | A1–A6, A7 по решению ревью | Сравнить 13 регистраций, фильтры CLI, отчёты, overrides, блокировки, preview, задержки и TTL в изоляции. `tests/Unit/Cleanup/CleanupPipelineTest.php`, `tests/Feature/Cleanup/CleanupIntegrationTest.php` |
-| 2 | B1–B3, затем B4–B8 | Два встроенных ключа, импорт с произвольным диском, существующий UUID, отличающиеся роли, CAS, недоступная ёмкость, удержание и отсутствие лишнего удаления. `tests/Feature/Procurement/Document/Storage/BlobRetentionGcTest.php`, `tests/Feature/Procurement/Document/Storage/RepresentationRetentionTest.php` |
+| 1 | A2–A6, A7 по решению ревью | Сравнить 13 регистраций, фильтры CLI, отчёты, overrides, блокировки, preview, задержки и TTL в изоляции. `tests/Unit/Cleanup/CleanupPipelineTest.php`, `tests/Feature/Cleanup/CleanupIntegrationTest.php` |
+| 2 | B3, затем B4–B8 | Два встроенных ключа, импорт с произвольным диском, существующий UUID, отличающиеся роли, CAS, недоступная ёмкость, удержание и отсутствие лишнего удаления. `tests/Feature/Procurement/Document/Storage/BlobRetentionGcTest.php`, `tests/Feature/Procurement/Document/Storage/RepresentationRetentionTest.php` |
 | 3 | C1–C3, C6–C11 и I1–I6, I8–I13, I15 | Существующие типы в SQL и CLI, слева и справа карт, гонки admission, lease, повтор и карантин. `tests/Feature/Procurement/Process/Control/ProcessControlCommandTest.php`, `tests/Feature/Procurement/Process/Projection/RetentionServiceTest.php` |
 | 4 | C4–C5, I7, I14 | Разобрать и собрать каждую область, проверить обе ветви manual/platform, monitoring и provider. Сверить родителей, паузы, снятие блокировок и старые причины. `tests/Feature/Procurement/Process/Control/DaemonControlFoundationTest.php`, `tests/Feature/Procurement/Process/Recovery/BlockedProviderRecoveryTest.php` |
-| 5 | D1–D12, затем D13–D31 | Проверить обе площадочные ветви транспорта, неизвестную площадку, профиль, имена потребителей, состояние задачи, canary и право на запрос. `tests/Feature/Platforms/Eis/Listing/EisPolicyTest.php`, `tests/Feature/Procurement/BrowseHub/DesktopControlProxyTest.php`, `tests/Feature/Procurement/Network/Proxyma/AdapterCallerValidationTest.php` |
-| 6 | E1–E10, J1–J9 | Сверить routing, input hash и wire, квитанции обоих тарифов, приоритеты AgentHub 100/50/0, scope и старые checkpoint. `tests/Unit/Llm/AgentHub/AgentHubReceiptPolicyTest.php`, `tests/Feature/Procurement/Screening/ScreeningRunIdentityTest.php` |
+| 5 | D1–D3, D5–D6, D8–D12, затем D13–D31 | Проверить обе площадочные ветви транспорта, неизвестную площадку, профиль, имена потребителей, состояние задачи, canary и право на запрос. `tests/Feature/Platforms/Eis/Listing/EisPolicyTest.php`, `tests/Feature/Procurement/BrowseHub/DesktopControlProxyTest.php`, `tests/Feature/Procurement/Network/Proxyma/AdapterCallerValidationTest.php` |
+| 6 | E1, E3, E6–E10, J1–J9 | Сверить routing, input hash и wire, квитанции обоих тарифов, приоритеты AgentHub 100/50/0, scope и старые checkpoint. `tests/Unit/Llm/AgentHub/AgentHubReceiptPolicyTest.php`, `tests/Feature/Procurement/Screening/ScreeningRunIdentityTest.php` |
 | 7 | F5–F12 и F19–F23, F25, затем F1–F4, F13–F18, F24, F26–F27 | Сначала существующие enum и именованные предикаты. Затем адаптеры отказов. Проверить каждую строку таблицы, неизвестные коды, оба not_sent, unknown/verified, конкурирующее восстановление и отсутствие второго списания. `tests/Feature/Llm/Recovery/ProviderRecoveryConcurrencyTest.php`, `tests/Feature/Llm/Batch/DirectBatchSendGateAndWakeTest.php`, `tests/Feature/Llm/Batch/DirectBatchEdgeCasesAndReplayTest.php` |
-| 8 | G1–G6, G13, затем G7–G12, G14 | Матрица маршрутов, оба режима подтипов, readiness, таймауты, исходные задания и сообщения при смешанных версиях. `tests/Feature/Procurement/Process/Control/HorizonRoleStatusCommandTest.php`, `tests/Integration/Procurement/E2e/HorizonPipelineTest.php`, `tests/Feature/Procurement/Process/Recovery/DaemonResilienceTest.php` |
+| 8 | G7–G14 | Матрица маршрутов, оба режима подтипов, readiness, таймауты, исходные задания и сообщения при смешанных версиях. `tests/Feature/Procurement/Process/Control/HorizonRoleStatusCommandTest.php`, `tests/Integration/Procurement/E2e/HorizonPipelineTest.php`, `tests/Feature/Procurement/Process/Recovery/DaemonResilienceTest.php` |
 | 9 | H1–H16 | Сравнить проекции и повторное применение, digest, dedup, диагностические коды, события Ops и чтение старых журналов. `tests/Feature/Procurement/Process/Projection/ProjectionRebuildTest.php`, `tests/Feature/Ops/IncidentsTest.php`, `tests/Feature/Ops/DeliveryTest.php` |
 | 10 | J10–J19, отдельно K1–K3 и K4–K13 | Сверить результаты и публикацию, GC, CLI, задания eval и выборки Discovery. `tests/Feature/Procurement/Extraction/ScreeningRetentionTest.php`, `tests/Feature/Procurement/Evaluation/EvalRunTest.php`, `tests/Feature/Procurement/Discovery/DiscoveryTest.php` |
 
@@ -229,11 +231,11 @@ ORDER BY outcome, receipt_state;
 
 ## Вопросы Opus 5.5 High
 
-1. Сохранить возможность добавлять произвольный зарегистрированный обработчик? Предлагается проверять встроенную часть A1 через enum, расширения — через текущий реестр, CLI и скалярный фасад.
-2. Утвердить отдельные B1 и B2 с сохранением двух способов получения UUID? B8 имеет смысл только при реальной пользе для вызывающих методов.
+1. Сохранить возможность добавлять произвольный зарегистрированный обработчик? Встроенная часть A1 уже использует enum, расширения — через текущий реестр, CLI и скалярный фасад.
+2. B1 и B2 реализованы; сохранить два способа получения UUID. B8 имеет смысл только при реальной пользе для вызывающих методов.
 3. Оставить C4 единственной фабрикой ключей управления с поддержкой monitoring, числового platformId и старых форм? Проверку допустимости операции оставить за текущим каталогом и блокировками.
 4. Ограничить F1–F4 известными ветвями, сохранив исходное сообщение и контекст на границе? Рекомендуется не расширять enum пакетов, не объединять финансовые исходы с транспортными и не добавлять casts.
-5. Достаточно ли деклараций G1–G2 для базовых очередей и VO G3 для динамических имён при сохранении строковых интерфейсов? Предлагается проверить совместимость с закешированным config и обеими версиями заданий до выкладки.
+5. G1–G3 реализованы; сохранить строковые интерфейсы. Предлагается проверить совместимость с закешированным config и обеими версиями заданий до выкладки.
 6. Какие локальные карточки оставить как константы? По умолчанию отложить отмеченные «Условно», сохранить типизированную H5, вынести K в самостоятельную очередь работ. Новые enum допустимы только при проверяемой пользе на обеих сторонах контракта.
 7. Подтвердить границы изменений SQL с частичными индексами и правило неизменности отпечатков проекций? Предлагается требовать сравнения планов и повторного чтения записей предыдущей версии до принятия соответствующей партии.
 
@@ -244,36 +246,6 @@ ORDER BY outcome, receipt_state;
 <a id="map-a"></a>
 
 ## A. Очистка
-
-### A1 · `App\Enums\Cleanup\CleanupHandlerKey`
-
-**Enum** · вхождений 47
-
-`process.outbox` ×10, `analysis.states` ×1, `analysis.drift` ×1, `documents.blobs` ×8, `documents.representations` ×5, `documents.non_estimates` ×4, `documents.temporary` ×6, `process.transitions` ×2, `process.raw` ×3, `process.staged` ×2, `analysis.diagnostics` ×3, `proxyma.retention` ×1, `llm.caches` ×1
-
-Реестр config → выбор CLI, политики, диспетчер, история и сигналы. Преобразовать встроенные идентификаторы до вызова, оставить индексы карт и параметры CLI строками. Зарегистрированный дополнительный ключ допустим и сейчас. Если расширение используется, оставить совместимый вход через проверку в реестре. Сохранить порядок, удаление дублей, пустой список и отдельный lock `cleanup.pipeline.process.outbox`.
-
-- `app/Console/Commands/Cleanup/CleanupStatusCommand.php:25-33`
-- `app/Console/Commands/Cleanup/RunCleanupCommand.php:20-22,28-40`
-- `app/Console/Commands/Process/ProcessRetentionCommand.php:24-36`
-- `app/Console/Commands/Procurement/DocumentBlobGcCommand.php:43,46`
-- `app/Console/Commands/Procurement/DocumentRepresentationGcCommand.php:33-34`
-- `app/Console/Commands/Procurement/DocumentsPurgeTempCommand.php:22,35`
-- `app/Repositories/Cleanup/CleanupHistory.php:18-25,35-37,53-61`
-- `app/Repositories/Cleanup/CleanupPolicyRepository.php:32-36,38-40,43,51-56`
-- `app/Repositories/Cleanup/CleanupSignals.php:17-25,31,60,74,82-85,93`
-- `app/Repositories/Cleanup/OutboxCleanup.php:135`
-- `app/Services/Cleanup/CleanupFailureReport.php:16-23`
-- `app/Services/Cleanup/CleanupPipeline.php:33-42,51-53,60,73-77,84-89,97-101,107-108,115,119-131`
-- `app/Services/Cleanup/CleanupRegistry.php:13-21,29-40`
-- `app/Services/Cleanup/Handlers/DocumentBlobs.php:105`
-- `app/Services/Cleanup/Handlers/NonEstimateRepresentations.php:50`
-- `app/Services/Cleanup/Handlers/PublishedOutbox.php:20`
-- `app/Services/Cleanup/Handlers/Representations.php:41`
-- `app/Services/Ops/Checks/PipelineBalance.php:153`
-- `app/Services/Procurement/Document/Retention/DocumentBlobEviction.php:38,47`
-- `app/Services/Procurement/Document/Retention/DocumentRepresentationEviction.php:21`
-- `config/cleanup.php:24-36`
 
 ### A2 · `App\Enums\Cleanup\CleanupRetentionMode`
 
@@ -363,40 +335,6 @@ ORDER BY outcome, receipt_state;
 <a id="map-b"></a>
 
 ## B. Домены хранения и резервы
-
-### B1 · `App\Enums\Procurement\Document\StorageDomainKey`
-
-**Enum** · вхождений 9
-
-`documents.originals` ×5, `documents.temporary` ×4
-
-Два предустановленных ключа config → sync, расчёт лимитов и CLI смет. Роль `durable` и свойство `durable_domain` указывают на `documents.originals`. Строка `documents.durable` в этом контракте отсутствует. `documents.temporary` в A1 принадлежит другому типу.
-
-- `app/Console/Commands/Process/SyncDocumentsCommand.php:24-31`
-- `app/Console/Commands/Procurement/Analyzers/Estimate/ParseEstimateCommand.php:1124-1138`
-- `app/Repositories/Procurement/Document/StorageCapacityRepository.php:69`
-- `config/documents.php:65-66,86-87,94-95`
-
-### B2 · `App\Dto\Procurement\Document\Storage\StorageDomainRef`
-
-**VO** · вхождений 4
-
-`documents.import:` ×2, `storage-domain:` ×2
-
-VO для произвольного допустимого ключа (нынешний шаблон `^[a-z][a-z0-9_.:-]{0,95}$` с модификатором D), со входами из B1 и `documents.import:<disk>`. Для sync и CLI UUID получен из `storage-domain:<key>`, для импорта из самого `documents.import:<disk>`. Сравнивать строки по значению. В контроле нагрузки сохранить `documents.import:%`, порядок durable перед temporary и особую семантику `strict`. Идентификатор домена остаётся `ProcessUuid`.
-
-- `app/Console/Commands/Process/SyncDocumentsCommand.php:24-31`
-- `app/Console/Commands/Procurement/Analyzers/Estimate/ParseEstimateCommand.php:1124-1138`
-- `app/Repositories/Procurement/Ai/OutputStorageRepository.php:43-44,124-126`
-- `app/Repositories/Procurement/Analyzers/Estimate/EvaluationRepository.php:29-31`
-- `app/Repositories/Procurement/Document/DownloadStorageRepository.php:40-41,119-122`
-- `app/Repositories/Procurement/Document/PrepareStorageRepository.php:43-44,93,152-155`
-- `app/Repositories/Procurement/Document/Storage/DocumentBackpressure.php:280-286,295`
-- `app/Repositories/Procurement/Document/Storage/PrepareReuseRepository.php:37,62`
-- `app/Repositories/Procurement/Document/StorageCapacityRepository.php:25-26,31-42,63-75,263-268`
-- `app/Services/Procurement/Document/DownloadPolicy.php:16-18,28-32`
-- `app/Services/Procurement/Document/PreparePolicy.php:50-52,105-106,125`
-- `app/Services/Procurement/Prepare/PrepareReuseService.php:163`
 
 ### B3 · `App\Enums\Procurement\Document\StoragePhase`
 
@@ -823,20 +761,6 @@ DiskBudget и запрос состояния → AdmissionSnapshot → огра
 - `app/Services/Platforms/Eis/EisDetailSource.php:93`
 - `app/Services/Platforms/Eis/Listing/EisRssListingParser.php:137`
 
-### D4 · `App\Enums\Procurement\Platform\SourceTransport`
-
-**Enum** · вхождений 12
-
-`http` ×6, `desktop_browser` ×6
-
-Выбор транспорта listing/detail → источники и учёт слотов. Значение по умолчанию в обоих случаях `http`. Общий ProxyPool читает эту же настройку, разместить тип в нейтральном пространстве платформ. Исключить схемы URL и ключи HTTP-клиента.
-
-- `app/Dto/Platforms/Eis/EisPolicy.php:48,58,180-184,218-222`
-- `app/Services/Platforms/Eis/EisDetailSource.php:175,228`
-- `app/Services/Platforms/Eis/EisListingSource.php:131`
-- `app/Services/Procurement/Network/ProxyPool.php:88-94`
-- `config/platforms/eis.php:66,68`
-
 ### D5 · `App\Enums\Platforms\Eis\ListingSourceMode`
 
 **Enum** · вхождений 9
@@ -861,17 +785,6 @@ DiskBudget и запрос состояния → AdmissionSnapshot → огра
 - `app/Dto/Platforms/Eis/EisPolicy.php:72,269-273`
 - `app/Services/Platforms/Eis/EisDetailSource.php:173-174,628,630,647,656,664`
 - `config/platforms/eis.php:72`
-
-### D7 · `App\Enums\Procurement\Document\DownloadTransportMode`
-
-**Enum** · вхождений 6
-
-`http_then_browser_fallback` ×5, `http_only` ×0, `browser_only` ×1
-
-Правило settings → загрузка. `http_only` проходит по ветке без явного сравнения. Проверять значение на прежней границе. Конфигурация обработчика при недоступности настроек остаётся `http_then_browser_fallback`.
-
-- `app/Services/Procurement/Document/DownloadHandler.php:112,116,505,534,568,1631,1641`
-- `app/Settings/DocumentAcquisitionSettings.php:9,56`
 
 ### D8 · `App\Enums\Platforms\Eis\EndpointKey`
 
@@ -1292,45 +1205,6 @@ DiskBudget и запрос состояния → AdmissionSnapshot → огра
 - `app/Services/Procurement/Proxyma/Caller/TelegramOutbound.php:54`
 - `app/Services/Procurement/Screening/ScreeningHandler.php:216,289`
 
-### E2 · `App\Enums\Llm\BuiltinProvider`
-
-**Enum** · вхождений 52
-
-`agenthub` ×36, `openai` ×8, `gemini` ×8
-
-Реестр кодов встроенных провайдеров и известных значений драйвера → ветви маршрутизации и кодеков. Контракт каталога открыт. Различать `code` и `driver`, не выводить один из другого. Для проверки конкретного драйвера использовать его собственный идентификатор. Не менять настройку vendor модели. Сетевые сравнения по provider_key относятся к E1, проверка driver в LLM — к E2.
-
-- `app/Console/Commands/Process/SyncAnalysisCommand.php:91`
-- `app/Console/Commands/Procurement/Analyzers/Estimate/ParseEstimateCommand.php:1865`
-- `app/Repositories/Health/ReleaseStateRepository.php:26-27`
-- `app/Repositories/Llm/AgentHubProviderRepository.php:14`
-- `app/Repositories/Procurement/Ai/AnalysisRepository.php:446`
-- `app/Repositories/Procurement/Ai/AnalysisRunReadRepository.php:346`
-- `app/Repositories/Procurement/Ai/Execution/ProviderCatalogRepository.php:25,162,178`
-- `app/Services/Procurement/Analysis/Recovery/ProviderRecoverySchedule.php:35`
-- `app/Services/Procurement/Analyzers/Estimate/Eval/LiveEvalPredictionGateway.php:56`
-- `app/Services/Procurement/Analyzers/Estimate/Eval/StandaloneLlmCallRunner.php:151,178`
-- `app/Services/Procurement/ControLlm/AgeltoControLlmPlugin.php:79`
-- `app/Services/Procurement/ControLlm/AgentHub/AgentHubCatalogSynchronizer.php:93`
-- `app/Services/Procurement/ControLlm/AgentHub/AgentHubDocumentRead.php:16`
-- `app/Services/Procurement/ControLlm/AgentHub/AgentHubProviderDriver.php:37`
-- `app/Services/Procurement/ControLlm/AgentHub/ExecutionTargetSnapshot.php:101`
-- `app/Services/Procurement/ControLlm/Providers/AgeltoProviderNetworkCatalog.php:27,43-44`
-- `app/Services/Procurement/Discovery/AgentHub/ControLlmGateway.php:42`
-- `app/Services/Procurement/Extraction/Legacy/AttachedWorkRecovery.php:108,110,635`
-- `app/Services/Procurement/Extraction/Orchestration/AnalysisConfiguration.php:89`
-- `app/Services/Procurement/Extraction/Orchestration/AnalysisFeeder.php:256`
-- `app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php:324,404,407,483,550,836,1290`
-- `app/Services/Procurement/Extraction/Orchestration/CatalogProfileBuilder.php:194`
-- `app/Services/Procurement/Extraction/Orchestration/EstimateExtractionHandler.php:534`
-- `app/Services/Procurement/Extraction/Orchestration/RerunAnalysisAction.php:113`
-- `app/Services/Procurement/Extraction/Provider/AgentHubAsyncGeneration.php:1342,1349`
-- `app/Services/Procurement/Extraction/Provider/AnalysisProviderConnections.php:82,135,190`
-- `app/Services/Procurement/Extraction/Provider/AnalysisProviderRecoveryResolver.php:79,269`
-- `app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php:102,439-440`
-- `app/Services/Procurement/Proxyma/Caller/CallerExecutionPort.php:444`
-- `app/Services/Procurement/Screening/ScreeningHandler.php:216,289`
-
 ### E3 · `App\Enums\Procurement\Ai\Batch\DirectBatchProvider`
 
 **Enum** · вхождений 29
@@ -1346,34 +1220,6 @@ DiskBudget и запрос состояния → AdmissionSnapshot → огра
 - `app/Services/Procurement/Extraction/Batch/DirectBatchReceiptMapper.php:36-37`
 - `app/Services/Procurement/Extraction/Batch/DirectBatchSendGate.php:111,117`
 - `app/Services/Procurement/Extraction/Batch/DirectBatchTransport.php:67,124,168,295,302`
-
-### E4 · `App\Enums\Llm\TransportKind`
-
-**Enum** · вхождений 3
-
-`agenthub_gateway` ×2, `direct_api` ×1
-
-Запись `transport_kind` → фильтр профиля. `direct_api` также существует у execution_via с иным набором.
-
-- `app/Repositories/Procurement/Ai/Execution/ProviderCatalogRepository.php:25`
-- `app/Services/Procurement/Extraction/Orchestration/CatalogProfileBuilder.php:194`
-
-### E5 · `App\Enums\Llm\ExecutionVia`
-
-**Enum** · вхождений 15
-
-`agenthub_cli` ×7, `agenthub_api` ×3, `direct_api` ×5
-
-Синхронизация и фильтры `execution_via` → приоритет, wire и учёт. Строгий разбор допустим для собственных записей. Сторонний код и отсутствие поля не должны изменить fallback.
-
-- `app/Repositories/Llm/LlmAccountReadRepository.php:16`
-- `app/Repositories/Procurement/Ai/Execution/ProviderCatalogRepository.php:41,51,122,161`
-- `app/Services/Procurement/ControLlm/AgentHub/AgentHubCatalogSynchronizer.php:95-96`
-- `app/Services/Procurement/ControLlm/AgentHub/AgentHubReceiptPolicy.php:231`
-- `app/Services/Procurement/ControLlm/AgentHub/ExecutionTargetSnapshot.php:40-41`
-- `app/Services/Procurement/Extraction/Orchestration/EscalationTargetSelector.php:114-115`
-- `app/Services/Procurement/Extraction/Provider/AgentHubAsyncGeneration.php:870`
-- `app/Services/Procurement/Extraction/Provider/AnalysisProviderConnections.php:209`
 
 ### E6 · `App\Enums\Llm\BillingMode`
 
@@ -1867,92 +1713,6 @@ VO с предикатами над `ReceiptOutcome` плюс `not_sent`. Сох
 <a id="map-g"></a>
 
 ## G. Horizon, доставка и демоны
-
-### G1 · `App\Enums\Procurement\Process\Delivery\ProcessQueue`
-
-**Enum** · вхождений 18
-
-`process-listing` ×3, `process-acquisition` ×4, `process-download` ×3, `process-prepare` ×2, `process-ai` ×4, `process-publication` ×2
-
-Ключи по умолчанию → конфигурация Horizon и publisher. `listing` → `process-listing`, `detail` и `status_refresh` → `process-acquisition`, `download` → `process-download`, `prepare` → `process-prepare`, `screening` и базовый `extraction` → `process-ai`, `publication` → `process-publication`. Массивы config и `pushOn` остаются строковыми. Динамические имена проверять через G3.
-
-- `app/Dto/Procurement/Process/Execution/QueueRoute.php:17-30`
-- `app/Services/Procurement/Process/Diagnostics/StageQueueInspector.php:123-137,247,258,269`
-- `app/Services/Procurement/Process/Execution/QueueWorkWakePublisher.php:24-31`
-- `app/Services/Procurement/Process/Execution/StageQueueMap.php:33-61,80-88,100-112,147-165`
-- `config/horizon.php:137-143,267,281,295,309,323,337`
-- `config/process.php:94-101`
-- `config/queue.php:90,99,108,117`
-
-### G2 · `App\Enums\Procurement\Process\Delivery\ProcessConnection`
-
-**Enum** · вхождений 18
-
-`process_short` ×6, `process_long` ×5, `process_download` ×3, `process_ai` ×4
-
-Соединение очереди → Redis retry_after и выбор supervisor. `process_long` обслуживает listing и prepare, `process_short` — acquisition и publication. Остальные связи однозначны. Не переименовывать составные ключи ожидания Horizon `connection:queue`.
-
-- `app/Dto/Procurement/Process/Execution/QueueRoute.php:19-29`
-- `app/Services/Procurement/Process/Diagnostics/RedisMemoryInspector.php:65-75`
-- `app/Services/Procurement/Process/Diagnostics/StageQueueInspector.php:127,136,247,258,269`
-- `app/Services/Procurement/Process/Execution/QueueWorkWakePublisher.php:31`
-- `app/Services/Procurement/Process/Execution/StageQueueMap.php:45-60,136-165`
-- `config/horizon.php:137-143,266,280,294,308,322,336`
-- `config/process.php:94-101`
-- `config/queue.php:87,96,105,114`
-
-### G3 · `App\Dto\Procurement\Process\Execution\QueueName`
-
-**VO** · вхождений 3
-
-`process-ai-extraction` ×1, `process-ai-` ×2, `process-ai-lsr_rim` ×0, `process-ai-lsr_bim` ×0, `process-ai-ks2_ks3` ×0, `process-ai-vor_p11` ×0, `process-ai-os_ssrss` ×0, `process-ai-kac_comm` ×0
-
-VO валидирует зарегистрированное имя. Второе значение — префикс, остальные — полные имена. Генерировать список из G4 с `DEFAULT_QUEUE` первым. Сохранить публичный `WorkQueueGroup` с `?string`, null fallback, порядок, проверку дублей, включение флагом `PROCESS_AI_SUBTYPE_QUEUES` и `balance` по флагу. При выключении сохранять базовую очередь.
-
-- `app/Repositories/Procurement/Ai/Execution/ExtractionQueueGroup.php:15-22,25-36`
-- `app/Services/Procurement/Process/Contracts/WorkQueueGroup.php:12-14`
-- `app/Services/Procurement/Process/Diagnostics/StageQueueInspector.php:123-137`
-- `app/Services/Procurement/Process/Execution/QueueWorkWakePublisher.php:31`
-- `app/Services/Procurement/Process/Execution/StageQueueMap.php:71-91,95-112`
-- `config/horizon.php:9,143,323-324`
-- `config/process.php:90-92`
-
-### G4 · `App\Enums\Procurement\Ai\EstimatePromptPack`
-
-**Enum** · вхождений 16
-
-`lsr_rim` ×4, `lsr_bim` ×3, `ks2_ks3` ×2, `vor_p11` ×2, `os_ssrss` ×3, `kac_comm` ×2
-
-Ключи массива подсказок → resolvePackKey и имена G3. Упаковка и `EstimateSubtype` имеют разные множества. `null` и Other у queue resolver дают `process-ai-extraction`, default собственного `resolvePackKey` остаётся `lsr_rim`. Не трогать текст подсказок.
-
-- `app/Repositories/Procurement/Ai/Execution/ExtractionQueueGroup.php:21,32-36`
-- `app/Services/Procurement/Extraction/Prompts/SubtypePromptPack.php:22,29,34,39,44,49,55-59,63-73,77-79`
-
-### G5 · `App\Enums\Procurement\Process\Delivery\ProcessSupervisor`
-
-**Enum** · вхождений 21
-
-`supervisor-process-listing` ×2, `supervisor-process-acquisition` ×2, `supervisor-process-download` ×4, `supervisor-process-prepare` ×6, `supervisor-process-ai` ×4, `supervisor-process-publication` ×3
-
-Объявления и overrides → проверка параметров, имени с префиксом master и таймаута prepare. `supervisor-1` обслуживает иную группу.
-
-- `app/Services/Health/HorizonRoleStatus.php:91`
-- `app/Services/Procurement/Document/PreparePolicy.php:118`
-- `app/Services/Procurement/Process/Policy/ProcessLaneSettingsSynchronizer.php:23-26,144-153`
-- `config/horizon.php:265,279,293,307,321,335,365,377,381,387,396,399,402,406,411,414`
-
-### G6 · `App\Enums\Procurement\Process\Delivery\HorizonRole`
-
-**Enum** · вхождений 16
-
-`core` ×6, `prepare` ×10
-
-Опция и environment fallback → readiness. Сохранить `production-core`, `staging-core`, `local-core`, `production`, `staging`, `local` и `prepare` как имена окружений, включая нынешние подмножества.
-
-- `app/Console/Commands/HorizonRoleStatusCommand.php:60-79`
-- `app/Services/Health/HorizonRoleStatus.php:11-13,29,75,97,111-117`
-- `app/Services/Ops/Checks/Measurements.php:65`
-- `config/horizon.php:77,359,376,392`
 
 ### G7 · `App\Enums\Procurement\Process\Governance\DaemonKind`
 
