@@ -1,6 +1,6 @@
 # P1 — Разбор и исправление 126 ошибок `ToolCleanupUnconfirmed` в Cleanup
 
-**Источник:** аудит Wave 4 ([03-core-simplification.md](wave4/03-core-simplification.md), D4) и ревью Opus 5.5 High ([opus-review-03-core-simplification.md](wave4/opus-review-03-core-simplification.md)).
+**Источник:** аудит Wave 4, пункт D4, и последующее ревью.
 
 ## Результат проверки 19 декабря 2026 года
 
