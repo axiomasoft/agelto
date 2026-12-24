@@ -191,7 +191,7 @@ final readonly class DirectBatchSendGate
         $connection = ($apiKey === null || ($urlPolicy === null && $this->urls === null))
             ? $this->connections->for($firstWire->operation->context)
             : null;
-        $resolvedApiKey = $apiKey ?? $connection?->credential() ?? throw new OperationDenied('provider_configuration_hold');
+        $resolvedApiKey = $apiKey ?? $connection->credential();
         $resolvedUrlPolicy = $urlPolicy ?? $this->urls ?? ($connection !== null ? $connection->urlPolicy : null) ?? throw new OperationDenied('provider_configuration_hold');
 
         $canonicalOrigin = CanonicalOrigin::fromUrl($submitWire->allowedOrigin);

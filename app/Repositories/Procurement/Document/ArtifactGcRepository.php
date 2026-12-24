@@ -168,7 +168,7 @@ final readonly class ArtifactGcRepository
 
         $rows = LedgerRow::all("SELECT b.*, b.verified_at::text AS verified_at_cursor, encode(b.content_hash, 'hex') AS hash FROM prc_document_blobs b
             WHERE b.evicted_at IS NULL AND b.verified_at < statement_timestamp() - (? * interval '1 second')
-              AND (SELECT ".$this->unreferencedBlobPredicate().')'
+              AND (".$this->unreferencedBlobPredicate().')'
             .$cursorClause.' ORDER BY b.verified_at, b.id LIMIT ?', $bindings);
 
         return array_map(static fn (LedgerRow $row): UnreferencedBlobCandidate => new UnreferencedBlobCandidate(
@@ -185,8 +185,9 @@ final readonly class ArtifactGcRepository
             && DB::table('prc_process_work')->where('id', $workId)
                 ->whereNotIn('state', ['succeeded', 'failed_item', 'cancelled', 'superseded'])
                 ->where(static function (Builder $query): void {
+                    // A quality block keeps the verified PDF batches for review until the work is retired.
                     $query->where('state', '!=', 'blocked')
-                        ->orWhereNotIn('reason_code', ['document_quality', 'preparation_recipe_mismatch', 'policy_review']);
+                        ->orWhereNotIn('reason_code', ['preparation_recipe_mismatch', 'policy_review']);
                 })
                 ->whereRaw("checkpoint->'stage_progress'->'payload'->'batches' @> jsonb_build_array(jsonb_build_object('artifact', jsonb_build_object('id', ?::text)))", [$row->string('id')])
                 ->exists();

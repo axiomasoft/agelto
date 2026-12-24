@@ -33,8 +33,11 @@ namespace App\Services\Procurement\Extraction\Spreadsheet\Rows;
  *     labor_hours: ?string,
  *     is_deductible: bool,
  *     vor_formula: ?string,
+ *     quantity_formula_anchor?: string,
+ *     notes?: list<array{source_location: string, text: string}>,
  *     vor_project_link: ?string,
  *     ks3_amounts: array{since_start: ?string, since_year_start: ?string, reporting_period: ?string}|null,
+ *     mds_source_name?: string,
  *     mds_breakdown?: array{
  *         unit_labor: ?string,
  *         unit_machines: ?string,
@@ -53,6 +56,11 @@ namespace App\Services\Procurement\Extraction\Spreadsheet\Rows;
  */
 final class SheetState
 {
+    public bool $rimSummary = false;
+
+    /** @var array<int, numeric-string> Стоимость ресурсов после строки ПЗ по номеру строки работы. */
+    public array $resourcesAfterDirectCosts = [];
+
     public ?int $currentSection = null;
 
     public ?int $currentSubsection = null;

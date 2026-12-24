@@ -2,8 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Services\Procurement\Proxyma\Catalog\ProxymaMaintenanceContext;
+use App\Services\Procurement\Proxyma\Panel\AgeltoAuthorizer;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Event;
+use Proxyma\Application\Authorization\AuthorizationDenied;
 use Proxyma\Application\Recovery\RetentionPruner;
 use Proxyma\Configuration\MaintenanceOptions;
 use Proxyma\Configuration\ProxymaOptions;
@@ -103,4 +108,29 @@ test('RetentionPruner из контейнера принимает prune_max_lim
     expect($maxLimit)->toBe(1000)
         ->and(fn () => $pruner->prune(TenantKey::system(), limit: 1001))
         ->toThrow(InvalidArgumentException::class, '1..1000');
+});
+
+test('доступ к секрету и отказ другой организации оставляют след без значения и обычных чтений', function (): void {
+    $observed = [];
+    Event::listen(MessageLogged::class, static function (MessageLogged $event) use (&$observed): void {
+        if ($event->message === 'proxyma.access') {
+            $observed[] = $event->context;
+        }
+    });
+
+    $maintenance = app(ProxymaMaintenanceContext::class);
+    $authorizer = app(AgeltoAuthorizer::class);
+    $resource = Uuid::random();
+    $maintenance->run(ProxymaMaintenanceContext::BROWSEHUB_CATALOG_READ, function () use ($maintenance, $authorizer, $resource): void {
+        $actor = $maintenance->context()->actor;
+        $authorizer->authorize($actor, TenantKey::system(), 'catalog.profile.select', $resource);
+        $authorizer->authorize($actor, TenantKey::system(), 'catalog.credential.resolve', $resource);
+        expect(fn () => $authorizer->authorize($actor, new TenantKey('other-tenant'), 'catalog.credential.resolve', $resource))
+            ->toThrow(AuthorizationDenied::class);
+    });
+
+    expect(array_column($observed, 'allowed'))->toBe([true, false])
+        ->and(array_column($observed, 'resource_id'))->toBe([$resource->value, $resource->value])
+        ->and(json_encode($observed))->not->toContain('proxyma-maintenance', 'other-tenant')
+        ->and($maintenance->context())->toBeNull();
 });

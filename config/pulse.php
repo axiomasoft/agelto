@@ -65,7 +65,7 @@ return [
         'driver' => env('PULSE_STORAGE_DRIVER', 'database'),
 
         'trim' => [
-            'keep' => env('PULSE_STORAGE_KEEP', env('PULSE_TRIM_KEEP', '7 days')),
+            'keep' => env('PULSE_STORAGE_KEEP', env('PULSE_TRIM_KEEP', '24 hours')),
         ],
 
         'database' => [
@@ -93,7 +93,7 @@ return [
         'trim' => [
             // Production writers must never trigger storage cleanup during ingest.
             'lottery' => $production ? [0, 1] : [1, 1_000],
-            'keep' => env('PULSE_TRIM_KEEP', '7 days'),
+            'keep' => env('PULSE_TRIM_KEEP', '24 hours'),
         ],
 
         'redis' => [

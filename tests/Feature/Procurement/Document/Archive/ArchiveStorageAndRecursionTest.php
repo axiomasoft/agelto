@@ -78,6 +78,7 @@ use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Document\PrepareFinalizer;
 use App\Repositories\Procurement\Document\PrepareStorageRepository;
+use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Network\OutboundOperationRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -769,6 +770,15 @@ test('03 §4: 2-уровневый рекурсивный ZIP с Win-1251 «См
         ->and($level1Outcome->result->skippedEntries)->toBe(2)
         ->and($rootDoc->refresh()->status)->toBe(DocumentStatus::Expanded)
         ->and(DB::table('prc_process_work')->where('id', $rootWork->value->value)->value('state'))->toBe('succeeded');
+
+    $inventory = json_decode(DB::table('prc_document_version_runtime_states')->where('document_version_id', $rootRevision->id)
+        ->where('namespace', 'archive_inventory')->soleValue('payload'), true, flags: JSON_THROW_ON_ERROR);
+    expect($inventory['members_sha256_v1'])->toBe(ArchiveInventory::digest($rootRevision->id))
+        ->and($inventory['complete'])->toBeTrue()
+        ->and($inventory['expected'])->toBe(2)
+        ->and(array_column($inventory['exclusions'], 'path_sha256'))->toEqualCanonicalizing([
+            hash('sha256', 'desktop.ini'), hash('sha256', 'signed.sig'),
+        ]);
 
     $level1Children = DocumentVersion::query()
         ->where('parent_version_id', $rootRevision->id)
@@ -2094,6 +2104,41 @@ test('PrepareHandler сначала проверяет admission и резерв
         ->and($inspectAfter)->toBe($inspectBefore)
         ->and(DB::table('prc_storage_reservations')->where('work_id', $workId->value->value)->where('status', '!=', 'cleaned')->count())->toBe(0)
         ->and(DB::table('prc_storage_reservations')->where('phase', 'prepare')->whereNotIn('status', ['cleaned', 'transferred'])->count())->toBe(0);
+});
+
+test('пустой архив и отсутствующие в БД вложения не получают expanded', function (): void {
+    $domain = DocumentStorageFixtures::domain(100_000_000, 'r2-9');
+    config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
+    config()->set('documents.disk', 'local');
+
+    ExecutionFixtures::authority([StageCode::Prepare]);
+    app(StageRegistry::class)->bindFinalization(StageCode::Prepare, new PrepareStageCodec, app(PrepareFinalizer::class));
+
+    $procurement = Procurement::factory()->create();
+    $parent = Document::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'extension' => 'zip',
+        'status' => DocumentStatus::Downloaded,
+    ]);
+    $parentVer = DocumentStorageFixtures::observe(
+        new DocumentHead($parent->id, 1, null),
+        DocumentStorageFixtures::upload(p35BuildZipBytes(['part1.pdf' => "%PDF-1.4\n%%EOF"]), $domain),
+        new SourceDocumentMetadata('retry.zip', 'application/zip', detectedExtension: 'zip'),
+    );
+    DB::insert(
+        'INSERT INTO prc_procurement_documents(procurement_id, document_id, observed_at) VALUES (?, ?, clock_timestamp())',
+        [$procurement->id, $parent->id],
+    );
+
+    foreach ([[], [123456789]] as $ids) {
+        DB::transaction(fn () => app(PrepareFinalizer::class)->storeResult(
+            new PrepareInput($parentVer->id, app(PreparePolicy::class)->hash),
+            new ExpandedArchiveResult(new DocumentHead($parent->id, 2, $parentVer->id), $ids, 1),
+        ));
+        expect($parent->refresh()->status)->toBe(DocumentStatus::Unprocessable)
+            ->and($parent->last_error)->toContain('archive_members_mismatch', 'skipped=1');
+    }
 });
 
 test('после Unprocessable-попытки успешный ретрай родительского архива реактивирует children, их prc_procurement_documents и планирует Prepare', function (): void {

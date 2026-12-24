@@ -98,7 +98,9 @@ final readonly class DocumentBlobEviction
                 return false;
             }
         }
-        $this->blobs->verifyBlobReference($blob);
+        if ($candidate->representation != $blob) {
+            $this->blobs->verifyBlobReference($blob);
+        }
         if ($candidate->archive !== null && ! $this->members->verify($candidate)) {
             return false;
         }
@@ -115,7 +117,7 @@ final readonly class DocumentBlobEviction
         }
         $signals = new RepresentationEstimateSignals;
         $this->blobs->verifyBlobReference(ArtifactRepository::reference($candidate), observe: $signals->observe(...));
-        if (! $signals->allowsRemoval(false)) {
+        if (! $signals->allowsRemoval($candidate->bool('verified_publication'))) {
             return false;
         }
         $ticket = $this->evicted->claimRepresentation($candidate, $hours);

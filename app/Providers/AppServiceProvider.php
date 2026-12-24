@@ -12,6 +12,7 @@ use App\Doctor\Diagnostics\SecretContractIsReady;
 use App\Dto\Platforms\Eis\EisCardRoutes;
 use App\Dto\Platforms\Eis\EisPolicy;
 use App\Dto\Procurement\Parsing\Rules\DetailRuleSetDto;
+use App\Filament\Support\SpreadsheetStream;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Integrations\Sprintbox\SprintboxClient;
 use App\Models\User;
@@ -84,6 +85,7 @@ use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Services\Procurement\Process\Policy\ProcessSettingsReset;
 use App\Services\Procurement\Process\Policy\ValidateSavingSettings;
 use App\Services\Procurement\SourceTargetValidator;
+use Filament\Actions\Exports\ContentGenerators\XlsxExportContentGenerator;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Contracts\Foundation\Application;
@@ -122,6 +124,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->bind(XlsxExportContentGenerator::class, SpreadsheetStream::class);
         $this->app->singleton(SprintboxClient::class, static fn (): SprintboxClient => SprintboxClient::fromConfig());
         $this->app->bind(AnalysisTargetSelector::class, SmartAnalysisTargetSelector::class);
         $this->app->bind(PrepareReuseService::class, static fn (): PrepareReuseService => new PrepareReuseService);

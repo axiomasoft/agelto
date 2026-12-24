@@ -4,6 +4,8 @@
 
 **Живые процессы.** До и после работы всегда проверяй `docker ps` и `php artisan process:daemon <роль> --health` для `relay`, `reconcile`, `feed`, `project`. Никогда не перезаписывай `vendor/` под работающими процессами. Используй отдельное дерево либо штатно останови всех потребителей и обязательно перезапусти их после обновления. В production только [CD по SHA](docs/dev/runbooks/production-deploy.md).
 
+**Локальная ЕИС за 2025 год.** Для команды «начинаем» сначала прочитай [передачу](backlog/p0-eis-handoff.md) и [инструкцию локального запуска](docs/dev/runbooks/eis-local.md). Используй `scripts/ops/eis-local` для проекта `agelto_eis`. Без команды владельца сохраняй паузы и работающие службы.
+
 ## Карта
 
 - `app/` — домены и Process Core, `app/Filament` и `app/Guards` — панель и AzGuard. В каталоге `app/**` до 25 прямых PHP-файлов.

@@ -17,7 +17,7 @@ test('снимок обеих стадий читает один срез и и�
     config(['documents.backpressure.max_downloaded' => 10, 'documents.backpressure.max_prepared' => 10,
         'documents.backpressure.download_bytes' => 100, 'documents.backpressure.prepare_bytes' => 120,
         'process.daemons.feed.tick_seconds' => 2]);
-    DB::shouldReceive('selectOne')->once()->andReturn((object) ['db_ms' => 1000, 'downloaded' => 7, 'prepared' => 8, 'bytes' => 100]);
+    DB::shouldReceive('selectOne')->once()->andReturn((object) ['db_ms' => 1000, 'unpaused' => true, 'downloaded' => 7, 'prepared' => 8, 'bytes' => 100]);
     $decision = (new DocumentBackpressure)->snapshot();
     expect($decision->id)->toHaveLength(64)
         ->and($decision->expired(2999))->toBeFalse()
@@ -91,7 +91,7 @@ test('потеря учёта домена останавливает обе в�
     foreach (['min_free_bytes', 'min_free_inodes', 'min_free_percent', 'resume_bytes', 'resume_inodes', 'reservation_inodes'] as $setting) {
         config(['documents.backpressure.'.$setting => 1]);
     }
-    DB::shouldReceive('selectOne')->once()->andReturn((object) ['db_ms' => 1000, 'provisioned' => 0, 'bytes' => 0, 'prepared' => 0, 'downloaded' => 0]);
+    DB::shouldReceive('selectOne')->once()->andReturn((object) ['db_ms' => 1000, 'unpaused' => true, 'provisioned' => 0, 'bytes' => 0, 'prepared' => 0, 'downloaded' => 0]);
     $decision = (new DocumentBackpressure)->snapshot();
     expect($decision->reason('download'))->toBe('capacity_unknown')
         ->and($decision->reason('prepare'))->toBe('capacity_unknown')
@@ -105,6 +105,8 @@ test('измерение общего тома учитывает оба дис�
     $budget = new DiskBudget(1, 1, 1, 1, 1, 1);
     expect($budget->check('{"local":[1,1],"s3":[1,1]}'))->toBe(['download' => null, 'prepare' => null])
         ->and($budget->check('{"remote":[1,1]}')['prepare'])->toBe('capacity_unknown')
+        ->and($budget->check('{"local":[2,1],"s3":[-1,1]}')['download'])->toBe('capacity_unknown')
+        ->and($budget->check('{"local":[9223372036854775807,1],"s3":[1,1]}')['download'])->toBe('capacity_unknown')
         ->and($budget->check('{"local":[9223372036854775807,1]}')['download'])->toBe('bytes');
 });
 
@@ -127,13 +129,13 @@ test('после возобновления учитываются живые с
         config(['documents.backpressure.'.$setting => 1]);
     }
     $base = ['db_ms' => 1234, 'downloaded' => 60, 'prepared' => 1, 'operators' => 256, 'operator_bytes' => 256,
-        'awaiting' => 1, 'awaiting_bytes' => 1, 'enabled' => true, 'unpaused' => true, 'ai_paused' => false,
+        'awaiting' => 1, 'awaiting_bytes' => 1, 'enabled' => true, 'unpaused' => true,
         'batch_limit' => 4, 'occupied' => 3, 'initial_downloads' => 2, 'manual_downloads' => 1, 'initial_preparing' => 1,
         'manual_turn' => true, 'recent_grants' => 2, 'bytes' => 500, 'charges' => '{}', 'provisioned' => 2];
     DB::shouldReceive('selectOne')->times(5)->andReturn((object) $base,
         (object) array_replace($base, ['operator_bytes' => 500]),
         (object) array_replace($base, ['awaiting' => 10]),
-        (object) array_replace($base, ['ai_paused' => true]),
+        (object) array_replace($base, ['unpaused' => false]),
         (object) array_replace($base, ['unpaused' => false]));
     $pressure = new DocumentBackpressure;
     $first = $pressure->snapshot(4);
@@ -156,7 +158,7 @@ test('два читателя используют снимок feed до сме
         config(['documents.backpressure.'.$setting => 1]);
     }
     $base = ['db_ms' => 2000, 'downloaded' => 61, 'prepared' => 1, 'enabled' => true,
-        'unpaused' => true, 'ai_paused' => false, 'batch_limit' => 4, 'occupied' => 3,
+        'unpaused' => true, 'batch_limit' => 4, 'occupied' => 3,
         'initial_downloads' => 1, 'initial_preparing' => 1, 'initial_screening' => 1,
         'manual_turn' => true, 'bytes' => 500, 'charges' => '{}', 'provisioned' => 2];
     DB::shouldReceive('transactionLevel')->times(4)->andReturn(0, 0, 1, 0);
@@ -192,7 +194,7 @@ test('теневое сравнение пишет только агрегаты
     DB::shouldReceive('selectOne')->twice()->andReturn(
         (object) ['db_ms' => 1000, 'downloaded' => 0, 'prepared' => 0, 'legacy_prepared' => 256, 'batch_limit' => 4,
             'operators' => 255, 'awaiting' => 1, 'enabled' => true, 'unpaused' => true, 'unknown_codes' => 0],
-        (object) ['db_ms' => 1001, 'downloaded' => 0, 'prepared' => 1]);
+        (object) ['db_ms' => 1001, 'unpaused' => true, 'downloaded' => 0, 'prepared' => 1]);
     Log::shouldReceive('info')->once()->with('documents.admission.shadow',
         Mockery::on(fn (array $record) => $record['legacy_prepared'] === 256 && $record['active'] === 0
             && $record['operator'] === 255 && $record['awaiting_resume'] === 1));

@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Offline corpus acceptance. PostgreSQL and both PHP processes share only a Unix socket.
+set -euo pipefail
+umask 077
+cd "$(git rev-parse --show-toplevel)"
+image=${1:?Specify a locally built agelto/worker-prepare:local-... image}
+[[ $image == agelto/worker-prepare:local-* ]]
+docker image inspect "$image" agelto_postgres:19-partman >/dev/null
+dir=$(mktemp -d)
+echo "Private results in $dir"
+socket=$(docker volume create)
+pg=
+cache=
+# shellcheck disable=SC2317
+cleanup_universal() {
+    if [[ -n $cache ]]; then docker rm -fv "$cache" >/dev/null; fi
+    if [[ -n $pg ]]; then docker rm -fv "$pg" >/dev/null; fi
+    docker volume rm "$socket" >/dev/null
+}
+trap cleanup_universal EXIT
+shared=(--network none --pull never -v "$socket:/var/run/postgresql")
+pg=$(docker run -d "${shared[@]}" --tmpfs /var/lib/postgresql:size=1g \
+    -e POSTGRES_DB=intel_universal_source -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD=fixture agelto_postgres:19-partman)
+for ((n=0;n<60;n++)); do
+    if docker exec "$pg" pg_isready -U fixture -d intel_universal_source -h 127.0.0.1 >/dev/null; then break; fi
+    sleep 1
+done
+docker exec "$pg" createdb -U fixture intel_universal_restored
+docker exec "$pg" createdb -U fixture main_fixture
+cache=$(docker run -d --network "container:$pg" --pull never --tmpfs /data:size=64m redis:8.12-alpine)
+common=(--rm --pull never --cpus 2 --memory=1g --tmpfs "/var/www/html/resources/corpus:size=1m,ro" -v "$socket:/var/run/postgresql" --tmpfs "/var/www/html/storage/app/private:size=640m,nr_inodes=8192,mode=1777"
+    -e APP_ENV=local -e APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+    -e CACHE_STORE=array -e SESSION_DRIVER=array -e QUEUE_CONNECTION=sync -e LOG_CHANNEL=stderr
+    -e DB_HOST=/var/run/postgresql -e DB_DATABASE=main_fixture -e DB_USERNAME=fixture -e DB_PASSWORD=fixture
+    -e INTEL_DB_HOST=/var/run/postgresql -e INTEL_DB_USERNAME=fixture -e INTEL_DB_PASSWORD=fixture
+    -e INTEL_IR_GROUP_FRAMES=true -e HOME=/tmp -e PROXYMA_WIRE_DIGEST_KEY=core-test-only-deterministic-wire-digest-key)
+for path in app vendor config database routes; do
+    common+=(-v "$PWD/$path:/var/www/html/$path:ro")
+done
+# Optional baseline supplies only changed tracked files, never a second checkout.
+case ${2-} in
+    --baseline) base=a5065a85e1d2556938086bd4ba95d18aa7580f41; common+=(-e UNIVERSAL_BASELINE=1) ;;
+    --recovery) base=d94c82de8aa6bfe6aadc756cda506a8004062c9e ;;
+    --previous) base=5f788417b7210043c40453155f45340b9b737084 ;;
+    '') base= ;;
+    *) exit 2 ;;
+esac
+if [[ -n $base ]]; then
+    git cat-file -e "$base^{commit}"
+    while IFS= read -r path; do
+        original=$(mktemp "$dir/previous.XXXXXX")
+        git show "$base:$path" >"$original"
+        chmod 444 "$original"
+        common+=(-v "$original:/var/www/html/$path:ro")
+    done < <(git diff --name-only --diff-filter=M "$base" -- app)
+    if [[ ${2-} != --recovery ]]; then common+=(-e UNIVERSAL_PREVIOUS=1); fi
+fi
+for path in scripts/ops/universal.php scripts/ops/universal-prepare.php; do
+    original=$PWD/$path
+    if [[ ${2-} == --recovery ]]; then
+        original=$(mktemp "$dir/previous.XXXXXX")
+        git show "$base:$path" >"$original"
+        chmod 444 "$original"
+    fi
+    common+=(-v "$original:/var/www/html/$path:ro")
+done
+source_args=(-v "$PWD/tests:/var/www/html/tests:ro" "${common[@]}" --network "container:$pg" -e REDIS_HOST=127.0.0.1 -e INTEL_DB_DATABASE=intel_universal_source --entrypoint php "$image")
+docker run "${source_args[@]}" artisan migrate --force --quiet
+docker run "${source_args[@]}" -r '
+require "vendor/autoload.php";
+(require "bootstrap/app.php")->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+(require "database/migrations/intel/2026_12_21_000007_create_intel_document_ir_table.php")->up();
+(require "database/migrations/intel/2026_12_23_000001_create_intel_workbook_blocks.php")->up();
+(require "database/migrations/intel/2026_12_23_000002_create_intel_workbook_staging.php")->up();'
+python3 -B scripts/ops/score_universal.py "$dir" --inputs >"$dir/index.json"
+python3 -B scripts/ops/snapshot_cost.py "$pg" intel_universal_source "$dir" -i -v "$dir/inputs:/inputs:ro" "${source_args[@]}" \
+    -d memory_limit=512M scripts/ops/universal.php source <"$dir/index.json" >"$dir/measurement.jsonl"
+docker exec "$pg" pg_dump -U fixture -Fc intel_universal_source |
+    tee >(wc -c >"$dir/dump-size.txt") |
+    docker exec -i "$pg" pg_restore --exit-on-error -U fixture -d intel_universal_restored
+docker exec "$pg" dropdb -U fixture intel_universal_source
+python3 -B scripts/ops/snapshot_cost.py "$pg" intel_universal_restored "$dir"
+docker exec "$pg" psql -U fixture -d intel_universal_restored -c \
+    "SELECT count(*),pg_table_size('intel_document_ir'),pg_indexes_size('intel_document_ir') FROM intel_document_ir"
+docker run -i "${common[@]}" --network none -e INTEL_DB_DATABASE=intel_universal_restored \
+    -e PGOPTIONS=-cdefault_transaction_read_only=on --entrypoint sh "$image" -ec '
+    test ! -e /inputs
+    test -z "$(ls -A resources/corpus)"
+    PATH=/none /usr/local/bin/php -d disable_functions=exec,proc_open,shell_exec,passthru,system,popen \
+        -d memory_limit=512M scripts/ops/universal.php restore' <"$dir/index.json" >"$dir/restore.jsonl"
+python3 -B scripts/ops/score_universal.py "$dir"

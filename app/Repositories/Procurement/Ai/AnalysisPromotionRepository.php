@@ -67,6 +67,7 @@ final readonly class AnalysisPromotionRepository
     {
         return LedgerRow::one("SELECT encode(r.publication_digest,'hex') AS digest FROM prc_analysis_runs r
             WHERE r.id=? AND r.document_version_id=? AND r.publication_status='published'
+            AND NOT EXISTS (SELECT FROM prc_region_runs b WHERE b.analysis_run_id=r.id AND b.parent_run_id<>r.id)
             AND EXISTS (SELECT 1 FROM prc_estimates e WHERE e.analysis_run_id=r.id) FOR UPDATE OF r", [$target->value, $versionId]);
     }
 

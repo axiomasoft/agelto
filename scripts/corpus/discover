@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Offline PostgreSQL 19 snapshot and ranking. No network access or working volumes.
+set -euo pipefail
+umask 077
+history=${1:?history.dump}
+out=${2:?new private directory}
+full=${3:-}
+closed=${4:-}
+if [[ -n $closed && ( -z $full || -z ${PREFLIGHT_IMAGE:-} ) ]]; then
+    echo "Offline second selection requires both dumps and PREFLIGHT_IMAGE" >&2
+    exit 2
+fi
+mkdir -m 700 -- "$out"
+here=$(dirname "$(realpath "$0")")
+pg=$(docker run --pull never --network none --log-driver none --memory 4g --rm -d \
+    -e POSTGRES_USER=fixture -e POSTGRES_DB=history -e POSTGRES_HOST_AUTH_METHOD=trust agelto_postgres:19-partman)
+cleanup_discovery() {
+    docker rm -fv "$pg" >/dev/null
+}
+trap cleanup_discovery EXIT
+timeout 90 docker exec "$pg" sh -ec 'until pg_isready -U fixture -d history -h 127.0.0.1 >/dev/null; do sleep 1; done'
+base='prc_documents prc_document_versions prc_document_blobs prc_document_representations prc_procurement_documents prc_procurements prc_items prc_lots prc_estimates'
+restore_discovery() {
+    local db=$1 dump=$2 tables=$3
+    local options=() table
+    for table in $tables; do options+=(-t "$table"); done
+    docker exec -i "$pg" pg_restore --exit-on-error --no-owner --no-acl --section=pre-data --section=data \
+        -U fixture -d "$db" "${options[@]}" < "$dump" 2>"$out/$db.restore.log"
+}
+query_discovery() {
+    docker exec -i -e PGOPTIONS=-cdefault_transaction_read_only=on "$pg" \
+        psql -XqAtw -U fixture -v ON_ERROR_STOP=1 "$@"
+}
+restore_discovery history "$history" "$base prc_estimate_items prc_estimate_resources prc_estimate_totals prc_estimate_sections"
+query_discovery -d history -v signals=1 < "$here/estimate_audit.sql" > "$out/signals.jsonl"
+query_discovery -d history < "$here/estimate_audit.sql" > "$out/audit.txt"
+db=history
+if [[ -n $full ]]; then
+    db=pilot
+    docker exec "$pg" createdb -U fixture pilot
+    restore_discovery pilot "$full" "$base prc_analysis_runs prc_process_work prc_process_failures bh_tasks prc_browsehub_task_links prc_platforms prc_source_targets prc_operation_intents"
+    # Compare shared multiset of rows before using the additional process metadata.
+    for table in $base; do
+        for snapshot in history pilot; do
+            query_discovery -d "$snapshot" -c "SELECT encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') FROM $table t ORDER BY 1" |
+                sha256sum >> "$out/$snapshot.check"
+        done
+    done
+    cmp "$out/history.check" "$out/pilot.check"
+fi
+args=(--container "$pg" --user fixture --database "$db")
+python3 -B "$here/export.py" "${args[@]}" "$out/rows.jsonl"
+python3 -B "$here/scan.py" "$out/rows.jsonl" "$out" --audit "$out/signals.jsonl"
+if [[ -n $full && -n ${PREFLIGHT_IMAGE:-} ]]; then
+    python3 -B "$here/preflight.py" "${args[@]}" --image "$PREFLIGHT_IMAGE" "$out/candidates.csv" > "$out/plans.csv"
+fi
+if [[ -n $closed ]]; then
+    python3 -B "$here/wave2.py" "$closed" "$out" > "$out/wave2.csv"
+    python3 -B "$here/preflight.py" "${args[@]}" --image "$PREFLIGHT_IMAGE" "$out/wave2.csv" > "$out/wave2-plans.csv"
+fi

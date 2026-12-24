@@ -140,3 +140,6 @@ project_context.txt
 /tools/desktop-worker/*.pem
 
 /local/cd/
+/local/eis/
+/local/*-s3-capacity/
+/local/*/first-run.lock

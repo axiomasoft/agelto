@@ -27,6 +27,7 @@ final readonly class ToolchainProbe
         'pdftotext_bin' => ['-v'],
         'pdfinfo_bin' => ['-v'],
         'pdftoppm_bin' => ['-v'],
+        'pdfimages_bin' => ['-v'],
         'qpdf_bin' => ['--version'],
         'gs_bin' => ['--version'],
         'python3_bin' => ['--version'],

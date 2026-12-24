@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+
 use App\Enums\Procurement\Platform\SourceTransport;
 use App\Services\Procurement\Document\CatalogDocumentAccess;
 

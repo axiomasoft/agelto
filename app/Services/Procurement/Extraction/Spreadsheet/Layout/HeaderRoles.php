@@ -79,7 +79,7 @@ final readonly class HeaderRoles
         ], true);
     }
 
-    private static function classifyHeaderCellRole(string $text): ?string
+    public static function classifyHeaderCellRole(string $text): ?string
     {
         if (
             mb_strlen($text, 'UTF-8') <= 25

@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement\Intelligence;
 
 use App\Repositories\Procurement\Intelligence\Ir\ReplayCandidateRepository;
+use App\Repositories\Procurement\Intelligence\Search\IntelTakedownRepository;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrStore;
 use App\Services\Procurement\Intelligence\Ir\Replay\IrReplayRegistry;
 use App\Services\Procurement\Intelligence\Ir\Replay\IrReplayReport;
+use App\Services\Procurement\Intelligence\Ir\Replay\RegionReplayPublication;
+use App\Services\Procurement\Intelligence\Ir\Replay\ScheduleReplayAdapter;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -23,7 +26,9 @@ use Throwable;
 #[Description('Воспроизводимый replay документов из intel_document_ir (document-ir/1) без повторного скачивания')]
 #[AsCommand(name: 'intel:replay:from-ir')]
 #[Signature('intel:replay:from-ir
-        {--scope=all : область replay (estimates|tech_spec|all)}
+        {--scope=all : область replay (estimates|tech_spec|schedule|all, для --publish также contract_draft)}
+        {--publish : выполнить локальные работы текущего проверенного плана регионов}
+        {--actor-id= : оператор, от имени которого разрешена публикация}
         {--procurement-id= : ограничить одной закупкой (целое > 0)}
         {--kind-hint= : фильтр по kind_hint в outline}
         {--builder-version= : фильтр по builder_version в intel_document_ir}
@@ -41,19 +46,45 @@ final class ReplayFromIrCommand extends Command
     ): int {
         try {
             $scope = strtolower(trim((string) ($this->option('scope') ?? IrReplayRegistry::SCOPE_ALL)));
-            $adapters = $registry->resolve($scope);
+            $actor = $this->parseOptionalPositiveInt('actor-id');
             $procurementId = $this->parseOptionalPositiveInt('procurement-id');
             $limit = $this->parseOptionalPositiveInt('limit');
             $kindHint = $this->parseOptionalString('kind-hint');
             $kindHint = $kindHint !== null ? strtolower($kindHint) : null;
             $builderVersion = $this->parseOptionalString('builder-version');
             $dryRun = (bool) $this->option('dry-run');
+            if ($this->option('publish')) {
+                if ($procurementId === null || $actor === null || $builderVersion !== null || $kindHint !== null
+                    || ! in_array($scope, ['all', 'estimates', 'tech_spec', 'contract_draft'], true)) {
+                    throw new InvalidArgumentException('Для --publish укажите одну закупку --procurement-id и оператора --actor-id. Допустимы --scope=all|estimates|tech_spec|contract_draft, --limit, --dry-run и --json.');
+                }
+                if (! $store->isEnabled() || ! config()->boolean('intel.ir.region_dispatch') || ! RegionReplayPublication::allowed($actor)) {
+                    $this->error('Публикация областей недоступна.');
+
+                    return self::FAILURE;
+                }
+                $result = app(RegionReplayPublication::class)->replay($actor, $procurementId, $scope, $limit ?? PHP_INT_MAX, $dryRun);
+                $this->line(json_encode($result, JSON_THROW_ON_ERROR | ($this->option('json') ? 0 : JSON_PRETTY_PRINT)));
+
+                return $result['errors'] === 0 ? self::SUCCESS : self::FAILURE;
+            }
+            if ($actor !== null) {
+                throw new InvalidArgumentException('--actor-id применяется только вместе с --publish.');
+            }
+            $adapters = $scope === 'schedule' && config()->boolean('intel.ir.schedule_replay')
+                ? [new ScheduleReplayAdapter] : $registry->resolve($scope);
         } catch (InvalidArgumentException $exception) {
             $this->error($exception->getMessage());
 
             return self::INVALID;
         }
 
+        if (! $store->isEnabled()) {
+            $this->error('Хранилище IR выключено.');
+
+            return self::FAILURE;
+        }
+        $takedowns = app(IntelTakedownRepository::class);
         $totalCandidates = 0;
         $processed = 0;
         $skippedOcrLow = 0;
@@ -63,6 +94,8 @@ final class ReplayFromIrCommand extends Command
         $skippedUnmatched = 0;
         $errors = 0;
         $reasons = [];
+        $reviews = [];
+        $counts = ['nonempty' => 0, 'empty' => 0, 'unavailable' => 0, 'with_gaps' => 0];
 
         /** @var array<string, int> $scopeProcessed */
         $scopeProcessed = [];
@@ -79,6 +112,11 @@ final class ReplayFromIrCommand extends Command
 
         foreach ($candidates->cursorCandidates($procurementId, $limit) as $candidate) {
             $totalCandidates++;
+            if ($takedowns->isTakedownActive($candidate->procurementId, $candidate->versionId)) {
+                $skippedRedacted++;
+
+                continue;
+            }
             $header = $candidates->findIrHeader($candidate->contentSha256);
 
             if ($header === null) {
@@ -118,7 +156,7 @@ final class ReplayFromIrCommand extends Command
                 $envelope = $store->get($candidate->contentSha256);
             } catch (Throwable $exception) {
                 $errors++;
-                $this->recordReason($reasons, $candidate->contentSha256, $candidate->versionId, 'error', $exception->getMessage());
+                $this->recordReason($reasons, $candidate->contentSha256, $candidate->versionId, 'error', $exception::class);
 
                 continue;
             }
@@ -154,7 +192,7 @@ final class ReplayFromIrCommand extends Command
                     $errored = true;
                     $errors++;
                     $scopeErrors[$adapterScope] = ($scopeErrors[$adapterScope] ?? 0) + 1;
-                    $this->recordReason($reasons, $candidate->contentSha256, $candidate->versionId, 'error', "{$adapterScope}: {$exception->getMessage()}");
+                    $this->recordReason($reasons, $candidate->contentSha256, $candidate->versionId, 'error', $adapterScope.': '.$exception::class);
 
                     continue;
                 }
@@ -169,6 +207,18 @@ final class ReplayFromIrCommand extends Command
                 }
 
                 if ($outcome->processed) {
+                    $review = $outcome->metrics['review'] ?? null;
+                    if (is_array($review)) {
+                        $bucket = ! is_string($review['digest'] ?? null) ? 'unavailable'
+                            : (($review['positions'] ?? 0) > 0 ? 'nonempty' : 'empty');
+                        $counts[$bucket]++;
+                        $counts['with_gaps'] += (int) (($review['gaps'] ?? 0) > 0);
+                        if (count($reviews) < 100) {
+                            $reviews[] = ['version_id' => $candidate->versionId, 'review' => $review,
+                                'received_regions' => $outcome->metrics['received_regions'] ?? 0,
+                                'pending_regions' => $outcome->metrics['pending_regions'] ?? 0];
+                        }
+                    }
                     $matchedAny = true;
                     $scopeProcessed[$adapterScope] = ($scopeProcessed[$adapterScope] ?? 0) + 1;
                 } elseif ($outcome->reason !== null) {
@@ -209,7 +259,7 @@ final class ReplayFromIrCommand extends Command
         );
 
         if ((bool) $this->option('json')) {
-            $this->line(json_encode($report->toArray(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            $this->line(json_encode($report->toArray() + ['estimate_reviews' => $reviews, 'estimate_counts' => $counts], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         } else {
             $this->info(sprintf(
                 'scope=%s dry_run=%s candidates=%d processed=%d skipped_ocr_low=%d skipped_redacted=%d skipped_missing_ir=%d skipped_filtered=%d skipped_unmatched=%d errors=%d',
@@ -224,6 +274,11 @@ final class ReplayFromIrCommand extends Command
                 $report->skippedUnmatched,
                 $report->errors,
             ));
+        }
+
+        if (! $this->option('json') && isset($scopeProcessed['estimates'])) {
+            $this->line(sprintf('estimates nonempty=%d empty=%d unavailable=%d with_gaps=%d',
+                $counts['nonempty'], $counts['empty'], $counts['unavailable'], $counts['with_gaps']));
         }
 
         return $report->errors > 0 ? self::FAILURE : self::SUCCESS;
@@ -268,7 +323,7 @@ final class ReplayFromIrCommand extends Command
             return null;
         }
 
-        if (! is_string($raw) || preg_match('/^[1-9]\d*$/D', $raw) !== 1) {
+        if (! is_string($raw) || preg_match('/^[1-9]\d*$/D', $raw) !== 1 || (string) (int) $raw !== $raw) {
             throw new InvalidArgumentException("Опция --{$optionName} должна быть положительным целым числом.");
         }
 

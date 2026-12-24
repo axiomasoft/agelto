@@ -242,3 +242,28 @@ function hostileXlsx(array $entries): string
 
     return $path;
 }
+
+test('ширина диапазонов строки XLSX проверяется до чтения книги', function (string $ranges, bool $ok): void {
+    $path = hostileXlsx(['xl/worksheets/sheet1.xml' => '<worksheet><sheetData><row spans="'.$ranges.'"/></sheetData></worksheet>']);
+    try {
+        $guard = app(XlsxResourceGuard::class);
+        expect($guard->withinCellBudgetInProcess($path, 'xlsx', 10))->toBe($ok)
+            ->and($guard->accepts($path, 'xlsx'))->toBe($ok);
+    } finally {
+        unlink($path);
+    }
+})->with([['1:16384', true], ['1:3 7:12', true], ['7:6', false], ['1:16385', false]]);
+
+test('повторы пробелов ODS ограничены суммарно в пределах строки', function (bool $nextRow): void {
+    $xml = '<doc xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><table-row>'
+        .'<table-cell><t:s t:c="32767"/></table-cell>'.($nextRow ? '</table-row><table-row>' : '')
+        .'<table-cell><t:s/></table-cell></table-row></doc>';
+    $path = hostileXlsx(['content.xml' => $xml]);
+    try {
+        $guard = app(XlsxResourceGuard::class);
+        expect($guard->withinCellBudgetInProcess($path, 'ods', 10))->toBe($nextRow)
+            ->and($guard->accepts($path, 'ods'))->toBe($nextRow);
+    } finally {
+        unlink($path);
+    }
+})->with([true, false]);

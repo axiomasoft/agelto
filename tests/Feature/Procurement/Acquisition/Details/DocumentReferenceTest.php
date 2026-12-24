@@ -50,6 +50,7 @@ test('detail publication atomically hands references to pending document intent 
     app(WorkFinalizer::class)->finish($lease, new StageSucceeded(new DetailResult($s, new DetailProgress, SnapshotConsistency::BoundedRevalidated, new DateTimeImmutable)));
     $document = DB::table('prc_documents')->first();
     expect($document)->not->toBeNull()->and($document->source_url)->toBeNull()
+        ->and($document->first_seen_revision_id)->not->toBeNull()->toBe($f['p']->fresh()->current_revision_id)
         ->and($document->access_descriptor_version)->toBe(1)
         ->and(DB::table('prc_procurement_documents')->count())->toBe(1)
         ->and(DB::table('prc_operation_intents')->where('stage', 'download')->value('state'))->toBe('pending')
@@ -64,6 +65,7 @@ test('detail publication atomically hands references to pending document intent 
         app(DocumentCatalogRepository::class)->upsertReference($f['p'], $rotated, ContentHash::of('access'));
     });
     expect(DB::table('prc_documents')->count())->toBe(1)
+        ->and(DB::table('prc_documents')->value('first_seen_revision_id'))->toBe($document->first_seen_revision_id)
         ->and(DB::table('prc_documents')->value('access_descriptor_version'))->toBe(2)
         ->and(DB::table('prc_operation_intents')->where('stage', 'download')->count())->toBe(1)
         ->and(json_decode(DB::table('prc_documents')->value('access_descriptor'), true)['url'])->toBe('https://example.org/a?token=second');
@@ -165,16 +167,24 @@ test('a hundred references wait for analysis and resume as one download per docu
         expect($feeder->reconcile())->toBe(0)
             ->and($denied->reconcile())->toBe(0)
             ->and($downloads->count())->toBe(1);
-        ExecutionFixtures::setMode('documents:stage:screening', ControlMode::Paused);
-        try {
-            expect($analysis->reconcile())->toBe(4);
-        } finally {
-            ExecutionFixtures::setMode('documents:stage:screening', ControlMode::Enabled);
+        foreach (['prepare', 'screening', 'extraction', 'publication'] as $stage) {
+            $scope = 'documents:stage:'.$stage;
+            ExecutionFixtures::ensureWorkScopes(StageCode::from($stage), 'platform:eis');
+            ExecutionFixtures::setMode($scope, ControlMode::Paused);
+            try {
+                expect($analysis->reconcile())->toBe(0)
+                    ->and($reads->manualDownload($workId, $id))->toBeFalse()
+                    ->and(app(DocumentWorkRepository::class)->grantInitialDownloads(4))->toBe(0);
+            } finally {
+                ExecutionFixtures::setMode($scope, ControlMode::Enabled);
+            }
         }
-        expect($analysis->reconcile())->toBe(0)
+        // The outstanding manual transfer shares the same four places.
+        expect($analysis->reconcile())->toBe(3)
+            ->and($analysis->reconcile())->toBe(0)
             ->and($feeder->reconcile())->toBe(0)
-            ->and($downloads->count())->toBe(5)
-            ->and(DB::table('prc_operation_intents')->where('stage', 'download')->where('state', 'pending')->count())->toBe(95);
+            ->and($downloads->count())->toBe(4)
+            ->and(DB::table('prc_operation_intents')->where('stage', 'download')->where('state', 'pending')->count())->toBe(96);
 
         // Only one new document may enter when one previous demand leaves the queue.
         $released = (clone $downloads)->where('document_id', $other)->soleValue('id');
@@ -185,8 +195,8 @@ test('a hundred references wait for analysis and resume as one download per docu
             ->and((clone $downloads)->where('id', $released)->soleValue('state'))->toBe('cancelled');
         expect($analysis->reconcile())->toBe(1)
             ->and($analysis->reconcile())->toBe(0)
-            ->and($downloads->count())->toBe(6)
-            ->and($downloads->distinct()->count('document_id'))->toBe(6)
+            ->and($downloads->count())->toBe(5)
+            ->and($downloads->distinct()->count('document_id'))->toBe(5)
             ->and(DB::table('prc_storage_reservations')->count())->toBe(0);
     } finally {
         $settings->auto_analysis_enabled = $original;

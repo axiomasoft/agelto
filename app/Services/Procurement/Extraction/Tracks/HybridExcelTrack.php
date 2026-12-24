@@ -360,7 +360,8 @@ final readonly class HybridExcelTrack
         ?float $deadlineAt = null,
     ): HybridExcelExtractionOutcome {
         $parser = $this->resolveParser();
-        $parsed = $parser->parseTextGrid($textGrid, $mapperOutput, $deadlineAt);
+        $parsed = $parser->parseTextGrid($textGrid, $mapperOutput, $deadlineAt,
+            gridMerges: TrackMetadata::toStringMap($meta['workbook_manifest'] ?? null)['grid_merges'] ?? null);
 
         $outcome = (new WorkbookEvaluator($this->contract))->evaluate($parsed, $mapperOutput, $meta, $filename);
         if ($outcome->escalated) {

@@ -119,6 +119,7 @@ final class AdminPresentation
     public static function analysisTrackLabel(?string $track): string
     {
         return match ($track) {
+            'region_estimates_v1' => 'Таблицы смет по областям',
             'track_1_native' => 'Track 1 · Нативный XML/GSFX ($0)',
             'track_2a_hybrid_excel' => 'Track 2a · Гибридный Excel',
             'track_2a_smeta_ru_structured' => 'Track 2a · Smeta.ru Excel',
@@ -157,6 +158,9 @@ final class AdminPresentation
         }
 
         return match (trim($reason)) {
+            'local_estimate_signal' => 'При подготовке найдены признаки сметы, которые не подтвердила модель',
+            'screening_unverified_ocr' => 'Требуется проверка страниц после OCR',
+            'screening_coverage_gap' => 'Часть документа требует проверки',
             'second_opinion_unavailable' => 'Нет доступной альтернативной модели для сверки',
             'second_opinion_failed' => 'Дополнительная сверка завершилась ошибкой',
             'second_opinion_conflict' => 'Расхождение между основной и проверяющей моделями',

@@ -24,12 +24,15 @@ use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Document\DocumentHeadChanged;
 use App\Exceptions\Procurement\Process\PublicationDeferred;
+use App\Repositories\Procurement\Document\Storage\ArchiveInventory;
+use App\Repositories\Procurement\Intelligence\Ir\DocumentIrIssues;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -37,6 +40,7 @@ use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Prepare\Archive\MultiVolumeArchiveGroup;
 use App\Services\Procurement\Prepare\Archive\MultiVolumeCompanionResult;
 use App\Services\Procurement\Prepare\Dispatcher\StalledOcrCheckpoint;
+use App\Services\Procurement\Prepare\Tools\PdfBatchArtifact;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\PublicationLocks;
 use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
@@ -111,6 +115,10 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
         }
 
         if ($result instanceof UnprocessableDocumentResult) {
+            if (config()->boolean('intel.ir.enabled')) {
+                DocumentIrIssues::unsupported($input->documentVersionId, $result->reason);
+            }
+
             return $this->storeUnprocessable($input, $result);
         }
 
@@ -139,6 +147,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
 
         $representationRecipe = PreparePolicy::representationRecipe($input->preparationRecipeHash, $result->kind, $meta);
         if ($result->coverageTotal === null && $result->kind === RepresentationKind::Text && $result->coverageUnit === CoverageUnit::Page) {
+            $packedPages = is_array($meta['page_geometry'] ?? null) ? array_column($meta['page_geometry'], 'page', 'page') : [];
             foreach ($result->manifest->batches as $batch) {
                 if ($batch->artifact->reservation->workId != $owner->workId) {
                     throw new \LogicException('Batch belongs to another work.');
@@ -156,7 +165,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
                     $missing[] = new DocumentRange($end, $result->manifest->originalPages);
                 }
                 $this->representations->storeLocked($result->head, $batch->artifact, $input->preparationRecipeHash, RepresentationKind::Text,
-                    'pages:'.$start.':'.$end, $toolVersion, 'text/plain', new RepresentationCoverage(CoverageUnit::Page, $result->manifest->originalPages, [new DocumentRange($start, $end)], $missing));
+                    'pages:'.$start.':'.$end, $toolVersion, isset($packedPages[$start + 1]) ? PdfBatchArtifact::MIME : 'text/plain', new RepresentationCoverage(CoverageUnit::Page, $result->manifest->originalPages, [new DocumentRange($start, $end)], $missing));
             }
             $this->representations->storeLocked(
                 head: $result->head,
@@ -293,7 +302,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
             throw new \InvalidArgumentException('Expanded archive version mismatch.');
         }
         $parent = LedgerRow::one(
-            'SELECT id, procurement_id, current_version_id, removed_at FROM prc_documents WHERE id=? FOR UPDATE',
+            'SELECT id, procurement_id, current_version_id, removed_at, archive_depth FROM prc_documents WHERE id=? FOR UPDATE',
             [$result->head->documentId],
         );
         if ($parent === null
@@ -301,6 +310,42 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
             || $parent->nullableInt('current_version_id') !== $input->documentVersionId
             || LedgerRow::one('SELECT id FROM prc_document_versions WHERE id=? AND document_id=?', [$input->documentVersionId, $result->head->documentId]) === null) {
             throw new DocumentHeadChanged('Expanded archive parent head changed.');
+        }
+
+        $expected = $result->expandedChildDocumentIds;
+        sort($expected, SORT_NUMERIC);
+        $stored = array_map(
+            static fn (LedgerRow $row): int => $row->int('document_id'),
+            LedgerRow::all('SELECT v.document_id FROM prc_document_versions v
+                JOIN prc_documents d ON d.id=v.document_id AND d.current_version_id=v.id
+                WHERE v.parent_version_id=? AND d.parent_document_id=? ORDER BY v.document_id FOR SHARE OF d',
+                [$input->documentVersionId, $result->head->documentId]),
+        );
+        $count = $result->expectedFiles ?? count($expected);
+        $members = ArchiveInventory::describe($result, ($parent->nullableInt('archive_depth') ?? 0) + 1);
+        $complete = $count > 0 && $count === count($expected)
+            && ! in_array('missing', array_column($members, 'status'), true) && $stored === $expected
+            && count($result->exclusions) === $result->skippedEntries;
+        DB::insert("INSERT INTO prc_document_version_runtime_states
+            (document_version_id, namespace, payload, expires_at, created_at, updated_at)
+            VALUES (?, 'archive_inventory', ?::jsonb, NULL, clock_timestamp(), clock_timestamp())
+            ON CONFLICT (document_version_id, namespace) DO UPDATE SET payload=EXCLUDED.payload, expires_at=NULL, updated_at=clock_timestamp()",
+            [$input->documentVersionId, json_encode([
+                'children' => $stored, 'skipped' => $result->skippedEntries, 'exclusions' => $result->exclusions,
+                'expected' => $count, 'complete' => $complete,
+                'members' => $members, 'coverage' => $complete && $result->skippedEntries === 0 && $members !== [] ? 'complete' : 'partial',
+                'members_sha256_v1' => ArchiveInventory::digest($input->documentVersionId),
+                'directory_only' => config()->boolean('intel.ir.enabled'),
+            ], JSON_THROW_ON_ERROR)]);
+
+        if (config()->boolean('intel.ir.enabled')) {
+            DocumentIrIssues::archive($input->documentVersionId, $members);
+        }
+        if (! $complete) {
+            return $this->storeUnprocessable($input, new UnprocessableDocumentResult(
+                $result->head, UnprocessableReason::ArchiveUnsupported,
+                sprintf('archive_members_mismatch expected=%d current=%d skipped=%d', $count, count($stored), $result->skippedEntries),
+            ));
         }
 
         DB::update("UPDATE prc_documents SET status='expanded', unprocessable_reason=NULL, last_error=NULL, updated_at=clock_timestamp() WHERE id=?", [$result->head->documentId]);

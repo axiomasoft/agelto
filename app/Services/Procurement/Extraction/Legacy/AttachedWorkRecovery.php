@@ -298,10 +298,9 @@ final readonly class AttachedWorkRecovery implements StageHandler
         $currentReaskCount = $progress instanceof AttachedDocumentUpload ? $progress->reaskCount : 0;
         $budget = RepairBudget::afterReceipt($requests, $run->documentVersionId, $progress, $receipt);
 
-        $canFallbackToPending = $progress instanceof AttachedDocumentUpload
-            && $currentReaskCount > 0
-            && $progress->pendingCanonicalJson !== null;
-        $pendingCanonicalJson = $canFallbackToPending ? $progress->pendingCanonicalJson : null;
+        $pendingCanonicalJson = $progress instanceof AttachedDocumentUpload && $currentReaskCount > 0
+            ? $progress->pendingCanonicalJson
+            : null;
         $pendingRepairPayload = $progress instanceof AttachedDocumentUpload && is_array($progress->pendingRepairPayload)
             ? StringKeyMap::from($progress->pendingRepairPayload)
             : null;
@@ -358,7 +357,6 @@ final readonly class AttachedWorkRecovery implements StageHandler
                         event: 'validation_blocked',
                     );
                     if ($isSecondOpinionRun
-                        && $canFallbackToPending
                         && $pendingCanonicalJson !== null
                         && $progress->previousJobId !== null) {
                         if ($primaryCallId !== null) {
@@ -400,7 +398,7 @@ final readonly class AttachedWorkRecovery implements StageHandler
                         $schema,
                         requireNonEmptyRows: $purpose !== TaskPurpose::Repair->value,
                     );
-                    if ($isSecondOpinionRun && $canFallbackToPending && $pendingCanonicalJson !== null) {
+                    if ($isSecondOpinionRun && $pendingCanonicalJson !== null) {
                         $typedBase = $this->contract->validateStructure($pendingCanonicalJson, $schema, requireNonEmptyRows: true);
                         $primaryContext = $requests->effectiveContext($run, $lease->workId);
                         $meta = $this->inputs->extractionMetadata($run->representationId);
@@ -417,7 +415,7 @@ final readonly class AttachedWorkRecovery implements StageHandler
                         );
                         $canonical = $reconciledSecondOpinion['canonical'];
                         $didMergeRepair = true;
-                    } elseif ($canFallbackToPending && $pendingCanonicalJson !== null && $pendingRepairPayload !== null) {
+                    } elseif ($pendingCanonicalJson !== null && $pendingRepairPayload !== null) {
                         $baseCanonical = json_decode($pendingCanonicalJson, true, flags: JSON_THROW_ON_ERROR);
                         if (! is_array($baseCanonical)) {
                             throw new \InvalidArgumentException('Corrupted base canonical JSON before targeted merge.');
@@ -434,7 +432,7 @@ final readonly class AttachedWorkRecovery implements StageHandler
                     }
                 }
             } catch (\InvalidArgumentException|\JsonException $repairStructureFailure) {
-                if ($canFallbackToPending && $pendingCanonicalJson !== null && (! $isSecondOpinionRun || $primaryCallId !== null)) {
+                if ($pendingCanonicalJson !== null && (! $isSecondOpinionRun || $primaryCallId !== null)) {
                     $fallbackReason = $isSecondOpinionRun ? 'second_opinion_response_invalid' : 'repair_response_invalid';
                     $requests->recordRunRepairState($run->id, $budget->attempts, $fallbackReason);
                     $completedCallId = $primaryCallId ?? $receipt->call->authorization->physicalCallId;

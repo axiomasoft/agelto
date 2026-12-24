@@ -35,6 +35,7 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use App\Services\Procurement\Intelligence\Regions\RegionPlanner;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use ControLlm\Application\Schema\CanonicalJson;
@@ -68,6 +69,7 @@ function publishedAnalysisReusePair(
     string $disposition = 'extract',
     string $analyzerVersion = AnalysisRecipe::POSITION_ANALYZER,
     bool $withManifest = true,
+    string $donorReason = 'seed',
 ): array {
     $period = FinancialFixtures::reset();
     AiFixtures::storageDomains();
@@ -81,7 +83,7 @@ function publishedAnalysisReusePair(
 
     $domain = DocumentStorageFixtures::domain();
     $text = DocumentStorageFixtures::upload("[page:1]\nЛСР 02-01-01\n1 Работа 1000\n", $domain);
-    $prepare = function (string $bytes) use ($domain, $text, $recipe, $mode, $withManifest): AnalysisRunSnapshot {
+    $prepare = function (string $bytes, string $reason = 'seed') use ($domain, $text, $recipe, $mode, $withManifest): AnalysisRunSnapshot {
         $procurement = Procurement::factory()->create();
         $doc = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id, 'title' => 'ЛСР.pdf', 'extension' => 'pdf']);
         $rev = DocumentStorageFixtures::observe(new DocumentHead($doc->id, 1, null), DocumentStorageFixtures::upload($bytes, $domain));
@@ -93,7 +95,7 @@ function publishedAnalysisReusePair(
                 $withManifest ? AiFixtures::singlePositionMeta($text->hash) : []);
         });
 
-        return new AnalysisRunSnapshot(ProcessUuid::random(), $rev->id, $repId, $text->hash, $recipe, 1, $rev->head->generation, 2, 'seed', inputMode: $mode);
+        return new AnalysisRunSnapshot(ProcessUuid::random(), $rev->id, $repId, $text->hash, $recipe, 1, $rev->head->generation, 2, $reason, inputMode: $mode);
     };
     $publish = function (AnalysisRunSnapshot $run, ?ProcessUuid $copiedFrom = null) use ($disposition): void {
         app(ProcessTransaction::class)->run(function () use ($run, $copiedFrom, $disposition): void {
@@ -129,7 +131,7 @@ function publishedAnalysisReusePair(
         });
     };
 
-    $donor = $prepare('scan-1000');
+    $donor = $prepare('scan-1000', $donorReason);
     $publish($donor);
     if ($legacyCopy) {
         // Ранее ошибочно скопированная сумма не должна стать источником для новых версий.
@@ -641,3 +643,35 @@ test('Фидер отказывается от всего переноса пр�
     'пробельный ключ родителя при заполненном parent_id' => 'blank-with-parent',
     'ключ противоречит parent_id' => 'conflict',
 ]);
+
+test('готовое решение по SHA не переносит область донора и не заменяет план получателя', function (bool $source): void {
+    config(['intel.ir.enabled' => true, 'intel.ir.region_dispatch' => true]);
+    [$donor, $target] = publishedAnalysisReusePair();
+    $owner = $source ? $donor : $target;
+    $region = DB::table('prc_analysis_regions')->insertGetId([
+        'document_version_id' => $owner->documentVersionId, 'prepared_hash' => $owner->representationHash->hex,
+        'ir_hash' => hash('sha256', 'ir'), 'planner' => RegionPlanner::VERSION, 'analyzer' => 'estimate',
+        'addresses' => '["page:1/block:1"]', 'evidence' => 'heading',
+        'input_hash' => hash('sha256', 'region'), 'input_bytes' => 6,
+    ]);
+    if ($source) {
+        DB::table('prc_region_runs')->insert([
+            'region_id' => $region, 'document_version_id' => $donor->documentVersionId,
+            'parent_run_id' => $donor->id->value, 'analysis_run_id' => $donor->id->value,
+        ]);
+    }
+    expect(app(AnalysisFeeder::class)->reconcile())->toBe(1)
+        ->and(DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->soleValue('reused_from_run_id'))->toBeNull()
+        ->and(DB::table('prc_estimates')->where('document_version_id', $target->documentVersionId)->exists())->toBeFalse()
+        ->and(DB::table('prc_process_work')->where('document_version_id', $target->documentVersionId)->where('stage', 'screening')->count())->toBe(1);
+    Http::assertNothingSent();
+})->with(['исходная область' => [true], 'новый план' => [false]]);
+
+test('анализ без оригинала не служит донором при совпадении SHA', function (): void {
+    [, $target] = publishedAnalysisReusePair(donorReason: 'prepared_ir:'.hash('sha256', 'receipt'));
+    expect(app(AnalysisFeeder::class)->reconcile())->toBe(1)
+        ->and(DB::table('prc_analysis_runs')->where('document_version_id', $target->documentVersionId)->soleValue('reused_from_run_id'))->toBeNull()
+        ->and(DB::table('prc_estimates')->where('document_version_id', $target->documentVersionId)->exists())->toBeFalse()
+        ->and(DB::table('prc_process_work')->where('document_version_id', $target->documentVersionId)->where('stage', 'screening')->count())->toBe(1);
+    Http::assertNothingSent();
+});

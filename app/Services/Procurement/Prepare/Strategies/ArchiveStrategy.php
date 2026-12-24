@@ -86,7 +86,7 @@ final readonly class ArchiveStrategy implements PreparationStrategy
         try {
             try {
                 ArchiveWorkspaceHelper::copyToLocal(Storage::disk($location->disk), $location->path, $localArchive, $budget, $deadlineAt);
-                $this->expandLocalArchive(
+                $expanded = $this->expandLocalArchive(
                     document: $document,
                     version: $version,
                     localArchive: $localArchive,
@@ -95,6 +95,10 @@ final readonly class ArchiveStrategy implements PreparationStrategy
                     deadlineAt: $deadlineAt,
                     workspaceDirectory: $workspaceDirectory,
                 );
+                // The legacy interface cannot represent a partial inventory.
+                if (array_any($expanded['exclusions'], static fn (array $entry): bool => isset($entry['reason']))) {
+                    throw new ArchiveValidationException('crc_mismatch', ArchiveViolation::CorruptMetadata);
+                }
             } catch (ToolCleanupUnconfirmed $exception) {
                 $cleanupConfirmed = false;
 
@@ -131,7 +135,7 @@ final readonly class ArchiveStrategy implements PreparationStrategy
      * Entry-by-entry archive expansion inside a caller-owned workspace directory (e.g. PrepareWorkspace under flock()).
      *
      * @param  (Closure(int, ContentHash): void)|null  $onEntryCompleted
-     * @return array{childDocumentIds: list<int>, skippedEntries: int}
+     * @return array{childDocumentIds: list<int>, skippedEntries: int, exclusions: list<array{path_sha256:string, bytes:int,reason?:string}>, expectedFiles:int, entries:list<ArchiveEntry>}
      */
     public function expandLocalArchive(
         Document $document,
@@ -164,6 +168,7 @@ final readonly class ArchiveStrategy implements PreparationStrategy
         $extractable = [];
         $nonExtractableReservations = [];
         $skippedEntries = 0;
+        $exclusions = [];
 
         foreach ($validated as $entry) {
             if ($entry->isDirectory) {
@@ -177,6 +182,7 @@ final readonly class ArchiveStrategy implements PreparationStrategy
             }
             if ($this->shouldSkipEntry($entry->path, $skipExtensions, $skipPatterns)) {
                 $skippedEntries++;
+                $exclusions[] = ['path_sha256' => hash('sha256', $entry->path), 'bytes' => $entry->declaredSize];
                 $nonExtractableReservations[] = [
                     'isDirectory' => false,
                     'memberKey' => $entry->path,
@@ -260,6 +266,7 @@ final readonly class ArchiveStrategy implements PreparationStrategy
             ));
         }
 
+        $errors = [];
         $targetPath = rtrim($extractDirectory, '/').'/entry.bin';
 
         $this->extractor->extractEntries(
@@ -275,6 +282,7 @@ final readonly class ArchiveStrategy implements PreparationStrategy
                 $rootBudget,
                 $rulesHash,
                 $onEntryCompleted,
+                &$errors,
                 &$childOrdinal,
                 &$childDocumentIds,
             ): void {
@@ -294,7 +302,19 @@ final readonly class ArchiveStrategy implements PreparationStrategy
                 }
 
                 try {
-                    $extractTo($targetPath);
+                    try {
+                        $extractTo($targetPath);
+                    } catch (ArchiveValidationException $error) {
+                        if ($error->violation !== ArchiveViolation::CorruptMetadata || $error->getMessage() !== 'crc_mismatch') {
+                            throw $error;
+                        }
+                        // Do not publish a bad member. Keep the parent and continue
+                        // checking independent, already validated entries.
+                        $errors[] = ['path_sha256' => hash('sha256', $entry->path),
+                            'bytes' => $entry->declaredSize, 'reason' => 'crc_mismatch'];
+
+                        return;
+                    }
                     $execution?->tick();
                     $childVersion = $this->expandArchiveEntry->execute(
                         parent: $document,
@@ -324,7 +344,10 @@ final readonly class ArchiveStrategy implements PreparationStrategy
 
         return [
             'childDocumentIds' => array_values(array_unique($childDocumentIds)),
-            'skippedEntries' => $skippedEntries,
+            'skippedEntries' => $skippedEntries + count($errors),
+            'exclusions' => [...$exclusions, ...$errors],
+            'entries' => $validated,
+            'expectedFiles' => count($extractable) - count($errors),
         ];
     }
 

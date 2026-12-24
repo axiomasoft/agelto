@@ -25,6 +25,7 @@ use OpenSpout\Reader\ODS\Sheet as OdsSheet;
 use OpenSpout\Reader\XLSX\Options as XlsxOptions;
 use OpenSpout\Reader\XLSX\Reader as XlsxReader;
 use OpenSpout\Reader\XLSX\Sheet as XlsxSheet;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use RuntimeException;
 
 final readonly class SpreadsheetFileReader
@@ -78,17 +79,12 @@ final readonly class SpreadsheetFileReader
 
             $rawNumerics = RawSpreadsheetNumericReader::extract($effectivePath, $effectiveExtension);
 
-            $xlsxOptions = new XlsxOptions;
-            $xlsxOptions->SHOULD_PRESERVE_EMPTY_ROWS = true;
             // Без этого ODS RowIterator пропускает пустые строки и нумерует только непустые:
             // номер строки расходится с RawSpreadsheetNumericReader, и точное число
             // подставляется из чужой строки, а source_location смещается.
-            $odsOptions = new OdsOptions;
-            $odsOptions->SHOULD_PRESERVE_EMPTY_ROWS = true;
-
             $reader = match ($effectiveExtension) {
-                'xlsx' => new XlsxReader($xlsxOptions),
-                'ods' => new OdsReader($odsOptions),
+                'xlsx' => new XlsxReader(new XlsxOptions(SHOULD_PRESERVE_EMPTY_ROWS: true, SHOULD_LOAD_MERGE_CELLS: true)),
+                'ods' => new OdsReader(new OdsOptions(SHOULD_PRESERVE_EMPTY_ROWS: true)),
             };
 
             $filter = $this->sheetFilter ?? new SpreadsheetSheetFilter;
@@ -107,55 +103,32 @@ final readonly class SpreadsheetFileReader
                     $explicitlyMapped = $columnMap?->sheetByName($sheetName);
                     $sheetRawNumerics = $rawNumerics[$sheetName] ?? [];
 
-                    // Stage 1: Visibility filter (with Smeta.ru structured exception)
-                    if (! $isVisible) {
-                        if ($isSmetaRu) {
-                            $hiddenStructuredSheets[] = $sheetName;
-                            $extracted = $this->readOpenSpoutSheetRows($sheet, $maxRowsPerSheet, $deadlineAt, $sheetRawNumerics);
-                            if ($extracted['rows'] !== []) {
-                                $smetaRuFallbackSheets[] = [
-                                    'name' => $sheetName,
-                                    'rows' => $extracted['rows'],
-                                    'row_limit_exceeded' => $extracted['row_limit_exceeded'],
-                                ];
-                            }
-                        } else {
+                    $fallback = ! $isVisible || ($explicitlyMapped === null && $filter->isServiceSheet($sheetName));
+                    if (! $isVisible && $isSmetaRu) {
+                        $hiddenStructuredSheets[] = $sheetName;
+                    } elseif ($fallback) {
+                        $filteredServiceSheets[] = $sheetName;
+                        if (! $isSmetaRu) {
+                            continue;
+                        }
+                    }
+
+                    $extracted = $this->readOpenSpoutSheetRows($sheet, $maxRowsPerSheet, $deadlineAt, $sheetRawNumerics);
+                    if ($extracted['rows'] === []) {
+                        if (! $fallback) {
                             $filteredServiceSheets[] = $sheetName;
                         }
 
                         continue;
                     }
 
-                    // Stage 2: Dictionary service-sheet filter (unless mapper explicitly referenced it)
-
-                    if ($explicitlyMapped === null && $filter->isServiceSheet($sheetName)) {
-                        $filteredServiceSheets[] = $sheetName;
-                        if ($isSmetaRu) {
-                            $extracted = $this->readOpenSpoutSheetRows($sheet, $maxRowsPerSheet, $deadlineAt, $sheetRawNumerics);
-                            if ($extracted['rows'] !== []) {
-                                $smetaRuFallbackSheets[] = [
-                                    'name' => $sheetName,
-                                    'rows' => $extracted['rows'],
-                                    'row_limit_exceeded' => $extracted['row_limit_exceeded'],
-                                ];
-                            }
-                        }
-
-                        continue;
+                    // Адрес относится к исходной книге, даже если предыдущие листы отфильтрованы.
+                    $input = ['name' => $sheetName, 'sheet_number' => $sheet->getIndex() + 1, ...$extracted];
+                    if ($fallback) {
+                        $smetaRuFallbackSheets[] = $input;
+                    } else {
+                        $rawSheets[] = $input;
                     }
-
-                    $extracted = $this->readOpenSpoutSheetRows($sheet, $maxRowsPerSheet, $deadlineAt, $sheetRawNumerics);
-                    if ($extracted['rows'] === []) {
-                        $filteredServiceSheets[] = $sheetName;
-
-                        continue;
-                    }
-
-                    $rawSheets[] = [
-                        'name' => $sheetName,
-                        'rows' => $extracted['rows'],
-                        'row_limit_exceeded' => $extracted['row_limit_exceeded'],
-                    ];
                 }
             } finally {
                 $reader->close();
@@ -184,7 +157,7 @@ final readonly class SpreadsheetFileReader
 
     /**
      * @param  array<int, array<int, string>>  $sheetRawNumerics
-     * @return array{rows: list<array{excel_row: int, cells: list<string>}>, row_limit_exceeded: bool}
+     * @return array{rows: list<array{excel_row: int, cells: list<string>, merge_anchors?:array<int,int>}>, row_limit_exceeded: bool}
      */
     private function readOpenSpoutSheetRows(
         OdsSheet|XlsxSheet $sheet,
@@ -196,6 +169,16 @@ final readonly class SpreadsheetFileReader
         $iterated = 0;
         $emptyRow = null;
         $limitExceeded = false;
+
+        $merges = [];
+        if ($sheet instanceof XlsxSheet) {
+            foreach ($sheet->getMergeCells() as $range) {
+                [[$left, $top], [$right, $bottom]] = Coordinate::rangeBoundaries($range);
+                if ($top === $bottom && $left < $right && $top <= $maxRowsPerSheet) {
+                    $merges[$top][$right - 1] = $left - 1;
+                }
+            }
+        }
 
         foreach ($sheet->getRowIterator() as $rowIndex => $row) {
             $iterated++;
@@ -215,9 +198,16 @@ final readonly class SpreadsheetFileReader
             }
 
             $excelRow = is_int($rowIndex) ? $rowIndex : $iterated;
-            $rawRowCells = array_values($row->getCells());
             $cells = [];
-            foreach ($rawRowCells as $colZero => $cell) {
+            foreach ($row->cells as $colZero => $cell) {
+                if ($colZero >= 16384) {
+                    throw new RuntimeException('Недопустимый номер столбца.');
+                }
+                // При неполном dimension OpenSpout может вернуть разреженную строку.
+                while (count($cells) < $colZero) {
+                    $cells[] = '';
+                }
+
                 if ($cell instanceof ErrorCell) {
                     $cells[] = trim($cell->getRawValue());
                 } elseif (($cell instanceof NumericCell || $cell instanceof FormulaCell) && isset($sheetRawNumerics[$excelRow][$colZero + 1])) {
@@ -244,6 +234,7 @@ final readonly class SpreadsheetFileReader
             $rows[] = [
                 'excel_row' => $excelRow,
                 'cells' => $cells,
+                'merge_anchors' => $merges[$excelRow] ?? [],
             ];
         }
 

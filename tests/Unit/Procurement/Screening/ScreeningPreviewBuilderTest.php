@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
+use App\Services\Procurement\Screening\EstimateCandidateScanner;
 use App\Services\Procurement\Screening\ScreeningPreviewBuilder;
 use App\Settings\EstimateParsingSettings;
 
@@ -246,4 +247,88 @@ test('превью сохраняет признак единственной с
     }
     expect($builder->buildFromRepresentation(kind: 'text', content: $pages, filename: 'book.pdf', pageCount: 10))
         ->toContain('[page:7] ФЕР01-01-001 Земляные работы');
+});
+
+test('седьмая страница содержит адрес, шапку, строку работ и окружающий текст даже без слова смета', function (string $intro): void {
+    $builder = new ScreeningPreviewBuilder(new AnalysisRepresentation, makePreviewSettings());
+    $pages = '';
+    foreach (range(1, 13) as $page) {
+        $body = $page === 7
+            ? "{$intro}\n№ | Наименование | Ед. изм. | Количество | Цена\n1 | Укладка плитки | м2 | 17,50 | 1250,00\nУсловия выполнения работ"
+            : str_repeat("Текст приложения\n", 640);
+        $pages .= "[page:{$page}]\n{$body}\n";
+    }
+
+    $preview = $builder->buildFromRepresentation('text', $pages, filename: 'photo.jpg');
+    expect($preview)->toContain('[page:7]', $intro, 'Наименование | Ед. изм.', '1 | Укладка плитки | м2 | 17,50 | 1250,00', 'Условия выполнения работ')
+        ->and(mb_strlen($preview))->toBeLessThanOrEqual(ScreeningPreviewBuilder::MAX_PREVIEW_CHARS);
+})->with(['Пояснения', 'Локальная смета № 1', 'ГЭСН01-01-001']);
+
+test('строка ведомости без цен в середине пятого листа получает контекст и исходный адрес', function (): void {
+    $builder = new ScreeningPreviewBuilder(new AnalysisRepresentation, makePreviewSettings());
+    $grid = '';
+    foreach (range(1, 5) as $sheet) {
+        $grid .= "## SHEET: Материалы {$sheet}\n";
+        foreach (range(1, 100) as $row) {
+            $line = match (true) {
+                $sheet === 5 && $row === 49 => "№\tНаименование работ\tЕд. изм.\tОбъем",
+                $sheet === 5 && $row === 50 => "1\tУкладка плитки\tм²\t17,50",
+                default => str_repeat('Справочные данные ', 8),
+            };
+            $grid .= "[sheet:{$sheet}:row:{$row}]\n{$line}\n";
+        }
+    }
+    $preview = $builder->buildFromRepresentation('text_grid', $grid, filename: 'scan.pdf');
+    expect($preview)->toContain('[sheet:5:row:50]', "Наименование работ\tЕд. изм.", "Укладка плитки\tм²\t17,50")
+        ->and(mb_strlen($preview))->toBeLessThanOrEqual(ScreeningPreviewBuilder::MAX_PREVIEW_CHARS);
+});
+
+test('локальный обход не ограничен длиной превью и не сохраняет содержание в метаданные', function (): void {
+    $scanner = new EstimateCandidateScanner;
+    $text = '';
+    foreach (range(1, 400) as $page) {
+        $text .= "[page:{$page}]\r\n1 | Укладка {$page} | м² | 7,00\r\n";
+    }
+    $stream = fopen('php://memory', 'w+');
+    fwrite($stream, $text);
+    try {
+        $summary = $scanner->summary($stream);
+    } finally {
+        fclose($stream);
+    }
+    $candidates = iterator_to_array($scanner->scan($text));
+    expect($summary)->toBe($scanner->summary($text))
+        ->and($summary['regions'])->toBe(400)
+        ->and($summary['examples'])->toHaveCount(8)
+        ->and(json_encode($summary, JSON_UNESCAPED_UNICODE))->not->toContain('Укладка')
+        ->and($candidates[399]['address'])->toBe('page:400:line:1')
+        ->and($candidates[399]['sample'])->toBe('1 | Укладка 400 | м² | 7,00')
+        ->and($scanner->summary("Пояснение\nСрок 10 дней\nИтого с НДС 1250,00")['regions'])->toBe(0);
+
+    $builder = new ScreeningPreviewBuilder(new AnalysisRepresentation, makePreviewSettings());
+    $first = $builder->buildFromRepresentation('text', $text);
+    $second = $builder->buildFromRepresentation('text', $text, secondOpinion: true);
+    expect(preg_match('~LOCAL_SIGNALS estimate-signals/1 1-(\d+)/400~', $first, $range))->toBe(1)
+        ->and($second)->toContain('LOCAL_SIGNALS estimate-signals/1 '.((int) $range[1] + 1).'-')
+        ->and(mb_strlen($second))->toBeLessThanOrEqual(ScreeningPreviewBuilder::MAX_PREVIEW_CHARS);
+});
+
+test('все группы сигналов помещаются в последовательные порции с сохранением позднего листа', function (): void {
+    $scanner = new EstimateCandidateScanner;
+    $text = '';
+    foreach (range(1, 1500) as $n) {
+        $text .= "## SHEET: S$n\nЛокальная смета № $n\n";
+    }
+    $last = 0;
+    $anchors = [];
+    foreach ($scanner->batches($text) as $batch) {
+        preg_match_all('/^\[sheet:(\d+)\]\[line:1\] form$/m', $batch['text'], $matches);
+        expect($batch['first'])->toBe($last + 1)
+            ->and($batch['last'])->toBe($last + count($matches[1]))
+            ->and(mb_strlen($batch['text']))->toBeLessThanOrEqual(6144);
+        array_push($anchors, ...$matches[1]);
+        $last = $batch['last'];
+    }
+    expect($anchors)->toBe(array_map('strval', range(1, 1500)))
+        ->and(iterator_to_array($scanner->batches('')))->toBe([]);
 });

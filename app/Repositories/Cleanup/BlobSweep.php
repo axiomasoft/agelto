@@ -14,12 +14,12 @@ use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Services\Cleanup\CleanupBudget;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
 use App\Services\Procurement\Document\Retention\RetentionCursor;
+use App\Services\Procurement\Document\Retention\RetentionPlatforms;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Support\Database\SqlRow;
 use DateTimeImmutable;
 use Generator;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Config;
 
 final readonly class BlobSweep
 {
@@ -33,7 +33,7 @@ final readonly class BlobSweep
     /** @return Generator<int,BlobRetentionCandidate|BlobReference> */
     public function candidates(BlobRetentionPolicy $policy, int $grace, int $limit, bool $apply, ?CleanupBudget $budget): Generator
     {
-        $platform = Config::string('documents.retention.platform');
+        $platform = RetentionPlatforms::configured()->cursorKey();
         $key = 'cleanup.blobs.'.$platform.'.'.$policy->mode->value;
         $scan = $limit === PHP_INT_MAX ? PHP_INT_MAX : max(10, $limit * 2);
         $originals = $this->originals($policy, $platform, $key, $scan, $apply, $budget);

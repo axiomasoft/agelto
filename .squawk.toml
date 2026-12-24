@@ -15,8 +15,8 @@ excluded_rules = [
     "prefer-timestamp-tz",
     "ban-char-field",
     # Squawk wants SET lock_timeout / statement_timeout in each file. Laravel runs migrations on
-    # the shared connection, so the timeout belongs to the migration run, not to each file;
-    # see proposal 31 in QUALITY-PROPOSALS.md.
+    # the shared connection. AppServiceProvider sets and resets session timeouts for the
+    # migration run through MigrationSessionTimeoutRepository.
     "require-lock-timeout",
     "require-statement-timeout",
 ]

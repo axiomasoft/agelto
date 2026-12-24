@@ -16,6 +16,9 @@ use App\Support\Numbers\DecimalNormalizer;
  */
 final readonly class GsfxPositionMapper
 {
+    // AttachedEstimateContract accepts seven places for quantities, six for rates.
+    private const int VOLUME_SCALE = 7;
+
     /**
      * @param  array<string, string>  $workTypeIndex
      * @return array{AttachedRow, ?string, ?string}
@@ -35,15 +38,15 @@ final readonly class GsfxPositionMapper
 
         foreach ($position->resources as $resource) {
             $resType = $this->mapGsfxResourceType($resource->resource_type);
-            $resQty = NativeDecimal::normalizeScale($resource->quantity, NativeDecimal::QUANTITY_SCALE);
-            $resPriceBase = NativeDecimal::normalizeScale($resource->price_base, NativeDecimal::MONEY_SCALE);
-            $resPriceCurr = NativeDecimal::normalizeScale($resource->price_curr, NativeDecimal::MONEY_SCALE);
+            $resQty = $this->quantity($resource->quantity);
+            $resPriceBase = NativeDecimal::normalizeUnitRate($resource->price_base);
+            $resPriceCurr = NativeDecimal::normalizeUnitRate($resource->price_curr);
 
             if ($resType === ResourceType::Labor && $resQty !== null) {
                 if ($resource->resource_type === 'Tzm') {
-                    $laborMachinists = NativeDecimal::bcAddDecimal($laborMachinists ?? '0', $resQty, NativeDecimal::QUANTITY_SCALE);
+                    $laborMachinists = NativeDecimal::bcAddDecimal($laborMachinists ?? '0', $resQty, self::VOLUME_SCALE);
                 } else {
-                    $laborWorkers = NativeDecimal::bcAddDecimal($laborWorkers ?? '0', $resQty, NativeDecimal::QUANTITY_SCALE);
+                    $laborWorkers = NativeDecimal::bcAddDecimal($laborWorkers ?? '0', $resQty, self::VOLUME_SCALE);
                 }
             }
 
@@ -84,8 +87,8 @@ final readonly class GsfxPositionMapper
             ];
 
             if ($resource->tzm2022 !== null) {
-                $tzmQty = NativeDecimal::normalizeScale($resource->tzm2022->quantity, NativeDecimal::QUANTITY_SCALE);
-                $tzmPrice = NativeDecimal::normalizeScale($resource->tzm2022->price, NativeDecimal::MONEY_SCALE);
+                $tzmQty = $this->quantity($resource->tzm2022->quantity);
+                $tzmPrice = NativeDecimal::normalizeUnitRate($resource->tzm2022->price);
                 $resources[] = [
                     'resource_type' => ResourceType::Labor->value,
                     'code' => null,
@@ -134,8 +137,8 @@ final readonly class GsfxPositionMapper
             ];
         }
 
-        $qty = NativeDecimal::normalizeScale($position->quantity, NativeDecimal::QUANTITY_SCALE);
-        $isDeductible = ($qty !== null && bccomp($qty, '0', NativeDecimal::QUANTITY_SCALE) < 0)
+        $qty = $this->quantity($position->quantity);
+        $isDeductible = ($qty !== null && bccomp($qty, '0', self::VOLUME_SCALE) < 0)
             || ($totalCurr !== null && bccomp($totalCurr, '0', NativeDecimal::MONEY_SCALE) < 0);
 
         $row = [
@@ -165,6 +168,15 @@ final readonly class GsfxPositionMapper
         ];
 
         return [$row, $laborWorkers, $laborMachinists];
+    }
+
+    /** @return numeric-string|null */
+    private function quantity(?string $raw): ?string
+    {
+        $value = NativeDecimal::normalizeScale($raw, self::VOLUME_SCALE);
+
+        // Keep the established six-place serialization when the last digit is zero.
+        return $value !== null && str_ends_with($value, '0') ? bcadd($value, '0', NativeDecimal::QUANTITY_SCALE) : $value;
     }
 
     private function mapGsfxResourceType(string $rawType): ResourceType

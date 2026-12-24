@@ -14,7 +14,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Seeder;
 use RuntimeException;
 
-/** Deterministic scoped acquisition profiles. Fresh scheduling remains disabled until explicitly enabled. */
+/** Install missing profiles only. Saving an existing crawler would reset operator choices and advance profile_version. */
 final class EisCrawlerProfileSeeder extends Seeder
 {
     public function run(): void
@@ -66,7 +66,7 @@ final class EisCrawlerProfileSeeder extends Seeder
 
     private function seedArchive2025Profile(Registry $registry): void
     {
-        Crawler::query()->updateOrCreate(
+        Crawler::query()->firstOrCreate(
             ['registry_id' => $registry->id, 'name' => 'ЕИС 44-ФЗ — архив 2025 (завершённые)'],
             [
                 'listing_kind' => AcquisitionKind::Archive,
@@ -88,7 +88,7 @@ final class EisCrawlerProfileSeeder extends Seeder
 
     private function seedArchive2026Profile(Registry $registry): void
     {
-        Crawler::query()->updateOrCreate(
+        Crawler::query()->firstOrCreate(
             ['registry_id' => $registry->id, 'name' => 'ЕИС 44-ФЗ — архив 2026 (завершённые)'],
             [
                 'listing_kind' => AcquisitionKind::Archive,
@@ -110,7 +110,7 @@ final class EisCrawlerProfileSeeder extends Seeder
 
     private function seedFreshProfile(Registry $registry): void
     {
-        Crawler::query()->updateOrCreate(
+        Crawler::query()->firstOrCreate(
             ['registry_id' => $registry->id, 'name' => 'ЕИС 44-ФЗ — свежий поток'],
             [
                 'listing_kind' => AcquisitionKind::Fresh,

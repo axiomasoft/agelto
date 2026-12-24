@@ -78,6 +78,10 @@ abstract class TestCase extends BaseTestCase
         // Core fixtures bind their own handlers explicitly. Runtime composition tests resolve
         // the application registration after forgetting this deliberately empty fixture registry.
         $app->instance(StageRegistry::class, new StageRegistry);
+        // Synchronous fixtures run stages in this process without any Horizon pools.
+        if ($app['config']->get('queue.default') === 'sync') {
+            $app['config']->set('documents.backpressure.require_consumers', false);
+        }
 
         return $app;
     }

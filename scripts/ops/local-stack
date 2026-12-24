@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# One local installation can host multiple registered platforms.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+instance=${AGELTO_INSTANCE:?Set AGELTO_INSTANCE to the local installation name}
+[[ $instance =~ ^[a-z][a-z0-9_-]{0,47}$ && -f local/$instance/.env ]] || { echo 'Invalid or missing local instance' >&2; exit 2; }
+case "$instance" in dev|prod|production|core_test|cd) echo 'Reserved project' >&2; exit 2 ;; esac
+[[ $(docker context show) == default && -z ${DOCKER_HOST:-} ]] || { echo 'Local Docker only' >&2; exit 2; }
+# Only the selected instance may provide application, storage and adapter settings.
+compose=(env -i "PATH=$PATH" "HOME=$HOME" "AGELTO_INSTANCE=$instance" DOCKER_CONTEXT=default
+    "DOCKER_CONFIG=${DOCKER_CONFIG:-$HOME/.docker}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$UID}"
+    docker compose --env-file "local/$instance/.env" -p "agelto_$instance"
+    -f docker-compose.prod.yml -f docker/compose.local.yml)
+if [[ -f docker/instances/$instance.yml ]]; then compose+=(-f "docker/instances/$instance.yml"); fi
+if [[ ${1:-} == read-sql ]]; then
+    [[ $# == 2 ]]
+    read -r db_user db_name < <("${compose[@]}" config --format json | python3 -c '
+import json, re, sys
+env = json.load(sys.stdin)["services"]["app"]["environment"]
+values = [env[key] for key in ("DB_USERNAME", "DB_DATABASE")]
+if not all(re.fullmatch("[a-zA-Z0-9_-]+", v) for v in values):
+    sys.exit("Invalid database identity")
+print(*values)')
+    exec "${compose[@]}" exec -T -e PGOPTIONS=-cdefault_transaction_read_only=on postgres \
+        psql -XAt -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -c "$2"
+fi
+exec "${compose[@]}" "$@"

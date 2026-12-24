@@ -129,11 +129,12 @@ final readonly class PipelineRunStateRepository
         return $query->delete();
     }
 
-    public function getDocumentVersionState(int $documentVersionId, string $namespace): ?string
+    public function getDocumentVersionState(int $documentVersionId, string $namespace, bool $permanentOnly = false): ?string
     {
         $payload = DB::table('prc_document_version_runtime_states')
             ->where('document_version_id', $documentVersionId)
             ->where('namespace', $namespace)
+            ->when($permanentOnly, static fn ($query) => $query->whereNull('expires_at'))
             ->value('payload');
 
         return is_string($payload) && $payload !== '' ? $payload : null;

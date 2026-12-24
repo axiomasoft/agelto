@@ -169,7 +169,13 @@ final readonly class CommonInfoProcessor
             'name' => $item->name,
             'characteristics' => $characteristics,
             'classifier_scheme' => $item->classifierScheme,
-            'classifier_code' => $classifierCode,
+            // The indexed projection has a btree entry limit. Keep even oversized values intact below.
+            'classifier_code' => strlen($classifierCode ?? '') <= 2000 ? $classifierCode : null,
+            'classifier_evidence' => [
+                'fields' => $item->classifierFields,
+                'okpd2' => $item->classifierCodeOkpd2,
+                'ktru' => $item->classifierCodeKtru,
+            ],
             'okpd2_ref_id' => $this->classifierResolver->resolveOkpd2(code: $item->classifierCodeOkpd2),
             'ktru_ref_id' => $this->classifierResolver->resolveKtru(code: $item->classifierCodeKtru),
             'quantity' => $item->quantity,

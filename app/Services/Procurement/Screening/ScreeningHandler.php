@@ -28,6 +28,8 @@ use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
@@ -46,6 +48,7 @@ use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Document\DocumentActionRepository;
+use App\Repositories\Procurement\Intelligence\Regions\RegionEstimateBatch;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\EscalationTargetSelector;
@@ -183,6 +186,11 @@ final readonly class ScreeningHandler implements StageHandler
             if (! $progress->deterministicNative
                 && $this->policy->pipeline($progress->result->document_type)?->usesWindowPlan()
                 && $evaluatedDecision->disposition === ScreeningDisposition::Extract) {
+                if ($progress->result->document_type === AiDocumentType::Estimate && $run->runRole === AnalysisRunRole::Default
+                    && config()->boolean('intel.ir.enabled') && config()->boolean('intel.ir.region_dispatch')
+                    && app(RegionEstimateBatch::class)->available($run) !== null) {
+                    return new StageSucceeded(new ScreeningCompleted($run->id, $execution->lease()->workId, $progress->result, false));
+                }
                 if (! $progress->hybridExcelEscalated) {
                     $hybridTrack = $this->hybridTrack ?? new HybridExcelTrack(
                         representation: $this->representation,

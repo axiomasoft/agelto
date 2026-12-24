@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Cleanup\Handlers;
 
+use App\Repositories\Procurement\Process\Projection\TransitionStorage;
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\CleanupHandler;
 use App\Services\Cleanup\CleanupResult;
@@ -18,6 +19,10 @@ final readonly class Transitions implements CleanupHandler
 
     public function run(CleanupContext $context): CleanupResult
     {
+        if (! app(TransitionStorage::class)->allowsLegacyPrune()) {
+            return new CleanupResult(reason: 'partition_archive_required');
+        }
+
         $extra = max(0, $context->ttlHours - $this->policy->transitionDays * 24);
         $now = $context->now->modify("-{$extra} hours");
         $limit = min($context->limit, $this->projection->pruneBatch);

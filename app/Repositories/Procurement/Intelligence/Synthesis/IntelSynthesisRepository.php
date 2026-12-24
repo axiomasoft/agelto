@@ -53,6 +53,12 @@ use Throwable;
  *     issues_count: int
  * }
  * @phpstan-type CandidateRecord array{
+ *     document_id: int,
+ *     procurement_id: ?int,
+ *     subject_kind: SubjectKindCode,
+ *     subject_id: int,
+ *     recipe_hash: ContentHash,
+ *     content_sha256: ContentHash,
  *     synthesis_id: ProcessUuid,
  *     epoch_month: string,
  *     document_version_id: int,
@@ -562,6 +568,7 @@ final readonly class IntelSynthesisRepository
         $connection = DB::connection($this->connection);
         $baseSql = <<<'SQL'
             SELECT id, epoch_month::text AS epoch_month, document_version_id, analysis_run_id,
+                   subject_kind_id, subject_id, document_id, procurement_id, recipe_hash, content_sha256,
                    step, schema_version, state, is_active,
                    sections_summary::text AS sections_summary,
                    pii_state, payload_storage, payload_inline::text AS payload_inline,
@@ -607,6 +614,12 @@ final readonly class IntelSynthesisRepository
 
         return [
             'synthesis_id' => new ProcessUuid(self::reqString($attrs, 'id')),
+            'document_id' => self::reqInt($attrs, 'document_id'),
+            'procurement_id' => self::nullableInt($attrs, 'procurement_id'),
+            'subject_kind' => SubjectKindCode::from(self::reqInt($attrs, 'subject_kind_id')),
+            'subject_id' => self::reqInt($attrs, 'subject_id'),
+            'recipe_hash' => new ContentHash(strtolower(trim(self::reqString($attrs, 'recipe_hash')))),
+            'content_sha256' => new ContentHash(strtolower(trim(self::reqString($attrs, 'content_sha256')))),
             'epoch_month' => self::reqString($attrs, 'epoch_month'),
             'document_version_id' => self::reqInt($attrs, 'document_version_id'),
             'analysis_run_id' => new ProcessUuid(self::reqString($attrs, 'analysis_run_id')),

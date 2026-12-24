@@ -35,6 +35,10 @@ test('точное покрытие требует каждую позицию, 
     $manifest = PositionManifest::fromMeta(CompletenessFixture::prepare($case));
     $anchors = array_map(fn ($e) => $e->prefix().$e->end, $manifest->entries);
     EstimatePublisher::assertComplete([publicationDocument($anchors)], $manifest);
+    expect(fn () => EstimatePublisher::assertComplete([publicationDocument([...$anchors, $anchors[0]])], $manifest))
+        ->toThrow(PublicationBlocked::class)
+        ->and(fn () => EstimatePublisher::assertComplete([publicationDocument($anchors), publicationDocument(['sheet:unknown:row:444'])], $manifest))
+        ->toThrow(PublicationBlocked::class);
     $anchors[3] = $anchors[4];
     expect(fn () => EstimatePublisher::assertComplete([publicationDocument($anchors)], $manifest))->toThrow(PublicationBlocked::class, BlockedReason::ExtractionIncomplete->value);
     array_splice($anchors, 3, 1);
@@ -116,3 +120,11 @@ test('сверка exact снимает только отметку о непо�
     expect($header['validation_status'])->toBe($next)
         ->and(json_decode($header['validation_notes'], true))->toEqual(['coverage_confidence' => 'exact', 'reask_attempts' => 1]);
 })->with([['valid_unverified_coverage', 'valid'], ['arithmetic_discrepancy_flagged', 'arithmetic_discrepancy_flagged']]);
+
+test('новая публикация из старого источника без манифеста явно отмечает неопределённое покрытие', function (): void {
+    $document = new CanonicalEstimateDocument(['validation_status' => 'valid'], [], [], [], [], [], []);
+    $header = $document->withCheckedCoverage(null)->header;
+    expect($header['validation_status'])->toBe('valid_unverified_coverage')
+        ->and(json_decode($header['validation_notes'], true, flags: JSON_THROW_ON_ERROR))
+        ->toEqual(['coverage_confidence' => 'unknown', 'needs_review' => true]);
+});

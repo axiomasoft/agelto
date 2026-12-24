@@ -13,7 +13,12 @@ final readonly class AnalysisInputRepository
 {
     public function textSource(int $representationId): ?LedgerRow
     {
-        return LedgerRow::one("SELECT disk,storage_path,encode(content_hash,'hex') AS hash,size_bytes FROM prc_document_representations WHERE id=?", [$representationId]);
+        return LedgerRow::one("SELECT r.disk,r.storage_path,encode(r.content_hash,'hex') AS hash,r.size_bytes,
+                v.id AS version_id,encode(v.content_hash,'hex') AS source_hash,b.evicted_at IS NOT NULL AS evicted
+            FROM prc_document_representations r
+            JOIN prc_document_versions v ON v.id=r.document_version_id
+            LEFT JOIN prc_document_blobs b ON b.id=r.blob_id
+            WHERE r.id=?", [$representationId]);
     }
 
     public function textCoverage(int $representationId): ?LedgerRow

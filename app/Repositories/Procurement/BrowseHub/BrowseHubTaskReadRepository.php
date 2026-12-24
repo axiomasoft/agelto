@@ -10,6 +10,15 @@ use Illuminate\Support\Facades\DB;
 
 final readonly class BrowseHubTaskReadRepository
 {
+    // The daemon repeats config polls, but only sends ACK when the generation changes.
+    // A missing desired_running belongs to a manually managed profile.
+    public const string AVAILABLE_PROFILE = <<<'SQL'
+        w.enabled AND b.apply_status = 'applied'
+        AND b.desired_generation = b.applied_generation
+        AND (b.metadata->'desired_running' IS NULL OR b.metadata->'desired_running' = 'true'::jsonb)
+        AND greatest(w.last_seen_at, b.last_seen_at) >= clock_timestamp() - interval '5 minutes'
+        SQL;
+
     /** @return list<LedgerRow> */
     public function appliedProfiles(string $platformCode): array
     {
@@ -17,14 +26,28 @@ final readonly class BrowseHubTaskReadRepository
         $workstations = SchemaTables::table('workstations');
 
         return LedgerRow::all(
-            "SELECT b.workstation_id, b.profile_name, w.route_pool_key
+            "SELECT b.workstation_id, b.profile_name, w.route_pool_key,
+                    b.route_ref, b.binding_revision, b.desired_generation, b.applied_generation,
+                    COALESCE(b.metadata->'allow_direct' = 'true'::jsonb, false) AS allows_direct
              FROM {$bindings} b
              JOIN {$workstations} w ON w.id = b.workstation_id
-             WHERE w.enabled AND b.apply_status = 'applied'
+             WHERE ".self::AVAILABLE_PROFILE."
                AND (b.namespace IS NULL OR b.namespace = '' OR b.namespace = ?)
              ORDER BY b.workstation_id, b.profile_name",
             [$platformCode],
         );
+    }
+
+    /** Учитываем все пулы и возврат просроченной аренды внутри claimNext. */
+    public function mayHaveWork(): bool
+    {
+        $tasks = SchemaTables::table('tasks');
+
+        return DB::table($tasks)->useWritePdo()
+            ->whereRaw("(status = 'pending' AND updated_at > clock_timestamp() - make_interval(secs => ?))
+                        OR (status = 'leased' AND lease_until < clock_timestamp())",
+                [AgeltoProcessCoreTaskGate::PENDING_TIMEOUT_SECONDS])
+            ->exists();
     }
 
     public function documentPlatform(int $documentId): ?string

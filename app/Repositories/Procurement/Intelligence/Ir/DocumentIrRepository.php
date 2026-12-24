@@ -25,6 +25,21 @@ final readonly class DocumentIrRepository
         private string $connection = 'intel',
     ) {}
 
+    /** Probe the writer connection. A SELECT on a replica cannot confirm admission. */
+    public function acceptsWrites(): bool
+    {
+        try {
+            return DB::connection($this->connection)->scalar(<<<'SQL'
+                SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off'
+                    AND has_table_privilege('intel_document_ir', 'SELECT')
+                    AND has_table_privilege('intel_document_ir', 'INSERT')
+                    AND has_table_privilege('intel_document_ir', 'UPDATE')
+                SQL, [], false) === true;
+        } catch (\Exception) {
+            return false;
+        }
+    }
+
     /**
      * @param  array{
      *     content_sha256: string,
@@ -50,7 +65,7 @@ final readonly class DocumentIrRepository
      *     first_seen_month: string,
      *     last_seen_month: string
      * }  $row
-     * @return bool true, если запись вставлена или обновлена; false, если запись уже отозвана (redacted_at IS NOT NULL).
+     * @return bool false при отзыве или если другой объект уже занял ключ внешнего слепка.
      */
     public function upsertIdempotent(array $row): bool
     {
@@ -109,6 +124,8 @@ final readonly class DocumentIrRepository
                     last_seen_month = GREATEST(intel_document_ir.last_seen_month, EXCLUDED.last_seen_month),
                     updated_at = now()
                 WHERE intel_document_ir.redacted_at IS NULL
+                  AND (EXCLUDED.ir_ref IS NULL OR
+                       (intel_document_ir.ir_ref = EXCLUDED.ir_ref AND intel_document_ir.ir_disk = EXCLUDED.ir_disk))
                 SQL,
             [
                 $contentSha256,
@@ -239,7 +256,7 @@ final readonly class DocumentIrRepository
     /**
      * Лёгкая проверка существования без загрузки `ir_zstd_inline` и `outline`.
      *
-     * @return null|array{redacted: bool, ir_storage: int, ir_disk: ?string, ir_ref: ?string}
+     * @return null|array{redacted: bool, ir_sha256: string, ir_storage: int, ir_disk: ?string, ir_ref: ?string, last_seen_month: string}
      */
     public function findMetaBySha256(string $contentSha256): ?array
     {
@@ -247,7 +264,8 @@ final readonly class DocumentIrRepository
 
         $record = DB::connection($this->connection)->selectOne(
             <<<'SQL'
-                SELECT ir_storage, ir_disk, ir_ref, (redacted_at IS NOT NULL) AS is_redacted
+                SELECT ir_sha256, ir_storage, ir_disk, ir_ref, (redacted_at IS NOT NULL) AS is_redacted,
+                       to_char(last_seen_month, 'YYYY-MM-DD') AS last_seen_month
                 FROM intel_document_ir
                 WHERE content_sha256 = ?
                 SQL,
@@ -261,10 +279,35 @@ final readonly class DocumentIrRepository
         $vars = get_object_vars($record);
 
         return [
+            'ir_sha256' => trim(self::asString($vars['ir_sha256'] ?? null)),
             'redacted' => (bool) ($vars['is_redacted'] ?? false),
+            'last_seen_month' => self::asString($vars['last_seen_month'] ?? null),
             'ir_storage' => self::asInt($vars['ir_storage'] ?? null, 1),
             'ir_disk' => is_string($vars['ir_disk'] ?? null) ? $vars['ir_disk'] : null,
             'ir_ref' => is_string($vars['ir_ref'] ?? null) ? $vars['ir_ref'] : null,
+        ];
+    }
+
+    /** @return array{codec:int,length:int,digest:string,data:string}|null */
+    public function slice(string $sha, int $offset, int $length): ?array
+    {
+        $record = DB::connection($this->connection)->selectOne(<<<'SQL'
+            SELECT ir_codec, ir_bytes_compressed, ir_sha256,
+                   substring(ir_zstd_inline FROM ?::integer FOR ?::integer) AS fragment
+            FROM intel_document_ir
+            WHERE content_sha256=? AND redacted_at IS NULL AND pii_state IN (1,2)
+                AND ir_storage=1 AND octet_length(ir_zstd_inline)=ir_bytes_compressed
+            SQL, [$offset + 1, $length, self::normalizeSha256($sha, 'content_sha256')], false);
+        if (! is_object($record)) {
+            return null;
+        }
+        $fields = get_object_vars($record);
+
+        return [
+            'codec' => self::asInt($fields['ir_codec']),
+            'length' => self::asInt($fields['ir_bytes_compressed']),
+            'digest' => self::asString($fields['ir_sha256']),
+            'data' => self::decodeBytea($fields['fragment']) ?? '',
         ];
     }
 
@@ -287,8 +330,8 @@ final readonly class DocumentIrRepository
     }
 
     /**
-     * Атомарный tombstone по 152-ФЗ: выставляет `redacted_at`, обнуляет тело и ссылки,
-     * возвращая прежние координаты S3 для последующего идемпотентного удаления объекта.
+     * Закрываем чтение до обращения к S3. До подтверждения удаления координаты
+     * нужны для повтора, в том числе при потере ответа или падении процесса.
      *
      * @return null|array{ir_storage: int, ir_disk: ?string, ir_ref: ?string, was_redacted: bool}
      */
@@ -307,8 +350,6 @@ final readonly class DocumentIrRepository
                     UPDATE intel_document_ir t
                     SET redacted_at = COALESCE(t.redacted_at, now()),
                         ir_zstd_inline = NULL,
-                        ir_disk = NULL,
-                        ir_ref = NULL,
                         ir_byte_offset = NULL,
                         ir_byte_length = NULL,
                         updated_at = now()
@@ -339,6 +380,15 @@ final readonly class DocumentIrRepository
             'ir_ref' => is_string($vars['ir_ref'] ?? null) ? $vars['ir_ref'] : null,
             'was_redacted' => (bool) ($vars['was_redacted'] ?? false),
         ];
+    }
+
+    public function confirmObjectDeletion(string $sha, string $disk, string $ref): void
+    {
+        DB::connection($this->connection)->update(
+            'UPDATE intel_document_ir SET ir_disk=NULL, ir_ref=NULL, updated_at=now()
+             WHERE content_sha256=? AND redacted_at IS NOT NULL AND ir_disk=? AND ir_ref=?',
+            [self::normalizeSha256($sha, 'content_sha256'), $disk, $ref],
+        );
     }
 
     private static function normalizeSha256(string $value, string $field): string

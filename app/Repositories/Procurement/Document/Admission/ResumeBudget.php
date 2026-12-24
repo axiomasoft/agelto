@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Document\Admission;
 
+use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Document\PrepareWorkspace;
+use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
 use Illuminate\Support\Facades\Config;
 
 /** Each admitted prepare converts one estimated workspace, spool and output into actual reservations. */
@@ -30,6 +32,18 @@ final class ResumeBudget
         (SELECT payload::text::int FROM prc_settings WHERE "group"='document_acquisition' AND name='archive_max_total_mb') AS unpack_mb,
         (SELECT payload::text::int FROM prc_settings WHERE "group"='document_acquisition' AND name='prepare_artifact_max_bytes') AS artifact_bytes,
         SQL;
+
+    /** Preflight only. One full workspace, output, spool and imported members must fit together. */
+    public static function largestArchiveBytes(): int
+    {
+        $policy = app(PreparePolicy::class);
+        $unpacked = ArchiveBudget::resolve()->maxTotalBytes;
+        $workspace = $policy->workspaceBytes(Config::integer('documents.download.max_bytes'),
+            $unpacked, Config::integer('documents.prepare.raster_batch_bytes'));
+
+        return $workspace + 2 * PreparedArtifactPublisher::resolveArtifactMaxBytes($policy)
+            + PrepareWorkspace::SPOOL_PROOF_BYTES + $unpacked;
+    }
 
     /** @return array<string,array{int,int}> Bytes and reservation count by disk. */
     public static function forPending(LedgerRow $row): array

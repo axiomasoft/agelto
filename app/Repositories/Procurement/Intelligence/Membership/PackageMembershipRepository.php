@@ -12,12 +12,16 @@ use App\Guards\Admin\Permissions\Procurement\EstimatePermission;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
+use App\Repositories\Procurement\Estimate\Publication\EstimatePublicationReceipt;
 use App\Repositories\Procurement\Intelligence\Reconcile\PackageReviewRecord;
 use App\Repositories\Procurement\Intelligence\Reconcile\PackageReviewRepository;
+use App\Repositories\Procurement\Intelligence\Regions\RegionReport;
 use App\Repositories\Procurement\Intelligence\Synthesis\IntelSynthesisRepository;
+use App\Services\Procurement\Intelligence\Regions\RegionEstimates;
 use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -386,7 +390,7 @@ final readonly class PackageMembershipRepository
     }
 
     /**
-     * Загружает видимые пользователю основные не-дубль сметы для указанных версий документов (`pgsql`)
+     * Загружает видимые пользователю основные и региональные сметы без дублей для указанных версий документов (`pgsql`)
      * с проверкой `EstimatePermission::View` и `publicPlatform()`.
      *
      * @param  list<int>  $versionIds
@@ -422,9 +426,15 @@ final readonly class PackageMembershipRepository
 
         $rows = $query
             ->publicPlatform()
-            ->primary()
             ->nonDuplicate()
             ->join('prc_document_versions as dv', 'dv.id', '=', 'prc_estimates.document_version_id')
+            ->leftJoin('prc_analysis_runs as regional', static fn (JoinClause $join) => $join
+                ->on('regional.id', '=', 'prc_estimates.analysis_run_id')
+                ->where('regional.analysis_track', RegionEstimates::VERSION))
+            ->where(static fn (Builder $q) => $q->primary()->orWhere(static fn (Builder $child) => $child
+                ->where('regional.run_role', 'candidate')
+                ->whereColumn('regional.basis_run_id', 'dv.current_analysis_run_id')
+                ->whereNull('dv.published_analysis_run_id')))
             ->where('prc_estimates.procurement_id', $procurementId)
             ->whereIn('prc_estimates.document_version_id', $cleanVersionIds)
             ->orderBy('prc_estimates.document_version_id')
@@ -432,6 +442,7 @@ final readonly class PackageMembershipRepository
             ->orderBy('prc_estimates.id')
             ->get([
                 'prc_estimates.id as estimate_id',
+                'regional.id as regional_run',
                 'dv.document_id as document_id',
                 'prc_estimates.document_version_id',
                 'prc_estimates.estimate_number',
@@ -441,6 +452,14 @@ final readonly class PackageMembershipRepository
                 'prc_estimates.passport',
             ]);
 
+        $regional = [];
+        foreach ($rows as $row) {
+            if (is_string($row->getAttribute('regional_run'))) {
+                $regional[$row->document_version_id] = true;
+            }
+        }
+        $ordinals = $regional !== [] && $this->canViewDocuments($actor, $scope)
+            ? $this->regionOrdinals($procurementId, array_keys($regional), $scope) : [];
         $byVersion = [];
         foreach ($rows as $row) {
             if (self::isNonAdditiveEstimatePassport($row->passport?->all())) {
@@ -448,6 +467,14 @@ final readonly class PackageMembershipRepository
             }
 
             $verId = self::reqInt(['v' => $row->getAttribute('document_version_id')], 'v');
+            $ordinal = self::nullableInt(['v' => $row->getAttribute('ordinal')], 'v') ?? 1;
+            $run = $row->getAttribute('regional_run');
+            if (is_string($run)) {
+                if (! isset($ordinals[$run][$ordinal])) {
+                    continue;
+                }
+                $ordinal = $ordinals[$run][$ordinal];
+            }
             $currencyRaw = $row->getAttribute('currency');
             $currency = is_string($currencyRaw) && trim($currencyRaw) !== '' ? strtoupper(trim($currencyRaw)) : 'UNKNOWN';
             $totalAmountRaw = $row->getAttribute('total_amount');
@@ -461,13 +488,62 @@ final readonly class PackageMembershipRepository
                 'document_id' => self::reqInt(['v' => $row->getAttribute('document_id')], 'v'),
                 'document_version_id' => $verId,
                 'estimate_number' => is_string($estimateNumberRaw) && trim($estimateNumberRaw) !== '' ? trim($estimateNumberRaw) : null,
-                'ordinal' => self::nullableInt(['v' => $row->getAttribute('ordinal')], 'v') ?? 1,
+                'ordinal' => $ordinal,
                 'currency' => $currency,
                 'total_amount' => $totalAmount,
             ];
         }
 
         return $byVersion;
+    }
+
+    /**
+     * Номер локален для прогона. Два дочерних прогона с ordinal=1 занимают
+     * разные места в пакете. Пропущенная область не сдвигает следующие.
+     *
+     * @param  list<int>  $versions
+     * @return array<string,array<int,int>>
+     */
+    private function regionOrdinals(int $procurementId, array $versions, ?PackageReadScope $scope): array
+    {
+        $query = $scope?->documents !== null ? clone $scope->documents : Document::query();
+        $documents = $query->publicPlatform()->where('prc_documents.procurement_id', $procurementId)
+            ->whereIn('prc_documents.current_version_id', $versions)
+            ->whereNull('prc_documents.removed_at')->whereNull('prc_documents.deduplicated_by_document_id')
+            ->whereNotExists(static fn (\Illuminate\Database\Query\Builder $q) => $q
+                ->from('prc_procurement_documents as pd')->whereColumn('pd.document_id', 'prc_documents.id')
+                ->where('pd.procurement_id', $procurementId)->whereNotNull('pd.removed_at'))->get();
+        $reports = app(RegionReport::class);
+        $visible = [];
+        $checked = [];
+        foreach ($documents as $document) {
+            $report = $reports->read($document);
+            if ($report === null) {
+                continue;
+            }
+            $ordinal = 0;
+            foreach ($report['regions'] as $region) {
+                if ($region['analyzer'] !== 'estimate') {
+                    continue;
+                }
+                $ordinal++;
+                $run = $region['run'];
+                if ($run !== null && $region['current'] && ($checked[$run] ??= EstimatePublicationReceipt::matches($run))) {
+                    $visible[$report['version']][$run][] = $ordinal;
+                }
+            }
+        }
+        $copies = $reports->copies($procurementId, array_keys($visible));
+        $result = [];
+        foreach (array_diff_key($visible, $copies) as $runs) {
+            foreach ($runs as $run => $ordinals) {
+                foreach ($ordinals as $index => $ordinal) {
+                    $result[$run][$index + 1] = $ordinal;
+                }
+            }
+        }
+
+        return $result;
     }
 
     /**

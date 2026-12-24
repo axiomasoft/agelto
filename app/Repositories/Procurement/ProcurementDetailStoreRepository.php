@@ -16,6 +16,7 @@ use App\Models\Procurement\PurchaseItem;
 use App\Repositories\Procurement\Intelligence\Lots\LotProfileBindingCode;
 use App\Repositories\Procurement\Intelligence\Lots\LotProfileInput;
 use DateTimeImmutable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 
@@ -153,6 +154,34 @@ final readonly class ProcurementDetailStoreRepository
                 'lot_id' => $lotId,
             ],
         );
+    }
+
+    /** @return Collection<int, PurchaseItem> */
+    public function classifierBatch(int $after, int $limit, bool $lock): Collection
+    {
+        $query = PurchaseItem::query()
+            ->where('id', '>', $after)
+            ->whereNotNull('classifier_evidence')
+            ->orderBy('id')
+            ->limit($limit);
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->get(['id', 'classifier_evidence', 'okpd2_ref_id', 'ktru_ref_id']);
+    }
+
+    public function fillClassifierLinks(PurchaseItem $item, ?int $okpd2, ?int $ktru): void
+    {
+        if ($okpd2 !== null && $item->getAttribute('okpd2_ref_id') === null) {
+            $item->setAttribute('okpd2_ref_id', $okpd2);
+        }
+        if ($ktru !== null && $item->getAttribute('ktru_ref_id') === null) {
+            $item->setAttribute('ktru_ref_id', $ktru);
+        }
+        if ($item->isDirty()) {
+            $item->save();
+        }
     }
 
     /**

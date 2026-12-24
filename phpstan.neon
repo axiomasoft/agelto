@@ -3,6 +3,9 @@ includes:
 
 parameters:
     level: max
+    # PHPStan 2.4.1 workers crash with SIGSEGV at the default concurrency on the 28-CPU test host.
+    parallel:
+        maximumNumberOfProcesses: 4
     paths:
         - app
     checkMissingCallableSignature: true

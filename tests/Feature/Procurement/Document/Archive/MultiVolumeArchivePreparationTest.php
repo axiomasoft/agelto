@@ -46,6 +46,7 @@ use App\Repositories\Procurement\Document\BlobRetentionRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\PrepareFinalizer;
 use App\Repositories\Procurement\Document\PrepareSourceRepository;
+use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\PrepareHandler;
@@ -406,6 +407,11 @@ test('AC-2: полные многотомные архивы (RAR4 .rar+.r00, RA
     [$repeatOutcome] = mvPrepRunPrepare($primary['document'], $primary['version'], $primaryWork);
     expect($repeatOutcome)->toBeInstanceOf(StageSucceeded::class)
         ->and(Document::query()->where('parent_document_id', $primary['document']->id)->count())->toBe($childCountBefore);
+    $total = $primary['version']->size_bytes + $companion['version']->size_bytes;
+    config(['documents.backpressure.quarantine_bytes' => $total]);
+    $pressure = app(DocumentBackpressure::class)->snapshot();
+    expect($pressure->quarantineBytes)->toBe($total)
+        ->and($pressure->reason('download'))->toBe('quarantine_full');
 })->with(['rar_part', 'rar_r', 'zip_split']);
 
 test('Негатив: неполный многотомный архив откладывается на 24ч через WaitingReference и затем получает archive_incomplete', function (): void {

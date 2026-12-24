@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Passive sampler for make core-test-load. No call to make, no project selection.
+set -euo pipefail
+[[ $(docker context show) == default && -z ${DOCKER_HOST:-} ]]
+case "${1:-}" in
+    --once) samples=1 ;;
+    "") samples=250 ;;
+    *) echo 'Usage: docker/tests/observe-core-load [--once]' >&2; exit 2 ;;
+esac
+for service in core-postgres core-redis app; do
+    container="agelto_core_test-$service-1"
+    [[ $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$container") == agelto_core_test ]]
+    [[ $(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$container") == "$service" ]]
+done
+snapshot() {
+    local db redis app
+    db=$(docker exec -e PGOPTIONS='-cdefault_transaction_read_only=on -cstatement_timeout=2500' \
+        agelto_core_test-core-postgres-1 psql -XAt -F, -v ON_ERROR_STOP=1 -U core_test -d agelto_test -c "
+            SELECT pg_database_size(current_database()), pg_wal_lsn_diff(pg_current_wal_insert_lsn(),'0/0'),
+                count(*), count(*) FILTER (WHERE state='succeeded'), (SELECT count(*) FROM prc_process_transitions)
+            FROM prc_process_work") || return 1
+    redis=$(docker exec agelto_core_test-core-redis-1 redis-cli info | tr -d '\r' |
+        awk -F: '$1=="used_memory"{m=$2} $1=="aof_enabled"{a=$2} END{print m "," a}') || return 1
+    app=$(docker exec agelto_core_test-app-1 sh -ec '
+        cat /sys/fs/cgroup/memory.current
+        grep "^usage_usec " /sys/fs/cgroup/cpu.stat | cut -d" " -f2
+        du -sk storage/logs | cut -f1' | paste -sd,) || return 1
+    [[ $db,$redis,$app =~ ^[0-9]+(,[0-9]+){9}$ ]] || return 1
+    echo "$(date -u +%FT%TZ),$db,$redis,$app"
+}
+echo 'utc,db_bytes,wal_lsn,total,succeeded,transitions,redis_bytes,aof_enabled,app_memory_bytes,app_cpu_usec,logs_kib'
+for ((n=1; n<=samples; n++)); do
+    if ! snapshot; then
+        echo "Missing sample $n (the isolated rig may be resetting)" >&2
+        if ((samples == 1)); then exit 1; fi
+    fi
+    if ((n < samples)); then sleep 10; fi
+done

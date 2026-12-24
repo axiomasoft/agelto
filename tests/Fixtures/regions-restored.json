@@ -1,0 +1,52 @@
+{
+  "database": "intel_universal_restored",
+  "source_absent": true,
+  "rows": [
+    {
+      "ir_ref": null,
+      "ir_disk": null,
+      "ir_codec": 1,
+      "ir_schema": "document-ir/1",
+      "ir_sha256": "6a3b36d6c71cf075077d4ed91731cce1621582baedabb4aa5b45f4834f59fc42",
+      "pii_state": 1,
+      "compressed": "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",
+      "ir_storage": 1,
+      "kind_flags": 2,
+      "source_ext": "xlsx",
+      "ocr_quality": 1,
+      "redacted_at": null,
+      "ir_bytes_raw": 8558,
+      "outline_json": "[{\"kind\": \"grid\", \"rows\": 1, \"title\": \"Лист 1\", \"kind_hint\": null, \"noise_hint\": null, \"part_index\": 0}, {\"kind\": \"grid\", \"rows\": 8, \"title\": \"Требования\", \"kind_hint\": \"tech_spec\", \"noise_hint\": null, \"part_index\": 1}, {\"kind\": \"grid\", \"rows\": 12, \"title\": \"Сметы\", \"kind_hint\": \"estimate\", \"noise_hint\": null, \"part_index\": 2}, {\"kind\": \"grid\", \"rows\": 6, \"title\": \"График\", \"kind_hint\": null, \"noise_hint\": null, \"part_index\": 3}]",
+      "content_sha256": "8601f359eee37c8749abb9d19e8aabe9fcf7de23306dfa4ceb5bcf6cd16134f6",
+      "ir_byte_length": null,
+      "ir_byte_offset": null,
+      "builder_version": "ir-builder/1.4",
+      "redactor_version": 1,
+      "ir_bytes_compressed": 2872,
+      "structural_fingerprint": "1ee12e6cacb2310d0dfe32fd5c0309082d3075bd6a764dfee3f0f45454bd839b"
+    },
+    {
+      "ir_ref": null,
+      "ir_disk": null,
+      "ir_codec": 1,
+      "ir_schema": "document-ir/1",
+      "ir_sha256": "1c8e0ebe632e7d9a1d2f1f13278189cc1602e8b5098b3fc2e8b8d39508fed4a5",
+      "pii_state": 1,
+      "compressed": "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",
+      "ir_storage": 1,
+      "kind_flags": 1,
+      "source_ext": "pdf",
+      "ocr_quality": 1,
+      "redacted_at": null,
+      "ir_bytes_raw": 3381,
+      "outline_json": "[{\"kind\": \"flow\", \"title\": \"Страница 1\", \"blocks\": 8, \"kind_hint\": \"estimate\", \"noise_hint\": null, \"part_index\": 0}, {\"kind\": \"flow\", \"title\": \"Страница 2\", \"blocks\": 3, \"kind_hint\": null, \"noise_hint\": null, \"part_index\": 1}]",
+      "content_sha256": "eecc1f5cc935dc768b30c37dac3557f3ed97982e8c9b053d887cea268e0b3010",
+      "ir_byte_length": null,
+      "ir_byte_offset": null,
+      "builder_version": "ir-builder/1.4",
+      "redactor_version": 1,
+      "ir_bytes_compressed": 1835,
+      "structural_fingerprint": "39c8f40c7006a0b670cca9f74ff5416632ac9310b17b20307d913f33f86f22f8"
+    }
+  ]
+}

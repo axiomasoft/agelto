@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# Manual collection only. First run owns the pause. Additional runs never change global controls.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+export LC_ALL=C
+usage() {
+    cat >&2 <<'USAGE'
+AGELTO_INSTANCE=name scripts/ops/local-run MODE --platform=CODE --profile=ID
+  --kind=archive --from=YYYY-MM-DD --to=YYYY-MM-DD --expect-profile-version=N
+  --command-id=UUID --user=EMAIL_OR_ID [--browsehub-acks=N]
+MODE: --check | --check-ready | --rehearse VERSION | --start VERSION | --check-add | --add VERSION
+USAGE
+    exit 2
+}
+refuse() { echo "$1" >&2; exit 1; }
+positive() { [[ $1 =~ ^[1-9][0-9]{0,17}$ ]]; }
+calendar_day() {
+    [[ $1 =~ ^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$ ]] && [[ $(date -u -d "$1" +%F) == "$1" ]]
+}
+mode=${1:-}
+expected=
+case "$mode" in
+    --check|--check-ready|--check-add) shift ;;
+    --rehearse|--start|--add)
+        expected=${2:-}
+        positive "$expected" || usage
+        shift 2 ;;
+    *) usage ;;
+esac
+declare -A options=()
+for arg in "$@"; do
+    [[ $arg =~ ^--(profile|platform|kind|from|to|expect-profile-version|command-id|user|browsehub-acks|preset|refresh-worker)=(.+)$ ]] || usage
+    key=${BASH_REMATCH[1]}
+    [[ -z ${options[$key]+set} ]] || usage
+    options[$key]=${BASH_REMATCH[2]}
+done
+profile=${options[profile]:-}
+platform=${options[platform]:-}
+kind=${options[kind]:-}
+revision=${options[expect-profile-version]:-}
+from=${options[from]:-}
+to=${options[to]:-}
+command_id=${options[command-id]:-}
+operator=${options[user]:-}
+acks=${options[browsehub-acks]:-}
+preset=${options[preset]:-}
+refresh=${options[refresh-worker]:-no}
+positive "$profile" || usage
+positive "$revision" || usage
+calendar_day "$from" || usage
+calendar_day "$to" || usage
+[[ $to > "$from" || $to == "$from" ]] || usage
+[[ $platform =~ ^[a-z][a-z0-9_]{0,31}$ && $kind == archive ]] || usage
+[[ $command_id =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || usage
+[[ $operator =~ ^[[:alnum:]_.+%-]+@[[:alnum:]_.-]+$ ]] || positive "$operator" || usage
+[[ -z $acks ]] || positive "$acks" || usage
+[[ -z $preset || $preset =~ ^[a-z][a-z0-9_-]*$ ]] || usage
+[[ $refresh == no || ( $refresh == yes && -n $acks ) ]] || usage
+[[ ${AGELTO_INSTANCE:-} =~ ^[a-z][a-z0-9_-]{0,47}$ && -f local/$AGELTO_INSTANCE/.env ]] || usage
+case "$AGELTO_INSTANCE" in dev|prod|production|core_test|cd) usage ;; esac
+[[ $(docker context show) == default && -z ${DOCKER_HOST:-} ]] || refuse 'Допустим только локальный Docker.'
+exec 9>>"local/$AGELTO_INSTANCE/first-run.lock"
+flock -n 9 || refuse 'Другой запуск уже удерживает блокировку.'
+run_app() { scripts/ops/local-stack exec -T app php "$@"; }
+read_sql() { scripts/ops/local-stack read-sql "$1"; }
+
+initial=paused
+history="NOT EXISTS (SELECT FROM prc_process_runs)
+    AND NOT EXISTS (SELECT FROM prc_process_work)
+    AND NOT EXISTS (SELECT FROM bh_tasks)
+    AND NOT EXISTS (SELECT FROM prc_procurements)
+    AND NOT EXISTS (SELECT FROM prc_documents)"
+if [[ $mode == --add || $mode == --check-add ]]; then
+    initial=enabled
+    [[ $refresh == no && -z $preset ]] || usage
+    # Admit one new profile only into a known history of manual archive runs.
+    # Never resume an existing run, allocate twice under a new key, or mix with automated runs.
+    history="EXISTS (SELECT FROM prc_process_runs)
+        AND NOT EXISTS (
+            SELECT FROM prc_process_runs r LEFT JOIN prc_crawl_runs c ON c.process_run_id=r.id
+            WHERE r.profile_id IS NULL OR r.profile_id=$profile OR r.kind<>'manual'
+            OR r.trigger_key IS NULL OR r.trigger_key='manual:$command_id'
+            OR r.trigger_key !~ '^manual:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+            OR c.listing_kind IS DISTINCT FROM 'archive'
+            OR r.cancel_requested_at IS NOT NULL OR r.discovery_outcome NOT IN ('collecting','complete'))
+        AND NOT EXISTS (SELECT FROM prc_process_runs GROUP BY profile_id HAVING count(*)>1)"
+fi
+
+# All interpolated values above and below are validated integers, UUIDs or platform codes.
+run_version() {
+    read_sql "SELECT control_version FROM prc_control_scopes
+        WHERE scope_key='acquisition' AND desired_mode='$1'
+        AND (SELECT count(*) FROM prc_control_scopes WHERE scope_key IN ('documents','monitoring') AND desired_mode='paused')=2
+        AND (SELECT payload::text FROM prc_settings WHERE name='auto_analysis_enabled')='false'
+        AND EXISTS (SELECT FROM prc_crawlers c JOIN prc_registries r ON r.id=c.registry_id
+            JOIN prc_platforms p ON p.id=r.platform_id WHERE c.id=$profile AND c.profile_version=$revision
+            AND c.is_active AND c.listing_kind='$kind' AND p.code='$platform')
+        AND $history"
+}
+ack_count() {
+    read_sql "SELECT count(*) FROM bh_profile_bindings b JOIN bh_workstations w ON w.id=b.workstation_id
+        WHERE b.namespace='$platform' AND w.enabled AND b.apply_status='applied'
+        AND b.desired_generation=b.applied_generation AND b.metadata->>'desired_running'='true'
+        AND least(b.last_seen_at,w.last_seen_at)>now()-interval '4 minutes'
+        AND b.last_seen_at IS NOT NULL AND w.last_seen_at IS NOT NULL"
+}
+version=$(run_version "$initial")
+positive "$version" || refuse 'Проверьте профиль, паузы, настройки автоматизации и историю запусков.'
+echo "acquisition $initial v$version, documents and monitoring paused, automation off"
+[[ -z $expected || $version == "$expected" ]] || refuse 'Версия режима acquisition изменилась.'
+run_app artisan app:readiness
+run_app artisan ops:budget audit
+plan=(artisan process:run "$profile" "--kind=$kind" "--from=$from" "--to=$to"
+      "--expect-profile-version=$revision" "--command-id=$command_id")
+preview=$(run_app "${plan[@]}" --preview)
+echo "$preview"
+jq -es --arg profile "$profile" --arg revision "$revision" --arg kind "$kind" --arg from "$from" --arg to "$to" '
+    length == 1 and (.[0] | (.profile_id|tostring) == $profile and (.profile_version|tostring) == $revision
+    and .kind == $kind and .from == $from and .to == $to and .has_continuation == false
+    and (.planned_windows|type) == "number" and .planned_windows > 0)
+' <<<"$preview" >/dev/null || refuse 'Предварительный план неполон или расходится с запрошенными параметрами.'
+
+preflight=(scripts/ops/procurement-preflight.php --annual --collection "--profile=$profile"
+    "--platform=$platform" "--kind=$kind" "--from=$from" "--to=$to" "--expect-profile-version=$revision"
+    "--operator=$operator")
+if [[ -n $preset ]]; then preflight+=("--preset=$preset"); fi
+if [[ -n $acks ]]; then
+    preflight+=("--browsehub-acks=$acks")
+    if [[ $refresh == yes ]]; then systemctl --user is-active --quiet browsehub-worker.service; fi
+    count=$(ack_count)
+    echo "Recent BrowseHub ACK $count/$acks"
+fi
+if [[ $mode == --check ]]; then
+    echo 'Проверены состояние и план. Для сверки образов и предпусковых условий используйте --check-ready.'
+    exit 0
+fi
+scripts/ops/local-verify
+if [[ $initial == paused ]]; then
+    run_app "${preflight[@]}" --paused
+    if [[ $mode == --check-ready ]]; then
+        [[ $(run_version paused) == "$version" ]] || refuse 'Во время проверки изменились условия запуска.'
+        echo 'Проверка на паузе завершена.'
+        if [[ -n $acks ]]; then echo 'Свежие подтверждения BrowseHub проверяются перед запуском.'; fi
+        exit 0
+    fi
+fi
+if [[ -n $acks && $count != "$acks" && $refresh == yes ]]; then
+    systemctl --user restart browsehub-worker.service
+    for ((i=0; i<30; i++)); do
+        if [[ $(ack_count) == "$acks" ]]; then break; fi
+        sleep 2
+    done
+fi
+[[ -z $acks || $(ack_count) == "$acks" ]] || refuse 'Нет нужного числа свежих подтверждений BrowseHub.'
+[[ $(run_version "$initial") == "$version" ]] || refuse 'Изменились условия запуска.'
+
+restore_pause() {
+    local status=$?
+    trap - EXIT
+    # Lost CLI replies are ambiguous. Restore only our own confirmed transition.
+    local owner
+    owner=$(read_sql "SELECT count(*) FROM prc_control_scopes WHERE scope_key='acquisition'
+        AND desired_mode='enabled' AND control_version=$version AND change_reason='$reason'") \
+        || refuse 'Не удалось прочитать режим acquisition. Проверьте панель.'
+    if [[ $owner == 1 ]]; then
+        run_app artisan process:control pause acquisition "--user=$operator" \
+            "--expected=$version" "--reason=Завершение проверки или ошибка запуска $platform, профиль $profile" \
+            || refuse 'Не удалось вернуть паузу acquisition. Проверьте панель.'
+    else
+        refuse 'Состояние acquisition изменилось или пауза не снята. Проверьте панель.'
+    fi
+    exit "$status"
+}
+if [[ $initial == paused ]]; then
+    reason="Проверка перед запуском $platform, профиль $profile, команда $command_id"
+    version=$((version+1))
+    trap restore_pause EXIT
+    run_app artisan process:control resume acquisition "--user=$operator" \
+        "--expected=$expected" "--reason=$reason"
+fi
+run_app "${preflight[@]}"
+[[ $(run_version enabled) == "$version" ]] || refuse 'Во время проверки изменились условия запуска.'
+if [[ $mode == --start || $mode == --add ]]; then
+    run_app "${plan[@]}" "--user=$operator" "--collection-version=$version"
+    # A successful CLI exit alone does not prove that this request reached the ledger.
+    committed=$(read_sql "SELECT count(*) FROM prc_process_runs r JOIN prc_crawl_runs c ON c.process_run_id=r.id
+        WHERE r.trigger_key='manual:$command_id' AND r.kind='manual'
+        AND r.profile_id=$profile AND c.listing_kind='$kind'")
+    [[ $committed == 1 ]] || refuse "Команда $command_id не подтверждена. До повтора проверьте историю запусков."
+    trap - EXIT
+fi

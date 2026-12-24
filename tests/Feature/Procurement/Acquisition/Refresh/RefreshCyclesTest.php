@@ -141,16 +141,27 @@ test('частичная XML-карточка и статус публикуют
         '<epNotificationEF2020><commonInfo><purchaseNumber>0338200009125000001</purchaseNumber>'
         .'<purchaseObjectInfo>XML title</purchaseObjectInfo>'.$content.'</epNotificationEF2020>', 'application/xml',
     ));
+    $detailXml = static fn (string $identity): TransportSucceeded => $xml(
+        '<docType>epNotificationEF2020</docType></commonInfo><maxPrice>750000.00</maxPrice>'
+        .'<ETP><name>New ETP</name></ETP><purchaseResponsibleInfo><responsibleOrgInfo>'
+        .'<fullName>Placer</fullName>'.$identity.'</responsibleOrgInfo></purchaseResponsibleInfo>',
+    );
     $outbound = new RecordingOutbound([
-        $xml('<docType>epNotificationEF2020</docType></commonInfo><maxPrice>750000.00</maxPrice>'
-            .'<ETP><name>New ETP</name></ETP><purchaseResponsibleInfo><responsibleOrgInfo>'
-            .'<fullName>Placer</fullName></responsibleOrgInfo></purchaseResponsibleInfo>'),
+        $detailXml('<regNum>03382000091</regNum>'),
         $xml('<purchaseStage>Работа комиссии</purchaseStage></commonInfo>'),
     ]);
     config()->set('platforms.eis.detail_transport', 'http');
     config()->set('platforms.eis.detail_source_mode', 'xml');
     $details = new EisDetailSource(new EisPolicy(config()), $routes, app(EisDetailParser::class), $outbound, ProcessUuid::random());
     $contexts = app(ExecutionContextFactory::class);
+    // A name alone is not a usable party identity, even on a partial refresh.
+    $unidentified = new EisDetailSource(new EisPolicy(config()), $routes, app(EisDetailParser::class),
+        new RecordingOutbound([$detailXml('')]), ProcessUuid::random());
+    $incomplete = $unidentified->fetchPart($f['request'], 'common-info', $contexts->open($detailLease));
+    expect($incomplete)->toBeInstanceOf(DetailFetched::class)
+        ->and($incomplete->snapshot->complete())->toBeFalse()
+        ->and(fn () => new DetailResult($incomplete->snapshot, new DetailProgress, SnapshotConsistency::BoundedRevalidated, new DateTimeImmutable))
+        ->toThrow(InvalidArgumentException::class, 'Unpublishable detail snapshot.');
     $partial = $details->fetchPart($f['request'], 'common-info', $contexts->open($detailLease));
     expect($partial)->toBeInstanceOf(DetailFetched::class);
     $detail = new StageSucceeded(new DetailResult($partial->snapshot, new DetailProgress, SnapshotConsistency::BoundedRevalidated, new DateTimeImmutable));

@@ -78,7 +78,7 @@ final readonly class RepresentationWriter
             ? $attributes['disk']
             : (is_string($configuredDisk) && $configuredDisk !== '' ? $configuredDisk : 'documents');
 
-        $reservation = $this->capacity->reserveStoredUpload(disk: $diskName, sizeBytes: $sizeBytes);
+        $reservation = $this->capacity->reserveStoredUpload(disk: $diskName, sizeBytes: $sizeBytes, prepareOutput: true);
 
         try {
             $upload = $this->blobs->put(

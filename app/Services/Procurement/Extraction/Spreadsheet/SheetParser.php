@@ -40,7 +40,7 @@ final readonly class SheetParser
     }
 
     /**
-     * @param  list<array{excel_row: int, cells: list<string>}>  $rows
+     * @param  list<array{excel_row: int, cells: list<string>, merge_anchors?:array<int,int>}>  $rows
      * @return array{
      *     sheet_name: string,
      *     sheet_number: int,
@@ -118,6 +118,15 @@ final readonly class SheetParser
             }
 
             $sheetGrid = $detected['grid'];
+            if ($sheetGrid === 'act') {
+                $estimateType = EstimateType::Act;
+            } elseif ($sheetGrid === 'summary' || $sheetGrid === 'ks3') {
+                $estimateType = $sheetGrid === 'ks3' ? EstimateType::SummaryCertificate : EstimateType::SummaryEstimate;
+                $labels = implode(' ', array_merge(...$detected['header_rows']));
+                $unitScaleRub = preg_match('/тыс\.?\s*руб/iu', $labels) ? 1000 : 1;
+            } elseif ($sheetGrid === 'quantities') {
+                $estimateType = EstimateType::BillOfQuantities;
+            }
             $formVariant = $detected['form_variant'];
             $calcMethod = $detected['calc_method'];
             $columns = $detected['columns'];
@@ -143,6 +152,7 @@ final readonly class SheetParser
         $sourceRowStart = null;
         $sourceRowEnd = null;
         $processedDataRows = 0;
+        $summary = false;
 
         for ($i = $dataStartPosition; $i < count($rows); $i++) {
             $processedDataRows++;
@@ -162,10 +172,38 @@ final readonly class SheetParser
 
             $inTotalsBlock = $inStrictTotalsBlock
                 || ($dataEndZeroRow !== null && $zeroRow > $dataEndZeroRow);
+            // В автономном режиме границы концевика нет в карте колонок.
+            // Ограничиваем её явной шапкой итогов и строками без реквизитов работы.
+            if ($mappedSheet === null) {
+                $title = CellValue::cellAt($cells, $columns->name);
+                $position = CellValue::cellAt($cells, $columns->position_no);
+                $code = CellValue::cellAt($cells, $columns->code);
+                $heading = trim($position.' '.$code.' '.$title);
+                $marker = preg_match('/^итоги\s+по\s+(?:смете|акту|(?:под)?разделу|главе)\b/iu', $heading) === 1;
+                $summary = $marker || ($summary && $position === '' && $code === ''
+                    && CellValue::cellAt($cells, $columns->unit) === ''
+                    && preg_match('/^(?:раздел|подраздел|глава)\b/iu', $title) !== 1);
+                if ($summary && CellValue::cellAt($cells, $columns->quantity) !== '') {
+                    // Не принимать трудозатраты из справочного блока за новую работу или сумму.
+                    $state->unparsedRowIndexes[] = $excelRow;
+
+                    continue;
+                }
+                // У РИМ расшифровка подытога часто не имеет отдельного заголовка.
+                // Следующую работу даже без номера отличают единица, количество или цена.
+                $unit = CellValue::cellAt($cells, $columns->unit);
+                $state->rimSummary = $state->rimSummary && $position === '' && $code === ''
+                    && ($unit === '' || $unit === $title)
+                    && CellValue::cellAt($cells, $columns->quantity) === ''
+                    && CellValue::cellAt($cells, $columns->unit_price_curr) === ''
+                    && CellValue::cellAt($cells, $columns->unit_price_base) === ''
+                    && preg_match('/^(?:раздел|подраздел|глава)\b/iu', $title) !== 1;
+                $inTotalsBlock = $summary || $state->rimSummary;
+            }
             $sourceRowStart ??= $excelRow;
             $sourceRowEnd = $excelRow;
 
-            $this->dataRows->consume(new EstimateRow($context, $excelRow, $cells, $inTotalsBlock), $state);
+            $this->dataRows->consume(new EstimateRow($context, $excelRow, $cells, $inTotalsBlock, $row['merge_anchors'] ?? []), $state);
         }
 
         $this->arithmetic->validate($context, $state);

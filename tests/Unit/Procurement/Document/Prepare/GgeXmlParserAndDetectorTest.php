@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Services\Procurement\Extraction\Tracks\Native\GgeEstimateMapper;
 use App\Services\Procurement\Prepare\Gge\GgeXmlParser;
 use App\Services\Procurement\Prepare\NativeEstimateFormatDetector;
 
@@ -438,5 +439,63 @@ XML;
     } finally {
         unlink($path102);
         unlink($path402);
+    }
+});
+
+test('единственный Material с собственным номером в Item сохраняется как самостоятельная позиция ГГЭ', function (): void {
+    // Синтетическая геометрия 37803. В четырёх файлах свой номер и цена есть у 134 таких материалов.
+    $xml = <<<'XML'
+<Construction xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="LocalEstimateBaseIndexMethod.xsd">
+  <Section Num="1" Name="Стенд">
+    <Item><Cost Num="7" Name="Монтаж"><Resources><Material Name="Клей" Quantity="3"/></Resources></Cost></Item>
+    <Item><IsReturnMat>0</IsReturnMat><Material>
+      <Num>8</Num><Code>M-01</Code><Name>Блок</Name><Unit>шт</Unit><Consumption>2.5</Consumption>
+      <PricePerUnitCur>12</PricePerUnitCur><PriceTotalCur>30</PriceTotalCur>
+      <PricePerUnitBase>4</PricePerUnitBase><PriceTotalBase>10</PriceTotalBase>
+    </Material><Totals><Materials>30</Materials></Totals></Item>
+    <Item><Material Num="9" Name="Возврат" Consumption="-2" PriceTotalCur="-10"/><IsReturnMat>1</IsReturnMat></Item>
+    <Item Name="Работа"><Material Num="10" Name="Деталь" Consumption="7" PriceTotalCur="20"/></Item>
+    <Item><Material Num="11" Name="Песок"/><Material Num="12" Name="Цемент"/></Item>
+  </Section>
+</Construction>
+XML;
+    $path = nativeEstimateFile($xml);
+    try {
+        $payload = (new GgeXmlParser)->parse($path);
+        $items = $payload['items'];
+        expect($items)->toHaveCount(5)
+            ->and($items[0]['resources'][0]['name'])->toBe('Клей')
+            ->and($items[1])->toMatchArray(['num' => '8', 'code' => 'M-01', 'name' => 'Блок', 'unit' => 'шт',
+                'quantity' => '2.5', 'price_cur' => '30', 'price_base' => '10', 'resources' => []])
+            ->and($items[2])->toMatchArray(['name' => 'Возврат', 'price_cur' => '-10', 'is_deductible' => true])
+            ->and($items[3]['name'])->toBe('Работа')
+            ->and($items[3]['resources'])->toHaveCount(1)
+            ->and($items[4]['resources'])->toHaveCount(2);
+        $mapped = (new GgeEstimateMapper)->map($payload, [], null);
+        $block = collect($mapped['rows'])->firstWhere('code', 'M-01');
+        expect($block)->toMatchArray(['source_position_number' => '8', 'name' => 'Блок', 'total_price_curr' => '30.00', 'resources' => []])
+            ->and(bccomp($block['unit_price_curr'], '12', 6))->toBe(0);
+    } finally {
+        unlink($path);
+    }
+});
+
+test('у самостоятельного материала цена единицы не вытесняет напечатанную сумму и знак возврата', function (): void {
+    $path = nativeEstimateFile(gzdecode(file_get_contents(resource_path('corpus/common/sources/MAT-GGE-001.gge.gz'))));
+    try {
+        $payload = (new GgeXmlParser)->parse($path);
+        expect($payload['items'])->toHaveCount(2);
+        $mapped = (new GgeEstimateMapper)->map($payload, [], null);
+        foreach ([['Л-1', '1.25', '3.13', false], ['Л-2', '-0.25', '-0.63', true]] as $i => [$code, $qty, $total, $returned]) {
+            $item = $payload['items'][$i];
+            expect($item)->toMatchArray(['code' => $code, 'quantity' => $qty, 'price_per_unit_cur' => '2.50',
+                'price_cur' => $total, 'is_deductible' => $returned, 'resources' => []]);
+            $row = collect($mapped['rows'])->firstWhere('code', $code);
+            expect($row['total_price_curr'])->toBe($total)
+                ->and(bccomp($row['unit_price_curr'], '2.50', 6))->toBe(0)
+                ->and(bcround(bcmul($qty, $row['unit_price_curr'], 8), 2))->toBe($total);
+        }
+    } finally {
+        unlink($path);
     }
 });

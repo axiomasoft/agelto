@@ -324,7 +324,8 @@ final readonly class CommonInfoParser
                 $quantity = CardDomHelper::normalizeAmount($cellAt(4));
                 $extraInfo = $cells->length > 5 ? $cellAt(5) : '';
 
-                $okpd2Code = $this->extractFirstClassifierCode($okpd2Cell);
+                $okpd2Code = preg_match_all('/\b\d{2}(?:\.\d{1,3}){1,3}\b/u', $okpd2Cell, $matches) === 1
+                    ? ($matches[0][0] ?? null) : null;
                 $okvedCode = $this->extractFirstClassifierCode($okvedCell);
                 $okpd2FromItems ??= $okpd2Code;
                 $okvedFromItems ??= $okvedCode;
@@ -350,6 +351,7 @@ final readonly class CommonInfoParser
                     totalCost: null,
                     lotNumber: $lotNumber,
                     lotGuid: $lotGuid,
+                    classifierFields: ['notice223.okpd2' => [$okpd2Cell], 'notice223.okved' => [$okvedCell]],
                 );
             }
         }
@@ -752,6 +754,7 @@ final readonly class CommonInfoParser
      *     scheme: string,
      *     okpd2: string|null,
      *     ktru: string|null,
+     *     classifierCell: list<string>,
      *     unit: string|null,
      *     quantity: string|null,
      *     unitPrice: string|null,
@@ -826,6 +829,7 @@ final readonly class CommonInfoParser
      *     scheme: string,
      *     okpd2: string|null,
      *     ktru: string|null,
+     *     classifierCell: list<string>,
      *     unit: string|null,
      *     quantity: string|null,
      *     unitPrice: string|null,
@@ -848,7 +852,12 @@ final readonly class CommonInfoParser
                 $reservedPositions[$explicitPosition] = true;
             }
         }
-        [$okpd2Code, $ktruCode] = CardDomHelper::splitClassifierCode(trim($cells->eq(1)->text()));
+        $cell = $cells->eq(1)->getNode(0);
+        if (! $cell instanceof \DOMElement) {
+            return null;
+        }
+        $classifierCell = CardDomHelper::extractCellLines($cell);
+        [$okpd2Code, $ktruCode] = CardDomHelper::splitClassifierCode(implode(' ', $classifierCell));
 
         return [
             'explicitPosition' => $explicitPosition,
@@ -857,6 +866,7 @@ final readonly class CommonInfoParser
             'scheme' => CardDomHelper::classifierScheme(okpd2Code: $okpd2Code, ktruCode: $ktruCode),
             'okpd2' => $okpd2Code,
             'ktru' => $ktruCode,
+            'classifierCell' => $classifierCell,
             'unit' => $expectedColumns === 5 ? null : (trim($cells->eq(3)->text()) ?: null),
             'quantity' => match ($expectedColumns) {
                 5 => CardDomHelper::normalizeAmount(trim($cells->eq(3)->text())),
@@ -892,6 +902,7 @@ final readonly class CommonInfoParser
      *     scheme: string,
      *     okpd2: string|null,
      *     ktru: string|null,
+     *     classifierCell: list<string>,
      *     unit: string|null,
      *     quantity: string|null,
      *     unitPrice: string|null,
@@ -937,6 +948,7 @@ final readonly class CommonInfoParser
      *     scheme: string,
      *     okpd2: string|null,
      *     ktru: string|null,
+     *     classifierCell: list<string>,
      *     unit: string|null,
      *     quantity: string|null,
      *     unitPrice: string|null,
@@ -964,6 +976,7 @@ final readonly class CommonInfoParser
                 classifierScheme: $row['scheme'],
                 classifierCodeOkpd2: $row['okpd2'],
                 classifierCodeKtru: $row['ktru'],
+                classifierFields: ['common-info.positionKTRU.code' => $row['classifierCell']],
                 unit: $row['unit'],
                 quantity: $row['quantity'],
                 unitPrice: $row['unitPrice'],

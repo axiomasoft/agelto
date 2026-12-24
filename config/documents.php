@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Enums\Procurement\Document\StorageDomainKey;
 
+$retentionPlatforms = env('BLOB_RETENTION_PLATFORMS');
 $documentsDisk = env('DOCUMENTS_DISK', 's3');
 
 return [
@@ -19,6 +20,7 @@ return [
     'disk' => $documentsDisk,
     'backpressure' => [
         // Enable only after shadow comparison. Keep disk protection on during depth rollback.
+        'require_consumers' => true,
         'shadow' => env('DOCUMENTS_SHADOW_ADMISSION', false),
         'classified' => env('DOCUMENTS_CLASSIFIED_DEPTH', false),
         'guard_disk' => env('DOCUMENTS_GUARD_DISK', false),
@@ -42,9 +44,12 @@ return [
         'max_prepared' => filter_var(env('DOCUMENTS_MAX_PENDING_PREPARED', 256), FILTER_VALIDATE_INT),
         'download_bytes' => filter_var(env('DOCUMENTS_DOWNLOAD_STOP_BYTES', 0), FILTER_VALIDATE_INT),
         'prepare_bytes' => filter_var(env('DOCUMENTS_PREPARE_STOP_BYTES', 0), FILTER_VALIDATE_INT),
+        'quarantine_bytes' => filter_var(env('DOCUMENTS_QUARANTINE_STOP_BYTES', 0), FILTER_VALIDATE_INT),
     ],
     'retention' => [
-        'platform' => 'eis',
+        // Null preserves the single-source installation. Empty or malformed input must never opt in.
+        'platforms' => $retentionPlatforms === null ? null : (is_string($retentionPlatforms)
+            ? array_map(trim(...), explode(',', $retentionPlatforms)) : []),
         'enabled' => env('BLOB_RETENTION_ENABLED', false),
         'policy' => env('BLOB_RETENTION_POLICY', 'combined'),
         'after_analysis_hours' => filter_var(env('BLOB_RETENTION_AFTER_ANALYSIS_HOURS', 24), FILTER_VALIDATE_INT),
@@ -52,12 +57,6 @@ return [
         'representation_days' => filter_var(env('DOCUMENT_REPRESENTATION_TTL_DAYS', 7), FILTER_VALIDATE_INT),
     ],
     'fallback_disks' => [],
-    'allowed_hosts' => [
-        'zakupki.gov.ru',
-        'filestore.zakupki.gov.ru',
-        'epz.zakupki.gov.ru',
-        'storage.zakupki.gov.ru',
-    ],
     'signature_bytes' => 8192,
     'inspection_max_bytes' => 268435456,
     'temporary_stale_seconds' => 86400,

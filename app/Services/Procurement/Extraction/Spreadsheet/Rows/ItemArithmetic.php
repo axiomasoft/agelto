@@ -33,13 +33,17 @@ final readonly class ItemArithmetic
             $targets = [$item['total_price_curr']];
             if (isset($item['total_anchor'], $item['total_price_curr'])) {
                 $additions = bcadd($item['nr_amount'] ?? '0', $item['sp_amount'] ?? '0', 6);
+                $extra = $state->resourcesAfterDirectCosts[$item['row']] ?? null;
+                if ($extra !== null) {
+                    $additions = bcadd($additions, $extra, 6);
+                }
                 $pz = $item['direct_costs_curr'] ?? null;
                 if ($pz !== null && ! $this->withinLineTolerance(bcadd($pz, $additions, 6), $item['total_price_curr'], $unitScaleRub)) {
                     $reason ??= 'arithmetic_mismatch';
                 }
                 // Графа цены единицы может относиться к прямым затратам или ко всей позиции.
                 // Не теряем проверку количества, даже если итог вынесен на отдельную строку.
-                if (isset($item['nr_amount']) || isset($item['sp_amount'])) {
+                if ($extra !== null || isset($item['nr_amount']) || isset($item['sp_amount'])) {
                     $targets[] = $pz ?? bcsub($item['total_price_curr'], $additions, 6);
                 }
             }

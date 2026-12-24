@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Intelligence\Ir;
 
+use App\Dto\Procurement\Document\Prepare\ExpandedArchiveResult;
 use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
+use App\Dto\Procurement\Document\Prepare\ReusedPreparedDocument;
+use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Models\Procurement\Document\DocumentVersion;
+use App\Repositories\Procurement\Intelligence\Ir\DocumentIrIssues;
+use App\Services\Procurement\Prepare\Archive\ZipInventory;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -84,16 +89,26 @@ final readonly class DocumentIrPublisher
             ? $version->extension
             : (string) pathinfo($version->filename, PATHINFO_EXTENSION);
 
-        $task = function () use ($contentSha256, $sourceExt, $prepared): void {
+        $task = function () use ($contentSha256, $sourceExt, $prepared, $version): void {
             try {
                 if (! $this->store->isEnabled()) {
                     return;
                 }
 
                 $reservation = $prepared->text->reservation;
-                $content = Storage::disk($reservation->disk)->get($reservation->objectKey());
-                if (! is_string($content)) {
-                    return;
+                $stream = Storage::disk($reservation->disk)->readStream($reservation->objectKey());
+                if (! is_resource($stream)) {
+                    throw new \RuntimeException('Prepared IR input unavailable.');
+                }
+                try {
+                    $content = stream_get_contents($stream, $prepared->text->sizeBytes + 1);
+                } finally {
+                    fclose($stream);
+                }
+                if (! is_string($content) || strlen($content) !== $prepared->text->sizeBytes
+                    || ! hash_equals($prepared->text->hash->hex, hash('sha256', $content))
+                    || $version->id !== $prepared->head->versionId || $version->content_hash !== $contentSha256) {
+                    throw new \RuntimeException('Prepared IR input mismatch.');
                 }
 
                 $envelope = $this->builder->build(
@@ -105,8 +120,13 @@ final readonly class DocumentIrPublisher
                     manifest: $prepared->manifest,
                 );
 
-                $this->store->put($contentSha256, $envelope);
+                app(DocumentIrProof::class)->publish($version->id, $contentSha256, $prepared->text->hash->hex, $envelope, $content);
             } catch (\Throwable $failure) {
+                try {
+                    DocumentIrIssues::failure($version->id, $failure);
+                } catch (\Throwable $diagnosticFailure) {
+                    ProcessLog::sinkFailed('document_ir_issues', $diagnosticFailure);
+                }
                 ProcessLog::sinkFailed('document_ir', $failure);
             }
         };
@@ -114,25 +134,57 @@ final readonly class DocumentIrPublisher
         $this->runOutsidePgsqlTransaction($task);
     }
 
-    public function touchLastSeenBestEffort(string $contentSha256): void
+    public function touchLastSeenBestEffort(string $contentSha256, ?ReusedPreparedDocument $reuse = null): void
     {
         if (! $this->store->isEnabled()) {
             return;
         }
 
-        $task = function () use ($contentSha256): void {
+        $task = function () use ($contentSha256, $reuse): void {
             try {
                 if (! $this->store->isEnabled()) {
                     return;
                 }
 
                 $this->store->touchLastSeen($contentSha256);
+                if ($reuse !== null && $reuse->head->versionId !== null && $reuse->sourceContentHash->hex === $contentSha256) {
+                    app(DocumentIrProof::class)->verifyExisting($reuse->head->versionId, $contentSha256, $reuse->representationHash->hex);
+                }
             } catch (\Throwable $failure) {
                 ProcessLog::sinkFailed('document_ir_touch', $failure);
             }
         };
 
         $this->runOutsidePgsqlTransaction($task);
+    }
+
+    public function publishZipBestEffort(string $sha, string $path, ExpandedArchiveResult|UnprocessableDocumentResult $result): void
+    {
+        $version = $result->head->versionId;
+        if (! $this->store->isEnabled() || $version === null) {
+            return;
+        }
+        try {
+            // The workspace is gone after prepare. Do not defer access to the staged bytes.
+            $ir = ZipDocumentIr::build(ZipInventory::prepared($path, $result));
+            $this->runOutsidePgsqlTransaction(static function () use ($version, $sha, $ir): void {
+                try {
+                    $digest = $ir->meta['prepared_sha256'] ?? null;
+                    if (is_string($digest)) {
+                        app(DocumentIrProof::class)->publish($version, $sha, $digest, $ir);
+                    }
+                } catch (\Throwable $failure) {
+                    ProcessLog::sinkFailed('document_ir_zip', $failure);
+                    try {
+                        DocumentIrIssues::failure($version, $failure);
+                    } catch (\Throwable $diagnosticFailure) {
+                        ProcessLog::sinkFailed('document_ir_issues', $diagnosticFailure);
+                    }
+                }
+            });
+        } catch (\Throwable $failure) {
+            ProcessLog::sinkFailed('document_ir_zip', $failure);
+        }
     }
 
     /**

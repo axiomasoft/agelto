@@ -44,6 +44,26 @@ final readonly class AcquisitionScheduleRepository
             [$next->format('Y-m-d H:i:sP'), $launch->profileId, $launch->kind->value]);
     }
 
+    /** Keep the collection-only agreement through allocation, even if another console changes a pause. */
+    public function lockCollectionControls(int $platformId, int $version): bool
+    {
+        $settings = LedgerRow::all("SELECT payload::text AS value FROM prc_settings WHERE name='auto_analysis_enabled' FOR SHARE");
+        if (count($settings) !== 1 || $settings[0]->string('value') !== 'false') {
+            return false;
+        }
+        $scopes = LedgerRow::all(<<<'SQL'
+            SELECT scope_key FROM prc_control_scopes
+            WHERE (scope_key='acquisition' AND desired_mode='enabled' AND control_version=?)
+               OR (scope_key IN ('documents','monitoring') AND desired_mode='paused')
+               OR (scope_key IN ('system','acquisition:stage:listing','acquisition:stage:detail',
+                   'acquisition:platform:' || (SELECT code FROM prc_platforms WHERE id=? AND is_active AND is_public))
+                   AND desired_mode='enabled')
+            ORDER BY scope_key COLLATE "C" FOR SHARE
+            SQL, [$version, $platformId]);
+
+        return count($scopes) === 7;
+    }
+
     public function lockTriggerAndFindRun(string $trigger): ?LedgerRow
     {
         DB::selectOne('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['acquisition:'.$trigger]);

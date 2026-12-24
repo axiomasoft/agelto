@@ -35,6 +35,7 @@ use App\Services\Procurement\Analyzers\TechSpec\Input\FragmentManifest;
 use App\Services\Procurement\Analyzers\TechSpec\Input\ManifestHashDriftException;
 use App\Services\Procurement\Analyzers\TechSpec\Validation\DocumentExtractionSchemaValidator;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
+use App\Services\Procurement\Intelligence\Regions\RegionInput;
 use App\Services\Procurement\Intelligence\Storage\PayloadIntegrityException;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
@@ -114,15 +115,21 @@ final readonly class ContractDraftExtractionHandler implements StageHandler
             return new StageBlocked(BlockedReason::ExtractionIncomplete);
         }
 
-        if ($metadata->kind !== RepresentationKind::Text->value
+        $regional = str_starts_with($run->requestedReason, 'ir-region:');
+        if ($metadata->contentHash !== $run->representationHash->hex || (! $regional && ($metadata->kind !== RepresentationKind::Text->value
             || $metadata->sizeBytes === null
             || $metadata->sizeBytes <= 0
-            || $metadata->sizeBytes > self::MAX_TEXT_BYTES) {
+            || $metadata->sizeBytes > self::MAX_TEXT_BYTES))) {
             return new StageBlocked(BlockedReason::DocumentQuality);
         }
 
         try {
-            $text = $this->representation->text($run, $execution);
+            $text = $regional
+                ? app(RegionInput::class)->text($run->id->value)
+                : $this->representation->text($run, $execution);
+            if ($text === null) {
+                return new StageBlocked(BlockedReason::ExtractionIncomplete);
+            }
         } catch (DependencyUnavailable) {
             return $this->deferred(DeferralReason::StorageUnavailable);
         } catch (InvalidArgumentException|OperationDenied) {
@@ -134,12 +141,19 @@ final readonly class ContractDraftExtractionHandler implements StageHandler
         }
 
         try {
-            $manifest = FragmentManifest::fromMetadata($ownership['subject_ref'], $metadata, $text);
+            $manifest = $regional
+                ? FragmentManifest::fromRegion($ownership['subject_ref'], $run->documentVersionId, $run->representationId,
+                    $text, substr($run->requestedReason, strlen('ir-region:')))
+                : FragmentManifest::fromMetadata($ownership['subject_ref'], $metadata, $text);
         } catch (ManifestHashDriftException|InvalidArgumentException) {
             return new StageBlocked(BlockedReason::ExtractionIncomplete);
         }
 
-        $rawProposal = $this->extractor->extract($manifest);
+        try {
+            $rawProposal = $this->extractor->extract($manifest);
+        } catch (\OverflowException) {
+            return new StageBlocked(BlockedReason::ExtractionIncomplete);
+        }
         $validated = $this->validator->validate(
             rawProposal: $rawProposal,
             manifest: $manifest,
@@ -147,7 +161,7 @@ final readonly class ContractDraftExtractionHandler implements StageHandler
                 expectedRepresentationId: $run->representationId,
                 expectedDocumentVersionId: $run->documentVersionId,
                 expectedSubject: $ownership['subject_ref'],
-                currentContentHash: $run->representationHash->hex,
+                currentContentHash: $manifest->contentHash,
             ),
         );
 
@@ -160,6 +174,7 @@ final readonly class ContractDraftExtractionHandler implements StageHandler
             validated: $validated,
             manifest: $manifest,
             promptVersion: $promptVersion,
+            sourceObservedAt: $regional ? $ownership['observed_at'] : null,
         );
 
         $envelopeValidation = $this->extractionSchemaValidator->validateEnvelopeArray($envelope->toArray());
@@ -209,6 +224,7 @@ final readonly class ContractDraftExtractionHandler implements StageHandler
      *     subject_ref: SubjectRef,
      *     subject_kind_code: SubjectKindCode,
      *     subject_id: int,
+     *     observed_at: string,
      *     epoch_month: string
      * }|null
      */
@@ -249,6 +265,7 @@ final readonly class ContractDraftExtractionHandler implements StageHandler
             'subject_ref' => $subjectRef,
             'subject_kind_code' => $subjectKindCode,
             'subject_id' => $subjectId,
+            'observed_at' => $version->downloaded_at->toImmutable()->utc()->format('Y-m-d\TH:i:s\Z'),
             'epoch_month' => $epochMonth,
         ];
     }

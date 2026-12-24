@@ -18,12 +18,14 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Repositories\Procurement\BrowseHub\BrowseHubTaskReadRepository;
 use App\Repositories\Procurement\Document\ArtifactGcRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\BrowseHub\AgeltoBrowseHubTasks;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\DownloadHandler;
 use App\Services\Procurement\Document\DownloadPolicy;
+use App\Services\Procurement\Network\BrowserProfileCapacity;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
@@ -35,6 +37,7 @@ use BrowseHub\Configuration\MultipartOptions;
 use BrowseHub\Configuration\TasksOptions;
 use BrowseHub\Database\SchemaTables;
 use GuzzleHttp\Client;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -45,6 +48,7 @@ use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Catalog\EgressIdentity;
 use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Domain\Catalog\RouteKind;
+use Proxyma\Domain\Catalog\SetRouteEnabledCommand;
 use Proxyma\Domain\Catalog\UpsertEndpointCommand;
 use Proxyma\Domain\Catalog\UpsertRouteCommand;
 use Proxyma\Domain\Catalog\UpsertRouteProfileCommand;
@@ -220,6 +224,60 @@ function seedPendingDesktopTask(
     return $task->id;
 }
 
+test('остановленный профиль и устаревшая станция не дают ёмкость по старому ACK', function (): void {
+    new DownloadFixtures($this->wire);
+    $station = provisionAppliedWorkstation('ws-stop', 'one');
+    $id = $station['workstation_id'];
+    $sync = app(WorkstationSyncService::class);
+    $capacity = fn () => BrowserProfileCapacity::forRoute(app(BrowseHubTaskReadRepository::class), $sync, 'default', 'eis-download', false)->profiles;
+    expect($capacity())->toBe(1);
+    $sync->setProfilesDesiredRunning($id, false);
+    expect($capacity())->toBe(0);
+    $sync->setProfilesDesiredRunning($id, true);
+    expect($capacity())->toBe(1);
+    $stale = now()->subMinutes(10);
+    DB::table(SchemaTables::table('profile_bindings'))->where('workstation_id', $id)->update(['last_seen_at' => $stale]);
+    DB::table(SchemaTables::table('workstations'))->where('id', $id)->update(['last_seen_at' => $stale]);
+    expect($capacity())->toBe(0);
+    $sync->desiredConfigForWorkstation($id);
+    expect($capacity())->toBe(1);
+});
+
+test('один снимок пула на расчёт и пустой опрос без повторного чтения, отзыв действует сразу', function (): void {
+    new DownloadFixtures($this->wire);
+    $one = provisionAppliedWorkstation('ws-one', 'one');
+    provisionAppliedWorkstation('ws-two', 'two');
+    $sync = app(WorkstationSyncService::class);
+    $capacity = fn () => BrowserProfileCapacity::forRoute(app(BrowseHubTaskReadRepository::class), $sync, 'default', 'eis-download', false);
+    $reads = 0;
+    DB::listen(static function (QueryExecuted $query) use (&$reads): void {
+        if (str_contains($query->sql, 'from "pxm_route_profiles" where "tenant_key" = ? and "id"')) {
+            $reads++;
+        }
+    });
+    expect($capacity()->profiles)->toBe(2)->and($reads)->toBe(1);
+    $reads = 0;
+    $poll = fn () => $this->withToken($one['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => 'one', 'route_profile_key' => 'eis-download',
+    ]);
+    $poll()->assertNoContent();
+    expect($reads)->toBe(1);
+
+    $disable = new SetRouteEnabledCommand(new Uuid($one['route_id']), TenantKey::system(), false,
+        new CatalogMutationActor(new ActorRef('worker', 'fixture-caller'), 'disable route', 1, 'disable-'.Str::uuid()));
+    $commands = app(CatalogCommands::class);
+    $commands->setRouteEnabled($disable);
+    $commands->setRouteEnabled($disable);
+    expect($capacity()->profiles)->toBe(1);
+    $poll()->assertStatus(409);
+    expect(DB::table('pxm_audit_events')->where('event_kind', 'read')->count())->toBe(0)
+        ->and(DB::table('pxm_audit_events as a')
+            ->join('pxm_catalog_command_receipts as r', function ($join): void {
+                $join->on('a.tenant_key', '=', 'r.tenant_key')->on('a.id', '=', 'r.audit_event_id');
+            })->where('a.event_kind', 'mutation')->where('a.entity_id', $one['route_id'])
+            ->where('a.revision', 2)->count())->toBe(1);
+});
+
 test('RPC получает реальную аренду и сохраняет ограничение на одну задачу на профиль', function (): void {
     $fixtures = new DownloadFixtures($this->wire);
     $station = provisionAppliedWorkstation('ws-rpc-download', 'pxm-rpc', namespace: $fixtures->network->code);
@@ -243,6 +301,15 @@ test('RPC получает реальную аренду и сохраняет �
         'Authorization' => 'Bearer '.$station['token'],
     ];
     $path = '/api/desktop/v1/centrifugo/rpc';
+    $sync = app(WorkstationSyncService::class);
+    $sync->setProfilesDesiredRunning($station['workstation_id'], false);
+    $this->postJson($path, $request, $headers)->assertOk()->assertJsonPath('result.data.status', 204);
+    $this->postJson('/api/browsehub/v1/tasks/next', [
+        'profile_name' => $station['profile_name'], 'route_pool_key' => 'eis-download',
+    ], $headers)->assertNoContent();
+    $this->postJson('/api/desktop/v1/downloads/next', $request['data'], $headers)->assertNoContent();
+    expect(DB::table(SchemaTables::table('tasks'))->where('id', $task)->value('attempts'))->toBe(0);
+    $sync->setProfilesDesiredRunning($station['workstation_id'], true);
     $this->postJson($path, $request, $headers)->assertOk()
         ->assertJsonPath('result.data.status', 200)
         ->assertJsonPath('result.data.body.task.id', $task)
@@ -355,6 +422,8 @@ test('загрузка двух подписанных частей в изол�
 test('полный цикл claim -> heartbeat -> бинарный upload > 1 MiB (обход EnforceJsonDepthMiddleware) -> 1 S3 PUT -> preCataloguedBlob -> consumed', function (): void {
     $f = new DownloadFixtures($this->wire);
     $ws = provisionAppliedWorkstation('ws-dl-1', 'pxm-dl1', namespace: $f->network->code);
+    // The fixture uses its own random namespace. Only two of the source's hosts belong to it.
+    config()->set('platforms.'.$f->network->code.'.documents_allowed_hosts', ['zakupki.gov.ru', 'filestore.zakupki.gov.ru']);
     config()->set('documents.disk', 's3');
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
@@ -392,7 +461,8 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
         ->assertJsonPath('task.expected_filename', 'Смета_01.pdf');
     $leaseAttempt = (int) $claimResp->json('task.lease_attempt');
     expect($claimResp->headers->get('Cache-Control'))->toContain('no-store')
-        ->and($claimResp->json('task.allowed_redirect_hosts'))->toContain('zakupki.gov.ru', 'filestore.zakupki.gov.ru');
+        ->and($claimResp->json('task.allowed_redirect_hosts'))->toContain('zakupki.gov.ru', 'filestore.zakupki.gov.ru')
+        ->not->toContain('storage.zakupki.gov.ru');
 
     $card = app(AgeltoBrowseHubTasks::class)->enqueueTextTaskForWork(
         workId: DB::transaction(fn () => ExecutionFixtures::detailWork())->value, platformCode: $f->network->code,
@@ -1028,13 +1098,19 @@ test('перекрывающийся upload сериализуется в Postgr
     $s3PutCalls = 0;
     $peerSawLockHeldDuringPut = false;
     instrumentFakeS3PutCounter($s3PutCalls, function () use ($peer, $taskId, &$peerSawLockHeldDuringPut): void {
-        $peerSawLockHeldDuringPut = ! $peer->tryAcquire($taskId);
+        $other = $peer->acquire($taskId);
+        $peerSawLockHeldDuringPut = $other === null;
+        if ($other !== null) {
+            $peer->releaseClaim($other);
+        }
     });
 
+    $claimByPeer = $peer->acquire($taskId, $ws['workstation_id'], $ws['profile_name'], (int) $attempt);
+    expect($claimByPeer)->not->toBeNull();
     try {
+        // 1. Атомарный владелец bh_task_upload_locks уже назначен на другом соединении.
         $upperTaskId = strtoupper($taskId);
         $mixedCaseTaskId = substr($upperTaskId, 0, 8).substr($taskId, 8);
-        expect($peer->tryAcquire($taskId))->toBeTrue();
 
         $this->call(
             method: 'POST',
@@ -1052,9 +1128,10 @@ test('перекрывающийся upload сериализуется в Postgr
         )->assertStatus(409)->assertJsonPath('code', 'upload_in_progress');
         expect($s3PutCalls)->toBe(0);
 
-        $peer->release($taskId);
+        expect($peer->isOwnedBy($claimByPeer))->toBeTrue()
+            ->and($peer->releaseClaim($claimByPeer))->toBeTrue();
 
-        // Владение строкой bh_task_upload_locks сохраняется до конца PUT.
+        // 2. Пока победитель пишет в S3, конкурент не может получить владение.
         $this->call(
             method: 'POST',
             uri: "/api/desktop/v1/downloads/{$upperTaskId}/upload",
@@ -1111,7 +1188,7 @@ test('перекрывающийся upload сериализуется в Postgr
 
         expect($s3PutCalls)->toBe(1);
     } finally {
-        $peer->release($taskId);
+        $peer->releaseClaim($claimByPeer);
         DB::purge('upload_peer');
     }
 });
