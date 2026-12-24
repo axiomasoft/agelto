@@ -1,0 +1,100 @@
+# Offline local production mode. Instance names identify storage, not adapters.
+x-documents: &documents
+  INTEL_DB_HOST: ${INTEL_DB_HOST:-postgres}
+  INTEL_DB_PORT: ${INTEL_DB_PORT:-5432}
+  INTEL_DB_DATABASE: ${INTEL_DB_DATABASE:-agelto_intel}
+  INTEL_DB_USERNAME: ${INTEL_DB_USERNAME:-agelto_intel_app}
+  INTEL_DB_PASSWORD_FILE: /run/secrets/intel_db_password
+  INTEL_DB_SSLMODE: ${INTEL_DB_SSLMODE:-prefer}
+  INTEL_IR_ENABLED: "true"
+  INTEL_IR_STORAGE: inline_zstd
+  ACQUISITION_RAW_HTML_RETENTION_ENABLED: "false"
+  BLOB_RETENTION_ENABLED: "false"
+  DOCUMENT_REPRESENTATION_GC_ENABLED: "false"
+  DOCUMENTS_INITIAL_SOURCE_BUFFER: "0"
+  DOCUMENTS_GUARD_DISK: "true"
+  DOCUMENTS_S3_VOLUME: /run/${AGELTO_INSTANCE:?instance required}-s3-capacity
+  DOCUMENTS_MAX_DOWNLOADED: ${DOCUMENTS_MAX_DOWNLOADED:?required}
+  DOCUMENTS_MAX_PENDING_PREPARED: ${DOCUMENTS_MAX_PENDING_PREPARED:?required}
+  DOCUMENTS_DOWNLOAD_STOP_BYTES: ${DOCUMENTS_DOWNLOAD_STOP_BYTES:?required}
+  DOCUMENTS_PREPARE_STOP_BYTES: ${DOCUMENTS_PREPARE_STOP_BYTES:?required}
+  DOCUMENTS_MIN_FREE_BYTES: ${DOCUMENTS_MIN_FREE_BYTES:?required}
+  DOCUMENTS_MIN_FREE_INODES: ${DOCUMENTS_MIN_FREE_INODES:?required}
+  DOCUMENTS_MIN_FREE_PERCENT: ${DOCUMENTS_MIN_FREE_PERCENT:?required}
+  DOCUMENTS_RESUME_BYTES: ${DOCUMENTS_RESUME_BYTES:?required}
+  DOCUMENTS_RESUME_INODES: ${DOCUMENTS_RESUME_INODES:?required}
+  DOCUMENTS_RESERVATION_INODES: ${DOCUMENTS_RESERVATION_INODES:?required}
+  DOCUMENTS_RASTER_BATCH_BYTES: ${DOCUMENTS_RASTER_BATCH_BYTES:?required}
+
+x-local: &local
+  secrets: [intel_db_password]
+  volumes:
+    - type: bind
+      source: ./local/${AGELTO_INSTANCE:?instance required}-s3-capacity
+      target: /run/${AGELTO_INSTANCE:?instance required}-s3-capacity
+      read_only: true
+      bind:
+        create_host_path: false
+  environment: &local-env
+    <<: *documents
+    DOCUMENTS_QUARANTINE_STOP_BYTES: ${DOCUMENTS_QUARANTINE_STOP_BYTES:-1073741824}
+    DOCUMENTS_LOCAL_VOLUME: /var/www/html/storage/app/private
+    INTEL_IR_GROUP_FRAMES: "true"
+    AGENTHUB_ENABLED: "false"
+    LLM_DIRECT_BATCH_ENABLED: "false"
+    MAIL_MAILER: log
+    TELEGRAM_CHAT_ID: ""
+    OPS_DEAD_MAN_URL: ""
+    OPS_DELIVERY_HEARTBEAT_URL: ""
+
+services:
+  app:
+    <<: *local
+    environment:
+      <<: *local-env
+      # s6 must finish nginx readiness before it can handle the Compose stop signal.
+      HEALTHCHECK_PATH: /up
+  horizon: *local
+  horizon-prepare:
+    <<: *local
+    environment:
+      <<: *local-env
+      INTEL_DB_USERNAME: ${INTEL_PREPARE_DB_USERNAME:?dedicated IR writer required}
+    secrets:
+      - source: prepare_intel_db_password
+        target: intel_db_password
+  scheduler: *local
+  process-relay: &daemon
+    <<: *local
+    entrypoint: !reset null
+  process-feeder: *daemon
+  process-projector: *daemon
+  process-reconciler: *daemon
+  app-green:
+    <<: *local
+    image: local.invalid/disabled
+    profiles: [disabled]
+  postgres:
+    image: agelto_postgres:19-partman
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/local_postgres_password
+    secrets: !override [local_postgres_password]
+    volumes: !override [pgsql_data:/var/lib/postgresql]
+    ports: !reset []
+  redis:
+    ports: !reset []
+  minio:
+    image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+    ports: !reset []
+volumes:
+  pgsql_data:
+    name: agelto_${AGELTO_INSTANCE:?instance required}_pgsql_data
+secrets:
+  local_postgres_password:
+    file: ./local/secrets/${AGELTO_INSTANCE:?instance required}_postgres_password
+  intel_db_password:
+    file: ./local/secrets/intel_db_password
+  prepare_intel_db_password:
+    file: ./local/secrets/prepare_intel_db_password

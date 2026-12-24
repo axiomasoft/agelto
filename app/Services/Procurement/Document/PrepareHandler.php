@@ -10,6 +10,7 @@ use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Dto\Procurement\Document\Prepare\PrepareSource;
 use App\Dto\Procurement\Document\Prepare\RestoredArchiveMember;
+use App\Dto\Procurement\Document\Prepare\ReusedPreparedDocument;
 use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
 use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\RestoreAuthorization;
@@ -30,6 +31,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
+use App\Enums\Procurement\Intelligence\Contract\PiiState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
@@ -49,7 +51,10 @@ use App\Repositories\Procurement\Document\DocumentActionRepository;
 use App\Repositories\Procurement\Document\PrepareSourceRepository;
 use App\Repositories\Procurement\Document\PrepareStorageRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
+use App\Repositories\Procurement\Intelligence\Ir\WorkbookBlocks;
 use App\Repositories\Procurement\Process\Diagnostics\AttemptFailureRepository;
+use App\Services\Procurement\Intelligence\Contract\PiiRedactor;
+use App\Services\Procurement\Intelligence\Ir\CurrentDocumentIr;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrPublisher;
 use App\Services\Procurement\Prepare\Archive\ArchiveDepthExceededException;
 use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
@@ -66,6 +71,7 @@ use App\Services\Procurement\Prepare\PrepareReuseService;
 use App\Services\Procurement\Prepare\PrepareStageDispatcher;
 use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
 use App\Services\Procurement\Prepare\Strategies\ArchiveStrategy;
+use App\Services\Procurement\Prepare\Tools\OfficeObjects;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
@@ -219,7 +225,7 @@ final readonly class PrepareHandler implements StageHandler
                     policy: $this->policy,
                 );
                 if ($reused !== null && ! $this->shouldSkipGsfxContainerReuse($version, $reused->meta)) {
-                    $this->touchDocumentIrBestEffort($source->blob->hash->hex);
+                    $this->touchDocumentIrBestEffort($source->blob->hash->hex, $reused);
 
                     return new StageSucceeded($reused);
                 }
@@ -298,7 +304,14 @@ final readonly class PrepareHandler implements StageHandler
             }
 
             if ($evidence->reason !== null || $evidence->format === null) {
-                return UnsupportedFormatStrategy::outcomeForEvidence($source->head, $evidence);
+                $unsupported = UnsupportedFormatStrategy::outcomeForEvidence($source->head, $evidence);
+                if (config()->boolean('intel.ir.enabled') && $unsupported->result instanceof UnprocessableDocumentResult
+                    && ($version->extension === 'zip' || $evidence->extension === 'zip')
+                    && file_get_contents($stagedPath, length: 4) === "PK\x03\x04") {
+                    ($this->irPublisher ?? app(DocumentIrPublisher::class))->publishZipBestEffort($source->blob->hash->hex, $stagedPath, $unsupported->result);
+                }
+
+                return $unsupported;
             }
 
             $extension = $evidence->extension !== '' ? $evidence->extension : $evidence->format->value;
@@ -322,16 +335,29 @@ final readonly class PrepareHandler implements StageHandler
                 sheetFilter: $sheetFilter,
             );
 
-            if ($outcome instanceof StageSucceeded && $outcome->result instanceof PreparedDocument) {
+            if ($extension === 'zip' && $outcome instanceof StageSucceeded && config()->boolean('intel.ir.enabled')
+                && ($outcome->result instanceof ExpandedArchiveResult || $outcome->result instanceof UnprocessableDocumentResult)) {
+                ($this->irPublisher ?? app(DocumentIrPublisher::class))->publishZipBestEffort($source->blob->hash->hex, $localSource, $outcome->result);
+            } elseif ($outcome instanceof StageSucceeded && $outcome->result instanceof PreparedDocument) {
                 $keepOutput = true;
                 $prepared = $outcome->result;
+                $meta = $prepared->meta;
+                if (is_array($meta['workbook_manifest'] ?? null) && is_array($meta['workbook_manifest']['source_sheets'] ?? null)) {
+                    $inventory = (new PiiRedactor)->redactPayload(['sheets' => $meta['workbook_manifest']['source_sheets']]);
+                    $meta['workbook_manifest']['source_sheets'] = $inventory->payload['sheets'];
+                    $meta['inventory_redacted'] = $inventory->piiState === PiiState::Redacted;
+                }
                 $preparedWithRules = new PreparedDocument(
                     head: $prepared->head,
                     manifest: $prepared->manifest,
                     text: $prepared->text,
                     kind: $prepared->kind,
                     mime: $prepared->mime,
-                    meta: [...$prepared->meta, 'rules_hash' => $rulesHash],
+                    meta: [...$meta, 'rules_hash' => $rulesHash,
+                        'detected_format' => $extension,
+                        'ir_required' => true,
+                        'office_objects' => OfficeObjects::inspect($localSource, $extension),
+                        'prepare_recipe' => $input->preparationRecipeHash->hex],
                     coverageUnit: $prepared->coverageUnit,
                     expandedChildDocumentIds: $prepared->expandedChildDocumentIds,
                     coverageTotal: $prepared->coverageTotal,
@@ -340,6 +366,18 @@ final readonly class PrepareHandler implements StageHandler
                     toolVersion: $prepared->toolVersion,
                 );
                 $this->publishDocumentIrBestEffort($source->blob->hash->hex, $version, $preparedWithRules);
+                if ($extension === 'xlsx' && config()->boolean('intel.ir.enabled') && config()->boolean('intel.ir.private_workbooks')) {
+                    try {
+                        $sha = $source->blob->hash->hex;
+                        $ir = app(CurrentDocumentIr::class)->read($version->id, $sha);
+                        if ($ir !== null && ($ir->meta['prepared_sha256'] ?? null) === $prepared->text->hash->hex) {
+                            WorkbookBlocks::forEnvelope($sha, $ir)->persist($localSource, $ir->meta['cell_index'] ?? null);
+                        }
+                    } catch (\Throwable) {
+                        // Keep the original and the prior verified snapshot. Never log private XML or SQL bindings.
+                        ProcessLog::deliveryWarning('workbook_storage_failed', ['document_version_id' => $version->id]);
+                    }
+                }
                 $outcome = new StageSucceeded($preparedWithRules);
             } elseif ($outcome instanceof StagePartial && $outcome->checkpoint instanceof PrepareOcrCheckpoint) {
                 foreach ($outcome->checkpoint->batches as $batch) {
@@ -475,7 +513,7 @@ final readonly class PrepareHandler implements StageHandler
         $output = app(ArchiveStrategy::class)->extractExistingMember($version, $path, $format, $directory,
             $restore->archiveMemberPath ?? throw new \LogicException('Expected an archive restore.'), $blob->sizeBytes, $deadline, $execution);
         $execution->tick();
-        $reservation = app(StorageCapacityRepository::class)->reserveStoredUpload(disk: $blob->disk, sizeBytes: $blob->sizeBytes);
+        $reservation = app(StorageCapacityRepository::class)->reserveStoredUpload(disk: $blob->disk, sizeBytes: $blob->sizeBytes, prepareOutput: true);
         try {
             $stream = fopen($output, 'rb');
             if (! is_resource($stream)) {
@@ -763,6 +801,9 @@ final readonly class PrepareHandler implements StageHandler
                 head: $source->head,
                 expandedChildDocumentIds: $expanded['childDocumentIds'],
                 skippedEntries: $expanded['skippedEntries'],
+                exclusions: $expanded['exclusions'],
+                expectedFiles: $expanded['expectedFiles'],
+                entries: $expanded['entries'],
             ));
         } catch (ArchiveDepthExceededException $exception) {
             return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::ArchiveDepthExceeded, $exception->getMessage()));
@@ -773,14 +814,14 @@ final readonly class PrepareHandler implements StageHandler
         }
     }
 
-    private function touchDocumentIrBestEffort(string $contentSha256): void
+    private function touchDocumentIrBestEffort(string $contentSha256, ReusedPreparedDocument $reuse): void
     {
         if (! (bool) config('intel.ir.enabled', false)) {
             return;
         }
 
         try {
-            ($this->irPublisher ?? app(DocumentIrPublisher::class))->touchLastSeenBestEffort($contentSha256);
+            ($this->irPublisher ?? app(DocumentIrPublisher::class))->touchLastSeenBestEffort($contentSha256, $reuse);
         } catch (\Throwable $failure) {
             ProcessLog::sinkFailed('document_ir_touch', $failure);
         }

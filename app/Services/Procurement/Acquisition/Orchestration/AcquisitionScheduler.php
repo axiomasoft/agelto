@@ -77,9 +77,16 @@ final readonly class AcquisitionScheduler
             self::scheduledKey($launch->profileId, $launch->kind, $slot), null));
     }
 
-    public function manual(AcquisitionLaunch $launch, ProcessUuid $command, ?int $actor): ProcessUuid
+    public function manual(AcquisitionLaunch $launch, ProcessUuid $command, ?int $actor, ?int $collectionVersion = null): ProcessUuid
     {
-        return $this->transactions->run(fn (): ProcessUuid => $this->allocate($launch, RunKind::Manual, 'manual:'.$command->value, $actor));
+        return $this->transactions->run(function () use ($launch, $command, $actor, $collectionVersion): ProcessUuid {
+            if ($collectionVersion !== null && ($actor === null || $launch->kind !== AcquisitionKind::Archive
+                || ! $this->schedules->lockCollectionControls($launch->platformId, $collectionVersion))) {
+                throw new \InvalidArgumentException('Collection controls or acquisition version changed.');
+            }
+
+            return $this->allocate($launch, RunKind::Manual, 'manual:'.$command->value, $actor);
+        });
     }
 
     public function recovery(AcquisitionLaunch $launch, ProcessUuid $root, string $day): ProcessUuid

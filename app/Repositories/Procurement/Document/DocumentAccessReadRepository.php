@@ -18,7 +18,11 @@ final readonly class DocumentAccessReadRepository
 
     public const string DOWNLOAD_UNPAUSED_SQL = <<<'SQL'
         NOT EXISTS (SELECT 1 FROM prc_control_scopes
-            WHERE scope_key IN ('system','documents','documents:stage:download') AND desired_mode='paused')
+            WHERE scope_key IN ('system','documents','documents:stage:download','documents:stage:prepare',
+                'documents:stage:screening','documents:stage:extraction','documents:stage:publication')
+              AND desired_mode='paused')
+        AND NOT EXISTS (SELECT 1 FROM prc_process_handler_holds
+            WHERE state='held' AND stage IN ('download','prepare','screening','extraction','publication'))
         SQL;
 
     public const string AUTOMATIC_DOWNLOAD_SQL = self::AUTOMATIC_SWITCH_SQL.' AND '.self::DOWNLOAD_UNPAUSED_SQL;
@@ -54,11 +58,12 @@ final readonly class DocumentAccessReadRepository
      *
      * @return literal-string
      */
-    public static function downloadPermissionSql(bool $allowAutomatic = true): string
+    public static function downloadPermissionSql(bool $allowAutomatic = true, bool $uploaded = false): string
     {
+        $availability = $uploaded ? 'TRUE' : self::DOWNLOAD_UNPAUSED_SQL;
         $permission = self::MANUAL_DOWNLOAD_SQL;
         if ($allowAutomatic) {
-            $permission .= ' OR (('.self::AUTOMATIC_DOWNLOAD_SQL.')
+            $permission .= ' OR (('.self::AUTOMATIC_SWITCH_SQL.')
                 AND (d.current_version_id IS NOT NULL OR '.self::INITIAL_GRANT_SQL.'))';
         }
 
@@ -67,13 +72,13 @@ final readonly class DocumentAccessReadRepository
             WHERE d.id=w.document_id AND d.removed_at IS NULL AND d.platform_id=w.platform_id
               AND i.subject_kind='prc_documents' AND i.subject_id=d.id::text
               AND d.head_generation=w.input_revision
-              AND ".self::LIVE_REFERENCE_SQL.' AND ('.$permission.'))';
+              AND ".self::LIVE_REFERENCE_SQL.' AND '.$availability.' AND ('.$permission.'))';
     }
 
-    public function permitsDownload(string $workId, int $documentId, bool $allowAutomatic): bool
+    public function permitsDownload(string $workId, int $documentId, bool $allowAutomatic, bool $uploaded = false): bool
     {
         return LedgerRow::one("SELECT w.id FROM prc_process_work w
-            WHERE w.id=? AND w.stage='download' AND w.document_id=? AND ".self::downloadPermissionSql($allowAutomatic),
+            WHERE w.id=? AND w.stage='download' AND w.document_id=? AND ".self::downloadPermissionSql($allowAutomatic, $uploaded),
             [$workId, $documentId]) !== null;
     }
 

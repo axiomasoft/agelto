@@ -201,7 +201,7 @@ class SchemaInventoryTest(unittest.TestCase):
             ("prc_process_failures", "finished_at", "timestamptz", "NO"),
             ("prc_process_failures", "archived_at", "timestamptz", "NO"),
             ("ref_okei", "code", "varchar", "NO"),
-            ("ref_okei", "national_code", "text", "NO"),
+            ("ref_okei", "national_code", "text", "YES"),
             ("ref_okei", "name", "text", "NO"),
             ("ref_okei", "base_unit_code", "varchar", "YES"),
             ("ref_okei", "si_factor", "numeric", "YES"),

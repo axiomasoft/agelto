@@ -84,6 +84,30 @@ final readonly class StageQueueInspector
         return ['queues' => $report, 'findings' => $findings];
     }
 
+    /** Check actual worker pools without querying the entire work ledger. */
+    public function documentConsumersReady(): bool
+    {
+        try {
+            $supervisors = $this->activeSupervisors();
+        } catch (\Exception) {
+            // No evidence of capacity during a Redis outage.
+            return false;
+        }
+        foreach ([StageCode::Prepare, StageCode::Screening, StageCode::Extraction, StageCode::Publication] as $stage) {
+            $route = $this->queueMap->forStage($stage);
+            if ($this->routeProcessCount($supervisors, $route, $route->queue) === 0) {
+                return false;
+            }
+            foreach ($this->queueMap->groupQueues($stage) as $queue) {
+                if ($this->routeProcessCount($supervisors, $route, $queue) === 0) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     /** @return StageQueueReport */
     public function inspectStageQueues(): array
     {
@@ -118,11 +142,10 @@ final readonly class StageQueueInspector
         $report = [];
         foreach ($routes as $route) {
             $stage = $route->stage->value;
-            $processes = 0;
+            $processes = $this->routeProcessCount($supervisors, $route);
             $missing = [];
             foreach ([$route->queue, ...$this->queueMap->groupQueues($route->stage)] as $queue) {
                 $active = $this->routeProcessCount($supervisors, $route, $queue);
-                $processes += $active;
                 if ($active === 0) {
                     $missing[] = $route->connection.':'.$queue;
                 }
@@ -242,9 +265,9 @@ final readonly class StageQueueInspector
     /**
      * @param  list<object>  $supervisors
      */
-    private function routeProcessCount(array $supervisors, QueueRoute $route, string $queue): int
+    private function routeProcessCount(array $supervisors, QueueRoute $route, ?string $queue = null): int
     {
-        $compoundKey = "{$route->connection}:{$queue}";
+        $targets = $queue === null ? [$route->queue, ...$this->queueMap->groupQueues($route->stage)] : [$queue];
         $total = 0;
 
         foreach ($supervisors as $supervisor) {
@@ -260,14 +283,18 @@ final readonly class StageQueueInspector
             }
 
             $processes = is_array($vars['processes'] ?? null) ? $vars['processes'] : [];
-            if (array_key_exists($compoundKey, $processes) && is_numeric($processes[$compoundKey])) {
-                $total += max(0, (int) $processes[$compoundKey]);
-
-                continue;
-            }
-
-            if ($connection === $route->connection && array_key_exists($queue, $processes) && is_numeric($processes[$queue])) {
-                $total += max(0, (int) $processes[$queue]);
+            // With balance=off Horizon reports one pool as connection:q1,q2,... .
+            // Count that pool once for the whole stage, even when it covers every group.
+            foreach ($processes as $key => $count) {
+                if (! is_string($key) || ! is_numeric($count)) {
+                    continue;
+                }
+                $separator = strpos($key, ':');
+                $poolConnection = $separator === false ? $connection : substr($key, 0, $separator);
+                $names = $separator === false ? $key : substr($key, $separator + 1);
+                if ($poolConnection === $route->connection && array_intersect($targets, explode(',', $names)) !== []) {
+                    $total += max(0, (int) $count);
+                }
             }
         }
 

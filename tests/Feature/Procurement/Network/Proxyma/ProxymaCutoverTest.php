@@ -47,7 +47,8 @@ test('загрузка приложения регистрирует мигра�
     expect(Schema::hasTable('cleanup_handler_runs'))->toBeTrue()
         ->and(Schema::hasTable('prc_settings'))->toBeTrue();
     $retention = collect(app(Schedule::class)->events())->sole(fn ($event): bool => str_contains($event->command ?? '', 'cleanup:run --due --apply'));
-    expect(config('cleanup.handlers')['proxyma.retention']['interval_minutes'])->toBe(60)
+    expect(config('cleanup.handlers')['proxyma.retention']['interval_minutes'])->toBe(5)
+        ->and(config('cleanup.handlers')['proxyma.retention']['batch_limit'])->toBe(64)
         ->and($retention->expression)->toBe('* * * * *')
         ->and($retention->filtersPass(app()))->toBeTrue();
 });

@@ -162,9 +162,9 @@ final class DownloadFixtures
             Duration::seconds(300), Duration::seconds(420), Duration::seconds(15), Duration::seconds(15), Duration::seconds(30))];
     }
 
-    public function handler(?CallerGate $gate = null, ?DocumentAccessResolver $access = null): DownloadHandler
+    public function handler(?CallerGate $gate = null, ?DocumentAccessResolver $access = null, ?array $acquisitionSettings = null): DownloadHandler
     {
-        return app()->makeWith(DownloadHandler::class, ['access' => $access ?? $this->access, 'outbound' => new ExecutorPlatformOutbound(
+        return app()->makeWith(DownloadHandler::class, ['acquisitionSettings' => $acquisitionSettings, 'access' => $access ?? $this->access, 'outbound' => new ExecutorPlatformOutbound(
             app(CallerOutbound::class), $gate ?? $this->network->gate(), $this->wire->policy(), new TransferBudget(262144, 262144))]);
     }
 }

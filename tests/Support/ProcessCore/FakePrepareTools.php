@@ -21,6 +21,7 @@ final class FakePrepareTools
         touch($this->log);
         chmod($this->log, 0600);
         config(['documents.prepare.test_tool_log' => $this->log]);
+        $this->configure('pdfimages_bin', 'print("page num type width height\n--------------------------")');
     }
 
     public static function instance(): self

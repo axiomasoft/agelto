@@ -2712,8 +2712,15 @@ test('сохранённое second_opinion на альтернативной м
         $resultJson = CanonicalJson::decodeAssocObject(Assert::string($analysis->result));
         $estimate = Estimate::query()->where('analysis_run_id', $run->id->value)->sole();
         if ($secondResolves) {
+            // The models agree on arithmetic. This legacy document still has no independent position manifest.
+            $notes = CanonicalJson::decodeAssocObject((string) $estimate->validation_notes);
             expect($estimate->total_amount)->toBe('1000.00')
-                ->and($resultJson['needs_review'] ?? null)->toBeNull()
+                ->and($resultJson['needs_review'] ?? null)->toBeTrue()
+                ->and($resultJson['branch_reason'] ?? null)->toBeNull()
+                ->and($notes['coverage_confidence'])->toBe('unknown')
+                ->and($notes['needs_review'])->toBeTrue()
+                ->and($notes['reask_reason'])->toBe('second_opinion_resolved')
+                ->and(data_get($resultJson, 'second_opinion.status'))->toBe('confirmed')
                 ->and(data_get($resultJson, 'second_opinion.adopted'))->toBe('second')
                 ->and(data_get($resultJson, 'second_opinion.agreed'))->toBeTrue();
         } else {

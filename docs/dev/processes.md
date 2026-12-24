@@ -21,9 +21,12 @@ status: living
 flowchart LR
     L[listing] --> D[detail]
     D --> SR[status_refresh]
-    D --> DL[download]
+    D --> REF[Ссылка на документ]
+    REF -->|спрос и допуск| DL[download]
     DL --> P[prepare]
-    P --> S[screening]
+    P -->|разрешён анализ| S[screening]
+    P -.-> IR[Слепок в intel]
+    IR --> R[Повторная проверка]
     S --> E[extraction]
     E --> PB[publication]
 ```
@@ -34,10 +37,12 @@ flowchart LR
 | `detail` | `process-acquisition` | Карточка закупки: вкладки, участники, журнал, документы |
 | `status_refresh` | `process-acquisition` | Периодическая перепроверка статуса открытой закупки |
 | `download` | `process-download` | Скачивание документа в объектное хранилище |
-| `prepare` | `process-prepare` | Подготовка PDF под изолированным супервизором инструментов |
+| `prepare` | `process-prepare` | Определение формата, распаковка, подготовка таблиц, текста и OCR под контролем ресурсов |
 | `screening` | `process-ai` | Классификация документа моделью |
-| `extraction` | `process-ai` | Извлечение сметы: паспорт, строки, итоги |
+| `extraction` | `process-ai` или группа `ExtractionQueueGroup` при `PROCESS_AI_SUBTYPE_QUEUES=true` | Извлечение сметы: паспорт, строки, итоги |
 | `publication` | `process-publication` | Публикация проверенного результата |
+
+Ссылка, слепок и повторная проверка на схеме обозначают данные и действия вне восьми стадий. Сбор и загрузка разделены. [Общий бюджет диска](disk-phase4.md) ограничивает также приём новых карточек. Паузы по-прежнему управляются отдельно. Форматы и правила зависят от [адаптера](platform-extension.md).
 
 ## Жизненный цикл работы
 

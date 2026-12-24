@@ -120,6 +120,32 @@ final readonly class FragmentManifest
         );
     }
 
+    /** Один адрес IR на строку, независимо от границ абзацев и эвристик таблиц. */
+    public static function fromRegion(SubjectRef $subject, int $version, int $representation, string $text, string $hash): self
+    {
+        if (hash('sha256', $text) !== $hash) {
+            throw new ManifestHashDriftException($representation, $hash, hash('sha256', $text));
+        }
+        $parts = [];
+        $offset = 0;
+        foreach (explode("\n", rtrim($text, "\n")) as $i => $line) {
+            if (! preg_match('/^\[((?:sheet:[1-9]\d*![A-Z]+\d+:[A-Z]+\d+|page:[1-9]\d*\/block:[1-9]\d*))\] (.+)$/uD', $line, $row)) {
+                throw new InvalidArgumentException('Missing IR address.');
+            }
+            $address = $row[1];
+            $end = $offset + mb_strlen($line);
+            $kind = str_starts_with($address, 'sheet:') ? FragmentPartKind::TableRow : FragmentPartKind::Body;
+            $parts[] = new FragmentPart('b'.($i + 1).'-1', $version, $representation, $hash, $kind,
+                FragmentNavigationType::RepresentationBlock, null, $i + 1, $offset + strlen($address) + 3, $end, $row[2],
+                sourceAddress: $address);
+            $offset = $end + 1;
+        }
+        $coverage = new FragmentCoverage('representation_block', count($parts), count($parts));
+
+        return new self($subject, $version, $representation, $hash, 'text', $coverage->toArray(), $coverage,
+            FragmentNavigationType::RepresentationBlock, $parts);
+    }
+
     public static function fromMetadata(
         SubjectRef $subject,
         FragmentRepresentationMetadata $metadata,

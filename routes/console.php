@@ -60,6 +60,11 @@ $hasTable = (static function (): Closure {
     };
 })();
 
+Schedule::command('intel:ir:reconcile --pending --limit=50 --apply')
+    ->everyMinute()
+    ->withoutOverlapping(30)
+    ->when(static fn (): bool => config('intel.ir.enabled') === true && $hasTable('prc_document_version_runtime_states'));
+
 Schedule::command('intel:partitions:ensure')
     ->daily()
     ->withoutOverlapping(60)

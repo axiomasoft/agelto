@@ -21,13 +21,17 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
-def copy_synthetic_gsfx(root):
-    source = Path(__file__).resolve().parents[3] / rig.GSFX_FIXTURE
-    destination = root / rig.GSFX_FIXTURE
+def copy_synthetic_gsfx(root, name):
+    source = Path(__file__).resolve().parents[3] / name
+    destination = root / name
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, destination)
-    return {"source": rig.GSFX_FIXTURE, "runtime": rig.GSFX_FIXTURE,
+    return {"source": name, "runtime": name,
             "sha256": rig.hashlib.sha256(destination.read_bytes()).hexdigest()}
+
+
+def synthetic_archives(root):
+    return [copy_synthetic_gsfx(root, name) for name in rig.GSFX_FIXTURES]
 
 
 class ComposerLockIdentityTest(unittest.TestCase):
@@ -495,7 +499,7 @@ class RigGuardsTest(unittest.TestCase):
             manifest.parent.mkdir(parents=True, exist_ok=True)
             original = root / "original.json"
             original.write_text('{"measured": 42}')
-            manifest.write_text(json.dumps({"files": [copy_synthetic_gsfx(root),
+            manifest.write_text(json.dumps({"files": [*synthetic_archives(root),
                                   {"source": "original.json", "runtime": "original.json",
                                    "sha256": rig.hashlib.sha256(original.read_bytes()).hexdigest()}]}))
             rig.verify_fixture_inputs()
@@ -1337,7 +1341,8 @@ class ComposerRuntimeTest(unittest.TestCase):
                 run.assert_not_called()
 
     def test_both_composer_checks_keep_the_selected_php_and_platform_checks(self):
-        with patch.object(self.module, "composer_command", return_value=["/tools/php8.6", "/tools/composer"]), \
+        with patch.dict(os.environ, {"COMPOSER_IGNORE_PLATFORM_REQ": "php+", "COMPOSER_IGNORE_PLATFORM_REQS": "1"}), \
+                patch.object(self.module, "composer_command", return_value=["/tools/php8.6", "/tools/composer"]), \
                 patch.object(self.module.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
             self.module.run_composer_checks(rig.ROOT)
             commands = [call.args[0] for call in run.call_args_list]
@@ -1346,9 +1351,9 @@ class ComposerRuntimeTest(unittest.TestCase):
             self.assertIn("--strict", commands[0])
             self.assertIn("--dry-run", commands[1])
             self.assertFalse(any(flag.startswith("--ignore-platform") for c in commands for flag in c))
-            # Only the PHP upper bound is waived; extension and lower-bound checks stay on.
-            self.assertTrue(all(call.kwargs["env"]["COMPOSER_IGNORE_PLATFORM_REQ"] == "php+"
-                                for call in run.call_args_list))
+            for call in run.call_args_list:
+                self.assertNotIn("COMPOSER_IGNORE_PLATFORM_REQ", call.kwargs["env"])
+                self.assertNotIn("COMPOSER_IGNORE_PLATFORM_REQS", call.kwargs["env"])
 
     def test_real_composer_checks_run_offline_with_a_compatible_installed_php(self):
         with patch.dict(os.environ, {"AGELTO_PHP_BINARY": "", "COMPOSER_DISABLE_NETWORK": "1"}):
@@ -1581,7 +1586,7 @@ class VendorDeliveryTest(unittest.TestCase):
     def test_snapshots_bind_both_source_hashes_reject_missing_stale_dirty_and_credentials(self):
         manifest = self.root / "tests/Fixtures/ProcessCore/runtime-inputs.json"
         manifest.parent.mkdir(parents=True, exist_ok=True)
-        fixtures = [copy_synthetic_gsfx(self.root)]
+        fixtures = synthetic_archives(self.root)
         repositories = {r["key"]: {"commit": r["commit"], "packages": self.module.package_hashes(
                         self.module.package_files(self.root / "local/vendors" / r["key"], r), r)} for r in self.rows}
         manifest.write_text(json.dumps({"files": fixtures, "repositories": repositories}))
@@ -1636,7 +1641,7 @@ class VendorDeliveryTest(unittest.TestCase):
         manifest.parent.mkdir(parents=True, exist_ok=True)
         repositories = {r["key"]: {"commit": r["commit"], "packages": self.module.package_hashes(
                         self.module.package_files(self.root / "local/vendors" / r["key"], r), r)} for r in self.rows}
-        manifest.write_text(json.dumps({"files": [copy_synthetic_gsfx(self.root)], "repositories": repositories}))
+        manifest.write_text(json.dumps({"files": synthetic_archives(self.root), "repositories": repositories}))
         runtime = self.root / "docker/tests/process-core/runtime-inputs"
         runtime.parent.mkdir(parents=True)
         report = self.root / "report"
@@ -1696,7 +1701,7 @@ class VendorDeliveryTest(unittest.TestCase):
         manifest.parent.mkdir(parents=True, exist_ok=True)
         repositories = {r["key"]: {"commit": r["commit"], "packages": self.module.package_hashes(
                         self.module.package_files(self.root / "local/vendors" / r["key"], r), r)} for r in self.rows}
-        manifest.write_text(json.dumps({"files": [copy_synthetic_gsfx(self.root)], "repositories": repositories}))
+        manifest.write_text(json.dumps({"files": synthetic_archives(self.root), "repositories": repositories}))
         runtime = self.root / "docker/tests/process-core/runtime-inputs"
         runtime.parent.mkdir(parents=True)
         report = self.root / "report"

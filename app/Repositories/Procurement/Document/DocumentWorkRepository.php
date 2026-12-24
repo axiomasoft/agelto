@@ -87,7 +87,7 @@ final readonly class DocumentWorkRepository
     /** Serialize the count and grant across producers. Never resolve a route inside this transaction. */
     public function grantInitialDownloads(int $limit): int
     {
-        if ($limit < 1) {
+        if ($limit < 1 || ! $this->pressure->consumersReady()) {
             return 0;
         }
 
@@ -125,7 +125,7 @@ final readonly class DocumentWorkRepository
     /** The manual producer runs first. Reserve a place for a runnable automatic source. */
     public function grantManualDownloads(int $limit): int
     {
-        if ($limit < 1) {
+        if ($limit < 1 || ! $this->pressure->consumersReady()) {
             return 0;
         }
 
@@ -151,13 +151,17 @@ final readonly class DocumentWorkRepository
     /** @return list<int> */
     private function initialSources(int $limit, bool $lock = false): array
     {
+        // Correlated probes stop at one match. A semi-join on a new, unanalysed
+        // catalogue can scan the whole list for each pending intent before LIMIT.
         return array_map(static fn (LedgerRow $row): int => $row->int('id'), LedgerRow::all(
-            'SELECT d.id FROM prc_documents d
+            "SELECT d.id FROM prc_documents d
              WHERE d.current_version_id IS NULL AND d.removed_at IS NULL AND d.failed_permanently=false
                AND d.source_document_key IS NOT NULL AND d.access_descriptor IS NOT NULL
-               AND '.DocumentAccessReadRepository::LIVE_REFERENCE_SQL."
-               AND EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
-                   AND i.subject_id=d.id::text AND i.stage='download' AND i.state='pending')
+               AND (SELECT true FROM prc_procurement_documents pd
+                    JOIN prc_procurements p ON p.id=pd.procurement_id AND p.platform_id=d.platform_id
+                    WHERE pd.document_id=d.id AND pd.removed_at IS NULL LIMIT 1)
+               AND (SELECT true FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
+                   AND i.subject_id=d.id::text AND i.stage='download' AND i.state='pending' LIMIT 1)
                AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
                    AND i.subject_id=d.id::text AND i.stage='download' AND i.state='active')
                AND NOT EXISTS (SELECT 1 FROM prc_process_runs r WHERE ".self::OPEN_MANUAL_REQUEST_SQL.')
@@ -182,28 +186,51 @@ final readonly class DocumentWorkRepository
         ));
     }
 
-    public static function initialSourceStagesSql(bool $shared = false): string
+    public static function initialSourceStagesSql(): string
     {
-        $manual = $shared ? " OR r.configuration_snapshot->>'initial_manual'='true'" : '';
-
-        return "SELECT CASE WHEN w.state<>'succeeded' THEN 'download'
-                         WHEN d.status='downloaded' THEN 'prepare' ELSE 'screening' END AS slot_stage,
-                coalesce(r.configuration_snapshot->>'initial_manual'='true',false) AS manual
-             FROM prc_process_work w
-             JOIN prc_process_runs r ON r.id=w.origin_run_id
-             JOIN prc_documents d ON d.id=w.document_id
-             WHERE w.stage='download' AND (r.configuration_snapshot->>'analysis_demand'='true'{$manual})
-               AND d.removed_at IS NULL AND d.failed_permanently=false
-               AND (w.state IN ('ready','admitted','running','deferred')
-                 OR (w.state='succeeded' AND d.head_generation=w.input_revision+1
-                     AND EXISTS (
-                         SELECT 1 FROM prc_process_work next_work
-                         WHERE next_work.document_version_id=d.current_version_id
-                           AND next_work.state IN ('ready','admitted','running','deferred')
-                           AND ((d.status='downloaded' AND next_work.stage='prepare')
-                             OR (d.status='prepared' AND next_work.stage='screening'))
-                     )))
-             LIMIT ?";
+        // "screening" is the shared analysis slot, through the last publication window.
+        // Include the interval between a head change and creation of its next work.
+        // A terminal fault releases this slot but remains subject to global depth limits.
+        // Start from indexed live jobs, not every historical run. Multiple windows
+        // count once per version. Include archive children and revalidation jobs.
+        return <<<'SQL'
+            WITH jobs AS MATERIALIZED (
+                SELECT stage,document_id,origin_run_id,document_version_id,analysis_window_id,analysis_run_id
+                FROM prc_process_work WHERE (state IN ('ready','deferred') OR state='admitted' OR state='running')
+                    AND stage IN ('download','prepare','screening','extraction','publication')
+            ), current_heads AS (
+                SELECT DISTINCT v.id AS version_id, d.id AS document_id, d.status
+                FROM jobs j
+                LEFT JOIN prc_analysis_windows win ON win.id=j.analysis_window_id
+                LEFT JOIN prc_analysis_runs a ON a.id=coalesce(win.run_id,j.analysis_run_id)
+                JOIN prc_document_versions v ON v.id=coalesce(a.document_version_id,j.document_version_id)
+                JOIN prc_documents d ON d.id=v.document_id AND d.current_version_id=v.id
+                WHERE j.stage<>'download' AND d.removed_at IS NULL AND NOT d.failed_permanently
+                    AND d.deduplicated_by_document_id IS NULL
+                    AND (a.id IS NULL OR a.id=v.current_analysis_run_id)
+                    AND (d.source_document_key IS NOT NULL OR d.parent_document_id IS NOT NULL)
+            )
+            SELECT 'download' AS slot_stage, coalesce(r.configuration_snapshot->>'initial_manual'='true',false) AS manual
+            FROM jobs j
+            JOIN prc_documents d ON d.id=j.document_id
+            LEFT JOIN prc_process_runs r ON r.id=j.origin_run_id
+            WHERE j.stage='download' AND d.removed_at IS NULL AND NOT d.failed_permanently
+            UNION ALL
+            SELECT CASE WHEN h.status='downloaded' THEN 'prepare' ELSE 'screening' END, false
+            FROM current_heads h
+            UNION ALL
+            SELECT CASE WHEN d.status='downloaded' THEN 'prepare' ELSE 'screening' END, false
+            FROM prc_documents d
+            JOIN prc_document_versions v ON v.id=d.current_version_id
+            WHERE d.status IN ('downloaded','prepared') AND d.removed_at IS NULL AND NOT d.failed_permanently
+                AND d.deduplicated_by_document_id IS NULL
+                AND (d.source_document_key IS NOT NULL OR d.parent_document_id IS NOT NULL)
+                AND (d.status='downloaded' OR v.current_analysis_run_id IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM prc_process_work item WHERE item.document_version_id=v.id
+                    AND item.stage=CASE WHEN d.status='downloaded' THEN 'prepare' ELSE 'screening' END)
+                AND NOT EXISTS (SELECT 1 FROM current_heads h WHERE h.version_id=v.id)
+            LIMIT ?
+            SQL;
     }
 
     /** @return list<LedgerRow> */
@@ -249,11 +276,17 @@ final readonly class DocumentWorkRepository
     /** @return list<int> */
     private function pendingDownloads(bool $manualOnly): array
     {
+        // An uncorrelated existence check can rule out the entire manual poll
+        // using a partial run index before scanning any documents.
+        $scope = $manualOnly
+            ? 'EXISTS (SELECT 1 FROM prc_process_runs r WHERE '.self::MANUAL_REQUESTS_SQL.')'
+            : 'd.current_version_id IS NOT NULL';
+
         return array_map(static fn (LedgerRow $row): int => $row->int('id'), LedgerRow::all(
             'SELECT d.id FROM prc_documents d
              LEFT JOIN prc_document_versions v ON v.id=d.current_version_id
              LEFT JOIN prc_document_blobs b ON b.id=v.blob_id
-             WHERE d.removed_at IS NULL AND (?::boolean OR d.current_version_id IS NOT NULL)
+             WHERE d.removed_at IS NULL AND '.$scope.'
                AND '.DocumentAccessReadRepository::LIVE_REFERENCE_SQL."
                AND EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
                    AND i.subject_id=d.id::text AND i.stage='download' AND i.state='pending')
@@ -266,7 +299,7 @@ final readonly class DocumentWorkRepository
                          AND r.configuration_snapshot->>'restore_version_id'=v.id::text))
                ))
              ORDER BY d.id LIMIT 50",
-            [$manualOnly, $manualOnly],
+            [$manualOnly],
         ));
     }
 

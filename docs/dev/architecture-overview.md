@@ -16,18 +16,22 @@ status: living
 ```mermaid
 flowchart LR
     subgraph Внешний мир
-        EIS[Площадки закупок<br/>ЕИС и др.]
-        LLM[Провайдер ИИ<br/>Gemini]
+        SOURCES[Площадки закупок]
+        LLM[Провайдер ИИ]
         OP[Оператор<br/>браузер]
     end
     subgraph Хост
-        NGINX[NGINX хоста<br/>TLS]
+        NGINX[Вход HTTP или HTTPS]
+        BH[BrowseHub worker и профили]
+        AH[AgentHub]
         subgraph Docker Compose
             APP[app<br/>Laravel + Filament]
-            HZ[horizon<br/>воркеры ExecuteWorkJob]
+            HZ[horizon<br/>общие очереди]
+            PREP[horizon-prepare<br/>изоляция инструментов]
             SCH[scheduler]
             DMN[process-*<br/>relay, reconcile, feed, project]
-            PG[(PostgreSQL 19<br/>prc_* ledger)]
+            PG[(PostgreSQL 19<br/>работы и квитанции)]
+            IR[(База intel<br/>структура документов)]
             RQ[(redis<br/>очереди)]
             RC[(redis-cache)]
             RS[(redis-session)]
@@ -44,11 +48,21 @@ flowchart LR
     DMN -->|outbox → wake| RQ
     RQ --> HZ
     HZ --> PG
-    HZ -->|прокси, DNS pinning| EIS
-    HZ -->|send gate, бюджет| LLM
+    HZ -->|HTTP через Proxyma| SOURCES
+    BH -->|задачи и ответы| APP
+    BH -->|маршрут профиля| SOURCES
+    HZ -.->|допуск и бюджет| AH
+    AH -.-> LLM
     HZ --> S3
-    HZ --> TOOLS
+    RQ --> PREP
+    PREP --> PG
+    PREP --> S3
+    PREP --> TOOLS
+    PREP -->|после подготовки| IR
+    APP -->|повтор и проверка| IR
 ```
+
+В [локальном режиме](runbooks/local-stack.md) один экземпляр обслуживает зарегистрированные площадки через их адаптеры. Для ЕИС листинг и карточки получает BrowseHub. У других адаптеров возможен HTTP. Внешние вызовы ИИ на текущем стенде закрыты. При включённом IR основная БД хранит связь версии документа со слепком. Подробности в [схеме хранения и повторного анализа](document-synthesis.md).
 
 Источник истины для исполнения — PostgreSQL: work, попытки, переходы и outbox живут в таблицах
 `prc_*`. Redis только доставляет сообщения; при его потере reconcile и relay восстанавливают
@@ -61,18 +75,18 @@ flowchart LR
 ```mermaid
 flowchart LR
     L[listing] --> D[detail]
-    D --> DL[download]
+    D --> REF[Ссылка]
+    REF -->|спрос и разрешение| DL[download]
     DL --> P[prepare]
-    P --> SC[screening]
+    P -->|допуск анализа| SC[screening]
+    P -.-> IR[Слепок в intel]
+    IR --> REVIEW[Повторная проверка]
     SC --> EX[extraction]
     EX --> PUB[publication]
     D -.периодически.-> SR[status_refresh]
 ```
 
-Основной источник листинга — выгрузка CSV площадки, HTML-обход — запасной путь. Каждая стадия
-выполняется одним `ExecuteWorkJob` по work из ledger; стадии ИИ (`screening`, `extraction`)
-проходят через финансовый gate отправки и бюджет. Подробнее:
-[краулинг](crawling-pipeline.md), [документы](document-pipeline.md),
+Формат листинга определяет адаптер. Для локального профиля ЕИС выбран CSV. Пауза documents оставляет ссылки в базе без новых скачиваний. Каждый вызов обработчика получает работу из журнала через `ExecuteWorkJob`. При обращении к модели проверяются разрешение на отправку и бюджет. См. [краулинг](crawling-pipeline.md), [документы](document-pipeline.md),
 [поставщики LLM](llm-providers.md).
 
 ## Жизненный цикл work

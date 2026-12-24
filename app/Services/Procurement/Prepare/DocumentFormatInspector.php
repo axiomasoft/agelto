@@ -41,7 +41,7 @@ final readonly class DocumentFormatInspector
         private FileLocationResolver $locations,
     ) {}
 
-    public function inspectMetadata(DocumentVersion $version): ?DocumentFormatEvidence
+    public function inspectMetadata(DocumentVersion $version, bool $staging = false): ?DocumentFormatEvidence
     {
         $filenameExtension = strtolower(pathinfo(basename($version->filename), PATHINFO_EXTENSION));
         $settings = $this->settings();
@@ -50,7 +50,7 @@ final readonly class DocumentFormatInspector
             static fn (string $ext): string => ltrim(strtolower(trim($ext)), '.'),
             $settings !== null ? $settings->skip_extensions : self::DEFAULT_SKIP_EXTENSIONS,
         );
-        if ($filenameExtension !== '' && in_array($filenameExtension, $skipExtensions, true)) {
+        if (! $staging && $filenameExtension !== '' && in_array($filenameExtension, $skipExtensions, true)) {
             $reason = in_array($filenameExtension, self::SIGNATURE_EXTENSIONS, true)
                 ? UnprocessableReason::SignatureFile
                 : UnprocessableReason::UnsupportedFormat;
@@ -70,7 +70,7 @@ final readonly class DocumentFormatInspector
 
     public function inspect(DocumentVersion $version, ?string $localPath = null): DocumentFormatEvidence
     {
-        $metadataEvidence = $this->inspectMetadata($version);
+        $metadataEvidence = $this->inspectMetadata($version, $localPath !== null);
         if ($metadataEvidence !== null) {
             return $metadataEvidence;
         }
@@ -190,9 +190,18 @@ final readonly class DocumentFormatInspector
             localPath: $localPath,
         );
 
+        $skip = $this->inspectMetadata($version);
+        if ($skip !== null && ($detectedExtension === $filenameExtension || in_array($detectedExtension, [null, 'txt', 'sig', 'p7s'], true))) {
+            return $skip;
+        }
+        if ($detectedExtension === 'txt' && $filenameEntry !== null && $filenameEntry['format'] !== DocumentFormat::Text
+            && ! str_contains($content, "\n") && ! str_contains($content, "\t")) {
+            $detectedExtension = null;
+        }
         $detectedEntry = $detectedExtension !== null ? $this->registry->forExtension($detectedExtension) : null;
         if ($detectedEntry !== null
-            && $this->mimeMatchesDetectedExtension($mime, $detectedExtension, $detectedEntry['mimes'])
+            && ($this->mimeMatchesDetectedExtension($mime, $detectedExtension, $detectedEntry['mimes'])
+                || ($detectedExtension === 'zip' && $localPath !== null && self::nestedOfficeHeader($extendedContent, $mime)))
             && $this->probe(extension: $detectedExtension, content: $extendedContent)) {
             return new DocumentFormatEvidence(
                 $detectedEntry['format'],
@@ -204,6 +213,9 @@ final readonly class DocumentFormatInspector
             );
         }
 
+        if ($skip !== null) {
+            return $skip;
+        }
         if ($filenameEntry !== null) {
             return new DocumentFormatEvidence(
                 $filenameEntry['format'],
@@ -223,6 +235,24 @@ final readonly class DocumentFormatInspector
             UnprocessableReason::UnsupportedFormat,
             'формат отсутствует в закрытом registry',
         );
+    }
+
+    // libmagic may see inside an uncompressed first ZIP member. The local
+    // directory must identify the outer archive, and a second ZIP header
+    // must start precisely at the first member's data offset.
+    private static function nestedOfficeHeader(string $content, string $mime): bool
+    {
+        if (! in_array($mime, [
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        ], true) || strlen($content) < 34 || ! str_starts_with($content, "PK\x03\x04")
+            || (ord($content[6]) & 1) !== 0 || substr($content, 8, 2) !== "\0\0") {
+            return false;
+        }
+        $offset = 30 + ord($content[26]) + 256 * ord($content[27]) + ord($content[28]) + 256 * ord($content[29]);
+
+        return substr($content, $offset, 4) === "PK\x03\x04";
     }
 
     /** @param list<string> $allowedMimes */
@@ -246,6 +276,7 @@ final readonly class DocumentFormatInspector
     private function probe(string $extension, string $content): bool
     {
         return match ($extension) {
+            'txt','csv','tsv' => ! str_contains($content, "\0") && trim($content) !== '' && ! str_starts_with(ltrim($content), '<'),
             'pdf' => str_starts_with($content, '%PDF-'),
             'png' => str_starts_with($content, "\x89PNG\r\n\x1a\n"),
             'jpg', 'jpeg' => str_starts_with($content, "\xff\xd8\xff"),

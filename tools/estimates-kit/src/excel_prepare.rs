@@ -137,12 +137,82 @@ pub struct SheetPreviewMeta {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkbookManifest {
+    pub source_sheets: Vec<SourceSheet>,
+    // Per visible sheet: 1-based Excel rows and 1-based compact grid columns.
+    pub grid_merges: Vec<Vec<[u32; 4]>>,
     pub visible_sheets: Vec<VisibleSheetMeta>,
     pub hidden_structured_sheets: Vec<String>,
     pub filtered_service_sheets: Vec<String>,
     pub has_smeta_ru_source_sheets: bool,
     pub preserved_smeta_ru_fallback: bool,
     pub previews: Vec<SheetPreviewMeta>,
+}
+
+// Independent of the estimate filter. Source columns, rows and ordinal are one-based.
+#[derive(Debug, Clone, Serialize)]
+pub struct SourceSheet {
+    pub name: String,
+    pub state: String,
+    pub grid: Option<usize>,
+    pub columns: Vec<u32>,
+    pub extra: Vec<(u32, u32, String)>,
+    pub formulas: Vec<(u32, u32, String)>,
+    pub truncated: bool,
+}
+
+fn source_sheets(sheets: &[PreparedSheet], kept: &[usize]) -> Vec<SourceSheet> {
+    let mut remaining = 524288usize;
+    let mut cells = 8192usize;
+    let mut grid = kept
+        .iter()
+        .enumerate()
+        .map(|(n, &i)| (i, n + 1))
+        .collect::<BTreeMap<_, _>>();
+    sheets
+        .iter()
+        .enumerate()
+        .map(|(i, sheet)| {
+            // Same reservation as TextGridRenderer, including hidden sheets at the tail.
+            let later = sheets.len() - i - 1;
+            let reserve_cells = (256 * later).min(cells * later / (later + 1));
+            let reserve_bytes = (16384 * later).min(remaining * later / (later + 1));
+            let grid = grid.remove(&i);
+            let mut truncated = false;
+            let mut collect = |values: &mut dyn Iterator<Item = (u32, u32, &String)>| {
+                let mut out = Vec::new();
+                for (r, c, v) in values {
+                    if cells <= reserve_cells || v.len() + 32 > remaining - reserve_bytes {
+                        truncated = true;
+                        break;
+                    }
+                    remaining -= v.len() + 32;
+                    cells -= 1;
+                    out.push((r, c, v.clone()));
+                }
+                out
+            };
+            let extra = if grid.is_none() {
+                collect(
+                    &mut sheet
+                        .rows
+                        .iter()
+                        .flat_map(|(&r, row)| row.iter().map(move |(&c, v)| (r, c, v))),
+                )
+            } else {
+                Vec::new()
+            };
+            let formulas = collect(&mut sheet.formulas.iter().map(|(&(r, c), v)| (r, c, v)));
+            SourceSheet {
+                name: sheet.name.clone(),
+                state: sheet.state.clone(),
+                grid,
+                columns: sheet.columns.clone(),
+                extra,
+                formulas,
+                truncated,
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -339,6 +409,7 @@ struct ParsedSheet {
 }
 
 struct PreparedSheet {
+    merges: Vec<MergeRange>,
     name: String,
     state: String,
     rows: BTreeMap<u32, BTreeMap<u32, String>>,
@@ -3153,6 +3224,7 @@ fn build_prepare_outcome(
         }
 
         prepared_cache.push(PreparedSheet {
+            merges: sheet.merges,
             name: sheet.name,
             state: sheet.state,
             rows,
@@ -3214,6 +3286,7 @@ fn build_prepare_outcome(
     let mut emitted_bytes = out_lines[0].len();
     let mut total_rows: usize = 0;
 
+    let mut grid_merges = Vec::with_capacity(kept_indices.len());
     let mut visible_sheets_meta = Vec::with_capacity(kept_indices.len());
     let mut previews = Vec::new();
 
@@ -3293,6 +3366,17 @@ fn build_prepare_outcome(
             total_rows += 1;
         }
 
+        let ranges = sheet
+            .merges
+            .iter()
+            .filter_map(|m| {
+                sheet.rows.get(&m.start_row)?.get(&m.start_col)?;
+                let first = sheet.columns.binary_search(&m.start_col).ok()?;
+                let last = sheet.columns.binary_search(&m.end_col).ok()?;
+                Some([m.start_row, first as u32 + 1, m.end_row, last as u32 + 1])
+            })
+            .collect();
+        grid_merges.push(ranges);
         visible_sheets_meta.push(VisibleSheetMeta {
             name: sheet.name.clone(),
             rows: row_count,
@@ -3318,6 +3402,8 @@ fn build_prepare_outcome(
     };
 
     let workbook_manifest = WorkbookManifest {
+        source_sheets: source_sheets(&prepared_cache, &kept_indices),
+        grid_merges,
         visible_sheets: visible_sheets_meta,
         hidden_structured_sheets: hidden_structured_sheets.clone(),
         filtered_service_sheets,
@@ -3768,6 +3854,7 @@ mod tests {
         assert!(ok.text.starts_with("## TEXT_GRID_FORMAT: escaped_v1\n"));
         assert!(ok.text.contains("1\tРаздел 1\tРаздел 1\t\t\t"));
         assert!(!ok.text.contains("Неякорное"));
+        assert_eq!(ok.workbook_manifest.grid_merges, vec![vec![[1, 1, 1, 2]]]);
         assert!(
             ok.text
                 .contains("4\tУстройство перегородок\tшт\t10\t99999999999999.99\t20")

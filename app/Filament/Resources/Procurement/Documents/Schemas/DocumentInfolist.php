@@ -10,6 +10,7 @@ use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Document\Document;
 use App\Repositories\Procurement\Ai\DocumentAnalysisRequestRepository;
+use App\Repositories\Procurement\Intelligence\Regions\RegionReport;
 use ControLlm\Domain\Enums\ComplexityTier;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
@@ -59,6 +60,39 @@ final class DocumentInfolist
                     ->visible(fn (Document $record): bool => filled($record->deduplication_reason)),
             ]),
             Section::make('Файл и обработка')->columns(3)->columnSpanFull()->schema([
+                TextEntry::make('region_report')->label('Покрытие и источники результатов')->columnSpanFull()
+                    ->visible(fn (): bool => config()->boolean('intel.ir.enabled'))
+                    ->state(static function (Document $record): array {
+                        $report = app(RegionReport::class)->read($record);
+                        if ($report === null) {
+                            return [];
+                        }
+                        $lines = [sprintf('Частей %d · вложений %d · %s', $report['parts'], count($report['members']), $report['coverage'])];
+                        foreach ($report['regions'] as $region) {
+                            $lines[] = implode(' · ', array_filter([$region['analyzer'], $region['status'], $region['reason'],
+                                implode(', ', array_slice($region['addresses'], 0, 3)), 'фактов '.count($region['sources'])]));
+                            if (! $region['current'] && $region['work'] !== null) {
+                                $lines[] = 'В очереди задач · '.$region['work'];
+                            }
+                        }
+                        foreach ($report['observations'] ?? [] as $kind => $observations) {
+                            $label = match ($kind) {
+                                'tech_spec' => 'ТЗ','vor' => 'ВОР',default => 'Спецификация'
+                            };
+                            $lines[] = sprintf('%s · предварительная проверка · записей %d · пропусков %d · %s', $label, count($observations['sources']), $observations['unresolved'], implode(', ', array_slice($observations['sources'], 0, 3)));
+                        }
+                        foreach ($report['issues'] as $issue) {
+                            $lines[] = $issue['code'].' · '.$issue['address'];
+                        }
+
+                        return $lines;
+                    })->listWithLineBreaks()->placeholder('Нет доступной описи')
+                    ->url(fn (Document $record): string => route('filament.admin.procurement.documents.regions', ['document' => $record->id])),
+                TextEntry::make('package_regions')->label('Документы закупки')
+                    ->visible(fn (): bool => config()->boolean('intel.ir.enabled'))
+                    ->state('Выгрузить опись разделов в JSON (до 10 документов)')
+                    ->url(fn (Document $record): string => route('filament.admin.procurement.documents.regions',
+                        ['document' => $record->id, 'scope' => 'package', 'export' => 1])),
                 TextEntry::make('extension')->label('Формат файла')->badge()
                     ->formatStateUsing(fn (string $state): string => strtoupper($state))
                     ->color('gray')

@@ -26,6 +26,7 @@ use App\Services\Procurement\Prepare\Gsfx\GsfxUnreadableException;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\GenericXmlTextExtractor;
 use App\Services\Procurement\Prepare\Tools\IsolatedPhpRunner;
+use App\Services\Procurement\Prepare\Tools\OfficeObjects;
 use App\Support\Config\TypedConfig;
 use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Numbers\DecimalNormalizer;
@@ -112,6 +113,7 @@ final readonly class NativeEstimateParser
             $gsfxWarnings = $this->collectGsfxWarnings($dto->chapters);
             $meta = [
                 'tool' => 'gsfx-reader',
+                'xml_inventory' => XmlInventory::read($localPath),
                 'program_version' => $dto->passport->program_version,
                 'sections' => count($dto->chapters),
                 'positions' => $positions,
@@ -146,6 +148,7 @@ final readonly class NativeEstimateParser
             'positions' => count($parsed['items']),
             'meta' => [
                 'tool' => 'gge-xml-parser',
+                'xml_inventory' => XmlInventory::read($localPath),
                 'schema_family' => $parsed['schema_family'],
                 'schema_version' => $parsed['schema_version'],
                 'guid' => $parsed['guid'],
@@ -175,6 +178,10 @@ final readonly class NativeEstimateParser
         $maxBytes = TypedConfig::positiveInt('ai.prepare.gsfx_max_core_xml_mb', 16) * 1024 * 1024;
         $extracted = $this->genericXmlExtractor->extract($localPath, maxBytes: $maxBytes);
 
+        if ($extracted['truncated'] || trim($extracted['text']) === '') {
+            throw new RuntimeException('Общее XML-представление пусто или усечено.');
+        }
+
         return [
             'tool' => 'generic-xml-text-extractor',
             'kind' => RepresentationKind::Text,
@@ -184,6 +191,7 @@ final readonly class NativeEstimateParser
             'positions' => 0,
             'meta' => [
                 'tool' => 'generic-xml-text-extractor',
+                'xml_inventory' => XmlInventory::read($localPath),
                 'xml_kind' => 'generic',
                 'root_tag' => $extracted['root_tag'],
                 'sections' => $extracted['sections'],
@@ -288,6 +296,8 @@ final readonly class NativeEstimateParser
             $gsfxWarnings = $this->collectGsfxWarnings($dto->chapters);
             $meta = [
                 'tool' => 'gsfx-reader',
+                'xml_inventory' => XmlInventory::read($dataPath),
+                'gsfx_members' => OfficeObjects::gsfx($localZip),
                 'program_version' => $dto->passport->program_version,
                 'sections' => count($dto->chapters),
                 'positions' => $positions,

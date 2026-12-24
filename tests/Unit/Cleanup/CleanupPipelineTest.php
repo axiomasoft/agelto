@@ -306,7 +306,7 @@ test('одиннадцать отказов Proxyma не скрываются у
     }
     $signal = $signals->read($key, $policy, $now + 15000);
     expect($signal['state'])->toBe('denied')->and($signal['alarm'])->toBeTrue()
-        ->and($signal['last_success'])->toBeNull()->and($signal['lag_seconds'])->toBe(11400);
+        ->and($signal['last_success'])->toBeNull()->and($signal['lag_seconds'])->toBe(14700);
 
     $handlers = config('cleanup.handlers');
     $handlers[$key]['class'] = CleanupProbe::class;

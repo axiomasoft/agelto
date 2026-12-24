@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Intelligence\Ir\Replay;
 
 use App\Enums\Procurement\Intelligence\Contract\PiiState;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrEnvelope;
+use App\Services\Procurement\Intelligence\Regions\RegionRequirements;
 
 /**
  * Детерминированный replay-адаптер для ТЗ и спецификаций (`--scope=tech_spec`) поверх `document-ir/1`.
@@ -64,7 +65,11 @@ final readonly class TechSpecIrReplayAdapter implements IrReplayAdapter
             }
         }
 
+        $tables = RegionRequirements::inspect($envelope);
+
         return IrReplayOutcome::processed([
+            'requirements' => array_sum(array_map(count(...), array_column($tables, 'rows'))),
+            'unresolved' => array_sum(array_map(count(...), array_column($tables, 'unresolved'))),
             'scope' => self::SCOPE,
             'dry_run' => $dryRun,
             'version_id' => $candidate->versionId,

@@ -28,6 +28,7 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
 use App\Models\Procurement\Platform\Registry;
+use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Platforms\Eis\Card\EisDetailParser;
 use App\Services\Platforms\Eis\EisDetailSource;
@@ -296,6 +297,23 @@ test('полный браузерный путь листинга ЕИС: enqueu
         ->and(DB::table('prc_browsehub_task_links')->where('work_id', $run['work']->value->value)->count())->toBe(1);
     app(WorkFinalizer::class)->finish($lease1b, $outcome1b);
 
+    // A pending acquisition must respect physical pressure even when the owner still exists.
+    AiFixtures::storageDomains();
+    $originalPressure = config('documents.backpressure');
+    config([
+        'documents.backpressure.guard_disk' => true, 'documents.backpressure.download_bytes' => 1,
+        'documents.backpressure.prepare_bytes' => 10000000, 'documents.prepare.raster_batch_bytes' => 1,
+        'documents.backpressure.volumes' => ['local' => sys_get_temp_dir(), 's3' => sys_get_temp_dir()],
+        'documents.backpressure.min_free_bytes' => 1, 'documents.backpressure.min_free_inodes' => PHP_INT_MAX,
+        'documents.backpressure.min_free_percent' => 1, 'documents.backpressure.resume_bytes' => 1,
+        'documents.backpressure.resume_inodes' => 1, 'documents.backpressure.reservation_inodes' => 1,
+    ]);
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $ws['profile_name'],
+        'route_profile_key' => 'eis.audit',
+    ])->assertNoContent();
+    config(['documents.backpressure.min_free_inodes' => 1, 'documents.backpressure.download_bytes' => 5000000]);
+
     // 3. desktop-worker со станцией eis.audit забирает задачу eis-listing (маршрут входит в оба пула).
     $claimResp = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $ws['profile_name'],
@@ -359,7 +377,10 @@ test('полный браузерный путь листинга ЕИС: enqueu
             ->where('reason_code', 'desktop_download_uploaded')->count())->toBe(1);
 
     // 6. Повторный запуск AcquisitionHandler читает загруженный CSV, валидирует provenance и закрывает pass 1.
+    config(['documents.backpressure.download_bytes' => 1]);
+    expect(app(DocumentBackpressure::class)->collectionStop())->toBe('storage_limit');
     $lease2 = FinalizeFixtures::running($run['work']);
+    config(['documents.backpressure' => $originalPressure]);
     $outcome2 = $handler->execute($run['input'], app(ExecutionContextFactory::class)->open($lease2));
     expect($outcome2)->toBeInstanceOf(StageSucceeded::class)
         ->and($outcome2->result)->toBeInstanceOf(ValidatedAcquisitionResult::class);

@@ -123,7 +123,11 @@ test('физический transport не следует redirect и не пов
 })->with([['/redirect', 302], ['/401', 401], ['/403', 403], ['/404', 404], ['/429', 429], ['/503', 503]]);
 
 test('различает timeout, truncation, connect и byte limit без повторного send', function (string $path, TransportFailure $failure): void {
-    $prepared = $this->physicalPrepared($path, timeouts: new RequestTimeoutPolicy(200, 200, 1000, 0));
+    // Only the stalled response should race a short deadline. Keep one attempt for every case.
+    $timeouts = $path === '/stall'
+        ? new RequestTimeoutPolicy(200, 200, 1000, 0)
+        : new RequestTimeoutPolicy(500, 3_000, 4_000, 0);
+    $prepared = $this->physicalPrepared($path, timeouts: $timeouts);
     $transport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer, 128);
     $result = $transport->sendOnce($this->physicalCapability($prepared));
     // The wire server logs from its own process; on a loaded runner the client can give up

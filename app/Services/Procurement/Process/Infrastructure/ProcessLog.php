@@ -15,6 +15,9 @@ use App\Enums\Telemetry\LogChannel;
  */
 final class ProcessLog
 {
+    /** @var array<string, array{int, int}> Last emitted monotonic second and identical repeats per process. */
+    private static array $daemonErrors = [];
+
     public static function dependencyUnavailable(Dependency $dependency, \Throwable $failure): void
     {
         self::write('warning', 'process.dependency_unavailable', ['dependency' => $dependency->value, ...self::failure($failure)]);
@@ -65,7 +68,26 @@ final class ProcessLog
             'file' => basename($failure->getFile()),
             'line' => $failure->getLine(),
         ];
-        self::write('error', 'process.daemon_error', ['daemon' => $daemon, 'code' => $code, ...$context, ...$location, ...($failure === null ? [] : self::failure($failure))]);
+        $fields = ['daemon' => $daemon, 'code' => $code, ...$context, ...$location, ...($failure === null ? [] : self::failure($failure))];
+        // Coalesce identical polling failures only. A different work ID, SQLSTATE,
+        // failure site or daemon always gets its own first record.
+        $key = hash('sha256', serialize($fields));
+        $now = hrtime()[0];
+        if (isset(self::$daemonErrors[$key])) {
+            [$last, $repeats] = self::$daemonErrors[$key];
+            if ($now - $last < 300 && $repeats < 1000) {
+                self::$daemonErrors[$key][1]++;
+
+                return;
+            }
+            $fields['suppressed_repeats'] = $repeats;
+            unset(self::$daemonErrors[$key]);
+        }
+        if (count(self::$daemonErrors) >= 2048) {
+            unset(self::$daemonErrors[array_key_first(self::$daemonErrors)]);
+        }
+        self::$daemonErrors[$key] = [$now, 0];
+        self::write('error', 'process.daemon_error', $fields);
     }
 
     /** Optional sink упал после commit: видимо, но не меняет исход работы и не повторяет handler. */

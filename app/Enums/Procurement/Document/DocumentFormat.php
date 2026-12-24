@@ -6,6 +6,7 @@ namespace App\Enums\Procurement\Document;
 
 enum DocumentFormat: string
 {
+    case Text = 'txt';
     case Pdf = 'pdf';
     case Xls = 'xls';
     case Xlsx = 'xlsx';

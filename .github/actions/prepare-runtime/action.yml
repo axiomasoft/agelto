@@ -19,11 +19,9 @@ runs:
         key: composer-${{ runner.os }}-${{ runner.arch }}-8.6-${{ hashFiles('composer.lock', 'docker/private-vendors.lock.json') }}
         restore-keys: composer-${{ runner.os }}-${{ runner.arch }}-8.6-
     - shell: bash
-      env:
-        COMPOSER_IGNORE_PLATFORM_REQ: php+
       run: |
         composer install --no-interaction --no-progress --prefer-dist --no-scripts
-        php docker/tests/php-platform-contract.php
+        composer check-platform-reqs --lock
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
       with:

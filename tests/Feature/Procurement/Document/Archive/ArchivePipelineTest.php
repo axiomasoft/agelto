@@ -101,13 +101,14 @@ test('format corpus: архив создаёт children, каждый прохо
     Storage::fake('s3');
     Queue::fake();
 
-    $nestedArchive = archivePipelineZip(['deep/unsupported.bin' => 'nested unsupported']);
+    $nestedArchive = archivePipelineZip(['deep/unsupported.bin' => "\x00\xFFnested unsupported\x00"]);
     $parent = Document::factory()->create(['status' => DocumentStatus::Downloaded]);
     $parentVersion = archivePipelineParent(
         document: $parent,
         content: archivePipelineZip([
             'supported/sample.pdf' => archivePipelineFixture('EST-PDF-MINIMAL-001.pdf'),
-            'unsupported/payload.bin' => 'not a supported format',
+            'text/payload.bin' => 'not a supported format',
+            'unsupported/payload.bin' => "\x00\xFFnot a supported format\x00",
             'nested/archive.zip' => $nestedArchive,
         ]),
     );
@@ -121,10 +122,11 @@ test('format corpus: архив создаёт children, каждый прохо
         ->get();
 
     expect($parent->refresh()->status)->toBe(DocumentStatus::Expanded)
-        ->and($children)->toHaveCount(3)
+        ->and($children)->toHaveCount(4)
         ->and($children->pluck('archive_entry_path')->all())->toBe([
             'nested/archive.zip',
             'supported/sample.pdf',
+            'text/payload.bin',
             'unsupported/payload.bin',
         ])
         ->and($children->every(fn (DocumentVersion $version): bool => $version->disk === 's3'))->toBeTrue();
@@ -134,10 +136,12 @@ test('format corpus: архив создаёт children, каждый прохо
 
     $childrenByPath = $children->keyBy('archive_entry_path');
     $supported = $childrenByPath['supported/sample.pdf']->document;
+    $text = $childrenByPath['text/payload.bin']->document;
     $unsupported = $childrenByPath['unsupported/payload.bin']->document;
     $nested = $childrenByPath['nested/archive.zip']->document;
 
     (new PreparationStrategyProbe(documentId: $supported->id))->handle();
+    (new PreparationStrategyProbe(documentId: $text->id))->handle();
     (new PreparationStrategyProbe(documentId: $unsupported->id))->handle();
     (new PreparationStrategyProbe(documentId: $nested->id))->handle();
 
@@ -146,6 +150,7 @@ test('format corpus: архив создаёт children, каждый прохо
         ->sole();
 
     expect($supported->refresh()->status)->toBe(DocumentStatus::Prepared)
+        ->and($text->refresh()->status)->toBe(DocumentStatus::Prepared)
         ->and($unsupported->refresh()->status)->toBe(DocumentStatus::Unprocessable)
         ->and($unsupported->unprocessable_reason)->toBe(UnprocessableReason::UnsupportedFormat)
         ->and($nested->refresh()->status)->toBe(DocumentStatus::Expanded)
@@ -157,7 +162,7 @@ test('format corpus: архив создаёт children, каждый прохо
         ->and(ProcurementEvent::query()
             ->where('procurement_id', $parent->procurement_id)
             ->where('event_type', ProcurementEventType::DocumentAdded)
-            ->count())->toBe(4);
+            ->count())->toBe(5);
 });
 
 test('format corpus: retry архива сохраняет одну logical child на parent и path', function () {

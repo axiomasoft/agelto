@@ -101,7 +101,7 @@ final readonly class GoldCorpusBuilder
             $goldSource = match ($status) {
                 'built' => 'deterministic',
                 'downgraded' => 'llm_assisted (было deterministic)',
-                'skipped' => 'llm_assisted/none',
+                'skipped' => 'llm_assisted/synthetic/none',
                 'rejected' => '—',
             };
 
@@ -155,6 +155,10 @@ final readonly class GoldCorpusBuilder
 
         if ($fixture->effectiveGoldSource() === GoldSource::LlmAssisted) {
             return $this->reportRow($fixture, 'skipped', 'gold готовится вручную с помощью LLM');
+        }
+
+        if ($fixture->effectiveGoldSource() === GoldSource::Synthetic) {
+            return $this->reportRow($fixture, 'skipped', 'разметка задана при создании синтетического примера');
         }
 
         // gold_source === Deterministic отсюда.

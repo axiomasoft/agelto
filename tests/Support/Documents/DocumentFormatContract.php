@@ -10,6 +10,7 @@ use App\Services\Procurement\Prepare\Strategies\ArchiveStrategy;
 use App\Services\Procurement\Prepare\Strategies\GsfxStrategy;
 use App\Services\Procurement\Prepare\Strategies\ImageStrategy;
 use App\Services\Procurement\Prepare\Strategies\NativeEstimateStrategy;
+use App\Services\Procurement\Prepare\Strategies\PassthroughStrategy;
 use App\Services\Procurement\Prepare\Strategies\ScanStrategy;
 use App\Services\Procurement\Prepare\Strategies\SpreadsheetStrategy;
 use App\Services\Procurement\Prepare\Strategies\WordStrategy;
@@ -25,6 +26,7 @@ final class DocumentFormatContract
     public static function cases(): array
     {
         return [
+            DocumentFormat::Text->value => self::entry(['txt', 'csv', 'tsv'], ['text/plain', 'text/csv', 'application/csv', 'text/tab-separated-values'], PassthroughStrategy::class, 'application/pdf'),
             DocumentFormat::Pdf->value => self::entry(['pdf'], ['application/pdf'], ScanStrategy::class, 'text/plain'),
             DocumentFormat::Xls->value => self::entry(['xls'], ['application/vnd.ms-excel', 'application/CDFV2', 'application/x-ole-storage', 'application/octet-stream'], SpreadsheetStrategy::class, 'application/pdf'),
             DocumentFormat::Xlsx->value => self::entry(['xlsx'], ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'], SpreadsheetStrategy::class, 'application/pdf'),

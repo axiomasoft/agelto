@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\TechSpec\Input;
 
+use App\Services\Procurement\Intelligence\Regions\RegionPlanner;
 use InvalidArgumentException;
 
 /**
@@ -29,6 +30,7 @@ final readonly class FragmentPart
         public bool $isContextOnly = false,
         public bool $checked = true,
         public ?string $repeatsFragmentId = null,
+        public ?string $sourceAddress = null,
     ) {
         if ($this->id === '') {
             throw new InvalidArgumentException('Fragment ID must not be empty.');
@@ -58,7 +60,7 @@ final readonly class FragmentPart
      *
      * @return array<string, int|string>
      */
-    public function locator(): array
+    public function locator(?string $quote = null): array
     {
         $base = [
             'fragment_id' => $this->id,
@@ -74,6 +76,29 @@ final readonly class FragmentPart
             $base['page'] = $this->originalPage;
         }
 
+        if ($this->sourceAddress !== null) {
+            $base['source_address'] = $this->quotedAddress($this->sourceAddress, $quote);
+        }
+
         return $base;
+    }
+
+    /** Сужаем строку только по однозначной цитате целых ячеек без пропусков столбцов. */
+    private function quotedAddress(string $address, ?string $quote): string
+    {
+        if ($quote === null || $quote === '' || ! preg_match('/^(sheet:\d+!)A(\d+):([A-Z]+)\2$/D', $address, $matches)) {
+            return $address;
+        }
+        $width = substr_count($this->text, "\t") + 1;
+        $line = "\t".$this->text."\t";
+        $needle = "\t".$quote."\t";
+        $position = strpos($line, $needle);
+        if ($position === false || $position !== strrpos($line, $needle) || RegionPlanner::column($width) !== $matches[3]) {
+            return $address;
+        }
+        $start = substr_count(substr($line, 0, $position), "\t") + 1;
+        $end = $start + substr_count($quote, "\t");
+
+        return $matches[1].RegionPlanner::column($start).$matches[2].':'.RegionPlanner::column($end).$matches[2];
     }
 }

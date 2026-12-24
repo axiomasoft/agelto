@@ -89,7 +89,7 @@ final readonly class ColumnNumbering
                 && ($columns->name === null || $columns->name === $start + 2)
                 && ($columns->unit === null || $columns->unit === $start + 3)
                 && ($columns->quantity === null || $columns->quantity === $start + 3)
-                && ($columns->total_price_base === null || $columns->total_price_base === $start + 7);
+                && ($columns->total_price_base === null || in_array($columns->total_price_base, [$start + 6, $start + 7], true));
         }
 
         if ($expectedWidth === 10) {
@@ -173,6 +173,32 @@ final readonly class ColumnNumbering
         }
 
         return count($deduped) === count($cells) ? null : self::numberingSpan($deduped);
+    }
+
+    /**
+     * Номера граф — адреса якорей. Допустимы только пустые промежутки.
+     * Дубли без описи объединений, пропуски и перестановки не исправляем.
+     *
+     * @param  list<string>  $cells
+     * @return non-empty-list<int>|null
+     */
+    public static function spacedTwelve(array $cells): ?array
+    {
+        if (count($cells) <= 12) {
+            return null;
+        }
+        $indexes = [];
+        foreach ($cells as $column => $value) {
+            if ($value === '') {
+                continue;
+            }
+            if ($value !== (string) (count($indexes) + 1)) {
+                return null;
+            }
+            $indexes[] = $column;
+        }
+
+        return count($indexes) === 12 && $indexes[11] > $indexes[0] + 11 ? $indexes : null;
     }
 
     /**

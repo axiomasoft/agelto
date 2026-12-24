@@ -29,6 +29,23 @@ final readonly class BrowseHubWorkRepository
         return array_map(static fn (LedgerRow $row): WorkId => new WorkId(new ProcessUuid($row->string('id'))), $rows);
     }
 
+    /** @return list<WorkId> */
+    public static function uploadedAcquisitions(int $limit): array
+    {
+        $tasks = SchemaTables::table('tasks');
+        $rows = LedgerRow::all("SELECT w.id FROM {$tasks} t
+            JOIN prc_browsehub_task_links l ON l.task_id=t.id AND l.is_active
+            JOIN prc_process_work w ON w.id=l.work_id AND l.document_id IS NOT DISTINCT FROM w.document_id
+            WHERE t.status='uploaded' AND t.artifact_ref=l.uploaded_blob_id::text
+              AND t.consumer_ref=w.id::text AND t.consumer_key='agelto:'||l.task_kind
+              AND ((w.stage='listing' AND l.task_kind='listing_csv')
+                OR (w.stage IN ('detail','status_refresh') AND l.task_kind='detail_part'))
+              AND (w.state='ready' OR (w.state='deferred' AND w.due_at<=clock_timestamp()))
+            GROUP BY w.updated_at,w.id ORDER BY w.updated_at,w.id LIMIT ?", [$limit]);
+
+        return array_map(static fn (LedgerRow $row): WorkId => new WorkId(new ProcessUuid($row->string('id'))), $rows);
+    }
+
     /** The work lock serializes this recheck with the upload observer. */
     public static function uploadedForLease(ExecutionLease $lease, ?string $expectedTaskId): bool
     {

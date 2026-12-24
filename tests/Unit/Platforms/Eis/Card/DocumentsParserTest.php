@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
+use App\Dto\Platforms\Eis\EisPolicy;
 use App\Enums\Procurement\DetailSnapshotStatus;
 use App\Services\Platforms\Eis\Card\DocumentsParser;
+use App\Services\Procurement\Platform\Contracts\DocumentUrlPolicy;
 use Illuminate\Support\Facades\Log;
 
 function documentsFixtureHtml(): string
@@ -161,3 +163,26 @@ test('parse извлекает docDescription/kind из строки и сосе
     $genericSnapshot = app(DocumentsParser::class)->parse($genericOnly);
     expect($genericSnapshot->documents[0]->kind)->toBeNull();
 });
+
+test('в одной строке доступны все файлы и их собственные заголовки, повторы не закрывают пропуск', function (bool $universal): void {
+    $parser = $universal ? app(DocumentsParser::class) : new DocumentsParser(
+        app(DocumentUrlPolicy::class),
+        app(EisPolicy::class),
+    );
+    $html = <<<'HTML'
+        <div class="blockFilesTabDocs">
+          <div class="attachment" data-kind="Приложения"><span class="section__value">
+            <a href="/44fz/filestore/file.html?uid=doc1">Объёмы</a>
+            <a href="/44fz/filestore/file.html?uid=doc2">Расценки</a>
+            <a href="/44fz/filestore/file.html?uid=doc1">Дубликат</a>
+          </span></div>
+        </div>
+        HTML;
+    $snapshot = $parser->parse($html, strict: true);
+    expect($snapshot->status)->toBe(DetailSnapshotStatus::Complete)
+        ->and(array_column($snapshot->documents, 'externalId'))->toBe(['doc1', 'doc2'])
+        ->and(array_column($snapshot->documents, 'title'))->toBe(['Объёмы', 'Расценки'])
+        ->and(array_column($snapshot->documents, 'kind'))->toBe(['Приложения', 'Приложения']);
+    $missing = str_replace('</span></div>', '</span></div><div class="attachment"></div>', $html);
+    expect($parser->parse($missing, strict: true)->status)->toBe(DetailSnapshotStatus::Incomplete);
+})->with([true, false]);

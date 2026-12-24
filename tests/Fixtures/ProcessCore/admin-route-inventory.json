@@ -350,6 +350,18 @@
             "action": "App\\Http\\Controllers\\Procurement\\DownloadDocumentController"
         },
         {
+            "method": "POST",
+            "uri": "admin/procurement/documents/{document}/locate",
+            "name": "filament.admin.procurement.documents.locate",
+            "action": "App\\Http\\Controllers\\Procurement\\LocateDocumentValueController"
+        },
+        {
+            "method": "GET|HEAD",
+            "uri": "admin/procurement/documents/{document}/regions",
+            "name": "filament.admin.procurement.documents.regions",
+            "action": "App\\Http\\Controllers\\Procurement\\DocumentRegionsController"
+        },
+        {
             "method": "GET|HEAD",
             "uri": "admin/procurement/documents/{record}",
             "name": "filament.admin.resources.procurement.documents.view",

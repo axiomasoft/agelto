@@ -368,3 +368,25 @@ test('невалидный gold отклонён индивидуально, о�
 
     File::deleteDirectory($folder);
 });
+
+test('сборка gold не заменяет независимую разметку синтетического документа', function (): void {
+    $disk = config('ai.fixtures.disk');
+    Storage::fake($disk);
+    $folder = buildGoldTestDir();
+    $code = 'EST-XLSX-SYN-001';
+    $fixture = seedGoldFixture($disk, $folder, $code, passingWorkbookXlsxBytes($code), GoldSource::Synthetic, passingWorkbookProfileJson($code));
+    $path = "{$folder}/gold/{$code}.gold.json";
+    file_put_contents($path, '{"independent":true}');
+    $manifest = buildGoldManifest($folder, [buildGoldManifestEntry($fixture)]);
+
+    $this->artisan('estimate:gold:build', ['--manifest' => $manifest, '--gold-dir' => "{$folder}/gold"])->assertExitCode(0);
+    expect(file_get_contents($path))->toBe('{"independent":true}');
+
+    $fixture->update(['quirks' => ['SYNTHETIC']]);
+    $screening = "{$folder}/gold/{$code}.screening.json";
+    file_put_contents($screening, '{"manual":true}');
+    $this->artisan('estimate:gold:build', ['--screening' => true, '--gold-dir' => "{$folder}/gold"])->assertExitCode(0);
+    expect(file_get_contents($screening))->toBe('{"manual":true}');
+
+    File::deleteDirectory($folder);
+});

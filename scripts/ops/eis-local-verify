@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export AGELTO_INSTANCE=eis
+exec "$(dirname "$0")/local-verify" "$@"

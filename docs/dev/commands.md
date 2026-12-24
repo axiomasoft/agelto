@@ -64,7 +64,7 @@ Pint, Rector в режиме проверки и весь набор тесто�
 | `process:health-report [--sli] [--json]` | Отчёт о состоянии и операционные SLI |
 | `process:platform-readiness {platform} [--local]` | Проверка готовности площадки (сертификаты и доступность) |
 | `cleanup:run [--handler=] [--dry-run] [--apply] [--due] [--limit=]` | [Единая очистка](cleanup-pipeline.md). По умолчанию только просмотр |
-| `process:retention`, `process:prune-history` | Очистка устаревшего сырья, опубликованных сообщений и событий переходов |
+| `process:retention`, `process:prune-history` | Для переходов разрешён только --dry-run на партиционированной схеме. Снятие через partitions:maintain |
 | `process:metrics-rebuild {projector}`, `process:metrics-rebuild-resume` | Пересборка счётчиков проекции и снятие зависшей блокировки |
 | `pipeline:status` | Срез по статусам документов и анализа |
 | `horizon:role-status --role=core\|prepare` | Проверка, что Horizon нужной роли запущен |

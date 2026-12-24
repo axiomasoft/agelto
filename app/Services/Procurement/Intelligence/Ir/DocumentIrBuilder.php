@@ -5,9 +5,14 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Intelligence\Ir;
 
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
+use App\Dto\Procurement\Document\Prepare\PreparePage;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Intelligence\Contract\PiiState;
 use App\Services\Procurement\Intelligence\Contract\PiiRedactor;
+use App\Services\Procurement\Prepare\DocxStructure;
+use App\Services\Procurement\Prepare\Spreadsheet\XlsxCellIndex;
+use App\Services\Procurement\Prepare\Tools\OfficeObjects;
 use DOMDocument;
 use DOMElement;
 
@@ -16,7 +21,7 @@ use DOMElement;
  *
  * Особенности:
  * - поддерживает все 4 вида частей: `flow`, `grid`, `xml_tree`, `layout`;
- * - очищает структурный шум (повторяющиеся колонтитулы/водяные знаки, пустые хвостовые строки/столбцы, пустые листы);
+ * - помечает повторы и сохраняет их адреса;
  * - маркирует шумовые части в `outline` через `noise_hint` (`null|blank|stamp_only|eds_signature|drawing_raster|duplicate_page`);
  * - вычисляет детерминированный `structural_fingerprint`;
  * - обязательно прогоняет `PiiRedactor::redactPayload()` ДО сохранения (`pii_state IN (1, 2)`).
@@ -40,7 +45,7 @@ final readonly class DocumentIrBuilder
         ?PrepareOcrCheckpoint $manifest = null,
         array $layoutBlocks = [],
     ): DocumentIrEnvelope {
-        $ext = $this->normalizeExtension($sourceExt);
+        $ext = $this->normalizeExtension(is_string($meta['detected_format'] ?? null) ? $meta['detected_format'] : $sourceExt);
         $parts = [];
         $outline = [];
         $sheetCount = 0;
@@ -52,7 +57,8 @@ final readonly class DocumentIrBuilder
             [$gridParts, $gridOutline] = $this->buildGridParts($this->sanitizeUtf8($content), $meta);
             $parts = $gridParts;
             $outline = $gridOutline;
-            $sheetCount = count($gridParts);
+            // The format marker before the first named sheet is a separate text fragment.
+            $sheetCount = count(array_filter($gridParts, static fn (array $part): bool => $part['explicit_sheet'] === true)) ?: count($gridParts);
         } elseif ($kind === RepresentationKind::StructuredXml) {
             [$xmlPart, $xmlOutline] = $this->buildXmlPart($this->sanitizeUtf8($content), 0);
             $parts[] = $xmlPart;
@@ -101,10 +107,16 @@ final readonly class DocumentIrBuilder
         $ocrQuality = $this->resolveOcrQuality($kind, $meta, $manifest, $layoutBlocks);
         $orientationFixed = (bool) ($meta['orientation_fixed'] ?? false);
 
+        $workbook = $meta['workbook_manifest'] ?? null;
+        $inventory = [];
+        if ($kind === RepresentationKind::TextGrid && is_array($workbook) && isset($workbook['source_sheets'])) {
+            $inventory = WorkbookInventory::normalize($workbook['source_sheets'], $sheetCount);
+        }
         // Обязательная очистка ПДн (152-ФЗ) ДО расчёта отпечатка/сохранения слепка.
         $redaction = $this->redactor->redactPayload([
             'outline' => $outline,
             'parts' => $parts,
+            'source_sheets' => $inventory,
         ]);
 
         /** @var list<array<string, mixed>> $cleanOutline */
@@ -112,19 +124,181 @@ final readonly class DocumentIrBuilder
         /** @var list<array<string, mixed>> $cleanParts */
         $cleanParts = array_values(is_array($redaction->payload['parts'] ?? null) ? $redaction->payload['parts'] : []);
 
+        $delimiter = $meta['delimiter'] ?? null;
+        $links = (new FlowStructure)->annotate($cleanParts, $meta['page_geometry'] ?? null, $parts,
+            in_array($delimiter, ["\t", ';', ','], true) ? $delimiter : null);
+        $blanks = $meta['proved_blank_pages'] ?? [];
+        $pageGaps = [];
+        $evidence = $manifest?->pages() ?? ($meta['prepare_pages'] ?? null);
+        if ($evidence !== null) {
+            if (! is_array($evidence) || ! array_is_list($evidence)) {
+                throw new \UnexpectedValueException('Invalid PDF page evidence.');
+            }
+            if ($manifest === null && (count($evidence) !== $pageCount || array_column($evidence, 'page') !== range(1, $pageCount))) {
+                $ocrQuality = DocumentIrEnvelope::OCR_LOW;
+                $pageGaps[] = 'page_coverage';
+            }
+            $blanks = [];
+            foreach ($evidence as $page) {
+                if (! $page instanceof PreparePage) {
+                    throw new \UnexpectedValueException('Invalid PDF page status.');
+                }
+                if (! $page->status->covered()) {
+                    $reason = in_array($page->evidence, ['qpdf_warning', 'ocr_failed'], true) ? $page->evidence : $page->status->value;
+                    $pageGaps[] = $reason.':'.$page->page;
+                    $ocrQuality = DocumentIrEnvelope::OCR_LOW;
+                }
+                if ($page->status === PageTextStatus::ProvedBlank && str_starts_with((string) $page->evidence, 'raster_blank:')) {
+                    $blanks[] = $page->page;
+                }
+            }
+        }
+        foreach ($cleanParts as $index => $part) {
+            if (($part['kind'] ?? null) === 'flow' && $part['blocks'] === [] && is_array($blanks)
+                && in_array($index + 1, $blanks, true) && is_array($part['geometry'] ?? null)
+                && ($part['geometry']['source'] ?? null) === 'blank' && ($part['geometry']['words'] ?? null) === []
+                && ($part['geometry']['unmapped'] ?? null) === 0) {
+                $cleanParts[$index]['proved_blank'] = true;
+            }
+        }
         $structuralFingerprint = $this->computeStructuralFingerprint($cleanOutline, $cleanParts);
         $kindFlags = DocumentIrEnvelope::computeKindFlags($cleanParts);
 
+        $xml = is_array($meta['xml_inventory'] ?? null) ? $meta['xml_inventory'] : [];
+        $piiState = ($meta['inventory_redacted'] ?? false) === true || ($xml['redacted'] ?? false) === true ? PiiState::Redacted : $redaction->piiState;
         $envelopeMeta = [
             'source_ext' => $ext,
             'mime' => $mime !== '' ? $mime : 'application/octet-stream',
             'builder_version' => DocumentIrEnvelope::BUILDER_VERSION,
+            'prepared_sha256' => hash('sha256', $content),
+            'representation' => $kind->value,
+            'flow' => $links,
             'page_count' => $pageCount,
             'sheet_count' => $sheetCount,
             'ocr_quality' => DocumentIrEnvelope::ocrQualityLabel($ocrQuality),
             'orientation_fixed' => $orientationFixed,
-            'pii_state' => $redaction->piiState->value,
+            'pii_state' => $piiState->value,
         ];
+
+        $envelopeMeta['source_sheets'] = $redaction->payload['source_sheets'];
+        $gaps = $links['gaps'];
+        if ($kind === RepresentationKind::TextGrid && $ext === 'xlsx' && is_array($workbook)
+            && ($index = XlsxCellIndex::normalize($workbook['cell_index'] ?? null)) !== null) {
+            $envelopeMeta['cell_index'] = $index;
+            $gaps[] = 'cell_source_required';
+        }
+        if ($ext === 'docx' && ! DocxStructure::bind($cleanParts, $meta['docx_structure'] ?? null)) {
+            $gaps[] = 'docx_structure_unverified';
+        }
+        if ($xml !== []) {
+            if (! is_array($xml['events'] ?? null) || ! array_is_list($xml['events'])) {
+                throw new \UnexpectedValueException('Invalid XML inventory.');
+            }
+            $safeXml = $this->redactor->redactPayload($xml['events']);
+            if ($safeXml->piiState !== PiiState::Clean) {
+                throw new \UnexpectedValueException('Unredacted XML inventory.');
+            }
+            $envelopeMeta['xml_events'] = $safeXml->payload;
+            if (($xml['gap'] ?? null) !== null || $safeXml->payload === []) {
+                $gaps[] = ($xml['gap'] ?? null) === 'xml_inventory_limit' ? 'xml_inventory_limit' : 'xml_unavailable';
+            }
+        } elseif (in_array($ext, ['gge', 'gsfx', 'xml'], true) && (! is_array($parts[0]['tree'] ?? null) || ! isset($parts[0]['tree']['tag']))) {
+            $gaps[] = 'xml_unavailable';
+        }
+        if (($parts[0]['kind'] ?? null) === 'flow' && preg_match_all('/^\[page:(\d+)\]\h*(?:\n|$)/m', str_replace(["\r\n", "\r"], "\n", $content), $anchors)) {
+            if (count($anchors[1]) !== count($flowParts ?? []) || array_map('intval', $anchors[1]) !== range(1, count($anchors[1]))) {
+                $gaps[] = 'ambiguous_page_anchors';
+            }
+        }
+        if (($meta['geometry_incomplete'] ?? false) === true
+            || ($kind === RepresentationKind::Text && $ext === 'pdf' && ! is_array($meta['page_geometry'] ?? null))) {
+            $gaps[] = 'geometry_incomplete';
+        }
+        if ($kind === RepresentationKind::TextGrid) {
+            array_push($gaps, ...GridAddresses::bind($cleanParts, $inventory));
+            if ($ext === 'xlsx') {
+                $catalog = is_array($workbook) ? ($workbook['sheet_catalog'] ?? null) : null;
+                $envelopeMeta['formula_links'] = WorkbookCoverage::check($inventory, $cleanParts, $catalog, $gaps);
+                $envelopeMeta['declared_sheets'] = is_array($catalog) ? count($catalog) : null;
+            }
+            if ($inventory === []) {
+                $gaps[] = 'missing_sheet_inventory';
+            }
+            foreach ($inventory as $number => $sheet) {
+                if ($sheet['observations_incomplete']) {
+                    $gaps[] = 'cell_inventory_incomplete:'.($number + 1);
+                }
+                foreach ($sheet['formulas'] as [, , $formula]) {
+                    if (str_contains($formula, '[') || str_contains($formula, '#REF!')) {
+                        $gaps[] = 'unresolved_formula:'.($number + 1);
+                        break;
+                    }
+                }
+                if ($sheet['truncated'] || $sheet['grid'] === null) {
+                    $gaps[] = 'supplemental_sheet:'.($number + 1);
+                }
+            }
+        }
+        if (isset($meta['office_objects']) && is_array($meta['office_objects']) && $meta['office_objects'] !== []) {
+            $gaps[] = 'embedded_objects';
+            OfficeObjects::validate($meta['office_objects'], false, $gaps);
+            $envelopeMeta['office_objects'] = $meta['office_objects'];
+        }
+        if ($ext === 'gsfx') {
+            if (($meta['gsfx_members'] ?? []) === []) {
+                $gaps[] = 'missing_container_inventory';
+            } else {
+                OfficeObjects::validate($meta['gsfx_members'], true, $gaps);
+                $envelopeMeta['gsfx_members'] = $meta['gsfx_members'];
+            }
+        }
+        if (is_string($meta['tool'] ?? null) && preg_match('/^[a-z0-9+._-]{1,64}$/D', $meta['tool'])) {
+            $envelopeMeta['tool'] = $meta['tool'];
+        }
+        if (is_string($meta['detected_format'] ?? null) && preg_match('/^[a-z0-9]{1,12}$/D', $meta['detected_format'])) {
+            $envelopeMeta['detected_format'] = $meta['detected_format'];
+        }
+        if (is_string($meta['prepare_recipe'] ?? null) && preg_match('/^[a-f0-9]{64}$/D', $meta['prepare_recipe'])) {
+            $envelopeMeta['prepare_recipe'] = $meta['prepare_recipe'];
+        }
+        if (($meta['has_attachments'] ?? false) === true) {
+            $gaps[] = 'attachments';
+        }
+        if (($meta['encoding_inferred'] ?? false) === true) {
+            $gaps[] = 'encoding_inferred';
+        }
+        if (isset($meta['fallback_from'])) {
+            $gaps[] = 'office_fallback';
+        }
+        if ($ocrQuality === DocumentIrEnvelope::OCR_HIGH) {
+            $gaps[] = 'ocr_unverified';
+        } elseif ($ocrQuality === DocumentIrEnvelope::OCR_LOW) {
+            $gaps[] = 'ocr_incomplete';
+            array_push($gaps, ...$pageGaps);
+        }
+        $envelopeMeta['gaps'] = array_values(array_unique($gaps));
+        if ($kind === RepresentationKind::TextGrid && is_array($workbook) && isset($workbook['grid_merges'])) {
+            // Copy only the integer coordinates, never the unredacted workbook preview.
+            $maps = $workbook['grid_merges'];
+            if (! is_array($maps) || ! array_is_list($maps) || count($maps) !== $sheetCount) {
+                throw new \UnexpectedValueException('IR merge metadata does not match sheets.');
+            }
+            foreach ($maps as $ranges) {
+                if (! is_array($ranges) || ! array_is_list($ranges)) {
+                    throw new \UnexpectedValueException('Invalid IR merge coordinates.');
+                }
+                foreach ($ranges as $span) {
+                    if (! is_array($span) || ! array_is_list($span) || count($span) !== 4
+                        || ! array_all($span, static fn (mixed $n): bool => is_int($n) && $n > 0 && $n <= 1_048_576)) {
+                        throw new \UnexpectedValueException('Invalid IR merge range.');
+                    }
+                }
+            }
+            $envelopeMeta['grid_merges'] = $maps;
+        }
+        if ($piiState === PiiState::Clean) {
+            $envelopeMeta['separators'] = PreparedIrBytes::separators($content, $cleanParts);
+        }
 
         return new DocumentIrEnvelope(
             schema: DocumentIrEnvelope::SCHEMA,
@@ -133,7 +307,7 @@ final readonly class DocumentIrBuilder
             parts: $cleanParts,
             kindFlags: $kindFlags,
             ocrQuality: $ocrQuality,
-            piiState: $redaction->piiState,
+            piiState: $piiState,
             redactorVersion: $redaction->redactorVersion,
             structuralFingerprint: $structuralFingerprint,
             builderVersion: DocumentIrEnvelope::BUILDER_VERSION,
@@ -153,12 +327,12 @@ final readonly class DocumentIrBuilder
             $first = $this->firstNonEmptyLine($pageLines);
             $last = $this->lastNonEmptyLine($pageLines);
             foreach (array_unique(array_filter([$first, $last], static fn (?string $line): bool => $line !== null && mb_strlen($line) <= 160)) as $edgeLine) {
-                $norm = $this->normalizeNoiseLine($edgeLine);
+                $norm = $this->headerIdentity($edgeLine);
                 $lineFrequency[$norm] = ($lineFrequency[$norm] ?? 0) + 1;
             }
         }
 
-        // Повторяющиеся колонтитулы/водяные знаки (на >=3 страницах при наличии >=3 страниц) схлопываем.
+        // Повторяющиеся колонтитулы/водяные знаки (на >=3 страницах при наличии >=3 страниц) помечаем без удаления.
         $boilerplate = [];
         if (count($rawPages) >= 3) {
             foreach ($lineFrequency as $norm => $freq) {
@@ -172,19 +346,21 @@ final readonly class DocumentIrBuilder
         $outline = [];
         $seenNormalizedPages = [];
 
-        foreach ($rawPages as $pageNumber => $lines) {
+        foreach ($rawPages as $index => $lines) {
+            $pageNumber = $index + 1;
             $blocks = [];
             $textLines = [];
             $title = null;
 
-            foreach ($lines as $rawLine) {
-                $line = $this->normalizeWhitespace($rawLine);
+            $offset = 0;
+            foreach ($lines as $lineIndex => $rawLine) {
+                $start = $offset + strlen($rawLine) - strlen(ltrim($rawLine));
+                $offset += strlen($rawLine) + 1;
+                $line = trim($rawLine);
                 if ($line === '') {
                     continue;
                 }
-                if (isset($boilerplate[$this->normalizeNoiseLine($line)])) {
-                    continue;
-                }
+                $repeat = isset($boilerplate[$this->headerIdentity($line)]);
 
                 $type = $this->classifyFlowLine($line);
                 if ($title === null && $type === 'heading') {
@@ -194,8 +370,13 @@ final readonly class DocumentIrBuilder
                 $blocks[] = [
                     'type' => $type,
                     'text' => $line,
+                    'line' => $lineIndex + 1,
+                    'offset' => $start,
+                    'repeated' => $repeat,
                 ];
-                $textLines[] = $line;
+                if (! $repeat) {
+                    $textLines[] = $line;
+                }
             }
 
             $pageText = implode("\n", $textLines);
@@ -210,7 +391,7 @@ final readonly class DocumentIrBuilder
             $parts[] = [
                 'kind' => 'flow',
                 'page' => $pageNumber,
-                'blocks' => $noiseHint === 'blank' ? [] : $blocks,
+                'blocks' => $blocks,
             ];
 
             $outline[] = [
@@ -219,7 +400,7 @@ final readonly class DocumentIrBuilder
                 'kind' => 'flow',
                 'kind_hint' => $this->detectKindHint($pageText),
                 'noise_hint' => $noiseHint,
-                'blocks' => $noiseHint === 'blank' ? 0 : count($blocks),
+                'blocks' => count($blocks),
             ];
         }
 
@@ -298,6 +479,8 @@ final readonly class DocumentIrBuilder
             $parts[] = [
                 'kind' => 'grid',
                 'sheet' => $name,
+                'explicit_sheet' => $sheet['explicit'],
+                'row_numbers' => array_keys(array_filter($parsedRows, static fn (array $r): bool => $r !== [])),
                 'cols' => $isBlank ? 0 : ($maxCol + 1),
                 'merged_ranges' => $mergedRanges,
                 'rows' => $isBlank ? [] : $nonEmptyRows,
@@ -327,7 +510,7 @@ final readonly class DocumentIrBuilder
         $tree = ['raw' => $trimmed];
         $noiseHint = $trimmed === '' ? 'blank' : null;
 
-        if ($trimmed !== '' && str_starts_with($trimmed, '<')) {
+        if ($trimmed !== '' && str_starts_with($trimmed, '<') && ! preg_match('/<!DOCTYPE|<!ENTITY/i', $trimmed)) {
             $dom = new DOMDocument;
             $previousUseErrors = libxml_use_internal_errors(true);
             try {
@@ -419,39 +602,20 @@ final readonly class DocumentIrBuilder
     private function splitFlowPages(string $content): array
     {
         $normalized = str_replace(["\r\n", "\r"], "\n", $content);
-        if (preg_match('/^\[page:(\d+)\]\s*$/m', $normalized) === 1) {
-            $matches = preg_split('/^\[page:(\d+)\]\s*$/m', $normalized, -1, PREG_SPLIT_DELIM_CAPTURE);
-            if (is_array($matches) && count($matches) >= 3) {
-                $pages = [];
-                $leading = trim($matches[0]);
-                if ($leading !== '') {
-                    $pages[1] = explode("\n", $leading);
-                }
-                for ($i = 1; $i + 1 < count($matches); $i += 2) {
-                    $pageNum = max(1, (int) $matches[$i]);
-                    $pages[$pageNum] = explode("\n", $matches[$i + 1]);
-                }
-                ksort($pages);
-
-                return $pages;
+        $pages = preg_split('/^\[page:\d+\]\h*(?:\n|$)/m', $normalized);
+        if (is_array($pages) && count($pages) > 1) {
+            if (trim($pages[0]) === '') {
+                array_shift($pages);
             }
+        } else {
+            $pages = explode("\f", $normalized);
         }
 
-        if (str_contains($normalized, "\f")) {
-            $chunks = explode("\f", $normalized);
-            $pages = [];
-            foreach ($chunks as $idx => $chunk) {
-                $pages[$idx + 1] = explode("\n", $chunk);
-            }
-
-            return $pages;
-        }
-
-        return [1 => explode("\n", $normalized)];
+        return array_map(static fn (string $page): array => explode("\n", $page), $pages);
     }
 
     /**
-     * @return list<array{name: string, lines: list<string>}>
+     * @return list<array{name: string, lines: list<string>, explicit: bool}>
      */
     private function splitGridSheets(string $content): array
     {
@@ -462,14 +626,14 @@ final readonly class DocumentIrBuilder
         $currentLines = [];
 
         foreach ($lines as $line) {
-            if (preg_match('/^(?:===\s*(?:Лист|Sheet)\s*:\s*(.+?)\s*===|\[sheet:\s*(.+?)\s*\])$/iu', trim($line), $match) === 1) {
+            if (preg_match('/^(?:## SHEET:\s*(.+?)|===\s*(?:Лист|Sheet)\s*:\s*(.+?)\s*===|\[sheet:(?!\d+:row:)\s*(.+?)\s*\])$/iu', trim($line), $match) === 1) {
                 if ($currentName !== null || $currentLines !== []) {
                     $sheets[] = [
                         'name' => $currentName ?? 'Лист 1',
-                        'lines' => $currentLines,
+                        'lines' => $currentLines, 'explicit' => $currentName !== null,
                     ];
                 }
-                $currentName = trim($match[1] !== '' ? $match[1] : $match[2]);
+                $currentName = trim(end($match));
                 $currentLines = [];
 
                 continue;
@@ -479,7 +643,7 @@ final readonly class DocumentIrBuilder
 
         $sheets[] = [
             'name' => $currentName ?? 'Лист 1',
-            'lines' => $currentLines,
+            'lines' => $currentLines, 'explicit' => $currentName !== null,
         ];
 
         return $sheets;
@@ -577,24 +741,22 @@ final readonly class DocumentIrBuilder
         ?PrepareOcrCheckpoint $manifest,
         array $layoutBlocks,
     ): int {
+        if ($manifest !== null && ($manifest->pending !== [] || $manifest->truncated()
+            || array_any($manifest->pages(), static fn ($page): bool => ! $page->status->covered()))) {
+            return DocumentIrEnvelope::OCR_LOW;
+        }
         if (array_key_exists('ocr_quality', $meta) && (is_string($meta['ocr_quality']) || is_int($meta['ocr_quality']))) {
             return DocumentIrEnvelope::ocrQualityCode($meta['ocr_quality']);
         }
 
         if ($manifest !== null) {
             $hasOcr = false;
-            $hasLow = false;
             foreach ($manifest->pages() as $page) {
-                if (in_array($page->status, [PageTextStatus::Failed, PageTextStatus::Unrecognized, PageTextStatus::NotAttempted], true)) {
-                    $hasLow = true;
-                } elseif ($page->status === PageTextStatus::OcrText) {
+                if ($page->status === PageTextStatus::OcrText) {
                     $hasOcr = true;
                 }
             }
 
-            if ($hasLow) {
-                return DocumentIrEnvelope::OCR_LOW;
-            }
             if ($hasOcr) {
                 $conf = $meta['ocr_conf'] ?? null;
 
@@ -770,10 +932,15 @@ final readonly class DocumentIrBuilder
 
     private function normalizeNoiseLine(string $value): string
     {
-        $lower = mb_strtolower($this->normalizeWhitespace($value));
-        $digitsNormalized = preg_replace('/\d+/u', '#', $lower);
+        $lower = $this->headerIdentity($value);
 
-        return $digitsNormalized ?? $lower;
+        return preg_replace('/\d+/u', '#', $lower) ?? $lower;
+    }
+
+    private function headerIdentity(string $value): string
+    {
+        // Numbered line items on different pages are not repeated headers.
+        return mb_strtolower($this->normalizeWhitespace($value));
     }
 
     private function sanitizeUtf8(string $value): string

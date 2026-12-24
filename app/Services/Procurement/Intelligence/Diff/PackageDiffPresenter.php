@@ -165,13 +165,13 @@ final readonly class PackageDiffPresenter
         $rows = [];
         foreach ($itemChanges as $change) {
             $details = [];
-            if ($change->oldActor !== $change->newActor && ($change->oldActor !== null || $change->newActor !== null)) {
+            if ($change->oldActor !== $change->newActor) {
                 $details[] = sprintf('сторона: %s → %s', $change->oldActor ?? '—', $change->newActor ?? '—');
             }
-            if ($change->oldUnit !== $change->newUnit && ($change->oldUnit !== null || $change->newUnit !== null)) {
+            if ($change->oldUnit !== $change->newUnit) {
                 $details[] = sprintf('ед.: %s → %s', $change->oldUnit ?? '—', $change->newUnit ?? '—');
             }
-            if ($change->oldQuantity !== $change->newQuantity && ($change->oldQuantity !== null || $change->newQuantity !== null)) {
+            if ($change->oldQuantity !== $change->newQuantity) {
                 $qtyDetail = sprintf('кол-во: %s → %s', $change->oldQuantity ?? '—', $change->newQuantity ?? '—');
                 if ($change->quantityDelta !== null) {
                     $qtyDetail .= ' (Δ '.$change->quantityDelta.')';

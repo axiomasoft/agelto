@@ -35,6 +35,16 @@ final readonly class DetailArtifacts
         return $ref;
     }
 
+    /** A storage error does not establish that a checkpoint has disappeared. */
+    public function missing(ArtifactRef $ref): bool
+    {
+        try {
+            return $ref->disk === $this->disk && ! Storage::disk($ref->disk)->exists($ref->key);
+        } catch (FilesystemException) {
+            return false;
+        }
+    }
+
     public function read(ArtifactRef $ref): ProcurementSnapshot
     {
         if ($ref->disk !== $this->disk || $ref->key !== 'acquisition/parts/'.$ref->sha256->hex.'.json') {

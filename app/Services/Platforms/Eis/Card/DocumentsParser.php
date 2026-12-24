@@ -75,7 +75,12 @@ final readonly class DocumentsParser
                     @$ownerDocument->loadHTML('<?xml encoding="UTF-8">'.$rawHtml, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET | LIBXML_COMPACT);
                 }
                 $extracted = $this->extractor->extract(new \DOMXPath($ownerDocument), $docRule);
-                $expectedItemsCount = CardDomHelper::firstMatching($block, $docRule->itemSelectors, 'div.attachment')->count();
+                $expectedItemsCount = 0;
+                foreach (CardDomHelper::firstMatching($block, $docRule->itemSelectors, 'div.attachment') as $row) {
+                    // Extra links in one row cannot compensate for an empty sibling row.
+                    $links = CardDomHelper::firstMatching(new Crawler($row), $docRule->urlSelectors, 'span.section__value > a');
+                    $expectedItemsCount += max(1, $links->count());
+                }
                 if (count($extracted) < $expectedItemsCount) {
                     $incomplete = true;
                 }
@@ -109,15 +114,20 @@ final readonly class DocumentsParser
             } else {
                 $rows = CardDomHelper::firstMatching($block, $docRule?->itemSelectors, 'div.attachment');
                 $rows->each(function (Crawler $row) use (&$documents, &$incomplete, $docRule, $block): void {
-                    $document = $this->parseRow($row, $docRule?->urlSelectors, $docRule?->titleSelectors, $block);
-
-                    if ($document === null) {
+                    $links = CardDomHelper::firstMatching($row, $docRule?->urlSelectors, 'span.section__value > a');
+                    if ($links->count() === 0) {
                         $incomplete = true;
-
-                        return;
                     }
+                    foreach ($links as $node) {
+                        $document = $this->parseLink($row, new Crawler($node), $links->count() === 1 ? $docRule?->titleSelectors : null, $block);
+                        if ($document === null) {
+                            $incomplete = true;
 
-                    $documents[$document->externalId ?? throw new \LogicException('Missing parsed document uid.')] ??= $document;
+                            continue;
+                        }
+
+                        $documents[$document->externalId ?? throw new \LogicException('Missing parsed document uid.')] ??= $document;
+                    }
                 });
             }
 
@@ -183,16 +193,8 @@ final readonly class DocumentsParser
         return $map;
     }
 
-    private function parseRow(Crawler $row, ?SelectorChain $urlSelectors = null, ?SelectorChain $titleSelectors = null, ?Crawler $block = null): ?DocumentData
+    private function parseLink(Crawler $row, Crawler $link, ?SelectorChain $titleSelectors, Crawler $block): ?DocumentData
     {
-        $link = CardDomHelper::firstMatching($row, $urlSelectors, 'span.section__value > a');
-
-        if ($link->count() === 0) {
-            CardDomHelper::logWarning('Строка вкладки documents без файла-ссылки пропущена', []);
-
-            return null;
-        }
-
         $href = $link->attr('href');
         $externalId = $this->externalIdFromHref($href);
 
@@ -210,7 +212,7 @@ final readonly class DocumentsParser
             $title = trim($title);
         }
 
-        $kind = $this->extractRowKind($row) ?? ($block !== null ? $this->extractSectionKind($row, $block) : null);
+        $kind = $this->extractRowKind($row) ?? $this->extractSectionKind($row, $block);
 
         $sourceUrl = $this->absoluteUrl($href);
         $this->targetValidator->assertDocumentUrl(url: $sourceUrl);

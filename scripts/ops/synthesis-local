@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Offline corpus acceptance. PostgreSQL and both PHP processes share only a Unix socket.
+set -euo pipefail
+umask 077
+cd "$(git rev-parse --show-toplevel)"
+image=${1:?Specify a locally built agelto/worker-prepare:local-... image}
+[[ $image == agelto/worker-prepare:local-* ]]
+docker image inspect "$image" agelto_postgres:19-partman >/dev/null
+dir=$(mktemp -d)
+echo "Private results in $dir"
+socket=$(docker volume create)
+pg=
+cache=
+# shellcheck disable=SC2317
+cleanup_synthesis() {
+    if [[ -n $cache ]]; then docker rm -fv "$cache" >/dev/null; fi
+    if [[ -n $pg ]]; then docker rm -fv "$pg" >/dev/null; fi
+    docker volume rm "$socket" >/dev/null
+}
+trap cleanup_synthesis EXIT
+shared=(--network none --pull never -v "$socket:/var/run/postgresql")
+pg=$(docker run -d "${shared[@]}" --tmpfs /var/lib/postgresql:size=1g \
+    -e POSTGRES_DB=intel_synthesis_source -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD=fixture agelto_postgres:19-partman)
+for ((n=0;n<60;n++)); do
+    if docker exec "$pg" pg_isready -U fixture -d intel_synthesis_source -h 127.0.0.1 >/dev/null; then break; fi
+    sleep 1
+done
+docker exec "$pg" createdb -U fixture intel_synthesis_restored
+docker exec "$pg" createdb -U fixture main_fixture
+cache=$(docker run -d --network "container:$pg" --pull never --tmpfs /data:size=64m redis:8.12-alpine)
+APP_KEY="base64:$(head -c 32 /dev/urandom | base64)"
+export APP_KEY
+common=(--rm --pull never -v "$socket:/var/run/postgresql" --tmpfs "/var/www/html/storage/app/private:size=640m,mode=1777"
+    -e APP_ENV=local -e APP_KEY -e INTEL_IR_ENABLED=true -e INTEL_IR_PRIVATE_PREPARATIONS=true
+    -e CACHE_STORE=array -e SESSION_DRIVER=array -e QUEUE_CONNECTION=sync -e LOG_CHANNEL=stderr
+    -e DB_HOST=/var/run/postgresql -e DB_DATABASE=main_fixture -e DB_USERNAME=fixture -e DB_PASSWORD=fixture
+    -e INTEL_DB_HOST=/var/run/postgresql -e INTEL_DB_USERNAME=fixture -e INTEL_DB_PASSWORD=fixture
+    -e INTEL_IR_GROUP_FRAMES=true -e HOME=/tmp -e PROXYMA_WIRE_DIGEST_KEY=core-test-only-deterministic-wire-digest-key)
+for path in app vendor config database tests resources scripts routes; do
+    common+=(-v "$PWD/$path:/var/www/html/$path:ro")
+done
+source_args=("${common[@]}" --network "container:$pg" -e REDIS_HOST=127.0.0.1 -e INTEL_DB_DATABASE=intel_synthesis_source --entrypoint php "$image")
+docker run "${source_args[@]}" artisan migrate --force --quiet
+docker run "${source_args[@]}" -r '
+require "vendor/autoload.php";
+(require "bootstrap/app.php")->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+(require "database/migrations/intel/2026_12_21_000007_create_intel_document_ir_table.php")->up();
+(require "database/migrations/intel/2026_12_23_000003_create_intel_private_preparations.php")->up();'
+status=0
+python3 -B scripts/ops/snapshot_cost.py "$pg" intel_synthesis_source "$dir" "${source_args[@]}" -d memory_limit=768M scripts/ops/verify-document-synthesis.php --isolated-intel >"$dir/measurement.jsonl" || status=$?
+((status <= 1))
+docker exec "$pg" pg_dump -U fixture -Fc intel_synthesis_source |
+    tee >(wc -c >"$dir/dump-size.txt") |
+    docker exec -i "$pg" pg_restore --exit-on-error -U fixture -d intel_synthesis_restored
+docker exec "$pg" dropdb -U fixture intel_synthesis_source
+python3 -B scripts/ops/snapshot_cost.py "$pg" intel_synthesis_restored "$dir"
+docker exec "$pg" psql -U fixture -d intel_synthesis_restored -Atc "SELECT count(DISTINCT content_sha256), count(*), pg_total_relation_size('intel_private_preparations') FROM intel_private_preparations" >"$dir/private-size.txt"
+restore_args=("${common[@]}" --network none -e INTEL_DB_DATABASE=intel_synthesis_restored -e PGOPTIONS=-cdefault_transaction_read_only=on
+    --tmpfs "/var/www/html/resources/corpus/estimates/sources:ro,size=1m")
+docker run "${restore_args[@]}" --entrypoint sh "$image" -ec '
+    test -z "$(ls -A resources/corpus/estimates/sources)"
+    PATH=/none /usr/local/bin/php -d disable_functions=exec,proc_open,shell_exec,passthru,system,popen \
+        -d memory_limit=768M scripts/ops/verify-document-synthesis.php --read-only-intel' >"$dir/restore.jsonl" || status=$?
+((status <= 1))
+python3 scripts/ops/compare-synthesis.py --corpus resources/corpus/estimates docs/dev/synthesis-phase4.csv "$dir/measurement.jsonl" "$dir/restore.jsonl" "$dir/comparison.csv"
+docker run "${restore_args[@]}" -v "$PWD/docker/tests/synthesis-codecs.php:/codecs.php:ro" \
+    --entrypoint php "$image" -d memory_limit=768M /codecs.php >"$dir/codecs.jsonl"
+[[ $(wc -l <"$dir/codecs.jsonl") == 5 ]]
+exit "$status"

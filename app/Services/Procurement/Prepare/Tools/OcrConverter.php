@@ -80,6 +80,7 @@ final readonly class OcrConverter
                     '--skip-text',
                 ];
                 if ($isImageInput) {
+                    $command[] = '--rotate-pages';
                     $command[] = '--image-dpi';
                     $command[] = '300';
                 }

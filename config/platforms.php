@@ -2,17 +2,18 @@
 
 declare(strict_types=1);
 
-use App\Services\Platforms\Eis\Documents\EisRedirectHostsResolver;
 use App\Services\Platforms\Eis\Documents\PlatformChallengeProfileProvider;
 use App\Services\Platforms\Eis\EisDefinition;
 use App\Services\Platforms\Eis\Validators\EisChallengeDetector;
+use App\Services\Procurement\BrowseHub\PlatformRedirectHosts;
 
 return [
     // Nested config/platforms/<code>.php is loaded under platforms.<code>.
+    'legacy_document_platform' => EisDefinition::CODE,
     'browsehub' => [
         'profiles' => PlatformChallengeProfileProvider::class,
-        'redirects' => EisRedirectHostsResolver::class,
-        'redirect_slot' => 'agelto.eis-redirect-hosts',
+        'redirects' => PlatformRedirectHosts::class,
+        'redirect_slot' => 'agelto.platform-redirect-hosts',
     ],
     'fallback_challenge_detectors' => [
         EisChallengeDetector::class,

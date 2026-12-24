@@ -14,6 +14,7 @@ use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Enums\Procurement\Intelligence\Storage\PayloadStorageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
@@ -80,7 +81,10 @@ final readonly class TechSpecPublicationHandler implements StageHandler
         }
 
         try {
-            ($this->representation ?? app(AnalysisRepresentation::class))->text($run, $execution);
+            // Для дочернего прогона IntelPublicationRepository заново сверяет адреса с IR.
+            if ($run->runRole !== AnalysisRunRole::Candidate || ! str_starts_with($run->requestedReason, 'ir-region:')) {
+                ($this->representation ?? app(AnalysisRepresentation::class))->text($run, $execution);
+            }
         } catch (DependencyUnavailable) {
             return $this->deferred(DeferralReason::StorageUnavailable);
         } catch (InvalidArgumentException|OperationDenied) {

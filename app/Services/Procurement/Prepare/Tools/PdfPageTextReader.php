@@ -15,7 +15,11 @@ use App\Support\Time\Monotonic;
 use Closure;
 use Generator;
 
-/** Извлечение текста с сохранением границ страниц и бюджета одного PDF. */
+/**
+ * Извлечение текста с сохранением границ страниц и бюджета одного PDF.
+ *
+ * @phpstan-import-type PageGeometry from PdfPageGeometry
+ */
 final readonly class PdfPageTextReader
 {
     private int $maxOutputBytes;
@@ -40,6 +44,196 @@ final readonly class PdfPageTextReader
         }
 
         return (int) $match[1];
+    }
+
+    /** @return array<int,true> One bounded inventory per batch, including images inside forms. */
+    public function imagePages(string $pdf, int $count): array
+    {
+        $raw = $this->run([TypedConfig::nonEmptyString('ai.tools.pdfimages_bin', 'pdfimages'), '-list', $pdf],
+            $pdf, $this->maxOutputBytes);
+        $lines = explode("\n", trim($raw));
+        if (! preg_match('/^page\s+num\s+type\s+width\s+height\b/', $lines[0]) || ! preg_match('/^-+$/', trim($lines[1] ?? ''))) {
+            throw new ToolFailed('invalid_pdf_image_inventory');
+        }
+        $pages = [];
+        foreach (array_slice($lines, 2) as $line) {
+            if (! preg_match('/^\s*(\d+)\s+\d+\s+\S+\s+\d+\s+\d+\s/', $line, $match)
+                || (int) $match[1] < 1 || (int) $match[1] > $count) {
+                throw new ToolFailed('invalid_pdf_image_inventory');
+            }
+            $pages[(int) $match[1]] = true;
+        }
+
+        return $pages;
+    }
+
+    public static function preservesLayer(string $native, string $ocr): bool
+    {
+        return self::mixedText($native, $ocr) !== null;
+    }
+
+    /**
+     * OCR may insert one or more tables between native lines. Keep the exact
+     * native line (including column spacing), and reject changed or missing
+     * lines instead of accepting a numeric prefix or joining different digits.
+     */
+    public static function mixedText(string $native, string $ocr): ?string
+    {
+        if (trim($native) === '') {
+            return mb_strlen((string) preg_replace('/\s+/u', '', $ocr)) >= 3 ? $ocr : null;
+        }
+        if (substr_count($native, "\n") > 100000 || substr_count($ocr, "\n") > 100000) {
+            return null;
+        }
+        $keys = [];
+        $original = [];
+        foreach (explode("\n", $native) as $line) {
+            $key = preg_replace('/\h+/u', ' ', trim($line));
+            if ($key !== null && $key !== '') {
+                $keys[] = $key;
+                $original[] = $line;
+            }
+        }
+        $seen = 0;
+        $extra = 0;
+        $lines = explode("\n", $ocr);
+        $index = array_flip($keys);
+        foreach ($lines as $i => $line) {
+            $key = preg_replace('/\h+/u', ' ', trim($line));
+            if ($key === null) {
+                return null;
+            }
+            if (($keys[$seen] ?? null) === $key) {
+                $lines[$i] = $original[$seen] ?? throw new \LogicException("Missing native line at index {$seen}.");
+                $seen++;
+            } elseif (isset($index[$key])) {
+                return null;
+            } else {
+                $extra += mb_strlen(str_replace(' ', '', $key));
+            }
+        }
+
+        return $extra >= 3 && $seen === count($keys) ? implode("\n", $lines) : null;
+    }
+
+    /** @return array<int,int> */
+    public function rotations(string $pdf, int $count): array
+    {
+        $pdf = $this->process->inputPath($pdf);
+        $info = $this->run([TypedConfig::nonEmptyString('ai.tools.pdfinfo_bin', 'pdfinfo'), '-f', '1', '-l', (string) $count, $pdf],
+            $pdf, $this->maxOutputBytes);
+        $rotations = [];
+        preg_match_all('/^Page\s+(\d+)\s+rot:\s+(0|90|180|270)\s*$/m', $info, $matches, PREG_SET_ORDER);
+        foreach ($matches as $match) {
+            $rotations[(int) $match[1]] = (int) $match[2];
+        }
+
+        return $rotations;
+    }
+
+    /**
+     * Не используем падение конвертера или пустой выход как доказательство
+     * пустоты. Ошибки среды, лимиты и прерывания остаются у диспетчера.
+     *
+     * @param  Closure():string  $convert
+     * @return non-empty-list<string>|null
+     */
+    public function readOcr(string $output, int $count, Closure $convert): ?array
+    {
+        try {
+            $convert();
+            if (is_link($output) || ! is_file($output) || ! filesize($output)) {
+                return null;
+            }
+
+            return $this->read($output, $count);
+        } catch (ToolFailed $failure) {
+            self::assertRecoverableOcrFailure($failure);
+
+            return null;
+        }
+    }
+
+    public static function assertRecoverableOcrFailure(ToolFailed $failure): void
+    {
+        if (($failure->reason !== null && $failure->reason !== 'invalid_output')
+            || in_array($failure->exitCode, [-9, 137], true)) {
+            throw $failure;
+        }
+    }
+
+    /**
+     * При отклонении распознанной страницы координаты исходных слов тоже
+     * берём из оригинала. OCR мог изменить ориентацию и состав слов.
+     *
+     * @param  list<string>  $texts
+     * @param  list<string>  $sources
+     * @return list<array<string,mixed>>
+     */
+    public function layerGeometry(string $pdf, string $ocr, array $texts, array $sources, int $start = 0): array
+    {
+        $recognized = array_map(static fn (string $source): bool => in_array($source, ['mixed', 'ocr'], true), $sources);
+        if (! in_array(true, $recognized, true)) {
+            return $this->geometry($pdf, $texts, $sources, $start);
+        }
+        $converted = $this->geometry($ocr, $texts, $sources, $start);
+        if (! in_array(false, $recognized, true)) {
+            return $converted;
+        }
+        $native = $this->geometry($pdf, $texts, $sources, $start);
+        $geometry = [];
+        $remaining = PdfPageGeometry::MAX_WORDS;
+        foreach ($recognized as $index => $useOcr) {
+            $page = ($useOcr ? $converted : $native)[$index] ?? null;
+            if ($page === null) {
+                continue;
+            }
+            $count = count($page['words']);
+            if ($count > $remaining) {
+                $page['words'] = array_slice($page['words'], 0, $remaining);
+                $page['unmapped'] += $count - $remaining;
+            }
+            $remaining = max(0, $remaining - $count);
+            $geometry[] = $page;
+        }
+
+        return $geometry;
+    }
+
+    /**
+     * @param  list<string>  $texts
+     * @param  list<string>  $sources
+     * @return list<PageGeometry>
+     */
+    public function geometry(string $pdf, array $texts, array $sources, int $start = 0): array
+    {
+        try {
+            $rotations = $this->rotations($pdf, count($texts));
+            if (count($rotations) !== count($texts)) {
+                return [];
+            }
+            $pages = [];
+            $pdf = $this->process->inputPath($pdf);
+            $bin = TypedConfig::nonEmptyString('ai.tools.pdftotext_bin', 'pdftotext');
+            $this->run([$bin, '-layout', '-tsv', '-enc', 'UTF-8', $pdf, '-'], $pdf, $this->maxOutputBytes,
+                function ($stream) use (&$pages, $texts, $sources, $rotations, $start): void {
+                    $pages = PdfPageGeometry::decode($stream, $texts, $sources, $rotations, $start, function (): void {
+                        $this->execution?->tick();
+                        if (Monotonic::seconds() >= $this->deadline) {
+                            throw new ToolFailed('page_timeout', reason: 'page_timeout');
+                        }
+                    });
+                });
+
+            return $pages;
+        } catch (ToolFailed $failure) {
+            if ($failure->reason !== null || in_array($failure->exitCode, [-9, 137], true)) {
+                throw $failure;
+            }
+
+            // Coordinate extraction can fail on a readable text layer. No fabricated boxes.
+            return [];
+        }
     }
 
     /** @return non-empty-list<string> */

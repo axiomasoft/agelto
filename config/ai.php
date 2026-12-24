@@ -151,6 +151,7 @@ return [
         'pdftotext_bin' => env('AI_TOOLS_PDFTOTEXT_BIN', 'pdftotext'),
         'pdfinfo_bin' => env('AI_TOOLS_PDFINFO_BIN', 'pdfinfo'),
         'pdftoppm_bin' => env('AI_TOOLS_PDFTOPPM_BIN', 'pdftoppm'),
+        'pdfimages_bin' => env('AI_TOOLS_PDFIMAGES_BIN', 'pdfimages'),
         'qpdf_bin' => env('AI_TOOLS_QPDF_BIN', 'qpdf'),
         'gs_bin' => env('AI_TOOLS_GS_BIN', 'gs'),
         'python3_bin' => env('AI_TOOLS_PYTHON3_BIN', 'python3'),

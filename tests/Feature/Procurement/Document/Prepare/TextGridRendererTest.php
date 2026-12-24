@@ -2,7 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Services\Procurement\Extraction\Spreadsheet\Input\HiddenSheetCheckpoint;
+use App\Services\Procurement\Extraction\Spreadsheet\Input\TextGridCodec;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Support\Facades\Crypt;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx as XlsxWriter;
 use Tests\Support\ProcessCore\StoredDocumentFixtures;
@@ -300,5 +304,99 @@ SH
         @unlink($path);
         array_map(static fn (string $f) => @unlink($f), glob($tmpDir.'/*') ?: []);
         @rmdir($tmpDir);
+    }
+});
+
+test('повтор суммы из объединённой ячейки исключается только по проверенным координатам', function (): void {
+    $path = buildXlsx(function (Spreadsheet $book): void {
+        $sheet = $book->getActiveSheet();
+        $sheet->setCellValue('C5', '125.55');
+        $sheet->mergeCells('C5:D6');
+        $sheet->setCellValue('F5', '125.55');
+        $sheet->setCellValue('C9', 'Итого');
+    });
+    try {
+        $result = app(TextGridRenderer::class)->render($path, 'xlsx');
+        $ranges = $result['workbook_manifest']['grid_merges'][0];
+        $rows = TextGridCodec::decodeTextGridSheets($result['text'])[0]['rows'];
+        expect($ranges)->toBe([[5, 1, 6, 2]])
+            ->and(array_column($rows, 'excel_row'))->toBe([5, 6, 9]);
+        $decoded = TextGridCodec::withoutMergeCopies($rows, $ranges);
+        expect(array_column($decoded, 'excel_row'))->toBe([5, 9])
+            ->and($decoded[0]['cells'])->toBe(['125.55', '', '125.55'])
+            ->and(fn () => TextGridCodec::withoutMergeCopies($rows, [[5, 1, 8, 2]]))->toThrow(UnexpectedValueException::class);
+        $rows[1]['cells'][1] = '999';
+        expect(fn () => TextGridCodec::withoutMergeCopies($rows, $ranges))->toThrow(UnexpectedValueException::class);
+    } finally {
+        if (is_file($path)) {
+            unlink($path);
+        }
+    }
+});
+
+test('лимит дополнительных данных большой книги оставляет место для последнего скрытого листа', function (): void {
+    $path = buildXlsx(function (Spreadsheet $book): void {
+        $book->getActiveSheet()->setTitle('Смета')->setCellValue('A1', 'Работы');
+        $large = $book->createSheet()->setTitle('Приложение');
+        $large->setSheetState('hidden');
+        for ($i = 1; $i <= 40; $i++) {
+            $large->setCellValue("A$i", str_repeat('X', 16000).$i);
+        }
+        $last = $book->createSheet()->setTitle('Окончание');
+        $last->setSheetState('hidden');
+        $last->setCellValue('D7', 'Объём');
+    });
+    try {
+        $grid = app(TextGridRenderer::class)->render($path, 'xlsx', allowRust: false);
+        $sheets = $grid['workbook_manifest']['source_sheets'];
+        expect($sheets[1]['truncated'])->toBeTrue()
+            ->and($sheets[2]['extra'])->toBe([[7, 4, 'Объём']])
+            ->and($sheets[2]['truncated'])->toBeFalse();
+    } finally {
+        unlink($path);
+    }
+});
+
+test('после усечения описи скрытый лист возобновляется с последней ячейки, отклоняет подмену и повреждённую часть', function (): void {
+    $path = buildXlsx(function (Spreadsheet $book): void {
+        $book->getActiveSheet()->setCellValue('A1', 'Смета');
+        $sheet = $book->createSheet()->setTitle('Приложение');
+        $sheet->setSheetState('veryHidden');
+        for ($i = 1; $i <= 40; $i++) {
+            $sheet->setCellValue("A$i", str_repeat('X', 16000).$i);
+        }
+        $sheet->setCellValue('C42', 'buyer@example.org');
+        $sheet->setCellValue('E42', 125.25);
+        $sheet->setCellValue('F42', '=E42*2');
+    });
+    $directory = $path.'.parts';
+    mkdir($directory, 0700);
+    try {
+        $manifest = app(TextGridRenderer::class)->render($path, 'xlsx', allowRust: false)['workbook_manifest'];
+        expect($manifest['source_sheets'][1]['truncated'])->toBeTrue();
+        $first = (new HiddenSheetCheckpoint)->resume($path, 2, $directory);
+        expect($first['complete'])->toBeFalse()->and($first['parts'])->toBe(1);
+        $original = file_get_contents($directory.'/sheet-000000.part');
+        $last = (new HiddenSheetCheckpoint)->resume($path, 2, $directory);
+        expect($last)->toBe(['parts' => 2, 'cells' => 43, 'complete' => true, 'redacted' => true])
+            ->and((new HiddenSheetCheckpoint)->resume($path, 2, $directory))->toBe($last)
+            ->and(file_get_contents($directory.'/sheet-000000.part'))->toBe($original);
+        $a = json_decode(Crypt::decryptString($original), true, flags: JSON_THROW_ON_ERROR);
+        $b = json_decode(Crypt::decryptString(file_get_contents($directory.'/sheet-000001.part')), true, flags: JSON_THROW_ON_ERROR);
+        $cells = array_merge($a['cells'], $b['cells']);
+        expect(array_column($cells, 0))->toBe([...range(1, 40), 42, 42, 42])
+            ->and($cells[40][3])->toBe('[EMAIL]')
+            ->and($cells[41][3])->toBe('125.25')
+            ->and($cells[42][2])->toBeTrue()
+            ->and($cells[42][3])->toContain('E42*2')
+            ->and(fn () => (new HiddenSheetCheckpoint)->resume($path, 1, $directory))->toThrow(RuntimeException::class);
+        file_put_contents($directory.'/sheet-000000.part', 'broken');
+        expect(fn () => (new HiddenSheetCheckpoint)->resume($path, 2, $directory))->toThrow(DecryptException::class);
+    } finally {
+        foreach (glob($directory.'/*.part') as $part) {
+            unlink($part);
+        }
+        rmdir($directory);
+        unlink($path);
     }
 });

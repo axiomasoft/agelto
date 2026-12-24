@@ -436,3 +436,32 @@ test('отложенный контроль не читает сохранённ
     expect(fn () => $handler->execute($f['input'], app(ExecutionContextFactory::class)->open($lease)))
         ->toThrow(RuntimeException::class, 'integrity failure');
 });
+
+test('потерянная часть запускает ограниченный повтор с контрольным чтением', function (): void {
+    F::bind();
+    Storage::fake('local');
+    $f = F::work();
+    $first = new DetailFetched(F::snapshot($f['request'], 'attributes'));
+    $wait = new FetchDeferred(NetworkDeferralReason::NoRoute, new RetryAt(new DateTimeImmutable('+1 minute')));
+    $lease = FinalizeFixtures::running($f['work']);
+    $handler = detailFixtureHandler(new DetailFixtureSource([$first, $wait], ['attributes']));
+    $result = $handler->execute($f['input'], app(ExecutionContextFactory::class)->open($lease));
+    app(WorkFinalizer::class)->finish($lease, $result);
+    $lease = FinalizeFixtures::rerun($f['work']);
+    $progress = $lease->checkpoint?->stageProgress;
+    if (! $progress instanceof DetailProgress) {
+        throw new LogicException('Expected saved detail progress.');
+    }
+    Storage::disk('local')->delete($progress->parts['attributes']->key);
+    $handler = detailFixtureHandler(new DetailFixtureSource([$first], ['attributes']));
+    $result = $handler->execute($f['input'], app(ExecutionContextFactory::class)->open($lease));
+    if (! $result instanceof StagePartial || ! $result->checkpoint instanceof DetailProgress) {
+        throw new LogicException('Missing part must be retried.');
+    }
+    expect($result->checkpoint->pass)->toBe(2)->and($result->checkpoint->parts)->toBe([])
+        ->and($result->missing->values)->toBe(['attributes']);
+    app(WorkFinalizer::class)->finish($lease, $result);
+    $lease = FinalizeFixtures::rerun($f['work']);
+    $handler = detailFixtureHandler(new DetailFixtureSource([$first, $first], ['attributes']));
+    expect($handler->execute($f['input'], app(ExecutionContextFactory::class)->open($lease)))->toBeInstanceOf(StageSucceeded::class);
+});

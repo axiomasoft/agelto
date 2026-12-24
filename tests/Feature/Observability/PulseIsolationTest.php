@@ -124,7 +124,7 @@ test('config/database.php определяет выделенное pgsql-под
     }
 });
 
-test('config/pulse.php по умолчанию использует Redis ingest, trim 7 days и throttling шумных рекордеров', function (): void {
+test('config/pulse.php по умолчанию использует Redis ingest, trim 24 hours и throttling шумных рекордеров', function (): void {
     $config = withPulseEnv([
         'APP_ENV' => 'local',
         'PULSE_ENABLED' => null,
@@ -140,8 +140,8 @@ test('config/pulse.php по умолчанию использует Redis ingest
     ], static fn (): array => require config_path('pulse.php'));
 
     expect($config['ingest']['driver'])->toBe('redis')
-        ->and($config['ingest']['trim']['keep'])->toBe('7 days')
-        ->and($config['storage']['trim']['keep'])->toBe('7 days')
+        ->and($config['ingest']['trim']['keep'])->toBe('24 hours')
+        ->and($config['storage']['trim']['keep'])->toBe('24 hours')
         ->and($config['storage']['database']['connection'])->toBeNull()
         ->and($config['recorders'][UserRequests::class]['enabled'])->toBeFalse()
         ->and($config['recorders'][CacheInteractions::class]['enabled'])->toBeFalse()

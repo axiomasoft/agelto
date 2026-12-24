@@ -21,13 +21,21 @@
         "EST-XLSX-VOR-003",
         "EST-RTF-SSR-001",
         "EST-DOC-LSR-001",
-        "EST-GSFX-LSR-002"
+        "EST-GSFX-LSR-002",
+        "EST-XLSX-LSR-006",
+        "EST-XLSX-KS2-004",
+        "EST-XLSX-KS3-001",
+        "EST-DOCX-COM-001",
+        "EST-XLSX-COM-002"
     ],
     "tune": [
         "EST-XLS-KS2-001",
         "EST-XLSX-KS2-003",
         "EST-GSFX-LSR-001",
-        "EST-XLSX-VOR-001"
+        "EST-XLSX-VOR-001",
+        "EST-XLSX-LSR-005",
+        "EST-XLSX-VOR-004",
+        "EST-XLSX-LSR-007"
     ],
     "hard": [
         "EST-XLSX-COM-001",
@@ -47,6 +55,14 @@
         "EST-XLSX-VOR-003",
         "EST-RTF-SSR-001",
         "EST-DOC-LSR-001",
-        "EST-GSFX-LSR-002"
-    ]
+        "EST-GSFX-LSR-002",
+        "EST-XLSX-LSR-006",
+        "EST-XLSX-KS2-004",
+        "EST-DOCX-COM-001",
+        "EST-XLSX-COM-002"
+    ],
+    "supplement": {
+        "date": "2026-12-23",
+        "rule": "Синтетические семейства SYN-* распределены до разбора. БИМ и ВОР для разработки. КС-3 для приёмки. Возврат, два акта и разрыв страницы входят в сложную часть приёмки. Отрицательные примеры только для скрининга. Обезличенный фрагмент РИМ из пилота назначен в tune до проверки парсером. Смета контракта со скрытыми копиями относится к hard."
+    }
 }

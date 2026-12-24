@@ -206,7 +206,6 @@ final readonly class LegacyAttachmentTransport
 
         $hashCtx = hash_init('sha256');
         $firstChunk = true;
-        $totalBytes = 0;
         try {
             while (! feof($readStream)) {
                 $execution->tick();
@@ -223,7 +222,6 @@ final readonly class LegacyAttachmentTransport
                         throw new OperationDenied('agenthub_upload_input_rejected');
                     }
                 }
-                $totalBytes += strlen($chunk);
                 hash_update($hashCtx, $chunk);
                 if (fwrite($writeStream, $chunk) === false) {
                     throw new DependencyUnavailable(Dependency::Storage);
@@ -234,7 +232,7 @@ final readonly class LegacyAttachmentTransport
             fclose($writeStream);
         }
 
-        if ($firstChunk || $totalBytes < 1 || ! hash_equals($blob->string('blob_hash'), hash_final($hashCtx))) {
+        if ($firstChunk || ! hash_equals($blob->string('blob_hash'), hash_final($hashCtx))) {
             throw new DependencyUnavailable(Dependency::Storage);
         }
     }

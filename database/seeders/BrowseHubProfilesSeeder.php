@@ -18,6 +18,8 @@ use Illuminate\Support\Str;
  */
 final class BrowseHubProfilesSeeder extends Seeder
 {
+    public const string PROFILE_NAMESPACE = 'eis';
+
     public const string DEFAULT_WORKSTATION_NAME = 'ws-local';
 
     /**
@@ -28,25 +30,25 @@ final class BrowseHubProfilesSeeder extends Seeder
     public const array PROFILES = [
         [
             'profile_name' => 'direct-local',
-            'namespace' => 'eis',
+            'namespace' => self::PROFILE_NAMESPACE,
             'auto_managed' => false,
             'metadata' => [
                 'driver_kind' => 'chromium_cdp',
                 'allow_direct' => true,
             ],
         ],
-        ['profile_name' => 'eis-1', 'namespace' => 'eis', 'auto_managed' => false, 'metadata' => []],
-        ['profile_name' => 'eis-2', 'namespace' => 'eis', 'auto_managed' => false, 'metadata' => []],
-        ['profile_name' => 'eis-3', 'namespace' => 'eis', 'auto_managed' => false, 'metadata' => []],
-        ['profile_name' => 'eis-4', 'namespace' => 'eis', 'auto_managed' => false, 'metadata' => []],
-        ['profile_name' => 'eis-5', 'namespace' => 'eis', 'auto_managed' => false, 'metadata' => []],
+        ['profile_name' => 'eis-1', 'namespace' => self::PROFILE_NAMESPACE, 'auto_managed' => false, 'metadata' => []],
+        ['profile_name' => 'eis-2', 'namespace' => self::PROFILE_NAMESPACE, 'auto_managed' => false, 'metadata' => []],
+        ['profile_name' => 'eis-3', 'namespace' => self::PROFILE_NAMESPACE, 'auto_managed' => false, 'metadata' => []],
+        ['profile_name' => 'eis-4', 'namespace' => self::PROFILE_NAMESPACE, 'auto_managed' => false, 'metadata' => []],
+        ['profile_name' => 'eis-5', 'namespace' => self::PROFILE_NAMESPACE, 'auto_managed' => false, 'metadata' => []],
         ['profile_name' => 'vds-sprintbox', 'namespace' => 'default', 'auto_managed' => false, 'metadata' => []],
         ['profile_name' => 'vds-sprintbox-2', 'namespace' => 'default', 'auto_managed' => false, 'metadata' => []],
         ['profile_name' => 'vds-sprintbox-3', 'namespace' => 'default', 'auto_managed' => false, 'metadata' => []],
         ['profile_name' => 'vds-sprintbox-4', 'namespace' => 'default', 'auto_managed' => false, 'metadata' => []],
         ['profile_name' => 'vds-sprintbox-5', 'namespace' => 'default', 'auto_managed' => false, 'metadata' => []],
         ['profile_name' => 'vds-sprintbox-6', 'namespace' => 'default', 'auto_managed' => false, 'metadata' => []],
-        ['profile_name' => 'vds-vintera', 'namespace' => 'eis', 'auto_managed' => false, 'metadata' => []],
+        ['profile_name' => 'vds-vintera', 'namespace' => self::PROFILE_NAMESPACE, 'auto_managed' => false, 'metadata' => []],
     ];
 
     public function run(?string $workstationName = null): void

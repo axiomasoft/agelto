@@ -85,6 +85,8 @@ final readonly class GgeItemMapper
                     $equipmentCosts = ['transport_cost' => $transport, 'zsr_cost' => $zsr];
                 }
             } else {
+                $unitPriceCurr = NativeDecimal::normalizeUnitRate(is_string($item['price_per_unit_cur'] ?? null) ? $item['price_per_unit_cur'] : null);
+                $unitPriceBase = NativeDecimal::normalizeUnitRate(is_string($item['price_per_unit_base'] ?? null) ? $item['price_per_unit_base'] : null);
                 $totalCurr = NativeDecimal::normalizeScale(is_scalar($item['price_cur'] ?? null) ? (string) $item['price_cur'] : null, NativeDecimal::MONEY_SCALE);
                 $totalBase = NativeDecimal::normalizeScale(is_scalar($item['price_base'] ?? null) ? (string) $item['price_base'] : null, NativeDecimal::MONEY_SCALE);
             }

@@ -64,11 +64,7 @@ final readonly class CanonicalEstimateDocument
         // cost_coverage_unverified: суммы позиций в другом уровне цен, денежная сверка полноты невозможна.
         $lossSignal = ! $exact && ($this->verification?->hasCode('numbering_gap') || $this->verification?->hasCode('completeness_mismatch')
             || $this->verification?->hasCode('missing_prices') || $this->verification?->hasCode('cost_coverage_unverified'));
-        // Сохраняем статус старых документов без манифеста, если нет признаков потерь.
-        if ($confidence === null && ! $lossSignal) {
-            return $this;
-        }
-
+        // A new publication from a legacy representation still lacks coverage evidence.
         $confidence ??= 'unknown';
         $header = $this->header;
         $raw = $header['validation_notes'] ?? null;
@@ -326,6 +322,40 @@ final readonly class CanonicalEstimateDocument
      * @param  AttachedEstimate  $estimate
      * @param  array<string, mixed>  $source
      */
+    public static function fromRegion(AnalysisRunSnapshot $run, array $estimate, array $source, ?int $procurement, ?int $platform): self
+    {
+        $evidence = $source['resource_evidence'] ?? [];
+        unset($source['resource_evidence']);
+        $document = self::mapEstimateArray($run, $estimate, $source, $procurement, $platform, deterministicNative: false);
+        if ($evidence === [] && $document->resources === []) {
+            return $document;
+        }
+        // В таблице ресурсов есть единичные цены. Напечатанные суммы и номер
+        // относятся к конкретной строке источника и не увеличивают итог сметы.
+        $resources = [];
+        foreach ($document->resources as $resource) {
+            $raw = $resource['analysis_provenance'] ?? null;
+            $provenance = is_string($raw) ? json_decode($raw, true, flags: JSON_THROW_ON_ERROR) : null;
+            $address = is_array($provenance) ? ($provenance['source_address'] ?? null) : null;
+            if (! is_array($provenance) || ! is_string($address) || ! is_array($evidence) || ! is_array($evidence[$address] ?? null)) {
+                throw new \InvalidArgumentException('Missing region resource source.');
+            }
+            $resource['analysis_provenance'] = CanonicalJson::encode($provenance + $evidence[$address]);
+            unset($evidence[$address]);
+            $resources[] = $resource;
+        }
+        if ($evidence !== []) {
+            throw new \InvalidArgumentException('Unbound region resource source.');
+        }
+
+        return new self($document->header, $document->sections, $document->subsections, $document->workTypes,
+            $document->items, $resources, $document->totals, $document->rawResult, $document->verification, $document->positionAnchors);
+    }
+
+    /**
+     * @param  AttachedEstimate  $estimate
+     * @param  array<string, mixed>  $source
+     */
     public static function fromHybridExcel(AnalysisRunSnapshot $run, array $estimate, array $source, ?int $procurement, ?int $platform): self
     {
         return self::mapEstimateArray(
@@ -426,6 +456,10 @@ final readonly class CanonicalEstimateDocument
 
         $provenance = static function (?string $location, ?int $sliceIndex = null) use ($run, $source, $sliceReceipts): array {
             $effectiveSource = $source;
+            if (isset($source['source_addresses']) && is_array($source['source_addresses'])) {
+                $effectiveSource['source_address'] = $source['source_addresses'][$location ?? ''] ?? null;
+                unset($effectiveSource['source_addresses']);
+            }
             if ($sliceIndex !== null && isset($sliceReceipts[$sliceIndex])) {
                 $sliceReceipt = $sliceReceipts[$sliceIndex];
                 $effectiveSource = [

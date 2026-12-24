@@ -2,6 +2,8 @@
 .env*
 local/secrets/
 local/cd/
+local/eis/
+local/eis-s3-capacity/
 resources/llm/list.json
 resources/proxies/list.json
 public/desktop-extension/*.crx

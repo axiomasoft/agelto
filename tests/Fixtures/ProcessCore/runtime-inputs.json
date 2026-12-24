@@ -14,6 +14,18 @@
         },
         {
             "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-DOCX-COM-001.gold.json",
+            "sha256": "5f30bb6c5ea7689c200fcd8152ceea8dbaf8a701d19e5d239aa1db77073b9f1f",
+            "source": "resources/corpus/estimates/gold/EST-DOCX-COM-001.gold.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-DOCX-COM-001.screening.json",
+            "sha256": "c25e8b143f6707e23ec9d24b995d1d1e28fe935350dfac023d654920706f0ee1",
+            "source": "resources/corpus/estimates/gold/EST-DOCX-COM-001.screening.json"
+        },
+        {
+            "provenance": "tracked project corpus",
             "runtime": "resources/corpus/estimates/gold/EST-GSFX-LSR-001.gold.json",
             "sha256": "449e62ba3cc0ab1ead8a4e066e11e4d5fe504a29841386dc430ec8f7476ea9af",
             "source": "resources/corpus/estimates/gold/EST-GSFX-LSR-001.gold.json"
@@ -248,6 +260,42 @@
         },
         {
             "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-KS2-004.gold.json",
+            "sha256": "ff9303abbb9419909da27afd7f582396e08252d2f5e541c61fca6e1adacc0da3",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-KS2-004.gold.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-KS2-004.profile.json",
+            "sha256": "d84808d932cc9753e884b6292882678a2ec8cc728102a251140fd9c9c915d76f",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-KS2-004.profile.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-KS2-004.screening.json",
+            "sha256": "859eae91f5656e6856aa44791b329a9596446813791ba266b5fdf76a7ddff6c5",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-KS2-004.screening.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-KS3-001.gold.json",
+            "sha256": "ea982c6011675cb3e8f983d95200262e23db79287b7677efa0d6de0afce398da",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-KS3-001.gold.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-KS3-001.profile.json",
+            "sha256": "b3d931d65148eaffd898bdcc636416a2b508ebf8b4c913d98000c1e6a57e1027",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-KS3-001.profile.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-KS3-001.screening.json",
+            "sha256": "75e29f2e624ca0fbb8f232de34f486cefe6782ca2fc3d077848e582b4616150c",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-KS3-001.screening.json"
+        },
+        {
+            "provenance": "tracked project corpus",
             "runtime": "resources/corpus/estimates/gold/EST-XLSX-LSR-001.gold.json",
             "sha256": "00aa8ca0b7d99a86b6ef1aeb7729bfd6bdb67345605ebb7e8c4c2c86d1cb07a1",
             "source": "resources/corpus/estimates/gold/EST-XLSX-LSR-001.gold.json"
@@ -299,6 +347,42 @@
             "runtime": "resources/corpus/estimates/gold/EST-XLSX-LSR-004.screening.json",
             "sha256": "087d8d150968d9ecd6a40086ac13706c25eae8ddfab282acf2402d1b23823103",
             "source": "resources/corpus/estimates/gold/EST-XLSX-LSR-004.screening.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-LSR-005.gold.json",
+            "sha256": "2d5609b998ac2a27fb28c87f974062a5d9eeea13c67663b212e4b49bc9776e86",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-LSR-005.gold.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-LSR-005.profile.json",
+            "sha256": "97c5f2905c5bda0eef22cac7096a35f302a44d630acb3235ce7d45f29c9f9424",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-LSR-005.profile.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-LSR-005.screening.json",
+            "sha256": "0c9e1b815c0cea152537b39867fc3d2c73a30b6684a7c4a312bc873797c9dbdd",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-LSR-005.screening.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-LSR-006.gold.json",
+            "sha256": "6831ea99ba4cb6ba8f88c29e848eb27da3ff73792d5ec89343ff8f439c27135a",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-LSR-006.gold.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-LSR-006.profile.json",
+            "sha256": "310f7404c56b95791ecc2b757ec4ace6a46bf5613697b241094769939bf6c233",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-LSR-006.profile.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-LSR-006.screening.json",
+            "sha256": "2175c13361bbeef7a9947c246a60436be401492d666c24a8ba8741402cdd9105",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-LSR-006.screening.json"
         },
         {
             "provenance": "tracked project corpus",
@@ -365,6 +449,90 @@
             "runtime": "resources/corpus/estimates/gold/EST-XLSX-VOR-003.screening.json",
             "sha256": "5ec3fdbded00b2e4d52b8bd067872906b36d3c1b5570cd1da493c5ee01da0f45",
             "source": "resources/corpus/estimates/gold/EST-XLSX-VOR-003.screening.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-VOR-004.gold.json",
+            "sha256": "979f32c9d334ae550a2c5574e05aef8ebf9468b504cc7b0de6ee671fe8b5254c",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-VOR-004.gold.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-VOR-004.profile.json",
+            "sha256": "abee6ac957b9ed609fdb0e1ca974bf788cd7fe8cc2f0f37833dd5ce29726fdb5",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-VOR-004.profile.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-VOR-004.screening.json",
+            "sha256": "9605cfa704395956001237c780059642a8e06c2568f6e3420888dc0fbc422895",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-VOR-004.screening.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/NEG-DOCX-CONTRACT-002.screening.json",
+            "sha256": "622c4c322c4ae5b7d7effa8e7564f5714fd5f01ffeccd5f79c3a84cbb42f0ba2",
+            "source": "resources/corpus/estimates/gold/NEG-DOCX-CONTRACT-002.screening.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/NEG-XLSX-SPEC-001.screening.json",
+            "sha256": "2f522353f416ca794fbd0c5729f012de0850639deea41ccb9a202a6348c26600",
+            "source": "resources/corpus/estimates/gold/NEG-XLSX-SPEC-001.screening.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-COM-002.gold.json",
+            "sha256": "c182cd988eb8aac05c58f0c88547f262295da50d37f77068195767c1465ce728",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-COM-002.gold.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-COM-002.profile.json",
+            "sha256": "d058c4c00c47db846100329228890259dc1ed0c43c2d242c58e040230c6b18cf",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-COM-002.profile.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-COM-002.screening.json",
+            "sha256": "442449189d5d8fac831cc7d90ae06fd3487c965e556ce7907708cd9d80cc28d9",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-COM-002.screening.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-LSR-007.gold.json",
+            "sha256": "a376c2de36ec3378d05d8b95badc9490b9a95822ce47bafb3db18a04474099d7",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-LSR-007.gold.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-LSR-007.profile.json",
+            "sha256": "3499b27b6d059c2e191f2ebe2736c68e3c4e09f49223a42a610d400e55eab369",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-LSR-007.profile.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/gold/EST-XLSX-LSR-007.screening.json",
+            "sha256": "c5f6b290f69143c3966293070bec9df3529ae2459cd655cb4a8bcf20302c8ce2",
+            "source": "resources/corpus/estimates/gold/EST-XLSX-LSR-007.screening.json"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/samples/EST-ODS-PILOT-001.ods",
+            "sha256": "8cb141bdc4f28635560a0926a39fbfeccc0c4e37c4d9ca3914911351466be2e5",
+            "source": "resources/corpus/estimates/samples/EST-ODS-PILOT-001.ods"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/samples/EST-PDF-PILOT-001.pdf",
+            "sha256": "029e808d3710c71c80b68465763d63b2d62dd408f67027254d8c9a3576a15170",
+            "source": "resources/corpus/estimates/samples/EST-PDF-PILOT-001.pdf"
+        },
+        {
+            "provenance": "tracked project corpus",
+            "runtime": "resources/corpus/estimates/samples/EST-GSFX-PILOT-001.gsfx",
+            "sha256": "9c1b53e0f412a348d1903f50af8828aba8f5722d8360f4a1d6a57d47a296bfbb",
+            "source": "resources/corpus/estimates/samples/EST-GSFX-PILOT-001.gsfx"
         },
         {
             "provenance": "synthetic GSFX containing Data.xml and Properties.txt",
@@ -516,9 +684,9 @@
             "source": "resources/contract_drafts/ai/prompts/extraction-contract-draft/0-extraction-contract-draft.md"
         },
         {
-            "provenance": "versioned contract-draft-proposal/1 schema with schedule section (section_role_id=5)",
+            "provenance": "versioned contract-draft-proposal/1 schema with schedule section (section_role_id=5), parties and amounts",
             "runtime": "resources/ai/schemas/agelto_contract_draft_proposal.v1.schema.json",
-            "sha256": "33eb7e8e5a8158b59ba08585b01d251915a84902bab1592afd839cf184ce479a",
+            "sha256": "b2bb6e2136330bf2a0baccc5507975666278a33cd606cc58a0f1058705ce6671",
             "source": "resources/ai/schemas/agelto_contract_draft_proposal.v1.schema.json"
         }
     ],

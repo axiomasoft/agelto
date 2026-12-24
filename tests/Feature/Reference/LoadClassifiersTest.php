@@ -121,3 +121,63 @@ test('команда предупреждает о дубле внутри ча�
         unlink($path);
     }
 });
+
+test('строгий импорт откатывает неполную выгрузку и дубликаты между партиями', function (string $rows, string $reason): void {
+    $path = tempnam(sys_get_temp_dir(), 'classifier_');
+    assert(is_string($path));
+    try {
+        file_put_contents($path, "code,name,valid_from,valid_to\n".$rows);
+        config(['reference.classifiers.okpd2.source_path' => $path, 'reference.import_chunk_size' => 1]);
+        expect(fn () => $this->artisan('ref:load-classifiers', ['classifier' => 'okpd2', '--strict' => true])->run())
+            ->toThrow(RuntimeException::class, $reason);
+        expect(Okpd2::query()->count())->toBe(0);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    ['', 'пуст'],
+    ["62,Первая,2024-01-01,\n63,Вторая,2024-01-01,\n62,Опять,2024-01-01,\n", 'повтор кода'],
+    ["62,Первая,2024-01-01,\n63,Вторая,2024-01-01,2023-02-01\n", 'Некорректная запись'],
+    ["62,,2024-01-01,\n", 'Некорректная запись'],
+]);
+
+test('строгий импорт требует все выбранные файлы и принимает проверяемую выборку', function (): void {
+    config(['reference.classifiers.okpd2.source_path' => fixtureOkpd2Path(), 'reference.classifiers.ktru.source_path' => null]);
+    expect(fn () => $this->artisan('ref:load-classifiers', ['--strict' => true])->run())
+        ->toThrow(RuntimeException::class, 'недоступен');
+    expect(Okpd2::query()->count())->toBe(0);
+    $this->artisan('ref:load-classifiers', ['classifier' => 'okpd2', '--strict' => true])->assertSuccessful();
+    expect(Okpd2::query()->count())->toBe(3);
+});
+
+test('срез ОКПД2 сохраняет длинное название и источник без выдуманной даты действия', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'classifier_');
+    assert(is_string($path));
+    $name = str_repeat('Работы ', 290).'по проекту';
+    $source = ['source_revision' => '25', 'source_url' => 'https://esnsi.gosuslugi.ru/classifiers/16260', 'source_sha256' => str_repeat('a', 64)];
+    try {
+        $csv = fopen($path, 'wb');
+        assert(is_resource($csv));
+        fputcsv($csv, ['code', 'name', 'attributes'], escape: '');
+        fputcsv($csv, ['42.11.20.300', $name, json_encode($source, JSON_THROW_ON_ERROR)], escape: '');
+        fclose($csv);
+        config(['reference.classifiers.okpd2.source_path' => $path]);
+        expect(fn () => $this->artisan('ref:load-classifiers', ['classifier' => 'okpd2', '--strict' => true])->run())
+            ->toThrow(RuntimeException::class, 'Некорректная запись');
+        $this->artisan('ref:load-classifiers', ['classifier' => 'okpd2', '--snapshot' => true])->assertSuccessful();
+        $row = Okpd2::query()->sole();
+        expect($row->name)->toBe($name)
+            ->and($row->valid_from)->toBeNull()
+            ->and($row->attributes)->toEqual($source);
+    } finally {
+        unlink($path);
+    }
+});
+
+test('срез без дат не затирает исторические сроки действия', function (): void {
+    config(['reference.classifiers.okpd2.source_path' => fixtureOkpd2Path()]);
+    $this->artisan('ref:load-classifiers', ['classifier' => 'okpd2', '--strict' => true])->assertSuccessful();
+    expect(fn () => $this->artisan('ref:load-classifiers', ['classifier' => 'okpd2', '--snapshot' => true])->run())
+        ->toThrow(RuntimeException::class, 'не может заменить датированный справочник');
+    expect(Okpd2::query()->whereNotNull('valid_from')->count())->toBe(3);
+});

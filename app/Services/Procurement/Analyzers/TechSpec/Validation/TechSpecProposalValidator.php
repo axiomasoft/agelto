@@ -346,12 +346,15 @@ final readonly class TechSpecProposalValidator
                 $sanitizedEvidence[] = [
                     'fragment_id' => $item['fragment_id'],
                     'quote' => $this->redactField($item['quote'], $redactedCounts, $anyRedacted),
-                    'locator' => $item['part']->locator(),
+                    'locator' => $item['part']->locator($item['quote']),
                 ];
             }
 
             $compositeKey = sprintf('%d:%d:%s', $manifest->documentVersionId, $manifest->representationId, $claim->id);
 
+            if (($manifest->parts[0]->sourceAddress ?? null) !== null) {
+                $compositeKey .= ':'.$manifest->contentHash;
+            }
             $acceptedClaimsById[$claim->id] = new ValidatedClaim(
                 id: $claim->id,
                 compositeKey: $compositeKey,

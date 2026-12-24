@@ -3,15 +3,72 @@
 declare(strict_types=1);
 
 use App\Dto\Platforms\Eis\EisSearchFilter;
+use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Governance\ControlMode;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
+use App\Guards\Admin\Roles\AnalystRole;
+use App\Guards\Admin\Roles\OperatorRole;
+use App\Models\User;
+use App\Repositories\Procurement\Process\Authority\ControlRepository;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Settings\PipelineConcurrencySettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\ProcessCore\AcquisitionProfileFixtures as P;
+use Tests\Support\ProcessCore\ExecutionFixtures;
+use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ListingFixtures;
 
 beforeEach(fn () => ListingFixtures::bind());
+
+test('локальный сбор сохраняет оператора и сверяет режимы при выделении работ', function (): void {
+    $profile = P::create(AcquisitionKind::Archive);
+    ExecutionFixtures::ensureWorkScopes(StageCode::Listing, 'platform:eis');
+    app(ProcessTransaction::class)->run(fn () => app(ControlRepository::class)->ensureScopes([
+        new ScopeDefinition(ScopeKind::System, 'system', null),
+        new ScopeDefinition(ScopeKind::Stage, 'monitoring', 'system'),
+    ]));
+    $operator = User::factory()->create();
+    $operator->assignRole(OperatorRole::class);
+    $analyst = User::factory()->create();
+    $analyst->assignRole(AnalystRole::class);
+    $args = ['profile' => (string) $profile->id, '--kind' => 'archive', '--command-id' => LedgerFixtures::uuid()->value,
+        '--from' => '2024-01-01', '--to' => '2024-01-01', '--expect-profile-version' => (string) $profile->profile_version,
+        '--collection-version' => (string) DB::table('prc_control_scopes')->where('scope_key', 'acquisition')->value('control_version')];
+    $settings = app(PipelineConcurrencySettings::class);
+    $before = $settings->auto_analysis_enabled;
+    try {
+        $settings->auto_analysis_enabled = false;
+        $settings->save();
+        ExecutionFixtures::setMode('monitoring', ControlMode::Paused);
+        $ok = [...$args, '--user' => $operator->email];
+        $this->artisan('process:run', $ok)->assertFailed();
+        ExecutionFixtures::setMode('documents', ControlMode::Paused);
+        $this->artisan('process:run', $args)->assertFailed();
+        $this->artisan('process:run', [...$args, '--user' => (string) $analyst->id])->assertFailed();
+        $this->artisan('process:run', [...$ok, '--collection-version' => '999'])->assertFailed();
+        ExecutionFixtures::setMode('acquisition:stage:detail', ControlMode::Paused);
+        $this->artisan('process:run', $ok)->assertFailed();
+        ExecutionFixtures::setMode('acquisition:stage:detail', ControlMode::Enabled);
+        $settings->auto_analysis_enabled = true;
+        $settings->save();
+        $this->artisan('process:run', $ok)->assertFailed();
+        expect(DB::table('prc_process_runs')->count())->toBe(0);
+        $settings->auto_analysis_enabled = false;
+        $settings->save();
+        $this->artisan('process:run', $ok)->assertSuccessful();
+        $this->artisan('process:run', [...$args, '--user' => (string) $operator->id])->assertSuccessful();
+        expect(DB::table('prc_process_runs')->sole()->requested_by)->toBe($operator->id)
+            ->and(DB::table('prc_process_work')->count())->toBe(1);
+    } finally {
+        $settings->auto_analysis_enabled = $before;
+        $settings->save();
+    }
+});
 
 test('запуск без доверенных сертификатов площадки отклоняется до создания работ', function (): void {
     $profile = P::create(AcquisitionKind::Archive);

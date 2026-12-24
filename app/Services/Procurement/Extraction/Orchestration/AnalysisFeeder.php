@@ -29,8 +29,11 @@ use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Ai\AnalysisReuseConflict;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
+use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\PolicyUnavailableException;
+use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Ai\Execution\PreparedIrInput;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
@@ -153,6 +156,22 @@ final class AnalysisFeeder implements ReconcileCategory
         }
 
         if (! $hasFile) {
+            $reason = PreparedIrInput::reason($candidate->documentVersionId);
+            if ($reason !== null) {
+                $run = $this->planRun($candidate, $context, $reason);
+                try {
+                    app(AnalysisRepresentation::class)->textForPlanning($run);
+                } catch (DependencyUnavailable|OperationDenied|PublicationBlocked|\InvalidArgumentException) {
+                    ProcessLog::deliveryWarning('analysis_feeder_skipped', [
+                        'document_version_id' => $candidate->documentVersionId,
+                        'reason' => 'prepared_ir_unavailable',
+                    ]);
+
+                    return false;
+                }
+
+                return $this->activate($candidate, $run);
+            }
             if (app(AutomaticDownloadPolicy::class)->enabled()) {
                 $this->transactions->run(fn (): bool => $this->documents->ensureAnalysisDownloadLocked(
                     $candidate->documentId,

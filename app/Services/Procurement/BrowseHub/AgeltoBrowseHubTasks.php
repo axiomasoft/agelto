@@ -332,7 +332,7 @@ final readonly class AgeltoBrowseHubTasks
                 routePoolKey: $routeProfileKey,
                 namespace: $platformCode,
                 refererUrl: $refererUrl,
-                allowedRedirectHosts: $this->allowedHosts->resolveForUrl($sourceUrl),
+                allowedRedirectHosts: $this->allowedHosts->resolveForUrl($sourceUrl, new Task(['namespace' => $platformCode])),
                 expectedFilename: $expectedFilename,
                 challengeProfileKey: $platformCode,
                 allowHtml: $allowHtml,

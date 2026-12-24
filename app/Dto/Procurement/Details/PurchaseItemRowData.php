@@ -14,6 +14,7 @@ namespace App\Dto\Procurement\Details;
  */
 final readonly class PurchaseItemRowData
 {
+    /** @param  array<string, list<string>>|null  $classifierFields  Original values grouped by source field in document order. */
     public function __construct(
         public int $positionNumber,
         public string $name,
@@ -27,5 +28,6 @@ final readonly class PurchaseItemRowData
         public ?string $totalCost,
         public ?int $lotNumber = null,
         public ?string $lotGuid = null,
+        public ?array $classifierFields = null,
     ) {}
 }

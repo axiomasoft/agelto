@@ -376,7 +376,7 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
     }
 
     /** @return list<ArchiveEntry> */
-    private function listEntriesInProcess(string $archivePath, ?int $maxEntries = null): array
+    public function listEntriesInProcess(string $archivePath, ?int $maxEntries = null): array
     {
         $zip = $this->openArchive($archivePath);
 
@@ -484,7 +484,7 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
         }
     }
 
-    private function extractFromOpenArchive(
+    public function extractFromOpenArchive(
         ZipArchive $zip,
         ArchiveEntry $entry,
         string $targetPath,
@@ -503,6 +503,15 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
 
         try {
             ArchiveAdapterSupport::copyBounded($input, $targetPath, $entry, $budget, $totalBytes, $deadlineAt);
+            // The stream API may return all declared bytes and EOF even for a
+            // corrupt member. Check the central directory before publishing it.
+            $stat = $index === null ? $zip->statName($entry->rawPath ?? $entry->path) : $zip->statIndex($index);
+            if (! is_array($stat)
+                || hash_file('crc32b', $targetPath) !== sprintf('%08x', $stat['crc'])) {
+                @unlink($targetPath);
+
+                throw new ArchiveValidationException('crc_mismatch', ArchiveViolation::CorruptMetadata);
+            }
         } finally {
             fclose($input);
         }

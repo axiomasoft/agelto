@@ -32,11 +32,13 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
+use App\Repositories\Procurement\Intelligence\Regions\RegionDispatch;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\ControLlm\Providers\AnalysisContextFactory;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
+use App\Services\Procurement\Intelligence\Regions\RegionEstimates;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
 use App\Services\Procurement\Process\Diagnostics\AnalysisDiagnosticsSandbox;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
@@ -249,8 +251,13 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             $effectiveTrack = ComplexityGuard::TRACK_2B_EXCEL_LLM;
         }
 
-        $successors = [];
-        if ($decision->disposition === ScreeningDisposition::Extract) {
+        [$regional, $successors] = config()->boolean('intel.ir.enabled') && config()->boolean('intel.ir.region_dispatch')
+            ? app(RegionDispatch::class)->schedule($run, $screening->document_type, $decision)
+            : [false, []];
+        if ($regional && $screening->document_type === AiDocumentType::Estimate) {
+            $effectiveTrack = RegionEstimates::VERSION;
+        }
+        if (! $regional && $decision->disposition === ScreeningDisposition::Extract) {
             $pipeline = $this->policy->pipeline($screening->document_type)
                 ?? throw new PublicationBlocked(BlockedReason::InvalidRecipeConfiguration);
             if (! $pipeline->usesWindowPlan()) {
@@ -300,7 +307,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                         $targetRequest = new TargetSelectionRequest(
                             docType: $screening->document_type->value,
                             purpose: TaskPurpose::Rows,
-                            tier: $effectiveTier ?? $guard->complexityTier,
+                            tier: $effectiveTier,
                             requiresRawPdfVision: $guard->requiresRawPdfVision,
                             estimatedInputTokens: $metrics->estimatedInputTokens,
                             pageCount: max(1, $metrics->pageCount),
@@ -356,14 +363,18 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                 'second_opinion_resolved_conflict',
             ], true);
         $branchReason = $needsReview
-            ? ($accepted->escalationBranchReason ?? ($decision->disposition === ScreeningDisposition::Review ? 'second_opinion_unavailable' : null))
+            ? ($accepted->escalationBranchReason ?? $evaluation['reason_code'] ?? ($decision->disposition === ScreeningDisposition::Review ? 'second_opinion_unavailable' : null))
             : null;
-        if ($needsReview && $secondOpinion === null && $decision->disposition === ScreeningDisposition::Review) {
+        if ($needsReview && $secondOpinion === null && $decision->disposition === ScreeningDisposition::Review && $evaluation['reason_code'] === null) {
             $secondOpinion = ['status' => 'unavailable', 'reason' => 'no_alternative_target'];
         }
         $isEstimateCandidate = $needsReview && $screening instanceof ScreeningOutputV2
             ? $screening->is_estimate_candidate
             : null;
+
+        if ($needsReview && $metrics->hasLocalEstimateSignals) {
+            $isEstimateCandidate = true;
+        }
 
         $classificationNote = TechSpecEligibilityPolicy::appendNote(
             $screening->classification_note,

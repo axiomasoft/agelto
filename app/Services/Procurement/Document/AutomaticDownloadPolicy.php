@@ -33,19 +33,24 @@ final readonly class AutomaticDownloadPolicy
     }
 
     /** Bound source acquisition independently of polling frequency and download queue depth. */
-    public function initialDemandLimit(): int
+    public function initialDemandLimit(bool $manual = false): int
     {
-        $settings = $this->settings();
+        $settings = $this->settings($manual);
 
         return $settings === null ? 0 : max(0, min(min(self::INITIAL_TRANSFER_CAP, $settings->download_max_parallel) + self::sourceBuffer(),
             $settings->analysis_max_parallel_documents, $settings->feeder_batch_limit));
     }
 
-    private function settings(): ?PipelineConcurrencySettings
+    private function settings(bool $manual = false): ?PipelineConcurrencySettings
     {
         try {
             // Resolve on each check so a later reconciliation can observe recovery.
             $settings = app(PipelineConcurrencySettings::class);
+
+            // Operator requests share all capacity limits even when automatic analysis is off.
+            if ($manual) {
+                return $settings;
+            }
 
             return $settings->auto_analysis_enabled
                 && $this->reads->automaticDownloadEnabled() ? $settings : null;

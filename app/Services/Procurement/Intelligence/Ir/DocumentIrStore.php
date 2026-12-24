@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Intelligence\Ir;
 use App\Enums\Procurement\Intelligence\Contract\PiiState;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
 use App\Services\Procurement\Intelligence\Storage\PayloadIntegrityException;
+use App\Services\Procurement\Prepare\Spreadsheet\XlsxCellIndex;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Contracts\Filesystem\Filesystem;
@@ -67,6 +68,12 @@ final readonly class DocumentIrStore
     {
         $sha = self::normalizeSha256($contentSha256);
 
+        if (isset($envelope->meta['cell_index'])) {
+            $index = XlsxCellIndex::normalize($envelope->meta['cell_index']);
+            if ($index === null || $index !== $envelope->meta['cell_index'] || $index['source'] !== $sha) {
+                throw new InvalidArgumentException('Invalid workbook source binding.');
+            }
+        }
         if ($envelope->piiState === PiiState::Unchecked) {
             throw new InvalidArgumentException('Нельзя сохранить document-ir/1 со статусом pii_state=unchecked (0).');
         }
@@ -76,7 +83,7 @@ final readonly class DocumentIrStore
         // Быстрая проверка без повторного сжатия и без лишнего S3 PUT при дедупе / отзыве.
         $existing = $this->repository->findMetaBySha256($sha);
         if ($existing !== null) {
-            if (! $existing['redacted']) {
+            if (! $existing['redacted'] && $existing['last_seen_month'] < $month) {
                 $this->repository->touchLastSeen($sha, $month);
             }
 
@@ -86,13 +93,28 @@ final readonly class DocumentIrStore
         $rawJson = $envelope->toCanonicalJson();
         $irBytesRaw = strlen($rawJson);
         $irSha256 = hash('sha256', $rawJson);
-        [$compressed, $codec, $extension] = $this->compress($rawJson);
+        $mode = $this->resolveStorageMode();
+        if ($mode === self::MODE_INLINE_ZSTD && count($envelope->parts) >= 2 && count($envelope->parts) < 100000) {
+            $codec = $this->shouldUseZstd() ? DocumentIrEnvelope::CODEC_ZSTD : DocumentIrEnvelope::CODEC_GZIP;
+            $compressed = IrFrames::pack($envelope, function (string $json) use ($codec): string {
+                [$frame, $actual] = $this->compress($json);
+                if ($actual !== $codec) {
+                    throw new RuntimeException('Inconsistent IR codec.');
+                }
+
+                return $frame;
+            }, $irBytesRaw <= 262144 && count($envelope->parts) >= 5 && config()->boolean('intel.ir.group_frames'));
+            $extension = '';
+        } else {
+            [$compressed, $codec, $extension] = $this->compress($rawJson);
+        }
         $irBytesCompressed = strlen($compressed);
 
-        $mode = $this->resolveStorageMode();
         if ($mode === self::MODE_S3_BUNDLE) {
             $diskName = $this->resolveDiskName();
-            $ref = sprintf('ir/%s/%s.ir.%s', substr($sha, 0, 2), $sha, $extension);
+            // Две подготовки одного исходника могут дать разные слепки. До фиксации
+            // в intel каждая попытка владеет только своим объектом.
+            $ref = sprintf('ir/%s/%s.%s.ir.%s', substr($sha, 0, 2), $sha, bin2hex(random_bytes(16)), $extension);
             $disk = $this->resolveDisk($diskName);
 
             if (! $disk->put($ref, $compressed)) {
@@ -125,8 +147,9 @@ final readonly class DocumentIrStore
             ]);
 
             if (! $stored) {
-                // Конкурентный отзыв по 152-ФЗ между findMeta и upsert — убираем только что записанный объект.
+                // Конкурирующая запись или отзыв. При неизвестном исходе INSERT удалять нельзя.
                 $this->deleteObjectIdempotently($diskName, $ref);
+                $this->repository->touchLastSeen($sha, $month);
             }
 
             return $stored;
@@ -173,7 +196,16 @@ final readonly class DocumentIrStore
         }
 
         $compressed = $this->loadCompressedBytes($row, $sha);
-        $rawJson = $this->decompress($compressed, $row['ir_codec'], $sha);
+        if (strlen($compressed) !== $row['ir_bytes_compressed']) {
+            throw PayloadIntegrityException::lengthMismatch($row['ir_bytes_compressed'], strlen($compressed), "document-ir:{$sha}");
+        }
+        $rawJson = IrFrames::recognizes($compressed)
+            ? (string) IrFrames::read(
+                static fn (int $offset, int $length): string => substr($compressed, $offset, $length),
+                fn (string $frame): string => $this->decompress($frame, $row['ir_codec'], $sha),
+                strlen($compressed),
+            )
+            : $this->decompress($compressed, $row['ir_codec'], $sha);
 
         $actualSha256 = hash('sha256', $rawJson);
         if (! hash_equals(strtolower($row['ir_sha256']), $actualSha256)) {
@@ -206,6 +238,45 @@ final readonly class DocumentIrStore
         );
     }
 
+    /**
+     * Read one zero-based part. The caller must check source permissions before resolving its SHA.
+     *
+     * @return array<string,mixed>|null
+     */
+    public function part(string $contentSha256, int $index): ?array
+    {
+        if ($index < 0) {
+            throw new InvalidArgumentException('Negative part index.');
+        }
+        $sha = self::normalizeSha256($contentSha256);
+        $head = $this->repository->slice($sha, 0, IrFrames::HEADER);
+        if ($head === null || ! IrFrames::recognizes($head['data'])) {
+            return $this->get($sha)?->parts[$index] ?? null;
+        }
+        $raw = IrFrames::read(
+            function (int $offset, int $length) use ($head, $sha): string {
+                if ($offset === 0) {
+                    return $head['data'];
+                }
+                $slice = $this->repository->slice($sha, $offset, $length);
+                if ($slice === null || $slice['digest'] !== $head['digest']) {
+                    throw new PayloadIntegrityException('IR changed during range read.');
+                }
+
+                return $slice['data'];
+            },
+            fn (string $frame): string => $this->decompress($frame, $head['codec'], $sha),
+            $head['length'], $index,
+        );
+        if ($raw === null) {
+            return null;
+        }
+        /** @var array<string,mixed> $part */
+        $part = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+
+        return $part;
+    }
+
     public function touchLastSeen(string $contentSha256, ?string $seenMonth = null): bool
     {
         return $this->repository->touchLastSeen(
@@ -231,6 +302,7 @@ final readonly class DocumentIrStore
             && is_string($previous['ir_disk']) && $previous['ir_disk'] !== ''
             && is_string($previous['ir_ref']) && $previous['ir_ref'] !== '') {
             $this->deleteObjectIdempotently($previous['ir_disk'], $previous['ir_ref']);
+            $this->repository->confirmObjectDeletion($sha, $previous['ir_disk'], $previous['ir_ref']);
         }
     }
 
@@ -345,7 +417,9 @@ final readonly class DocumentIrStore
         $disk = $this->resolveDisk($diskName);
 
         try {
-            $disk->delete($ref);
+            if (! $disk->delete($ref) && ! $disk->missing($ref)) {
+                throw new RuntimeException('IR object deletion failed.');
+            }
         } catch (UnableToDeleteFile $exception) {
             if (! $disk->missing($ref)) {
                 throw $exception;

@@ -22,6 +22,14 @@ final readonly class AnalysisReuseRepository
 
     private const int BATCH_ITEMS = 1000;
 
+    // Повтор результата целого файла обошёл бы допуск каждой области.
+    // В том числе нельзя отдавать решение родителя ignore/retain без его дочерних запусков.
+    // Слепок без файла требует собственной актуальной квитанции и проверки отзыва.
+    private const string NO_REGIONS = <<<'SQL'
+        NOT starts_with(r.requested_reason,'prepared_ir:') AND
+        NOT EXISTS (SELECT FROM prc_region_runs b WHERE b.parent_run_id=r.id OR b.analysis_run_id=r.id)
+        SQL;
+
     private const string NOT_REJECTED = <<<'SQL'
         NOT EXISTS (
             SELECT 1 FROM prc_ai_analyses a
@@ -47,6 +55,7 @@ final readonly class AnalysisReuseRepository
         array $rolePromptVersions = [],
     ): ?LedgerRow {
         $notRejected = self::NOT_REJECTED;
+        $noRegions = self::NO_REGIONS;
         $extraClauses = '';
         $bindings = [
             $target->documentVersionId,
@@ -58,6 +67,11 @@ final readonly class AnalysisReuseRepository
             AiDocumentType::Estimate->value,
             PositionManifest::ALGORITHM,
         ];
+
+        if (config()->boolean('intel.ir.enabled') && config()->boolean('intel.ir.region_dispatch')) {
+            $extraClauses .= "\n               AND NOT EXISTS (SELECT FROM prc_analysis_regions a
+                WHERE a.document_version_id=target.id AND a.prepared_hash=encode(target_rep.content_hash,'hex'))";
+        }
 
         if ($sectionManifestVersion !== null) {
             $extraClauses .= "\n               AND prepared.meta->'section_manifest'->>'version' = ?";
@@ -91,6 +105,7 @@ final readonly class AnalysisReuseRepository
                AND r.reused_from_run_id IS NULL
                AND r.screening_result IS NOT NULL
                AND {$notRejected}
+               AND {$noRegions}
                AND (
                    r.screening_disposition IN ('ignore', 'retain')
                    OR (
@@ -191,10 +206,12 @@ final readonly class AnalysisReuseRepository
         }
 
         $notRejected = self::NOT_REJECTED;
+        $noRegions = self::NO_REGIONS;
 
         return LedgerRow::one(
             "SELECT r.id FROM prc_analysis_runs r
              WHERE r.id = ? AND r.document_version_id = ? AND r.reused_from_run_id IS NULL AND {$notRejected}
+               AND {$noRegions}
                AND {$condition}{$runLock}",
             $bindings,
         ) !== null;

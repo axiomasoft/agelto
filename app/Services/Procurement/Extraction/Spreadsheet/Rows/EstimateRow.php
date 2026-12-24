@@ -34,12 +34,16 @@ final readonly class EstimateRow
     /** @var array{since_start: ?numeric-string, since_year_start: ?numeric-string, reporting_period: ?numeric-string}|null */
     public ?array $ks3RowAmounts;
 
-    /** @param list<string> $cells */
+    /**
+     * @param  list<string>  $cells
+     * @param  array<int,int>  $mergeAnchors  Последняя графа объединения → первая, с нуля.
+     */
     public function __construct(
         public SheetContext $sheet,
         public int $excelRow,
         public array $cells,
         public bool $inTotalsBlock,
+        public array $mergeAnchors = [],
     ) {
         $columns = $sheet->columns;
         $this->anchor = $sheet->anchor($excelRow);
@@ -48,10 +52,10 @@ final readonly class EstimateRow
         $this->rawName = CellValue::cellAt($cells, $columns->name);
         $this->rawUnit = CellValue::cellAt($cells, $columns->unit);
 
-        // Classify hierarchical dotted sub-ordinals (1.1, 1.2) BEFORE decimal normalization
-        // so resource sub-rows never get misparsed as top-level numeric ordinals.
+        // Печатный номер сохраняем дословно. У вложенных номеров (1.1 и 1.1.)
+        // завершающая точка не задаёт новый уровень.
         $this->trimmedPosNo = trim($this->rawPosNo);
-        $this->isSubOrdinal = preg_match('/^\d+(?:\.\d+)+$/', $this->trimmedPosNo) === 1;
+        $this->isSubOrdinal = preg_match('/^\d+(?:\.\d+)+\.?$/D', $this->trimmedPosNo) === 1;
         $this->ordinal = $this->isSubOrdinal ? null : CellValue::number($this->rawPosNo);
         $this->label = $this->buildRowLabel($cells, $columns, $this->rawPosNo, $this->rawCode, $this->rawName);
         $this->displayName = $this->resolveDisplayName($this->rawName, $cells, $columns);

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Analyzers\ContractDraft\Validation;
 
 use App\Enums\Procurement\Intelligence\Contract\PiiState;
+use App\Services\Procurement\Analyzers\ContractDraft\Contract\ExplicitContractTerms;
 use App\Services\Procurement\Analyzers\ContractDraft\Contract\ValidatedContractDraftProposal;
 use App\Services\Procurement\Analyzers\TechSpec\Contract\ProposalErrorCode;
 use App\Services\Procurement\Analyzers\TechSpec\Contract\ProposalValidationContext;
@@ -13,6 +14,7 @@ use App\Services\Procurement\Analyzers\TechSpec\Input\FragmentLocator;
 use App\Services\Procurement\Analyzers\TechSpec\Input\FragmentManifest;
 use App\Services\Procurement\Analyzers\TechSpec\Input\ManifestHashDriftException;
 use App\Services\Procurement\Intelligence\Contract\PiiRedactor;
+use ControLlm\Application\Schema\CanonicalJson;
 use InvalidArgumentException;
 use JsonException;
 use Opis\JsonSchema\CompliantValidator;
@@ -143,6 +145,7 @@ final class ContractDraftProposalValidator
         $isExecutedFact = $documentStatus === 'signed';
 
         $seenIds = [];
+        $explicit = ExplicitContractTerms::read($manifest);
         $validatedTerms = [];
         $rawTerms = is_array($data['terms'] ?? null) ? $data['terms'] : [];
         foreach ($rawTerms as $idx => $rawTerm) {
@@ -215,6 +218,21 @@ final class ContractDraftProposalValidator
                 'null_reason' => is_string($rawTerm['null_reason'] ?? null) ? $rawTerm['null_reason'] : null,
                 'evidence' => $enrichedEvidence,
             ];
+            if (in_array($termRow['category'], ['customer', 'contractor', 'amount', 'security'], true)
+                || isset($rawTerm['currency']) || isset($rawTerm['party_name'])) {
+                $match = false;
+                foreach ($explicit[$enrichedEvidence[0]['fragment_id'] ?? ''] ?? [] as $expected) {
+                    if (CanonicalJson::encode(ExplicitContractTerms::proposal($expected, $termId)) === CanonicalJson::encode($rawTerm)) {
+                        $termRow += $expected;
+                        $match = true;
+                        break;
+                    }
+                }
+                if (! $match) {
+                    $errors[] = new ProposalValidationError(ProposalErrorCode::UnsupportedValue, $path,
+                        'Explicit contract term does not match source evidence.');
+                }
+            }
             $validatedTerms[] = $termRow;
         }
 

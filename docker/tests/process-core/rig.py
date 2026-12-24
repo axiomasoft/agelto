@@ -48,7 +48,10 @@ REGRESSION_TESTSUITES = "--testsuite=Unit,Feature,Integration,Load"
 # Unit and Feature tests are isolated per Laravel parallel worker database; Integration tests open
 # their own connections and OS processes against the serial database and stay serial.
 FAST_TESTSUITES = "--testsuite=Unit,Feature"
-GSFX_FIXTURE = "resources/corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx"
+GSFX_FIXTURES = (
+    "resources/corpus/estimates/samples/EST-GSFX-SYNTHETIC-001.gsfx",
+    "resources/corpus/estimates/samples/EST-GSFX-PILOT-001.gsfx",
+)
 # Domain suites execute their owning assertions; concurrency tests use separate processes and
 # database connections. Transport, platform adapters and reconciliation have their own suites.
 # Suites that run one time-balanced slice of their tests: the shard suite always, the faults
@@ -482,7 +485,8 @@ def write_json(path, value):
 def verify_fixture_inputs():
     manifest = json.loads((ROOT / "tests/Fixtures/ProcessCore/runtime-inputs.json").read_text())
     gsfx = [entry for entry in manifest["files"] if entry["runtime"].endswith(".gsfx")]
-    require(len(gsfx) == 1 and gsfx[0]["source"] == gsfx[0]["runtime"] == GSFX_FIXTURE,
+    require(sorted(entry["runtime"] for entry in gsfx) == sorted(GSFX_FIXTURES)
+            and all(entry["source"] == entry["runtime"] for entry in gsfx),
             "GSFX runtime input must use the hermetic synthetic fixture")
     for entry in manifest["files"]:
         path = ROOT / entry["source"]

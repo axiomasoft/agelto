@@ -1,0 +1,24 @@
+# Settings of the existing installation. Other platform adapters can coexist here.
+x-adapters: &adapters
+  environment:
+    EIS_LISTING_TRANSPORT: desktop_browser
+    EIS_DETAIL_TRANSPORT: desktop_browser
+
+services:
+  app: *adapters
+  horizon: *adapters
+  horizon-prepare: *adapters
+  scheduler: *adapters
+  process-feeder: *adapters
+  process-reconciler: *adapters
+  process-relay: *adapters
+  process-projector: *adapters
+  # Keep the original credential and mount identity on the populated database.
+  postgres:
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/eis_postgres_password
+    secrets: !override [eis_postgres_password]
+
+secrets:
+  eis_postgres_password:
+    file: ./local/secrets/eis_postgres_password

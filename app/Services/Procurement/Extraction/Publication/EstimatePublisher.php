@@ -25,11 +25,13 @@ use App\Repositories\Procurement\Ai\ChunkRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Ai\VerificationContextBuilder;
+use App\Repositories\Procurement\Intelligence\Regions\RegionEstimateBatch;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ChunkStitcher;
 use App\Services\Procurement\Extraction\Tracks\HybridExcelTrack;
 use App\Services\Procurement\Extraction\Tracks\NativeEstimateTrack;
+use App\Services\Procurement\Intelligence\Regions\RegionEstimates;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Screening\ComplexityGuard;
@@ -105,6 +107,11 @@ final readonly class EstimatePublisher
     {
         $input = new PublicationInput($result->runId, $result->recipeHash, $result->generation);
         $run = $this->run($input);
+        if ($this->analysisTrack($run) === RegionEstimates::VERSION) {
+            app(RegionEstimateBatch::class)->verifySource($run);
+
+            return;
+        }
         if (! $this->isTrack1Native($run)) {
             return;
         }
@@ -187,6 +194,11 @@ final readonly class EstimatePublisher
             if ($missing !== []) {
                 self::incomplete('missing_exact_positions='.count($missing).' ids='.implode(',', array_slice($missing, 0, 30)));
             }
+            // The interval walk consumes at most one anchor per logical position.
+            // Full coverage alone would still allow a duplicate or an invented extra item.
+            if (count($anchors) !== count($manifest->entries) || count(array_unique($anchors)) !== count($anchors)) {
+                self::incomplete('unexpected_exact_positions');
+            }
         }
     }
 
@@ -223,6 +235,11 @@ final readonly class EstimatePublisher
      */
     private function canonicalDocuments(AnalysisRunSnapshot $run, PublicationInput $input, ?int $procurement, ?int $platform, array $meta, ?array $estimates): iterable
     {
+        if ($this->analysisTrack($run) === RegionEstimates::VERSION) {
+            yield from app(RegionEstimateBatch::class)->documents($run, $procurement, $platform);
+
+            return;
+        }
         if ($this->isTrack1Native($run)) {
             $staged = $this->readStagedNative($run);
             if ($staged === null) {
@@ -344,6 +361,9 @@ final readonly class EstimatePublisher
     public function preview(PublicationInput $input): array
     {
         $run = $this->run($input);
+        if ($this->analysisTrack($run) === RegionEstimates::VERSION) {
+            app(RegionEstimateBatch::class)->verifySource($run);
+        }
         $result = $this->nonWindowResult($run, $input);
         $estimates = null;
         if ($result === null) {
@@ -361,6 +381,12 @@ final readonly class EstimatePublisher
 
     private function nonWindowResult(AnalysisRunSnapshot $run, PublicationInput $input): ?PublicationCompleted
     {
+        if ($this->analysisTrack($run) === RegionEstimates::VERSION) {
+            $docs = app(RegionEstimateBatch::class)->documents($run, null, null);
+            $digest = $this->computeNativeDigest($run, $docs, RegionEstimates::VERSION);
+
+            return new PublicationCompleted($input->analysisRunId, $input->recipeHash, $input->resultGeneration, new ContentHash($digest));
+        }
         if ($this->isTrack1Native($run)) {
             $staged = $this->readStagedNative($run);
             if ($staged === null) {
@@ -517,10 +543,10 @@ final readonly class EstimatePublisher
     /**
      * @param  non-empty-list<CanonicalEstimateDocument>  $docs
      */
-    private function computeNativeDigest(AnalysisRunSnapshot $run, array $docs): string
+    private function computeNativeDigest(AnalysisRunSnapshot $run, array $docs, string $track = ComplexityGuard::TRACK_1_NATIVE): string
     {
         return CanonicalJson::hash([
-            'track' => ComplexityGuard::TRACK_1_NATIVE,
+            'track' => $track,
             'representation_hash' => $run->representationHash->hex,
             'estimates' => array_map(static fn (CanonicalEstimateDocument $d): array => [
                 'header' => $d->header,

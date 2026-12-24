@@ -55,6 +55,10 @@ final readonly class SheetHeaders
         $headerBaseline = $this->headerBaseline;
 
         // Signal A: Column numbering row mid-sheet (identical page-break repeat vs shifted/width-changed layout)
+        if (ColumnNumbering::spacedTwelve($cells) !== null) {
+            return isset($this->headerPositionalSignatures[HeaderBaseline::rowPositionalSignature($cells)])
+                ? 'aligned' : 'shifted_numbering_row';
+        }
         $numberingSpan = ColumnNumbering::numberingSpan($cells);
         if ($numberingSpan !== null) {
             $numberingMatches = $initialNumbering !== null

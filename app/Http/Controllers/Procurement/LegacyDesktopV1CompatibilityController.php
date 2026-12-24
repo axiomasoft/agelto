@@ -211,8 +211,10 @@ final readonly class LegacyDesktopV1CompatibilityController
 
         $forwarded = Request::create('/', 'POST', $payload, server: $this->forwardedServer($request));
 
-        $response = $this->taskController->next($forwarded);
-        if ($response->getStatusCode() === 204) {
+        // Пустой опрос не требует попытки захвата и второй проверки всего каталога.
+        // Сохраняем 409 для устаревшей привязки даже на пустой очереди.
+        $response = $this->tasks->mayHaveWork() ? $this->taskController->next($forwarded) : null;
+        if ($response === null || $response->getStatusCode() === 204) {
             // V1 distinguishes an empty queue from a profile that cannot service this pool.
             $eligibility = $this->sync->checkClaimEligibility(
                 $workstation->id,

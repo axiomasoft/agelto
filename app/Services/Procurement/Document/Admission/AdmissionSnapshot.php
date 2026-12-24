@@ -36,6 +36,7 @@ final readonly class AdmissionSnapshot
         public int $initialScreening = 0,
         public ?int $legacyPrepared = null,
         public int $unknownCodes = 0,
+        public int $quarantineBytes = 0,
     ) {
         // Independent processes reading the same state during one feed interval agree on its ID.
         $fields = func_get_args();

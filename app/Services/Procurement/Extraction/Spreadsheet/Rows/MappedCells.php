@@ -151,6 +151,8 @@ final readonly class MappedCells
     {
         foreach ([
             $columns->quantity,
+            $columns->qty_per_unit,
+            $columns->qty_coefficients,
             $columns->unit_price_base,
             $columns->unit_price_curr,
             $columns->cost_coefficients,
@@ -167,6 +169,19 @@ final readonly class MappedCells
         }
 
         return false;
+    }
+
+    /** @return array{top:numeric-string,bottom:numeric-string}|null */
+    public static function twoAmounts(string $raw): ?array
+    {
+        $lines = preg_split('/\R/u', trim($raw));
+        if (! is_array($lines) || count($lines) !== 2) {
+            return null;
+        }
+        $top = CellValue::number($lines[0]);
+        $bottom = CellValue::number($lines[1]);
+
+        return $top !== null && $bottom !== null ? ['top' => $top, 'bottom' => $bottom] : null;
     }
 
     /**
@@ -196,6 +211,10 @@ final readonly class MappedCells
             }
             $raw = CellValue::cellAt($cells, $col);
             if ($raw === '' || $raw === '-' || $raw === '—' || $raw === '–') {
+                continue;
+            }
+            if ($formVariant === EstimateFormVariant::Mds8135_11Col && $col === $columns->unit_price_base
+                && self::twoAmounts($raw) !== null) {
                 continue;
             }
             if (CellValue::number($raw) === null) {

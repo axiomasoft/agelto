@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Check the actual Compose signal and s6 nginx readiness without using the local database or secrets.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+tag=${1:?Specify a locally built local-... tag}
+[[ $tag == local-* ]]
+read -r signal path < <(scripts/ops/local-stack config --format json | python3 -c '
+import json, sys
+app = json.load(sys.stdin)["services"]["app"]
+print(app["stop_signal"], app["environment"]["HEALTHCHECK_PATH"])')
+[[ $signal == SIGTERM && $path == /up ]]
+id=$(docker run -d --network none --pull never --stop-signal "$signal" --stop-timeout 30 \
+    -e APP_ENV=local -e APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+    -e SESSION_DRIVER=array -e CACHE_STORE=array -e HEALTHCHECK_PATH="$path" "agelto/app:$tag")
+trap 'docker rm -fv "$id" >/dev/null' EXIT
+for _ in {1..30}; do
+    if [[ $(docker exec "$id" /command/s6-svstat -o ready /run/s6-rc/servicedirs/nginx 2>/dev/null) == true ]]; then break; fi
+    sleep 1
+done
+docker exec "$id" /command/s6-svstat /run/s6-rc/servicedirs/nginx
+[[ $(docker exec "$id" /command/s6-svstat -o ready /run/s6-rc/servicedirs/nginx) == true ]]
+docker exec "$id" curl -fsS -o /dev/null "http://127.0.0.1:8080$path"
+start=$SECONDS
+docker stop "$id" >/dev/null
+result=$(docker inspect --format '{{.State.ExitCode}}' "$id")
+echo "HTTP stop $signal exit=$result seconds=$((SECONDS-start))"
+[[ $result == 0 ]]

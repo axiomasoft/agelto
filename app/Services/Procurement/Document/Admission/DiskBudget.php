@@ -53,14 +53,36 @@ final readonly class DiskBudget
      */
     public function check(string $reservations, ?StorageReservationRequest $request = null, array $pending = []): array
     {
+        $disks = array_map(static fn (string $key): string => Config::string('documents.'.$key),
+            ['download.disk', 'download.temporary_disk', 'prepare.disk', 'prepare.temporary_disk']);
+
+        return $this->measure($reservations, $disks, $request, $pending);
+    }
+
+    /** @param  array<string,array{int,int}>  $pending */
+    public function collectionStop(string $reservations, array $pending): ?string
+    {
+        // Keep existing reservations charged, including work issued before the document pause.
+        $disks = ['local', Config::string('acquisition.raw_html_disk'), Config::string('documents.disk'), ...array_keys($pending)];
+
+        return $this->measure($reservations, $disks, null, $pending)['download'];
+    }
+
+    /**
+     * @param  list<string>  $disks
+     * @param  array<string,array{int,int}>  $pending
+     * @return array{download:?string, prepare:?string}
+     */
+    private function measure(string $reservations, array $disks, ?StorageReservationRequest $request, array $pending): array
+    {
         $unknown = ['download' => 'capacity_unknown', 'prepare' => 'capacity_unknown'];
         $stops = ['download' => null, 'prepare' => null];
         $charges = json_decode($reservations, true, flags: JSON_THROW_ON_ERROR);
         if (! is_array($charges)) {
             return $unknown;
         }
-        foreach (['download.disk', 'download.temporary_disk', 'prepare.disk', 'prepare.temporary_disk'] as $key) {
-            $charges[Config::string('documents.'.$key)] ??= [0, 0];
+        foreach ($disks as $disk) {
+            $charges[$disk] ??= [0, 0];
         }
         if ($request !== null) {
             $charges[$request->disk] ??= [0, 0];
@@ -70,9 +92,11 @@ final readonly class DiskBudget
         foreach ($charges as $disk => $charge) {
             $path = $paths[$disk] ?? null;
             if (! is_string($path) || ! str_starts_with($path, '/') || ! is_array($charge)
-                || ! is_int($charge[0] ?? null) || ! is_int($charge[1] ?? null)) {
+                || ! is_int($charge[0] ?? null) || ! is_int($charge[1] ?? null) || min($charge[0], $charge[1]) < 0) {
                 return $unknown;
             }
+            // The same long-lived worker may observe a replacement mount.
+            clearstatcache(true, $path);
             $stat = @stat($path);
             if ($stat === false) {
                 return $unknown;
@@ -80,6 +104,10 @@ final readonly class DiskBudget
             $dev = $stat['dev'];
             $volumes[$dev] ??= [$path, 0, 0, 0, 0];
             $new = $request !== null && $request->disk === (string) $disk;
+            if ($charge[0] > PHP_INT_MAX - $volumes[$dev][1] - ($new ? $request->byteUpperBound : 0)
+                || $charge[1] > PHP_INT_MAX - $volumes[$dev][2] - (int) $new) {
+                return $unknown;
+            }
             $volumes[$dev][1] += $charge[0] + ($new ? $request->byteUpperBound : 0);
             $volumes[$dev][2] += $charge[1] + (int) $new;
             $volumes[$dev][3] += $pending[$disk][0] ?? 0;

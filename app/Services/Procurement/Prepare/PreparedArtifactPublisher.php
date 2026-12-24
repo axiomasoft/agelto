@@ -25,6 +25,7 @@ use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
+use App\Services\Procurement\Screening\EstimateCandidateScanner;
 use App\Settings\DocumentAcquisitionSettings;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -64,6 +65,10 @@ final readonly class PreparedArtifactPublisher
         array $expandedChildDocumentIds = [],
         array $pages = [],
     ): StageOutcome {
+        if (trim($content) === '' || ($meta['truncated'] ?? false) !== false) {
+            return new StageBlocked(BlockedReason::DocumentQuality);
+        }
+
         $isPagedText = $kind === RepresentationKind::Text && $coverageUnit === CoverageUnit::Page;
         if ($isPagedText) {
             if ($pages === [] || count($pages) !== $coverageTotal || ($pageCount !== null && $pageCount !== $coverageTotal)) {
@@ -118,6 +123,9 @@ final readonly class PreparedArtifactPublisher
             nextBatchSize: 1,
         );
 
+        if ($kind === RepresentationKind::Text || $kind === RepresentationKind::TextGrid) {
+            $meta['estimate_signals'] = (new EstimateCandidateScanner)->summary($content);
+        }
         if (! array_key_exists('mixed_tax_or_method', $meta)) {
             $meta['mixed_tax_or_method'] = PrepareRoutingMetrics::detectMixedTaxOrMethod($content);
         }
