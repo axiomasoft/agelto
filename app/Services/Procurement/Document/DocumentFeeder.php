@@ -38,7 +38,7 @@ final readonly class DocumentFeeder implements ReconcileCategory
         // Operator demand is independent of automatic analysis and always targets one document.
         DaemonStopRequested::checkpoint($heartbeat);
         if ($this->works->pendingManualDownloadDocumentIds() !== []) {
-            $created += $this->works->grantManualDownloads(max(1, $this->downloads->initialDemandLimit()));
+            $created += $this->works->grantManualDownloads($this->downloads->initialDemandLimit(manual: true));
         }
 
         // Initial downloads are granted by AnalysisFeeder. Only existing versions can be revalidated.

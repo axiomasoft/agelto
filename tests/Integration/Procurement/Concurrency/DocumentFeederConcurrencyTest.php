@@ -222,7 +222,9 @@ test('tick и адресный wake соблюдают D ≤ 4 и D + prepare + 
             ->and(ExecutionFixtures::laneCounts('download')['outstanding'])->toBe($active - $expected);
         // Demand uses try-lock. Release both producers from a separate shared barrier.
         $common = <<<'CODE'
-            config(['documents.backpressure.initial_source_buffer'=>2]);
+            // These sync workers bootstrap outside Tests\TestCase and run without Horizon.
+            config(['documents.backpressure.initial_source_buffer'=>2,
+                'documents.backpressure.require_consumers'=>config('queue.default') !== 'sync']);
             \Tests\Support\ProcessCore\DetailFixtures::bind();
             \Tests\Support\ProcessCore\FinalizeFixtures::bind(\App\Enums\Procurement\Process\Core\StageCode::Download);
             $producer=\Tests\Support\ProcessCore\DocumentFeederFixtures::sourceProducer();
@@ -233,7 +235,9 @@ test('tick и адресный wake соблюдают D ≤ 4 и D + prepare + 
         $results = raceAtLedgerLock(['first' => $common, 'second' => $common], 'source_race');
         expect(array_sum(array_column($results, 0)))->toBe($expected);
         $common = <<<'CODE'
-            config(['documents.backpressure.initial_source_buffer'=>2]);
+            // These sync workers bootstrap outside Tests\TestCase and run without Horizon.
+            config(['documents.backpressure.initial_source_buffer'=>2,
+                'documents.backpressure.require_consumers'=>config('queue.default') !== 'sync']);
             \Tests\Support\ProcessCore\FinalizeFixtures::bind(\App\Enums\Procurement\Process\Core\StageCode::Download);
             $db=\Illuminate\Support\Facades\DB::class;
             $feeder=app(\App\Services\Procurement\Process\Execution\WorkFeeder::class);
