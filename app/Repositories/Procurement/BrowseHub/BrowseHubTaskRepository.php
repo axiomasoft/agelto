@@ -5,12 +5,17 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\BrowseHub;
 
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Enums\Procurement\BrowseHub\TaskKind;
+use App\Enums\Procurement\Document\DesktopTaskError;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use BrowseHub\Contracts\Storage\MultipartArtifactStorage;
 use BrowseHub\Database\SchemaTables;
+use BrowseHub\Domain\Enums\TaskStatus;
 use BrowseHub\Infrastructure\Repositories\TaskRepository;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
@@ -44,7 +49,7 @@ final readonly class BrowseHubTaskRepository
         if ($lease !== null && ($lease->workId->value->value !== $workId || LedgerRow::one(
             "SELECT w.id FROM prc_process_work w
              JOIN prc_process_attempts a ON a.work_id = w.id AND a.generation = w.generation
-             WHERE w.id = ? AND w.state = 'running' AND w.generation = ? AND w.owner_token = ?
+             WHERE w.id = ? AND w.state = '".WorkState::Running->value."' AND w.generation = ? AND w.owner_token = ?
                AND w.lease_until > clock_timestamp() AND w.stage = ?
                AND a.id = ? AND a.finished_at IS NULL",
             [$workId, $lease->generation, $lease->token->value, $lease->stage->value, $lease->attemptId->value],
@@ -79,9 +84,9 @@ final readonly class BrowseHubTaskRepository
             $tasksTable = SchemaTables::table('tasks');
             $updated = DB::update(
                 "UPDATE {$tasksTable}
-                 SET status = 'consumed',
+                 SET status = '".TaskStatus::Consumed->value."',
                      updated_at = clock_timestamp()
-                 WHERE id = ? AND status = 'uploaded'",
+                 WHERE id = ? AND status = '".TaskStatus::Uploaded->value."'",
                 [$taskId],
             );
 
@@ -101,9 +106,12 @@ final readonly class BrowseHubTaskRepository
     {
         $this->transactions->run(static function () use ($taskId, $errorCode, $detail): void {
             $tasksTable = SchemaTables::table('tasks');
+            $taskConsumed = TaskStatus::Consumed->value;
+            $taskUploaded = TaskStatus::Uploaded->value;
+            $taskFailed = TaskStatus::Failed->value;
             $updated = DB::update(
                 "UPDATE {$tasksTable}
-                 SET status = 'failed',
+                 SET status = '{$taskFailed}',
                      artifact_ref = NULL,
                      artifact_filename = NULL,
                      artifact_mime = NULL,
@@ -112,7 +120,7 @@ final readonly class BrowseHubTaskRepository
                      error_code = ?,
                      error_detail = ?,
                      updated_at = clock_timestamp()
-                 WHERE id = ? AND status IN ('uploaded', 'consumed')",
+                 WHERE id = ? AND status IN ('{$taskUploaded}', '{$taskConsumed}')",
                 [$errorCode, $detail, $taskId],
             );
             if ($updated > 0) {
@@ -138,7 +146,7 @@ final readonly class BrowseHubTaskRepository
              FROM {$tasksTable} t
              JOIN prc_browsehub_task_links l ON l.task_id = t.id
              WHERE l.work_id = ?
-               AND l.is_active AND t.status = 'uploaded'
+               AND l.is_active AND t.status = '".TaskStatus::Uploaded->value."'
                AND (l.uploaded_blob_id = ? OR t.artifact_ref = ?)
              LIMIT 1",
             [$workId, $blobId, $blobId],
@@ -159,16 +167,16 @@ final readonly class BrowseHubTaskRepository
         if ($taskId !== null) {
             $updated = DB::update(
                 "UPDATE {$tasksTable} t
-                 SET status = 'consumed',
+                 SET status = '".TaskStatus::Consumed->value."',
                      updated_at = clock_timestamp()
                  FROM prc_browsehub_task_links l
                  JOIN prc_process_work w ON w.id = l.work_id
                  WHERE t.id = l.task_id
                    AND t.id = ?
                    AND l.task_kind = ?
-                   AND l.is_active AND t.status = 'uploaded'
+                   AND l.is_active AND t.status = '".TaskStatus::Uploaded->value."'
                    AND w.crawl_block_id = ?",
-                [$taskId, 'listing_csv', $crawlBlockId],
+                [$taskId, TaskKind::ListingCsv->value, $crawlBlockId],
             );
             if ($updated > 0) {
                 DB::update(
@@ -186,9 +194,9 @@ final readonly class BrowseHubTaskRepository
              JOIN prc_browsehub_task_links l ON l.task_id = t.id
              JOIN prc_process_work w ON w.id = l.work_id
              WHERE l.task_kind = ?
-               AND l.is_active AND t.status = 'uploaded'
+               AND l.is_active AND t.status = '".TaskStatus::Uploaded->value."'
                AND w.crawl_block_id = ?",
-            ['listing_csv', $crawlBlockId],
+            [TaskKind::ListingCsv->value, $crawlBlockId],
         );
 
         foreach ($rows as $row) {
@@ -208,12 +216,12 @@ final readonly class BrowseHubTaskRepository
              JOIN prc_process_work w ON w.id = l.work_id
              WHERE t.id = ?
                AND l.task_kind = ?
-               AND l.is_active AND t.status = 'uploaded'
+               AND l.is_active AND t.status = '".TaskStatus::Uploaded->value."'
                AND w.procurement_id = ?
                AND w.stage = ?
-               AND w.state = 'running'
+               AND w.state = '".WorkState::Running->value."'
              LIMIT 1",
-            [$taskId, 'detail_part', $procurementId, $stage],
+            [$taskId, TaskKind::DetailPart->value, $procurementId, $stage],
         );
 
         if ($row !== null) {
@@ -231,9 +239,12 @@ final readonly class BrowseHubTaskRepository
         CallerTransaction::require('BrowseHub detail task rejection');
 
         $tasksTable = SchemaTables::table('tasks');
+        $workRunning = WorkState::Running->value;
+        $taskUploaded = TaskStatus::Uploaded->value;
+        $taskFailed = TaskStatus::Failed->value;
         $updated = DB::update(
             "UPDATE {$tasksTable} t
-             SET status = 'failed',
+             SET status = '{$taskFailed}',
                  artifact_ref = NULL,
                  artifact_filename = NULL,
                  artifact_mime = NULL,
@@ -247,11 +258,11 @@ final readonly class BrowseHubTaskRepository
              WHERE t.id = l.task_id
                AND t.id = ?
                AND l.task_kind = ?
-               AND l.is_active AND t.status = 'uploaded'
+               AND l.is_active AND t.status = '{$taskUploaded}'
                AND w.procurement_id = ?
                AND w.stage = ?
-               AND w.state = 'running'",
-            [$errorCode, $detail, $taskId, 'detail_part', $procurementId, $stage],
+               AND w.state = '{$workRunning}'",
+            [$errorCode, $detail, $taskId, TaskKind::DetailPart->value, $procurementId, $stage],
         );
 
         if ($updated > 0) {
@@ -279,7 +290,7 @@ final readonly class BrowseHubTaskRepository
 
         // Станция могла исчезнуть и до первой выдачи, и после возврата в очередь.
         $pending = DB::table(SchemaTables::table('tasks').' as t')
-            ->where('t.status', 'pending')
+            ->where('t.status', TaskStatus::Pending->value)
             ->whereRaw('t.updated_at <= clock_timestamp() - make_interval(secs => ?)', [AgeltoProcessCoreTaskGate::PENDING_TIMEOUT_SECONDS]);
         $this->gate->applyOwnerFilter($pending, 't');
         $ids = (clone $pending)->orderBy('t.updated_at')->orderBy('t.id')->limit(min(200, $limit - $count))->pluck('t.id');
@@ -307,21 +318,25 @@ final readonly class BrowseHubTaskRepository
         $tasksTable = SchemaTables::table('tasks');
 
         $result = $this->transactions->run(static function () use ($bounded, $tasksTable): array {
+            $desktopTaskErrorOwnerTerminal = DesktopTaskError::OwnerTerminal->value;
+            $taskFailed = TaskStatus::Failed->value;
+            $workStateTerminal = WorkStateSql::TERMINAL;
+            $taskStatusActive = TaskStatusSql::ACTIVE;
             $rows = DB::select(
                 "WITH doomed AS (
                     SELECT t.id, w.state AS work_state, t.multipart_upload::text AS multipart_upload
                     FROM {$tasksTable} t
                     JOIN prc_browsehub_task_links l ON l.task_id = t.id
                     JOIN prc_process_work w ON w.id = l.work_id
-                    WHERE t.status IN ('pending', 'leased', 'uploaded')
-                      AND w.state IN ('succeeded', 'failed_item', 'cancelled', 'superseded')
+                    WHERE t.status IN ({$taskStatusActive})
+                      AND w.state IN ({$workStateTerminal})
                     ORDER BY t.updated_at, t.id
                     LIMIT ?
                     FOR UPDATE OF t SKIP LOCKED
                 ),
                 updated_tasks AS (
                     UPDATE {$tasksTable} t
-                    SET status = 'failed',
+                    SET status = '{$taskFailed}',
                         lease_until = NULL,
                         assigned_workstation_id = NULL,
                         assigned_profile_name = NULL,
@@ -331,7 +346,7 @@ final readonly class BrowseHubTaskRepository
                         artifact_size_bytes = NULL,
                         artifact_sha256 = NULL,
                         multipart_upload = NULL,
-                        error_code = 'owner_terminal',
+                        error_code = '{$desktopTaskErrorOwnerTerminal}',
                         error_detail = 'Owning process work reached terminal state: ' || doomed.work_state,
                         updated_at = clock_timestamp()
                     FROM doomed

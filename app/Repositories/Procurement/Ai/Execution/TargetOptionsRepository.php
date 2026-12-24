@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai\Execution;
 
+use App\Enums\Llm\BillingMode;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
@@ -33,7 +34,7 @@ final readonly class TargetOptionsRepository
     public function topUpAccount(string $value): ?LlmAccount
     {
         return LlmAccount::query()
-            ->where('billing_mode', '!=', 'subscription_quota')
+            ->where('billing_mode', '!=', BillingMode::SubscriptionQuota->value)
             ->whereKey($value)
             ->first(['id', 'label', 'execution_via']);
     }
@@ -41,7 +42,7 @@ final readonly class TargetOptionsRepository
     /** @return Collection<int,LlmAccount> */
     public function topUpAccounts(?string $pattern, int $limit): Collection
     {
-        $query = LlmAccount::query()->where('billing_mode', '!=', 'subscription_quota');
+        $query = LlmAccount::query()->where('billing_mode', '!=', BillingMode::SubscriptionQuota->value);
 
         if ($pattern !== null) {
             $query->where(static function (Builder $builder) use ($pattern): void {

@@ -11,6 +11,11 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\Duration as WorkDuration;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
+use App\Enums\Procurement\Proxy\AdmissionReason;
+use App\Enums\Procurement\Proxy\DemandWaitReason;
+use App\Enums\Procurement\Proxy\ProxyPanel;
+use App\Enums\Procurement\Proxy\ProxySlot;
+use App\Enums\Procurement\Proxy\ProxySubjectType;
 use App\Enums\Telemetry\LogChannel;
 use App\Exceptions\Procurement\Process\SliceExhausted;
 use App\Repositories\Procurement\Proxy\TargetMappingRepository;
@@ -84,12 +89,12 @@ final readonly class ProviderNetwork
         $tenant = TenantKey::system();
         $source = $this->mappings->providerSource($this->owners->connection(), $plan->targetId->value, $provider->operation->context->provider);
         if ($source === null || ! is_string($source->target_key)) {
-            throw new AdmissionRejected('provider_target_mismatch');
+            throw new AdmissionRejected(AdmissionReason::ProviderTargetMismatch->value);
         }
         $target = $this->targets->provider(new ProviderKey($provider->operation->context->provider), $source->target_key);
-        $subjects = new SubjectChain(new SubjectRef($tenant, 'provider', $provider->operation->context->provider));
-        $policy = $this->policies->resolveEffective($subjects, $target->id, 'llm', panelKey: 'agelto.provider', bypassCache: true);
-        $profileId = $policy->routeProfileId ?? throw new AdmissionRejected('provider_profile_missing');
+        $subjects = new SubjectChain(new SubjectRef($tenant, ProxySubjectType::Provider->value, $provider->operation->context->provider));
+        $policy = $this->policies->resolveEffective($subjects, $target->id, ProxySlot::Llm->value, panelKey: ProxyPanel::Provider->value, bypassCache: true);
+        $profileId = $policy->routeProfileId ?? throw new AdmissionRejected(AdmissionReason::ProviderProfileMissing->value);
         $lease = $context->lease();
         $deadline = $lease instanceof ExecutionLease ? $lease->leaseUntil : min($lease->deadlineAt, $lease->leaseUntil);
         $owner = $this->owners->reference($lease, new ProviderKey($provider->operation->context->provider));
@@ -110,7 +115,7 @@ final readonly class ProviderNetwork
         if (! $context->canStart(new WorkDuration($requiredMs))) {
             throw $lease instanceof ExecutionLease
                 ? SliceExhausted::forWork($lease->workId->value->value)
-                : new AdmissionRejected('slice_exhausted');
+                : new AdmissionRejected(AdmissionReason::SliceExhausted->value);
         }
         $packageContext = new PackageContext($operation, $subjects, new Duration($requiredMs),
             Monotonic::nanoseconds() + $requiredMs * 1_000_000);
@@ -123,20 +128,20 @@ final readonly class ProviderNetwork
                 $plan->profile->maxEntityBytes, $plan->profile->maxEntityBytes));
         $destination = $this->destinations->resolve($request->url, $packageContext, $timeouts->connectTimeoutMs, $target);
         $selected = $this->selector->select($tenant, $profileId, $policy, $request, new RouteSelectionContext);
-        $route = $selected->route ?? throw new AdmissionRejected('provider_route_unavailable');
-        $selection = $selected->selection ?? throw new AdmissionRejected('provider_route_unavailable');
+        $route = $selected->route ?? throw new AdmissionRejected(AdmissionReason::ProviderRouteUnavailable->value);
+        $selection = $selected->selection ?? throw new AdmissionRejected(AdmissionReason::ProviderRouteUnavailable->value);
         $proxy = null;
         $credential = null;
         $proxyTls = null;
         if ($route->kind === RouteKind::Proxy) {
             $endpoint = $route->endpointId === null ? null : $this->catalog->findEndpoint($route->tenantKey, $route->endpointId);
             if ($endpoint === null || $endpoint->isRetired()) {
-                throw new AdmissionRejected('provider_proxy_missing');
+                throw new AdmissionRejected(AdmissionReason::ProviderProxyMissing->value);
             }
             $proxy = $this->proxies->resolve($endpoint, $timeouts->connectTimeoutMs);
             if ($endpoint->credential !== null) {
                 $credential = $this->secrets->resolve($endpoint->credential, $route->tenantKey)
-                    ?? throw new AdmissionRejected('provider_proxy_credential_missing');
+                    ?? throw new AdmissionRejected(AdmissionReason::ProviderProxyCredentialMissing->value);
             }
             if ($endpoint->protocol === ProxyProtocol::Https) {
                 $proxyTls = $this->tls->proxyConfigurationFor($endpoint->host);
@@ -179,7 +184,7 @@ final readonly class ProviderNetwork
             $now = $this->await($context, $permit, $permit->expiresAt, $reserveDeadlineNs, $requiredMs, $dispatchReserveMs, $revalidate);
             $remainingMs = intdiv(DatabaseClock::micros($permit->expiresAt) - DatabaseClock::micros($now), 1_000) - $requiredMs;
             if ($remainingMs < $dispatchReserveMs) {
-                throw new ReservationDeferred(new DemandWait('rate_wait', new RetryAt($now->modify('+1 second'))));
+                throw new ReservationDeferred(new DemandWait(DemandWaitReason::RateWait->value, new RetryAt($now->modify('+1 second'))));
             }
             $nowNs = Monotonic::nanoseconds();
             $claimDeadlineNs = min(
@@ -227,7 +232,7 @@ final readonly class ProviderNetwork
             try {
                 $result = $this->reservations->reserve($ticket, $input);
             } catch (AdmissionRejected $denied) {
-                if ($lastWait !== null && in_array($denied->reason, ['reservation_deadline', 'demand_terminal'], true)) {
+                if ($lastWait !== null && in_array($denied->reason, [AdmissionReason::ReservationDeadline->value, AdmissionReason::DemandTerminal->value], true)) {
                     throw new ReservationDeferred($lastWait);
                 }
 
@@ -261,13 +266,13 @@ final readonly class ProviderNetwork
             throw new ReservationDeferred(ProviderAdmissionPolicy::futureWait($reservation, $now));
         }
         $wait = $reservation instanceof ScheduledPermit
-            ? new DemandWait('rate_wait', new RetryAt($reservation->slotAt))
+            ? new DemandWait(DemandWaitReason::RateWait->value, new RetryAt($reservation->slotAt))
             : $reservation;
         $needed = new WorkDuration($requiredMs);
         $lease = $context->lease();
         $sliceExhausted = static fn (): SliceExhausted|AdmissionRejected => $lease instanceof ExecutionLease
             ? SliceExhausted::forWork($lease->workId->value->value)
-            : new AdmissionRejected('slice_exhausted');
+            : new AdmissionRejected(AdmissionReason::SliceExhausted->value);
         while ($wait->retryAt->isAfter($now)) {
             $nowNs = Monotonic::nanoseconds();
             if (! $context->canStart($needed)) {

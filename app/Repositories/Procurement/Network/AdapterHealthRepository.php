@@ -14,18 +14,22 @@ use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Network\Outcome\TransportDeferred;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Governance\TransitionData;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Network\AdapterHealthState;
 use App\Enums\Procurement\Network\AdapterValidationOwnerKind;
 use App\Enums\Procurement\Network\AdapterVerdict;
 use App\Enums\Procurement\Network\DemandPurpose;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\NetworkChangeStatus;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
+use App\Enums\Procurement\Network\OutboundOperationState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
@@ -53,7 +57,7 @@ final readonly class AdapterHealthRepository
             ?? throw new \InvalidArgumentException('Adapter contract platform is not installed.');
         DB::insert("INSERT INTO prc_adapter_health
             (id, platform_id, capability, adapter_version, contract_version, state, health_epoch, state_version, recent_openings)
-            VALUES (?, ?, ?, ?, ?, 'validating', 1, 1, 0)
+            VALUES (?, ?, ?, ?, ?, '".AdapterHealthState::Validating->value."', 1, 1, 0)
             ON CONFLICT (platform_id, capability, adapter_version, contract_version) DO NOTHING",
             [ProcessUuid::random()->value, $platform->int('id'), $contract->capability, $contract->adapterVersion, $contract->contractVersion]);
     }
@@ -84,7 +88,7 @@ final readonly class AdapterHealthRepository
         if ($row === null) {
             return $denied();
         }
-        if ($row->string('state') === 'held') {
+        if ($row->string('state') === AdapterHealthState::Held->value) {
             return new TransportBlocked(NetworkBlockedReason::AdapterHeld);
         }
         $epoch = $row->int('health_epoch');
@@ -106,7 +110,7 @@ final readonly class AdapterHealthRepository
         if ($owner->adapterHealthId !== null && ($owner->adapterHealthId->value !== $row->string('id') || $owner->adapterHealthEpoch !== $epoch)) {
             return $denied();
         }
-        $canary = in_array($row->string('state'), ['validating', 'suspect'], true) || $owner->purpose === DemandPurpose::Probe;
+        $canary = in_array($row->string('state'), [AdapterHealthState::Validating->value, AdapterHealthState::Suspect->value], true) || $owner->purpose === DemandPurpose::Probe;
         if ($canary && ($context instanceof ExecutionContext || $owner->purpose !== DemandPurpose::Probe || $owner->probeToken !== $context->lease()->ownerToken->value)) {
             return $denied();
         }
@@ -162,8 +166,8 @@ final readonly class AdapterHealthRepository
             $partial = $inspection->verdict === AdapterVerdict::Partial;
             $held = $inspection->verdict === AdapterVerdict::ContractFailure
                 && ($inspection->knownDefect || AdapterHealthSqlHelper::countContractFailureInputs($key, $inspection->signature?->hex, $this->policy->windowSeconds) >= $this->policy->distinctInputs);
-            $state = $accepted ? 'healthy' : ($partial ? $row->string('state') : ($held ? 'held' : 'suspect'));
-            $revoke = $held || (! $accepted && ! $partial && $row->string('state') === 'healthy');
+            $state = $accepted ? AdapterHealthState::Healthy->value : ($partial ? $row->string('state') : ($held ? AdapterHealthState::Held->value : AdapterHealthState::Suspect->value));
+            $revoke = $held || (! $accepted && ! $partial && $row->string('state') === AdapterHealthState::Healthy->value);
             $changed = AdapterHealthSqlHelper::applyObservedHealthState($context, $claim, $state, $version, $revoke, $accepted ? null : $inspection->checkCode, $accepted, $partial, $held, $now);
             if ($changed !== 1) {
                 $stale = true;
@@ -172,7 +176,7 @@ final readonly class AdapterHealthRepository
             if ($held && ! $stale) {
                 $signature = $inspection->signature ?? throw new \LogicException('Held adapter lacks contract evidence.');
                 $this->incidents->open(new ContentHash(hash('sha256', $key.':'.$claim->epoch)),
-                    'acquisition:platform:'.$claim->contract->platformCode, 'adapter_contract_held',
+                    ControlScopeKey::platform(ScopeKind::Acquisition, $claim->contract->platformCode)->value, 'adapter_contract_held',
                     ['adapter_health_id' => $claim->healthId->value, 'observation_id' => $claim->ownerId->value,
                         'signature_hash' => $signature->hex, 'health_epoch' => $claim->epoch],
                     ProcessUuid::random(), ProcessUuid::random(), ProcessUuid::random());
@@ -210,7 +214,7 @@ final readonly class AdapterHealthRepository
         $owners = LedgerRow::all("SELECT o.id, o.owner_token, o.adapter_health_id, o.adapter_health_epoch
             FROM prc_outbound_operations o JOIN prc_adapter_health h ON h.id = o.adapter_health_id
                 AND h.health_epoch = o.adapter_health_epoch AND h.probe_token = o.owner_token
-            WHERE o.state <> 'open' OR o.lease_until <= clock_timestamp() OR o.deadline_at <= clock_timestamp()
+            WHERE o.state <> '".OutboundOperationState::Open->value."' OR o.lease_until <= clock_timestamp() OR o.deadline_at <= clock_timestamp()
             ORDER BY o.id LIMIT ? FOR UPDATE OF o SKIP LOCKED", [$limit]);
         foreach ($owners as $owner) {
             $count += DB::update('UPDATE prc_adapter_health SET health_epoch = health_epoch + 1,
@@ -226,12 +230,12 @@ final readonly class AdapterHealthRepository
     public function assertReceipt(AdapterValidationReceipt $receipt): void
     {
         CallerTransaction::require('Validated input commit fence');
-        LedgerRow::one("SELECT id FROM prc_control_scopes WHERE scope_key = 'system' FOR SHARE")
+        LedgerRow::one("SELECT id FROM prc_control_scopes WHERE scope_key = '".ScopeKind::System->value."' FOR SHARE")
             ?? throw new \LogicException('Control authority is missing.');
         $row = LedgerRow::one('SELECT h.health_epoch, h.state FROM prc_adapter_health h WHERE h.id = ? FOR SHARE', [$receipt->healthId->value]);
         $fact = AdapterHealthSqlHelper::verifyReceiptFact($receipt);
         if ($receipt->observationId->value !== $receipt->ownerId->value || ! in_array($receipt->verdict, [AdapterVerdict::Accepted, AdapterVerdict::Partial], true)
-            || $receipt->stale || $row === null || $row->int('health_epoch') !== $receipt->epoch || $row->string('state') === 'held' || $fact === null
+            || $receipt->stale || $row === null || $row->int('health_epoch') !== $receipt->epoch || $row->string('state') === AdapterHealthState::Held->value || $fact === null
             || LedgerRow::one("SELECT id FROM prc_source_targets WHERE retired_at IS NULL AND capability = ?
                 AND endpoint_policy->'adapter_contract' = ?::jsonb LIMIT 1", [$receipt->contract->capability,
                 json_encode($receipt->contract->toArray(), JSON_THROW_ON_ERROR)]) === null) {
@@ -246,7 +250,7 @@ final readonly class AdapterHealthRepository
         if ($actorId < 1 || trim($reason) === '') {
             throw new \InvalidArgumentException('Adapter reset requires an actor and reason.');
         }
-        $system = LedgerRow::one("SELECT id, desired_mode, control_version FROM prc_control_scopes WHERE scope_key = 'system' FOR UPDATE")
+        $system = LedgerRow::one("SELECT id, desired_mode, control_version FROM prc_control_scopes WHERE scope_key = '".ScopeKind::System->value."' FOR UPDATE")
             ?? throw new \LogicException('Control authority is missing.');
         $identity = $this->find($contract);
         $row = $identity === null ? null : LedgerRow::one('SELECT * FROM prc_adapter_health WHERE id = ? FOR UPDATE', [$identity->string('id')]);
@@ -256,7 +260,7 @@ final readonly class AdapterHealthRepository
         if ($row->int('state_version') !== $expectedVersion) {
             return new NetworkChangeResult(NetworkChangeStatus::VersionConflict, $row->int('state_version'));
         }
-        if ($row->string('state') !== 'held') {
+        if ($row->string('state') !== AdapterHealthState::Held->value) {
             return new NetworkChangeResult(NetworkChangeStatus::Unchanged, $expectedVersion);
         }
         $version = $expectedVersion + 1;

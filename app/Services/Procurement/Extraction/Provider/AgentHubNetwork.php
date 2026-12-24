@@ -21,14 +21,20 @@ use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Network\IdempotencyClass;
+use App\Enums\Procurement\Network\OutboundCallerCode;
 use App\Enums\Procurement\Network\OutboundOperationKind;
+use App\Enums\Procurement\Network\RequestProfileCode;
 use App\Enums\Procurement\Network\ResponseKind;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Repositories\Procurement\Network\OutboundOperationRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
@@ -68,7 +74,7 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
     public function fetchCatalog(string $connectionId): array
     {
         $connection = $this->resolveConnection($connectionId);
-        $response = $this->readOutsideWork($connection, '/v1/catalog', 'agenthub.catalog');
+        $response = $this->readOutsideWork($connection, '/v1/catalog', RequestProfileCode::AgentHubCatalog->value);
         if ($response->status() !== 200) {
             throw new OperationDenied('agenthub_catalog_http_'.$response->status());
         }
@@ -84,19 +90,19 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
 
     public function catalog(AgeltoAgentHubConnection $connection): Response
     {
-        return $this->readOutsideWork($connection, '/v1/catalog', 'agenthub.catalog');
+        return $this->readOutsideWork($connection, '/v1/catalog', RequestProfileCode::AgentHubCatalog->value);
     }
 
     public function listWebhooks(AgeltoAgentHubConnection $connection): Response
     {
-        return $this->serviceOutsideWork($connection, 'GET', '/v1/webhooks', 'agenthub.catalog', 'llm.agenthub.webhooks');
+        return $this->serviceOutsideWork($connection, 'GET', '/v1/webhooks', RequestProfileCode::AgentHubCatalog->value, OutboundCallerCode::LlmAgentHubWebhooks->value);
     }
 
     public function registerWebhook(AgeltoAgentHubConnection $connection, string $url, string $connectionId = 'default'): Response
     {
         $body = json_encode(['url' => $url, 'connection_id' => $connectionId], JSON_THROW_ON_ERROR);
 
-        return $this->serviceOutsideWork($connection, 'POST', '/v1/webhooks', 'agenthub.catalog', 'llm.agenthub.webhooks', $body, 'application/json');
+        return $this->serviceOutsideWork($connection, 'POST', '/v1/webhooks', RequestProfileCode::AgentHubCatalog->value, OutboundCallerCode::LlmAgentHubWebhooks->value, $body, 'application/json');
     }
 
     private function resolveConnection(string $connectionId): AgeltoAgentHubConnection
@@ -111,10 +117,10 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
 
         return function (string $method, string $requestedPath, ?string $body = null, ?string $type = null) use ($connection, $path): Response {
             if ($method !== 'GET' || $requestedPath !== $path || $body !== null || $type !== null) {
-                throw new OperationDenied('consumer_operation_drift');
+                throw new OperationDenied(OperationDenialCode::ConsumerOperationDrift->value);
             }
 
-            return $this->readOutsideWork($connection, $path, 'agenthub.job');
+            return $this->readOutsideWork($connection, $path, RequestProfileCode::AgentHubJob->value);
         };
     }
 
@@ -133,8 +139,8 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
         ?string $contentType = null,
     ): Response {
         TransactionGuard::forbidActive('AgentHub service read');
-        $target = $this->targets->targetForCall(null, ProviderKey::AGENTHUB, 'provider', CanonicalOrigin::fromUrl($connection->origin)->value())
-            ?? throw new OperationDenied('provider_target_missing');
+        $target = $this->targets->targetForCall(null, ProviderKey::AGENTHUB, SourceCapability::Provider->value, CanonicalOrigin::fromUrl($connection->origin)->value())
+            ?? throw new OperationDenied(OperationDenialCode::ProviderTargetMissing->value);
         $profile = $this->registeredProfile($target->string('endpoint_policy'), self::profileCodeFor($connection, $profileCode));
         $url = new SafeUrl($connection->origin.$path);
         $bodyHash = $body === null ? null : new ContentHash(hash('sha256', $body));
@@ -156,7 +162,7 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
         $handle = $this->transactions->run(fn () => $this->operations->open(
             ProcessUuid::random(), $token, $probe ? OutboundOperationKind::Probe : OutboundOperationKind::Diagnostic,
             null, $callerCode, ContentHash::of(json_encode($profile->toArray(), JSON_THROW_ON_ERROR)),
-            ['system', 'provider:agenthub'], $deadline, $deadline, probeToken: $probe ? $token : null,
+            [ScopeKind::System->value, ControlScopeKey::provider(ProviderKey::AGENTHUB)->value], $deadline, $deadline, probeToken: $probe ? $token : null,
             providerKey: new ProviderKey(ProviderKey::AGENTHUB),
         ));
         try {
@@ -187,17 +193,17 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
             }
         }
 
-        throw new OperationDenied('provider_configuration_hold');
+        throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
     }
 
     public static function profile(AgeltoAgentHubConnection $connection): RequestProfile
     {
-        return self::makeProfile(self::profileCodeFor($connection, 'agenthub.job'), $connection->timeout, self::JOB_MAX_BYTES);
+        return self::makeProfile(self::profileCodeFor($connection, RequestProfileCode::AgentHubJob->value), $connection->timeout, self::JOB_MAX_BYTES);
     }
 
     public static function catalogProfile(AgeltoAgentHubConnection $connection): RequestProfile
     {
-        return self::makeProfile(self::profileCodeFor($connection, 'agenthub.catalog'), min($connection->timeout, 20), 1_048_576);
+        return self::makeProfile(self::profileCodeFor($connection, RequestProfileCode::AgentHubCatalog->value), min($connection->timeout, 20), 1_048_576);
     }
 
     /**
@@ -219,8 +225,8 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
             if (! isset($grouped[$origin])) {
                 $grouped[$origin] = [
                     'origin' => $connection->origin,
-                    'job' => self::makeProfile('agenthub.job', $connection->timeout, self::JOB_MAX_BYTES),
-                    'catalog' => self::makeProfile('agenthub.catalog', min($connection->timeout, 20), 1_048_576),
+                    'job' => self::makeProfile(RequestProfileCode::AgentHubJob->value, $connection->timeout, self::JOB_MAX_BYTES),
+                    'catalog' => self::makeProfile(RequestProfileCode::AgentHubCatalog->value, min($connection->timeout, 20), 1_048_576),
                     'extra' => [],
                 ];
 
@@ -228,11 +234,11 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
             }
 
             $job = self::profile($connection);
-            if ($job->code !== 'agenthub.job' && $job != $grouped[$origin]['job']) {
+            if ($job->code !== RequestProfileCode::AgentHubJob->value && $job != $grouped[$origin]['job']) {
                 $grouped[$origin]['extra'][$job->code] = $job;
             }
             $catalog = self::catalogProfile($connection);
-            if ($catalog->code !== 'agenthub.catalog' && $catalog != $grouped[$origin]['catalog']) {
+            if ($catalog->code !== RequestProfileCode::AgentHubCatalog->value && $catalog != $grouped[$origin]['catalog']) {
                 $grouped[$origin]['extra'][$catalog->code] = $catalog;
             }
         }
@@ -255,8 +261,8 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
                 $targets[$origin->value()] = self::targetDefinition(
                     $providerKey,
                     $url,
-                    self::makeProfile('agenthub.job', 60, self::JOB_MAX_BYTES),
-                    self::makeProfile('agenthub.catalog', 20, 1_048_576),
+                    self::makeProfile(RequestProfileCode::AgentHubJob->value, 60, self::JOB_MAX_BYTES),
+                    self::makeProfile(RequestProfileCode::AgentHubCatalog->value, 20, 1_048_576),
                 );
             }
         }
@@ -278,13 +284,13 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
 
         return new SourceTargetDefinition(
             'provider:'.$providerKey.':'.substr($origin->hash()->hex, 0, 16),
-            'provider',
+            SourceCapability::Provider->value,
             $origin,
             [
                 $jobProfile,
                 $catalogProfile,
                 ...$extraProfiles,
-                new RequestProfile('network.probe', 5, 10, 20, 2_097_152, 6_291_456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
+                new RequestProfile(RequestProfileCode::NetworkProbe->value, 5, 10, 20, 2_097_152, 6_291_456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
             ],
             originBudget: new OriginBudgetPolicy(120, 10, 8),
             probeUrl: $origin->value().'/v1/catalog',
@@ -340,7 +346,7 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
             return $baseCode;
         }
 
-        $sameTimeout = $baseCode === 'agenthub.catalog'
+        $sameTimeout = $baseCode === RequestProfileCode::AgentHubCatalog->value
             ? min($first['timeout'], 20) === min($connection->timeout, 20)
             : $first['timeout'] === $connection->timeout;
 
@@ -365,8 +371,8 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
 
     public function gate(AgeltoAgentHubConnection $connection, ExecutionContext $execution, AnalysisRunSnapshot $run, TaskPurpose|string|null $scope = null): AnalysisProviderSendGate
     {
-        $target = $this->targets->targetForCall(null, ProviderKey::AGENTHUB, 'provider', CanonicalOrigin::fromUrl($connection->origin)->value())
-            ?? throw new OperationDenied('provider_target_missing');
+        $target = $this->targets->targetForCall(null, ProviderKey::AGENTHUB, SourceCapability::Provider->value, CanonicalOrigin::fromUrl($connection->origin)->value())
+            ?? throw new OperationDenied(OperationDenialCode::ProviderTargetMissing->value);
 
         return app()->make(AnalysisProviderSendGate::class, [
             'context' => $execution, 'runId' => $run->id, 'target' => new ProcessUuid($target->string('id')),
@@ -413,7 +419,7 @@ final class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhook
             return $this->httpEvidence(new OutboundUnavailable($result));
         }
 
-        throw new OperationDenied('provider_unavailable');
+        throw new OperationDenied(OperationDenialCode::ProviderUnavailable->value);
     }
 
     private function payload(AgeltoAgentHubConnection $connection, mixed $body = null, ?string $type = null, ?string $bodySha256 = null, ?int $bodyLength = null): HttpRequestPayload

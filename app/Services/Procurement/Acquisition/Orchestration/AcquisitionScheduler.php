@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Acquisition\Orchestration;
 
 use App\Dto\Procurement\Acquisition\Control\AcquisitionConfiguration;
 use App\Dto\Procurement\Acquisition\Control\AcquisitionLaunch;
+use App\Dto\Procurement\Process\Authority\CohortKey;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Governance\TransitionData;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -14,6 +15,7 @@ use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\AccountingRole;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
+use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Core\RunWorkRelation;
 use App\Enums\Procurement\Process\Governance\ActorKind;
@@ -146,7 +148,7 @@ final readonly class AcquisitionScheduler
                 input: $input,
                 inputRevision: 1,
                 intentId: null,
-                cohortKey: 'platform:'.$profile->string('platform_code'),
+                cohortKey: CohortKey::platform($profile->string('platform_code')),
                 platformId: $launch->platformId,
                 originRunId: $id,
                 priority: 100,
@@ -156,15 +158,15 @@ final readonly class AcquisitionScheduler
             $this->works->linkRun($id, $work, RunWorkRelation::Created, AccountingRole::Required);
         }
         if ($inputs === []) {
-            $outcome = $launch->plan->continuation === null ? 'complete' : 'incomplete';
-            $reason = $outcome === 'complete' ? null : 'root_allocation_bound';
+            $outcome = $launch->plan->continuation === null ? DiscoveryOutcome::Complete->value : DiscoveryOutcome::Incomplete->value;
+            $reason = $outcome === DiscoveryOutcome::Complete->value ? null : 'root_allocation_bound';
             $this->schedules->closeEmptyRun($id, $outcome, $reason);
             $this->transitions->recordRun(new TransitionData(
                 eventId: ListingStoreRepository::id('close-event:'.$trigger),
                 projectionMessageId: ListingStoreRepository::id('close-project:'.$trigger),
                 entityId: $id,
                 entitySeq: 2,
-                previousState: 'collecting',
+                previousState: DiscoveryOutcome::Collecting->value,
                 newState: $outcome,
                 reasonCode: $reason,
                 actor: ActorKind::System,

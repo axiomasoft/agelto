@@ -9,6 +9,7 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Process\Authority\CohortKey;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
@@ -169,7 +170,7 @@ final readonly class LaunchCandidateAnalysisAction
             $platformCode = $platformId === null
                 ? null
                 : ($this->candidates->platformCode($platformId) ?? (string) $platformId);
-            $cohort = $document->nullableInt('procurement_id') === null || $platformCode === null ? 'manual' : 'platform:'.$platformCode;
+            $cohort = $document->nullableInt('procurement_id') === null || $platformCode === null ? CohortKey::MANUAL : CohortKey::platform($platformCode);
             foreach ($plans as $plan) {
                 foreach ($plan->windows as $window) {
                     $this->storeWork($run, new ExtractionWindowInput($id, $window->windowKey, $recipe->hash), $window->id, $cohort, $platformId);

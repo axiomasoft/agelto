@@ -16,6 +16,10 @@ final readonly class PrepareReuseRepository
     /** @return list<LedgerRow> */
     public function candidates(PrepareSource $source, ContentHash $preparationRecipeHash, PreparePolicy $effectivePolicy, string $resolvedRulesHash): array
     {
+        $kindText = RepresentationKind::Text->value;
+        $kindTextGrid = RepresentationKind::TextGrid->value;
+        $kindStructuredXml = RepresentationKind::StructuredXml->value;
+
         return LedgerRow::all(
             "SELECT r.id, r.kind, r.blob_id, b.storage_domain_id, sd.domain_key,
                     encode(r.content_hash, 'hex') AS repr_hash,
@@ -48,9 +52,9 @@ final readonly class PrepareReuseRepository
                AND CASE WHEN jsonb_typeof(r.coverage_manifest->'complete') = 'boolean'
                         THEN (r.coverage_manifest->>'complete')::boolean ELSE false END
              ORDER BY CASE r.kind
-                 WHEN 'structured_xml' THEN 1
-                 WHEN 'text_grid' THEN 2
-                 WHEN 'text' THEN 3
+                 WHEN '{$kindStructuredXml}' THEN 1
+                 WHEN '{$kindTextGrid}' THEN 2
+                 WHEN '{$kindText}' THEN 3
                  ELSE 4
              END, r.id DESC
              LIMIT 5",

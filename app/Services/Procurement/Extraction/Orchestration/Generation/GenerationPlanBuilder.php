@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Orchestration\Generation;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Ai\Execution\GenerationRequest;
 use App\Dto\Procurement\Ai\Execution\PreparedGeneration;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
@@ -137,7 +138,7 @@ final readonly class GenerationPlanBuilder
             pricing: $pricing,
             consumerCorrelationId: $lease->workId->value->value,
             generation: $generation,
-            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+            spendScopeKey: DocumentSpendScope::forVersion($run->documentVersionId)->value,
         );
 
         return new PreparedGeneration(

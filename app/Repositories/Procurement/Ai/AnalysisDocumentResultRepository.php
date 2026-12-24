@@ -8,7 +8,10 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\DocumentExtractionCompleted;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
+use App\Enums\Llm\ProviderReceiptState;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
@@ -17,6 +20,8 @@ use App\Services\Procurement\Extraction\Legacy\StoredDocumentSlices;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Orchestration\Repair\AssembledRepairGuard;
 use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Domain\Enums\AsyncOperationStatus;
+use ControLlm\Domain\Enums\ReceiptOutcome;
 use Illuminate\Support\Facades\DB;
 
 /** @phpstan-import-type AttachedResult from AttachedEstimateContract */
@@ -115,7 +120,7 @@ final readonly class AnalysisDocumentResultRepository
 
         $pending = LedgerRow::one(
             "SELECT count(*) AS count FROM prc_process_work
-             WHERE analysis_run_id=? AND stage='extraction' AND id<>? AND state<>'succeeded'",
+             WHERE analysis_run_id=? AND stage='".StageCode::Extraction->value."' AND id<>? AND state<>'".WorkState::Succeeded->value."'",
             [$run->id->value, $link->workId->value->value],
         )?->int('count') ?? 0;
         if ($pending > 0) {
@@ -129,7 +134,7 @@ final readonly class AnalysisDocumentResultRepository
 
         $plan = LedgerRow::all(
             "SELECT input_payload::text AS payload FROM prc_process_work
-             WHERE analysis_run_id=? AND stage='extraction' AND input_payload->>'slice_index' IS NOT NULL",
+             WHERE analysis_run_id=? AND stage='".StageCode::Extraction->value."' AND input_payload->>'slice_index' IS NOT NULL",
             [$run->id->value],
         );
         $merged = (new StoredDocumentSlices)->restore(
@@ -193,7 +198,7 @@ final readonly class AnalysisDocumentResultRepository
         $payload = (new AssembledRepairRepository)->payload($input);
         $rows = $this->runStates->listRunStatePayloads($run->id->value, self::SLICE_NAMESPACE);
         $plan = LedgerRow::all(
-            "SELECT input_payload::text AS payload FROM prc_process_work WHERE analysis_run_id=? AND stage='extraction'
+            "SELECT input_payload::text AS payload FROM prc_process_work WHERE analysis_run_id=? AND stage='".StageCode::Extraction->value."'
              AND input_payload->>'slice_index' IS NOT NULL AND input_payload->>'repair_key' IS NULL",
             [$run->id->value],
         );
@@ -251,6 +256,10 @@ final readonly class AnalysisDocumentResultRepository
         string $sourceHashHex,
         string $remoteJobId,
     ): bool {
+        $asyncCompleted = AsyncOperationStatus::Completed->value;
+        $receiptOutcomeSuccess = ReceiptOutcome::Success->value;
+        $receiptStateVerified = ProviderReceiptState::Verified->value;
+
         return LedgerRow::one(
             "SELECT 1 AS ok
              FROM prc_analysis_runs r
@@ -259,7 +268,7 @@ final readonly class AnalysisDocumentResultRepository
              JOIN llm_provider_calls c ON c.physical_call_id=?
              JOIN llm_async_operations a ON a.physical_call_id=c.physical_call_id
              WHERE r.id=? AND r.recipe_hash=decode(?,'hex') AND b.content_hash=decode(?,'hex')
-               AND c.receipt_state='verified' AND c.outcome='success' AND a.remote_job_id=? AND a.remote_status='completed'",
+               AND c.receipt_state='{$receiptStateVerified}' AND c.outcome='{$receiptOutcomeSuccess}' AND a.remote_job_id=? AND a.remote_status='{$asyncCompleted}'",
             [$physical, $runId, $recipeHashHex, $sourceHashHex, $remoteJobId],
         ) !== null;
     }
@@ -275,6 +284,10 @@ final readonly class AnalysisDocumentResultRepository
         string $canonicalJson,
         array $validationSummary,
     ): int {
+        $asyncCompleted = AsyncOperationStatus::Completed->value;
+        $receiptOutcomeSuccess = ReceiptOutcome::Success->value;
+        $receiptStateVerified = ProviderReceiptState::Verified->value;
+
         return DB::affectingStatement("INSERT INTO prc_analysis_document_results(analysis_run_id,recipe_hash,physical_call_id,
             remote_job_id,source_blob_sha256,output_hash,canonical_payload,canonical_payload_schema_version,validation_summary)
             SELECT r.id,r.recipe_hash,c.physical_call_id,a.remote_job_id,b.content_hash,decode(?,'hex'),?::jsonb,1,?::jsonb
@@ -282,7 +295,7 @@ final readonly class AnalysisDocumentResultRepository
             JOIN prc_document_blobs b ON b.id=v.blob_id JOIN llm_provider_calls c ON c.physical_call_id=?
             JOIN llm_async_operations a ON a.physical_call_id=c.physical_call_id
             WHERE r.id=? AND r.recipe_hash=decode(?,'hex') AND b.content_hash=decode(?,'hex')
-              AND c.receipt_state='verified' AND c.outcome='success' AND a.remote_job_id=? AND a.remote_status='completed'",
+              AND c.receipt_state='{$receiptStateVerified}' AND c.outcome='{$receiptOutcomeSuccess}' AND a.remote_job_id=? AND a.remote_status='{$asyncCompleted}'",
             [$outputHashHex, $canonicalJson, CanonicalJson::encode($validationSummary),
                 $physicalCallId, $runId, $recipeHashHex, $sourceHashHex, $remoteJobId]);
     }

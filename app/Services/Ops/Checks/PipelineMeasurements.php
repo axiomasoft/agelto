@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Ops\Checks;
 
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use App\Services\Ops\Data\CheckResult;
 use App\Services\Ops\Data\Policy;
@@ -66,15 +68,17 @@ final readonly class PipelineMeasurements
             SQL, [$at->subMinutes($policy->windowMinutes)->toISOString(), $at->subDay()->toISOString(), $at->toISOString()])
             ?? throw new LogicException('Missing output aggregate');
 
-        $rows = SqlRow::all(<<<'SQL'
+        $workReady = WorkState::Ready->value;
+        $stageExtraction = StageCode::Extraction->value;
+        $rows = SqlRow::all(<<<SQL
             SELECT w.cohort_key, count(*) AS raw_ready, count(*) FILTER (WHERE i.id IS NULL) AS eligible
             FROM prc_process_work w
             LEFT JOIN prc_operation_intents i ON i.id = w.intent_id AND i.state = 'pending'
-            WHERE w.stage = 'extraction' AND w.state = 'ready'
+            WHERE w.stage = '{$stageExtraction}' AND w.state = '{$workReady}'
             GROUP BY w.cohort_key
             SQL);
         $paused = $this->ledger->pausedKeys();
-        $blocked = isset($this->activeHolds()['extraction']) || $paused->containsStrict('documents:stage:publication');
+        $blocked = isset($this->activeHolds()[StageCode::Extraction->value]) || $paused->containsStrict(ControlScopeKey::stage(StageCode::Publication)->value);
         foreach ($this->process->stageScopes(StageCode::Extraction) as $scope) {
             if ($paused->containsStrict($scope->key)) {
                 $blocked = true;

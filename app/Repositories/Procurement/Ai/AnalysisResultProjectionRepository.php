@@ -53,7 +53,7 @@ final readonly class AnalysisResultProjectionRepository
         );
 
         return $this->store($run, AnalysisStep::Extraction, CanonicalJson::encode($result->toArray()),
-            'estimate', ProcessUuid::derived('activated-analysis:'.$activationCommandId->value));
+            AiDocumentType::Estimate->value, ProcessUuid::derived('activated-analysis:'.$activationCommandId->value));
     }
 
     public function activateIntelPointerLocked(

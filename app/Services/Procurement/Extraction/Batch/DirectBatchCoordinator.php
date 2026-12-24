@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\Batch\DirectBatchItemConsumerState;
 use App\Enums\Procurement\Ai\Batch\DirectBatchItemFinancialState;
 use App\Enums\Procurement\Ai\TaskPurpose;
@@ -166,7 +167,7 @@ final readonly class DirectBatchCoordinator
             || $call->recipeHash !== $run->recipe->hash->hex
             || $call->inputHash !== $inputHash->hex
             || $call->context != $llmContext) {
-            throw new OperationDenied('provider_receipt_identity_drift');
+            throw new OperationDenied(OperationDenialCode::ProviderReceiptIdentityDrift->value);
         }
 
         return match ($item->financialState) {
@@ -177,7 +178,7 @@ final readonly class DirectBatchCoordinator
                 ),
             ),
             DirectBatchItemFinancialState::NotSent => $this->pinKnownRetryAndConsumeItem($execution, $call, $item->id),
-            DirectBatchItemFinancialState::UnknownUnresolved => throw new OperationDenied('provider_result_unknown'),
+            DirectBatchItemFinancialState::UnknownUnresolved => throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value),
             DirectBatchItemFinancialState::ReceiptRecorded => $this->resumeFromRecordedReceipt(
                 execution: $execution,
                 llmContext: $llmContext,
@@ -196,7 +197,7 @@ final readonly class DirectBatchCoordinator
         $lease = $execution->lease();
         $receipt = $this->receipts->inspect($call);
         if ($receipt === null) {
-            throw new OperationDenied('provider_result_unknown');
+            throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
         }
 
         switch ($receipt->assessment->outcome) {
@@ -220,11 +221,11 @@ final readonly class DirectBatchCoordinator
                 $this->coordinator->consumeAgentHubLinkage($lease, $receipt, execution: $execution);
                 $this->markConsumed($itemId);
 
-                throw new OperationDenied('provider_error_review');
+                throw new OperationDenied(OperationDenialCode::ProviderErrorReview->value);
             case ReceiptOutcome::Unknown:
                 $this->coordinator->markAgentHubUnknown($lease, $call);
 
-                throw new OperationDenied('provider_result_unknown');
+                throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
         }
     }
 

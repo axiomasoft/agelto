@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Orchestration\Generation;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
@@ -46,7 +48,7 @@ final readonly class GenerationRouting
     ): PinnedLlmContext {
         $resolver = AnalysisRoutingLookup::resolver($this->smartResolver);
         if ($resolver === null) {
-            throw new OperationDenied('provider_configuration_hold');
+            throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
         }
 
         $stored = $this->mapping->readDocumentRoutingInputs($run->documentVersionId);
@@ -60,14 +62,14 @@ final readonly class GenerationRouting
             isScanned: $stored['is_scanned'] ?? false,
             expectedPrefixReuses: $stored['expected_prefix_reuses'] ?? 1,
             preferredMode: $stored['preferred_mode'] ?? null,
-            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+            spendScopeKey: DocumentSpendScope::forVersion($run->documentVersionId)->value,
         );
 
         $resolved = $resolver->resolve($request);
         if ($resolved instanceof AllTargetsExhausted) {
             $retryAfterSeconds = max(1, $resolved->nextRetryAt->getTimestamp() - time());
 
-            throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
+            throw new OperationDenied(OperationDenialCode::LlmAllRoutesExhausted->value, retryAfterSeconds: $retryAfterSeconds);
         }
 
         $pinned = AnalysisContextFactory::fromTarget($resolved);
@@ -122,7 +124,7 @@ final readonly class GenerationRouting
             isScanned: false,
             expectedPrefixReuses: 1,
             preferredMode: null,
-            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+            spendScopeKey: DocumentSpendScope::forVersion($run->documentVersionId)->value,
         );
 
         if ($prior === null
@@ -134,7 +136,7 @@ final readonly class GenerationRouting
         $hasActivePolicy = $this->catalog->hasColumnMapperPolicy($docType, $resolvedTier);
 
         if (! $hasActivePolicy) {
-            throw new OperationDenied('column_mapper_route_missing');
+            throw new OperationDenied(OperationDenialCode::ColumnMapperRouteMissing->value);
         }
 
         $resolver = AnalysisRoutingLookup::resolver($this->smartResolver);
@@ -146,11 +148,11 @@ final readonly class GenerationRouting
 
         if ($resolved instanceof AllTargetsExhausted) {
             if (($resolved->diagnostics['policy_count'] ?? null) === 0) {
-                throw new OperationDenied('column_mapper_route_missing');
+                throw new OperationDenied(OperationDenialCode::ColumnMapperRouteMissing->value);
             }
             $retryAfterSeconds = max(1, $resolved->nextRetryAt->getTimestamp() - time());
 
-            throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
+            throw new OperationDenied(OperationDenialCode::LlmAllRoutesExhausted->value, retryAfterSeconds: $retryAfterSeconds);
         }
 
         $this->mapping->storeColumnMapperContext($run->id, AnalysisContextFactory::fromTarget($resolved));

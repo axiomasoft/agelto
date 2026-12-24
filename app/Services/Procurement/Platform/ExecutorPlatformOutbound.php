@@ -12,6 +12,7 @@ use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Network\Outcome\TransportDeferred;
 use App\Dto\Procurement\Network\Outcome\TransportOutcome;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Authority\ControlSnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
@@ -70,7 +71,7 @@ final readonly class ExecutorPlatformOutbound implements PlatformOutbound
         }
         $authority = app(NetworkOwnerFence::class)->snapshot($context->lease())
             ?? throw new \LogicException('Missing download authority.');
-        $controls = array_values(array_unique([...array_map(fn (ControlSnapshot $c): string => $c->scopeKey, $authority->controls), 'monitoring']));
+        $controls = array_values(array_unique([...array_map(fn (ControlSnapshot $c): string => $c->scopeKey, $authority->controls), ControlScopeKey::MONITORING]));
         $tx = app(ProcessTransaction::class);
         $operations = app(OutboundOperationRepository::class);
         $deadline = min($policy->standaloneMaxDeadlineSeconds, max($seconds, $plan->profile->totalSeconds + 60));

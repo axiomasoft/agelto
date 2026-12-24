@@ -4,10 +4,17 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Estimate;
 
+use App\Enums\Llm\BillingMode;
+use App\Enums\Procurement\Ai\AnalysisTrack;
+use App\Enums\Procurement\Ai\Execution\PublicationStatus;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Process\Support\TelemetryValue;
+use ControLlm\Domain\Enums\ReceiptOutcome;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
@@ -42,12 +49,12 @@ final readonly class EstimatePipelineReadRepository
     public function trackDistribution(): array
     {
         $distribution = [
-            'track_1_native' => 0,
-            'track_2a_hybrid_excel' => 0,
-            'track_2a_smeta_ru_structured' => 0,
-            'track_2b_excel_llm' => 0,
-            'track_3_llm' => 0,
-            'non_estimate' => 0,
+            AnalysisTrack::Track1Native->value => 0,
+            AnalysisTrack::Track2aHybridExcel->value => 0,
+            AnalysisTrack::Track2aSmetaRuStructured->value => 0,
+            AnalysisTrack::Track2bExcelLlm->value => 0,
+            AnalysisTrack::Track3Llm->value => 0,
+            AnalysisTrack::NonEstimate->value => 0,
             'unspecified' => 0,
         ];
 
@@ -111,7 +118,7 @@ final readonly class EstimatePipelineReadRepository
 
             $rows = $query
                 ->whereNotNull('reused.reused_from_run_id')
-                ->whereRaw("COALESCE(lreq.context_json->>'billing_mode', lreq.context_json->'options'->>'billing_mode', '') <> 'subscription_quota'")
+                ->whereRaw("COALESCE(lreq.context_json->>'billing_mode', lreq.context_json->'options'->>'billing_mode', '') <> '".BillingMode::SubscriptionQuota->value."'")
                 ->selectRaw("{$currencyExpr} AS currency")
                 ->selectRaw('ROUND(COALESCE(SUM(call.cost_actual), 0), 8)::text AS total_cost')
                 ->selectRaw('COUNT(*) FILTER (WHERE call.cost_actual IS NOT NULL) AS known_calls')
@@ -165,9 +172,9 @@ final readonly class EstimatePipelineReadRepository
             ->join('prc_document_versions as v', 'v.current_analysis_run_id', '=', 'r.id')
             ->join('prc_documents as d', 'd.current_version_id', '=', 'v.id')
             ->whereNull('d.removed_at')
-            ->where('r.publication_status', 'unpublished')
-            ->whereIn('w.stage', ['extraction', 'publication'])
-            ->whereIn('w.state', ['blocked', 'failed_item'])
+            ->where('r.publication_status', PublicationStatus::Unpublished->value)
+            ->whereIn('w.stage', [StageCode::Extraction->value, StageCode::Publication->value])
+            ->whereIn('w.state', [WorkState::Blocked->value, WorkState::FailedItem->value])
             ->distinct('r.id')
             ->orderBy('r.id')
             ->orderByDesc('w.updated_at')
@@ -192,9 +199,9 @@ final readonly class EstimatePipelineReadRepository
             ->join('pxm_attempts as attempt', 'attempt.physical_attempt_id', '=', 'mapping.physical_call_id')
             ->join('pxm_observations as observation', 'observation.attempt_id', '=', 'attempt.id')
             ->whereColumn('mapping.work_id', 'issue.work_id')
-            ->where('issue.reason_code', 'provider_result_unknown')
+            ->where('issue.reason_code', BlockedReason::ProviderResultUnknown->value)
             ->where('mapping.recovery_active', true)
-            ->where('call.outcome', 'unknown')
+            ->where('call.outcome', ReceiptOutcome::Unknown->value)
             ->where('observation.classification', 'transport_failure')
             ->whereRaw("observation.evidence->'result'->>'failure' = 'timeout'")
             ->orderByDesc('observation.observed_at')

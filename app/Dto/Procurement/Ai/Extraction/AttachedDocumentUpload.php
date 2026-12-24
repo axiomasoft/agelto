@@ -7,6 +7,7 @@ namespace App\Dto\Procurement\Ai\Extraction;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\Execution\UploadEscalationMode;
 use App\Enums\Procurement\Process\Core\StageCode;
 
 final readonly class AttachedDocumentUpload implements StageCheckpoint
@@ -37,7 +38,7 @@ final readonly class AttachedDocumentUpload implements StageCheckpoint
         if ($reaskCount < 0 || $reaskCount > 2) {
             throw new \InvalidArgumentException('Attached document reaskCount must be between 0 and 2.');
         }
-        if ($escalationMode !== null && ! in_array($escalationMode, ['repair_escalated', 'second_opinion'], true)) {
+        if ($escalationMode !== null && ! in_array($escalationMode, [UploadEscalationMode::RepairEscalated->value, UploadEscalationMode::SecondOpinion->value], true)) {
             throw new \InvalidArgumentException('Invalid attached document escalation mode.');
         }
         $sliceBounds = [$targetStartPage, $targetEndPage, $sliceStartPage, $sliceEndPage, $contextLeadPages];

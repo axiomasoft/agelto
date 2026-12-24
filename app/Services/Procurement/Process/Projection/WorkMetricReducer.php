@@ -8,6 +8,9 @@ use App\Dto\Procurement\Process\Projection\MetricDelta;
 use App\Dto\Procurement\Process\Projection\ProjectedEvent;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Procurement\Process\Projection\MetricKey;
+use App\Enums\Procurement\Process\Projection\ProjectorKey;
+use App\Enums\Procurement\Process\Projection\TransitionEntityKind;
 use App\Exceptions\Procurement\Process\ProjectionSchemaError;
 use App\Services\Procurement\Process\Contracts\ProjectionReducer;
 
@@ -21,7 +24,7 @@ final class WorkMetricReducer implements ProjectionReducer
 {
     public function key(): string
     {
-        return 'work_transitions';
+        return ProjectorKey::WorkTransitions->value;
     }
 
     public function version(): int
@@ -32,13 +35,13 @@ final class WorkMetricReducer implements ProjectionReducer
     /** @return list<string> */
     public function entityKinds(): array
     {
-        return ['work'];
+        return [TransitionEntityKind::Work->value];
     }
 
     /** @return list<string> */
     public function metrics(): array
     {
-        return ['work_transition_total', 'stage_deferred_total'];
+        return [MetricKey::WorkTransitionTotal->value, MetricKey::StageDeferredTotal->value];
     }
 
     /** @return list<MetricDelta> */
@@ -55,11 +58,11 @@ final class WorkMetricReducer implements ProjectionReducer
             throw new ProjectionSchemaError('work_source_missing');
         }
         $platform = MetricCatalog::platformOf($source['cohort']);
-        $deltas = [new MetricDelta('work_transition_total', MetricCatalog::dimensionKey('work_transition_total', [
+        $deltas = [new MetricDelta(MetricKey::WorkTransitionTotal->value, MetricCatalog::dimensionKey(MetricKey::WorkTransitionTotal->value, [
             'platform' => $platform, 'stage' => $source['stage'], 'state' => $event->newState,
         ]))];
         if ($event->newState === WorkState::Deferred->value) {
-            $deltas[] = new MetricDelta('stage_deferred_total', MetricCatalog::dimensionKey('stage_deferred_total', [
+            $deltas[] = new MetricDelta(MetricKey::StageDeferredTotal->value, MetricCatalog::dimensionKey(MetricKey::StageDeferredTotal->value, [
                 'platform' => $platform, 'stage' => $source['stage'], 'reason' => $event->reasonCode ?? '',
             ]));
         }

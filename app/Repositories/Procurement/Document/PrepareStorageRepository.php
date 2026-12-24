@@ -12,6 +12,9 @@ use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\StoragePhase;
+use App\Enums\Procurement\Document\StorageReservationStatus;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Exceptions\Procurement\Process\LeaseLost;
@@ -60,9 +63,9 @@ final readonly class PrepareStorageRepository
             return $this->transactions->run(function () use ($snapshot, $lease, $reservations, $domain, $tmp): PrepareReservations|StageBlocked {
                 $prefix = $this->authority->lockPrefix($snapshot, false, storageDomains: [$domain, $tmp]);
                 if ($prefix instanceof PrefixFailure || ! $prefix->intentActive
-                    || $prefix->work->string('state') !== 'running' || $prefix->work->bool('lease_expired')
+                    || $prefix->work->string('state') !== WorkState::Running->value || $prefix->work->bool('lease_expired')
                     || $prefix->work->int('generation') !== $lease->generation || $prefix->work->nullableString('owner_token') !== $lease->token->value
-                    || ! $this->authority->exactMembership($snapshot, $prefix, 'running')
+                    || ! $this->authority->exactMembership($snapshot, $prefix, AdmissionGroupState::Running->value)
                     || $prefix->group?->nullableString('attempt_id') !== $lease->attemptId->value
                     || $this->subjects->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
                     throw new LeaseLost('Prepare storage reservation lost its execution fence.');
@@ -98,7 +101,7 @@ final readonly class PrepareStorageRepository
         if (! $handlerFinished && $this->capacity->isLedgerOwnerActive($request)) {
             return false;
         }
-        if ($row->string('status') === 'writing' && self::stoppedWithoutOwnerFile($request)) {
+        if ($row->string('status') === StorageReservationStatus::Writing->value && self::stoppedWithoutOwnerFile($request)) {
             // GC still verifies deletion and removes sidecars before returning the bytes.
             $this->capacity->finishStoppedWrite($request);
 

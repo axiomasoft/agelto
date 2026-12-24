@@ -69,7 +69,7 @@ final readonly class HandlerAuthorityRepository
             throw new \InvalidArgumentException('Handler version must be nonempty text.');
         }
         DB::insert(
-            "INSERT INTO prc_process_handler_holds (id, stage, handler_version, state) VALUES (?, ?, ?, 'healthy')
+            "INSERT INTO prc_process_handler_holds (id, stage, handler_version, state) VALUES (?, ?, ?, '".HandlerEligibility::Healthy->value."')
              ON CONFLICT (stage, handler_version) DO NOTHING",
             [Str::lower((string) Str::uuid()), $stage->value, $handlerVersion],
         );
@@ -105,7 +105,7 @@ final readonly class HandlerAuthorityRepository
         CallerTransaction::require('Handler hold release');
         DB::update(
             "UPDATE prc_process_handler_holds
-             SET state = 'healthy', version = ?, fault_signature = NULL, incident_id = NULL, held_at = NULL
+             SET state = '".HandlerEligibility::Healthy->value."', version = ?, fault_signature = NULL, incident_id = NULL, held_at = NULL
              WHERE id = ? AND version = ?",
             [$currentVersion + 1, $holdId, $currentVersion],
         );

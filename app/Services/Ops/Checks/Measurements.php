@@ -8,6 +8,7 @@ use App\Enums\Procurement\Process\Delivery\HorizonRole;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Services\Health\ApplicationReadiness;
 use App\Services\Health\HorizonRoleStatus;
+use App\Services\Ops\Data\CheckCode;
 use App\Services\Ops\Data\Checker;
 use App\Services\Ops\Data\CheckResult;
 use App\Services\Ops\Data\Policy;
@@ -46,7 +47,7 @@ final class Measurements implements MeasurementSource
         $age = is_string($heartbeat) && $heartbeat !== '' ? $at->getTimestamp() - CarbonImmutable::parse($heartbeat)->getTimestamp() : null;
         $stale = $age === null || $age > Config::integer('readiness.scheduler.max_age_minutes') * 60;
 
-        return new CheckResult('T02', 'scheduler', $at, $stale ? Status::Breach : Status::Ok,
+        return new CheckResult(CheckCode::T02->value, 'scheduler', $at, $stale ? Status::Breach : Status::Ok,
             $stale ? Severity::Critical : null, sourceAge: $age);
     }
 
@@ -57,7 +58,7 @@ final class Measurements implements MeasurementSource
         if (in_array(config('horizon.env'), ['production', 'staging', 'local'], true)) {
             $running = HorizonRoleStatus::mastersAreReady($repository);
 
-            return [new CheckResult('T02', 'horizon', $at, $running ? Status::Ok : Status::Breach,
+            return [new CheckResult(CheckCode::T02->value, 'horizon', $at, $running ? Status::Ok : Status::Breach,
                 $running ? null : Severity::Critical)];
         }
 
@@ -69,7 +70,7 @@ final class Measurements implements MeasurementSource
                 HorizonRoleStatus::STATUS_PAUSED => Status::Suppressed,
                 default => Status::Breach,
             };
-            $results[] = new CheckResult('T02', 'horizon:'.$role->value, $at, $status,
+            $results[] = new CheckResult(CheckCode::T02->value, 'horizon:'.$role->value, $at, $status,
                 $status === Status::Breach ? Severity::Critical : null);
         }
 

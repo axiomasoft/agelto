@@ -9,6 +9,11 @@ use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Llm\AsyncPollError;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Llm\UnknownOutcomeReason;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptEvent;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptOutcome;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Telemetry\LogChannel;
@@ -68,7 +73,7 @@ final readonly class AgentHubPolling
             run: $run,
             execution: $execution,
             llmContext: $call->context,
-            outcome: 'unknown',
+            outcome: AnalysisAttemptOutcome::Unknown->value,
             purpose: $purpose,
             physicalCallId: $physical,
             remoteJobId: $job,
@@ -94,11 +99,11 @@ final readonly class AgentHubPolling
         if ($operation->string('connection_id') !== $hub->id || $operation->string('idempotency_key') !== $physical) {
             $this->recordUnknown(
                 $run, $execution, $call, $purpose, $hop, $knownJob,
-                reason: 'identity_mismatch',
+                reason: UnknownOutcomeReason::IdentityMismatch->value,
                 summary: 'Async operation identity mismatch during poll',
             );
 
-            throw new OperationDenied('provider_result_unknown');
+            throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
         }
         if (! $this->operations->canRecoverInWork($operation)) {
             $lastError = $operation->nullableString('last_error_code');
@@ -110,7 +115,7 @@ final readonly class AgentHubPolling
                 expiredOperation: $operation,
             );
 
-            throw new OperationDenied('provider_result_unknown');
+            throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
         }
         if ($operation->bool('waiting')) {
             $this->defer($operation);
@@ -129,47 +134,47 @@ final readonly class AgentHubPolling
             if ($job === null && $response->status() === 404) {
                 // Hub can still be copying attachments before creating the idempotency record;
                 // canRecoverInWork() above enforces the DB-clock recovery deadline.
-                $this->reschedule($operation, $hub, 404, 'registration_pending');
+                $this->reschedule($operation, $hub, 404, AsyncPollError::RegistrationPending->value);
             }
             if ($response->status() !== 200) {
-                $this->reschedule($operation, $hub, $response->status(), 'metadata_unavailable', execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
+                $this->reschedule($operation, $hub, $response->status(), AsyncPollError::MetadataUnavailable->value, execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
             }
             $metadata = CanonicalJson::decodeAssocObject($response->body());
             $ack = AsyncOperationAck::fromMetadata($metadata);
             if (($job !== null && $job !== $ack->jobId) || ($metadata['request_sha256'] ?? null) !== $operation->string('request_hash')) {
-                $this->state->recordRecoveryState($physical, unknownReason: 'identity_mismatch');
+                $this->state->recordRecoveryState($physical, unknownReason: UnknownOutcomeReason::IdentityMismatch->value);
                 LogChannel::Process->warning('process.agenthub_unknown_classified', [
                     'physical_call_id' => $physical,
-                    'unknown_reason' => 'identity_mismatch',
+                    'unknown_reason' => UnknownOutcomeReason::IdentityMismatch->value,
                     'remote_job_id' => $job ?? $ack->jobId,
                 ]);
                 $this->events->recordContextEvent(
                     run: $run,
                     execution: $execution,
                     llmContext: $call->context,
-                    outcome: 'unknown',
+                    outcome: AnalysisAttemptOutcome::Unknown->value,
                     purpose: $purpose,
                     physicalCallId: $physical,
                     remoteJobId: $job ?? $ack->jobId,
                     finishedAt: gmdate('c'),
-                    errorCode: 'identity_mismatch',
+                    errorCode: UnknownOutcomeReason::IdentityMismatch->value,
                     errorSummary: 'Remote job metadata mismatch on poll',
                     failoverHop: $hop,
                 );
 
-                throw new OperationDenied('provider_result_unknown');
+                throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
             }
             if ($job === null) {
                 $this->events->recordContextEvent(
                     run: $run,
                     execution: $execution,
                     llmContext: $call->context,
-                    outcome: 'queued',
+                    outcome: AnalysisAttemptOutcome::Queued->value,
                     purpose: $purpose,
                     physicalCallId: $physical,
                     remoteJobId: $ack->jobId,
                     failoverHop: $hop,
-                    event: 'remote_job_discovered',
+                    event: AnalysisAttemptEvent::RemoteJobDiscovered->value,
                 );
             }
             $this->reschedule($operation, $hub, 200, ack: $ack);
@@ -188,19 +193,19 @@ final readonly class AgentHubPolling
                     errorCode: $desc['error_code'],
                     errorSummary: $desc['error_summary'],
                     failoverHop: $hop,
-                    event: 'transport_blocked',
+                    event: AnalysisAttemptEvent::TransportBlocked->value,
                 );
 
                 throw $unavailable;
             }
-            $this->reschedule($operation, $hub, null, $receiptSaved ? 'result_unavailable' : 'remote_poll_unavailable', execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
+            $this->reschedule($operation, $hub, null, $receiptSaved ? AsyncPollError::ResultUnavailable->value : AsyncPollError::RemotePollUnavailable->value, execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
         } catch (\InvalidArgumentException|\JsonException) {
-            $this->reschedule($operation, $hub, null, $receiptSaved ? 'result_unavailable' : 'remote_poll_unavailable', execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
+            $this->reschedule($operation, $hub, null, $receiptSaved ? AsyncPollError::ResultUnavailable->value : AsyncPollError::RemotePollUnavailable->value, execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
         } catch (OperationDenied $denied) {
             if ($denied->getMessage() !== 'provider_unavailable') {
                 throw $denied;
             }
-            $this->reschedule($operation, $hub, null, $receiptSaved ? 'result_unavailable' : 'remote_poll_unavailable', execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
+            $this->reschedule($operation, $hub, null, $receiptSaved ? AsyncPollError::ResultUnavailable->value : AsyncPollError::RemotePollUnavailable->value, execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
         }
     }
 
@@ -223,7 +228,7 @@ final readonly class AgentHubPolling
         if ($raw === null) {
             $response = $this->client->getReceipt($exchange, $job);
             if (! $this->terminalReceipts->isReceiptResponse($response)) {
-                $this->reschedule($operation, $hub, $response->status(), 'terminal_receipt_unavailable', execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
+                $this->reschedule($operation, $hub, $response->status(), AsyncPollError::TerminalReceiptUnavailable->value, execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
             }
             $raw = $response->body();
         }
@@ -233,7 +238,7 @@ final readonly class AgentHubPolling
         } catch (OperationDenied $denied) {
             $this->recordUnknown(
                 $run, $execution, $call, $purpose, $hop, $job,
-                reason: 'identity_mismatch',
+                reason: UnknownOutcomeReason::IdentityMismatch->value,
                 summary: 'Terminal receipt identity verification failed',
             );
 
@@ -244,16 +249,16 @@ final readonly class AgentHubPolling
             $receiptSaved = true;
         }
         $result = null;
-        $resultRetriesExpired = $operation->bool('evidence_expired') && $operation->nullableString('last_error_code') === 'result_unavailable';
+        $resultRetriesExpired = $operation->bool('evidence_expired') && $operation->nullableString('last_error_code') === AsyncPollError::ResultUnavailable->value;
         if ($status === AsyncOperationStatus::Completed) {
             if ($resultRetriesExpired) {
                 $this->recordUnknown(
                     $run, $execution, $call, $purpose, $hop, $job,
-                    reason: 'result_unavailable',
+                    reason: UnknownOutcomeReason::ResultUnavailable->value,
                     summary: 'AgentHub result fetch retries expired (evidence_expired)',
                 );
 
-                throw new OperationDenied('provider_result_unknown');
+                throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
             }
             $output = $this->client->getResult($exchange, $job);
             if ($output->status() === 410) {
@@ -264,10 +269,10 @@ final readonly class AgentHubPolling
                     ? $this->codec->verifiedResult($output->body(), $job, $expectedSha)
                     : null;
                 if ($result === null) {
-                    $this->reschedule($operation, $hub, 200, 'result_unavailable', exponentialBackoff: true, execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
+                    $this->reschedule($operation, $hub, 200, AsyncPollError::ResultUnavailable->value, exponentialBackoff: true, execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
                 }
             } else {
-                $this->reschedule($operation, $hub, $output->status(), 'result_unavailable', exponentialBackoff: true, execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
+                $this->reschedule($operation, $hub, $output->status(), AsyncPollError::ResultUnavailable->value, exponentialBackoff: true, execution: $execution, run: $run, call: $call, purpose: $purpose, hop: $hop);
             }
         }
 
@@ -281,7 +286,7 @@ final readonly class AgentHubPolling
 
     private function operation(string $physical): ProviderRow
     {
-        return $this->operations->get($physical) ?? throw new OperationDenied('provider_result_unknown');
+        return $this->operations->get($physical) ?? throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
     }
 
     private function reschedule(
@@ -297,19 +302,19 @@ final readonly class AgentHubPolling
         ?string $purpose = null,
         int $hop = 0,
     ): never {
-        if ($error !== null && $error !== 'registration_pending' && $execution !== null && $run !== null && $call !== null) {
+        if ($error !== null && $error !== AsyncPollError::RegistrationPending->value && $execution !== null && $run !== null && $call !== null) {
             $this->events->recordContextEvent(
                 run: $run,
                 execution: $execution,
                 llmContext: $call->context,
-                outcome: 'waiting_remote_job',
+                outcome: AnalysisAttemptOutcome::WaitingRemoteJob->value,
                 purpose: $purpose,
                 physicalCallId: $operation->string('physical_call_id'),
                 remoteJobId: $ack->jobId ?? $operation->nullableString('remote_job_id'),
                 errorCode: $error,
                 errorSummary: 'Poll rescheduled (http='.($http !== null ? (string) $http : 'null').', error='.$error.')',
                 failoverHop: $hop,
-                event: 'poll_deferred',
+                event: AnalysisAttemptEvent::PollDeferred->value,
             );
         }
         $physical = $operation->string('physical_call_id');
@@ -332,18 +337,18 @@ final readonly class AgentHubPolling
     public static function classifyUnknownSubReason(ProviderRow $operation): string
     {
         $lastError = $operation->nullableString('last_error_code');
-        if ($lastError === 'registration_pending' || $operation->nullableString('remote_job_id') === null) {
-            return 'registration_pending';
+        if ($lastError === AsyncPollError::RegistrationPending->value || $operation->nullableString('remote_job_id') === null) {
+            return UnknownOutcomeReason::RegistrationPending->value;
         }
         $status = AsyncOperationStatus::from($operation->string('remote_status'));
-        if ($lastError === 'result_unavailable'
+        if ($lastError === AsyncPollError::ResultUnavailable->value
             || ($status->isTerminal() && $operation->nullableString('terminal_receipt_body') !== null)) {
-            return 'result_unavailable';
+            return UnknownOutcomeReason::ResultUnavailable->value;
         }
-        if ($lastError === 'terminal_receipt_unavailable' || $status->isTerminal()) {
-            return 'receipt_unavailable';
+        if ($lastError === AsyncPollError::TerminalReceiptUnavailable->value || $status->isTerminal()) {
+            return UnknownOutcomeReason::ReceiptUnavailable->value;
         }
 
-        return 'execution_timeout';
+        return UnknownOutcomeReason::ExecutionTimeout->value;
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Batch\Processing;
 
+use App\Dto\Procurement\Ai\Batch\DirectBatchError;
 use App\Dto\Procurement\Ai\Batch\DirectBatchRecord;
 use App\Enums\Procurement\Ai\Batch\DirectBatchState;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
@@ -42,7 +43,7 @@ final readonly class BatchSubmissionReconciliation
             $context = PinnedLlmContext::restore($batch->contextJson);
             $apiKey = $this->connections->for($context)->credential();
         } catch (OperationDenied $denied) {
-            $this->handleReconcileFailure($batch, null, 'reconcile_'.$denied->getMessage());
+            $this->handleReconcileFailure($batch, null, DirectBatchError::reconcile($denied->getMessage())->value);
 
             return;
         }
@@ -67,13 +68,13 @@ final readonly class BatchSubmissionReconciliation
 
                 return;
             } catch (OperationDenied $denied) {
-                $this->handleReconcileFailure($batch, null, 'reconcile_'.$denied->getMessage());
+                $this->handleReconcileFailure($batch, null, DirectBatchError::reconcile($denied->getMessage())->value);
 
                 return;
             }
 
             if (! $response->successful()) {
-                $this->handleReconcileFailure($batch, $response->status(), 'reconcile_http_'.$response->status());
+                $this->handleReconcileFailure($batch, $response->status(), DirectBatchError::reconcile('http_'.$response->status())->value);
 
                 return;
             }

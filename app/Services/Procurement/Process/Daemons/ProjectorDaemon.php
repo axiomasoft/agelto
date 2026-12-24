@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Daemons;
 
 use App\Dto\Procurement\Process\Execution\ClaimedOutboxMessage;
+use App\Dto\Procurement\Process\Execution\OutboxQuarantineCode;
 use App\Dto\Procurement\Process\Governance\DaemonTick;
 use App\Enums\Procurement\Process\Core\OutboxKind;
+use App\Enums\Procurement\Process\Delivery\OutboxFailure;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Enums\Procurement\Process\Projection\ProjectionApplyStatus;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
@@ -65,7 +67,7 @@ final class ProjectorDaemon implements ProcessDaemon
                 $boundary->assertClean();
             } catch (\Throwable $failure) {
                 $boundary->restore();
-                $code = $failure instanceof DaemonStopRequested ? 'project_stopped' : OutboxDelivery::PROJECTION_APPLY_FAILED;
+                $code = $failure instanceof DaemonStopRequested ? OutboxFailure::ProjectStopped->value : OutboxDelivery::PROJECTION_APPLY_FAILED;
                 $this->delivery->release($this->kind(), array_slice($messages, $index), $code);
 
                 throw $failure;
@@ -92,7 +94,7 @@ final class ProjectorDaemon implements ProcessDaemon
         try {
             $eventId = $this->codec->decodeProjection($message->payload);
         } catch (\InvalidArgumentException) {
-            $this->delivery->reject($message, 'payload_invalid');
+            $this->delivery->reject($message, OutboxQuarantineCode::PAYLOAD_INVALID);
 
             return false;
         }
@@ -108,7 +110,7 @@ final class ProjectorDaemon implements ProcessDaemon
                 failure: $failure,
                 context: ['message_id' => $message->messageId->value, 'attempts' => $message->attempts],
             );
-            $this->delivery->reject($message, 'apply_failed', $eventId);
+            $this->delivery->reject($message, OutboxQuarantineCode::APPLY_FAILED, $eventId);
 
             return false;
         }
@@ -128,7 +130,7 @@ final class ProjectorDaemon implements ProcessDaemon
             return false;
         }
         if ($deferred) {
-            $this->outbox->defer($message, 'projection_maintenance', $this->projection->maintenanceDeferSeconds);
+            $this->outbox->defer($message, OutboxFailure::ProjectionMaintenance->value, $this->projection->maintenanceDeferSeconds);
 
             return false;
         }

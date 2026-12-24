@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Cleanup;
 
 use App\Enums\Cleanup\CleanupHandlerKey;
+use App\Enums\Cleanup\CleanupReason;
 use App\Repositories\Procurement\Process\Infrastructure\ProcessTransactionTimeoutRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Storage\PartitionRepository;
@@ -39,7 +40,7 @@ final readonly class OutboxCleanup
             }
             $remaining = $context->budget?->remainingMs() ?? 50000;
             if ($remaining < max(101, $reserveMs)) {
-                return new CleanupResult(reason: 'partial_budget');
+                return CleanupResult::skippedFor(CleanupReason::PartialBudget);
             }
             $this->boundTimeouts($remaining);
 

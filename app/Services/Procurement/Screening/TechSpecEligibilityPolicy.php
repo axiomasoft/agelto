@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Screening;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
@@ -221,7 +222,7 @@ final readonly class TechSpecEligibilityPolicy
             pageCount: max(1, $metrics->pageCount),
             isScanned: false,
             expectedPrefixReuses: 1,
-            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+            spendScopeKey: DocumentSpendScope::forVersion($run->documentVersionId)->value,
         );
     }
 

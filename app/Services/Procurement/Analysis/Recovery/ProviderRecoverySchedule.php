@@ -8,8 +8,15 @@ use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Llm\BudgetReservationState;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\ProviderReceiptState;
+use App\Enums\Llm\ProviderRequestState;
+use App\Enums\Procurement\Process\Core\RecoveryNamespace;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
+use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryState;
 use App\Enums\Procurement\Process\Outcomes\RecoveryOutcome;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
@@ -17,6 +24,7 @@ use App\Repositories\Procurement\Process\Projection\RecoveryQueryRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Support\LockedPrefix;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
+use ControLlm\Domain\Enums\ReceiptOutcome;
 use ControLlm\Errors\ReceiptUnavailable;
 use Illuminate\Support\Facades\DB;
 
@@ -57,22 +65,28 @@ final readonly class ProviderRecoverySchedule
         $joins = self::JOINS;
         $missing = self::missingPredicate();
         $hash = self::EVIDENCE;
+        $recoveryCold = ProviderRecoveryState::Cold->value;
+        $blockedProviderResultUnknown = BlockedReason::ProviderResultUnknown->value;
+        $workBlocked = WorkState::Blocked->value;
+        $recoveryNamespacePlan = RecoveryNamespace::ProviderRecoveryPlan->value;
+        $recoveryNamespace = RecoveryNamespace::ProviderRecovery->value;
+        $missingLinkageReason = MissingLinkage::REASON;
         $rows = LedgerRow::all(<<<SQL
             WITH candidates AS (
                 SELECT w.id, w.provider_recovery_due_at, s.payload,
-                    CASE WHEN s.payload->>'reason_code'='missing_linkage'
+                    CASE WHEN s.payload->>'reason_code'='{$missingLinkageReason}'
                         AND (s.payload->>'resolver_version')::int=?
                         AND {$missing} AND s.payload->>'evidence_hash'={$hash}
                     THEN (s.payload->>'next_check_at')::timestamptz END AS scheduled
                 FROM prc_process_work w
-                LEFT JOIN prc_work_runtime_states s ON s.work_id=w.id AND s.namespace='provider_recovery'
-                    AND s.state_key=w.checkpoint->'provider_recovery_plan'->>'physical_call_id'
+                LEFT JOIN prc_work_runtime_states s ON s.work_id=w.id AND s.namespace='{$recoveryNamespace}'
+                    AND s.state_key=w.checkpoint->'{$recoveryNamespacePlan}'->>'physical_call_id'
                 {$joins}
-                WHERE w.state='blocked' AND w.reason_code='provider_result_unknown'
+                WHERE w.state='{$workBlocked}' AND w.reason_code='{$blockedProviderResultUnknown}'
                     AND w.provider_recovery_due_at<=clock_timestamp()
             ), due AS (
                 SELECT id, coalesce(scheduled,provider_recovery_due_at) AS deadline,
-                    coalesce(scheduled IS NOT NULL AND payload->>'mode'='cold',false) AS cold
+                    coalesce(scheduled IS NOT NULL AND payload->>'mode'='{$recoveryCold}',false) AS cold
                 FROM candidates WHERE scheduled IS NULL OR scheduled<=clock_timestamp()
             ), ranked AS (
                 SELECT *, row_number() OVER (PARTITION BY cold ORDER BY
@@ -104,7 +118,7 @@ final readonly class ProviderRecoverySchedule
         }
         $prefix = $this->authority->lockPrefix($snapshot, skipLockedWork: true);
         if (! $prefix instanceof LockedPrefix || $prefix->group !== null || $prefix->members !== []
-            || $prefix->work->string('state') !== 'blocked' || $prefix->work->int('checkpoint_seq') !== $seq) {
+            || $prefix->work->string('state') !== WorkState::Blocked->value || $prefix->work->int('checkpoint_seq') !== $seq) {
             return false;
         }
         $pinned = $this->queries->pinnedPlan($prefix->work)['plan'] ?? null;
@@ -125,11 +139,12 @@ final readonly class ProviderRecoverySchedule
         $slice = $this->policy->sliceSeconds($snapshot->handler->stage);
         $policy = new MissingLinkage($row->int('stable') + 1, $row->int('age'),
             max(900, 2 * $slice));
-        $mode = $policy->cold() ? 'cold' : 'active';
+        $mode = $policy->cold() ? ProviderRecoveryState::Cold->value : ProviderRecoveryState::Active->value;
         $id = $snapshot->workId->value->value;
-        DB::statement(<<<'SQL'
+        $recoveryNamespace = RecoveryNamespace::ProviderRecovery->value;
+        DB::statement(<<<SQL
             INSERT INTO prc_work_runtime_states(work_id,namespace,state_key,payload,created_at,updated_at)
-            VALUES (?,'provider_recovery',?,jsonb_build_object(
+            VALUES (?,'{$recoveryNamespace}',?,jsonb_build_object(
                 'first_unknown_at',?::timestamptz,'first_unknown_estimated',?::boolean,
                 'observed_at',?::timestamptz,'last_progress_at',?::timestamptz,
                 'last_checked_at',clock_timestamp(),'resolver_version',?::int,
@@ -155,11 +170,13 @@ final readonly class ProviderRecoverySchedule
     {
         $physical = $plan->physicalCallId->value;
         if ($outcome === RecoveryOutcome::Recovered) {
-            DB::update(<<<'SQL'
+            $recoveryLost = ProviderRecoveryState::Lost->value;
+            $recoveryNamespace = RecoveryNamespace::ProviderRecovery->value;
+            DB::update(<<<SQL
                 UPDATE prc_work_runtime_states SET payload=payload || jsonb_build_object(
                     'mode','resolved','next_check_at',NULL,'last_progress_at',clock_timestamp()),
                     updated_at=clock_timestamp()
-                WHERE work_id=? AND namespace='provider_recovery' AND state_key=? AND payload->>'mode'<>'lost'
+                WHERE work_id=? AND namespace='{$recoveryNamespace}' AND state_key=? AND payload->>'mode'<>'{$recoveryLost}'
                 SQL, [$work->value->value, $physical]);
 
             return;
@@ -168,12 +185,17 @@ final readonly class ProviderRecoverySchedule
             return;
         }
         // Never change a newer plan or a concurrently closed call, even when inspection failed.
-        $owner = LedgerRow::one(<<<'SQL'
+        $blockedProviderResultUnknown = BlockedReason::ProviderResultUnknown->value;
+        $workBlocked = WorkState::Blocked->value;
+        $recoveryNamespacePlan = RecoveryNamespace::ProviderRecoveryPlan->value;
+        $workSuperseded = WorkState::Superseded->value;
+        $workCancelled = WorkState::Cancelled->value;
+        $owner = LedgerRow::one(<<<SQL
             SELECT w.id FROM prc_process_work w JOIN prc_analysis_llm_requests m ON m.work_id=w.id
-            WHERE w.id=? AND w.checkpoint_seq=? AND w.state IN ('blocked','cancelled','superseded')
+            WHERE w.id=? AND w.checkpoint_seq=? AND w.state IN ('{$workBlocked}','{$workCancelled}','{$workSuperseded}')
                 AND m.recovery_active AND m.physical_call_id=?
-                AND w.checkpoint->'provider_recovery_plan'->>'physical_call_id'=m.physical_call_id::text
-                AND (w.state<>'blocked' OR w.reason_code='provider_result_unknown')
+                AND w.checkpoint->'{$recoveryNamespacePlan}'->>'physical_call_id'=m.physical_call_id::text
+                AND (w.state<>'{$workBlocked}' OR w.reason_code='{$blockedProviderResultUnknown}')
             FOR NO KEY UPDATE OF w SKIP LOCKED
             SQL, [$work->value->value, $seq, $physical]);
         if ($owner === null) {
@@ -184,11 +206,14 @@ final readonly class ProviderRecoverySchedule
             $joins = self::JOINS;
             $missing = self::missingPredicate();
             $hash = self::EVIDENCE;
+            $missingLinkageReason = MissingLinkage::REASON;
+            $recoveryNamespace = RecoveryNamespace::ProviderRecovery->value;
+            $recoveryActive = ProviderRecoveryState::Active->value;
             DB::update(<<<SQL
                 UPDATE prc_work_runtime_states s SET payload=payload || jsonb_build_object(
-                    'mode','active','reason_code','evidence_changed','checks_since_progress',0,
+                    'mode','{$recoveryActive}','reason_code','evidence_changed','checks_since_progress',0,
                     'last_progress_at',clock_timestamp()),updated_at=clock_timestamp()
-                WHERE work_id=? AND namespace='provider_recovery' AND state_key=? AND payload->>'reason_code'='missing_linkage'
+                WHERE work_id=? AND namespace='{$recoveryNamespace}' AND state_key=? AND payload->>'reason_code'='{$missingLinkageReason}'
                     AND NOT EXISTS (SELECT FROM prc_process_work w {$joins}
                         WHERE w.id=s.work_id AND {$missing} AND s.payload->>'evidence_hash'={$hash})
                 SQL, [$work->value->value, $physical]);
@@ -198,9 +223,11 @@ final readonly class ProviderRecoverySchedule
         $cause = $failure->getPrevious();
         $reason = $cause instanceof ReceiptUnavailable && $cause->getMessage() === 'Pinned receipt object missing.'
             ? 'payload_lost' : 'inspect_failed';
-        DB::statement(<<<'SQL'
+        $recoveryActive = ProviderRecoveryState::Active->value;
+        $recoveryNamespace = RecoveryNamespace::ProviderRecovery->value;
+        DB::statement(<<<SQL
             INSERT INTO prc_work_runtime_states(work_id,namespace,state_key,payload,created_at,updated_at)
-            VALUES (?,'provider_recovery',?,jsonb_build_object('mode','active','reason_code',?::text,
+            VALUES (?,'{$recoveryNamespace}',?,jsonb_build_object('mode','{$recoveryActive}','reason_code',?::text,
                 'last_checked_at',clock_timestamp()),clock_timestamp(),clock_timestamp())
             ON CONFLICT(work_id,namespace,state_key) DO UPDATE SET
                 payload=prc_work_runtime_states.payload || excluded.payload,updated_at=clock_timestamp()
@@ -213,23 +240,28 @@ final readonly class ProviderRecoverySchedule
         $missing = self::missingPredicate();
         $hash = self::EVIDENCE;
 
+        $missingLinkageReason = MissingLinkage::REASON;
+        $blockedProviderResultUnknown = BlockedReason::ProviderResultUnknown->value;
+        $workBlocked = WorkState::Blocked->value;
+        $recoveryNamespace = RecoveryNamespace::ProviderRecovery->value;
+
         return LedgerRow::one(<<<SQL
             WITH facts AS (
                 SELECT s.payload AS p, {$hash} AS hash, c.send_claimed_at, t.occurred_at,
                     clock_timestamp() AS checked
                 FROM prc_process_work w
                 {$joins}
-                LEFT JOIN prc_work_runtime_states s ON s.work_id=w.id AND s.namespace='provider_recovery'
+                LEFT JOIN prc_work_runtime_states s ON s.work_id=w.id AND s.namespace='{$recoveryNamespace}'
                     AND s.state_key=c.physical_call_id::text
                 LEFT JOIN prc_process_transitions t ON t.work_id=w.id AND t.entity_seq=w.transition_seq
-                    AND t.reason_code='provider_result_unknown' AND t.occurred_at>=c.send_claimed_at
+                    AND t.reason_code='{$blockedProviderResultUnknown}' AND t.occurred_at>=c.send_claimed_at
                 WHERE w.id=? AND c.physical_call_id=? AND q.logical_request_id=? AND q.request_epoch=?
-                    AND w.state='blocked' AND w.reason_code='provider_result_unknown'
+                    AND w.state='{$workBlocked}' AND w.reason_code='{$blockedProviderResultUnknown}'
                     AND w.provider_recovery_due_at<=clock_timestamp() AND {$missing}
             ), observation AS (
                 SELECT *, coalesce((p->>'observed_at')::timestamptz,occurred_at,checked) AS observed,
                     coalesce(p->>'evidence_hash'=hash AND (p->>'resolver_version')::int=?
-                        AND p->>'reason_code'='missing_linkage',false) AS unchanged FROM facts
+                        AND p->>'reason_code'='{$missingLinkageReason}',false) AS unchanged FROM facts
             )
             SELECT hash,coalesce((p->>'first_unknown_at')::timestamptz,occurred_at,send_claimed_at)::text AS first_unknown,
                 coalesce((p->>'first_unknown_estimated')::boolean,occurred_at IS NULL) AS estimated,
@@ -247,19 +279,26 @@ final readonly class ProviderRecoverySchedule
     private static function missingPredicate(): string
     {
         $agentHub = BuiltinProvider::AgentHub->value;
+        $recoveryPlan = RecoveryNamespace::ProviderRecoveryPlan->value;
+        $outcomeUnknown = ReceiptOutcome::Unknown->value;
+        $receiptUnknown = ProviderReceiptState::Unknown->value;
+        $requestUnknown = ProviderRequestState::Unknown->value;
+        $abandoned = ProviderRequestState::AbandonedUnknown->value;
+        $settled = BudgetReservationState::Settled->value;
+        $released = BudgetReservationState::Released->value;
 
         return <<<SQL
             m.recovery_active AND m.expected_input_hash=w.input_hash
-            AND m.physical_call_id::text=w.checkpoint->'provider_recovery_plan'->>'physical_call_id'
+            AND m.physical_call_id::text=w.checkpoint->'{$recoveryPlan}'->>'physical_call_id'
             AND c.logical_request_id=m.logical_request_id AND c.owner_attempt_id=m.attempt_id
             AND c.request_epoch=q.request_epoch AND m.recipe_hash=q.recipe_hash
-            AND c.send_claimed_at IS NOT NULL AND c.outcome='unknown'
-            AND c.receipt_state='unknown' AND c.receipt_hash IS NULL
-            AND q.state IN ('unknown','abandoned_unknown') AND q.idempotency_key IS NULL
+            AND c.send_claimed_at IS NOT NULL AND c.outcome='{$outcomeUnknown}'
+            AND c.receipt_state='{$receiptUnknown}' AND c.receipt_hash IS NULL
+            AND q.state IN ('{$requestUnknown}','{$abandoned}') AND q.idempotency_key IS NULL
             AND q.consumer_correlation_id=w.id::text
             AND q.context_json->>'provider'<>'{$agentHub}'
             AND a.physical_call_id IS NULL AND i.physical_call_id IS NULL
-            AND b.state IN ('settled','released')
+            AND b.state IN ('{$settled}','{$released}')
             AND (b.upper_bound=0 OR b.settled_amount>0 OR c.cost_actual=0)
             SQL;
     }

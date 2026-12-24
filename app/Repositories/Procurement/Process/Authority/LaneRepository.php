@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Authority\LaneLoad;
 use App\Dto\Procurement\Process\Authority\LanePolicy;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
 use App\Models\Procurement\Process\Lane;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -81,7 +82,7 @@ final readonly class LaneRepository
             foreach (LedgerRow::all(
                 "SELECT lane_id,
                         count(*) AS outstanding,
-                        count(*) FILTER (WHERE state = 'running') AS running
+                        count(*) FILTER (WHERE state = '".AdmissionGroupState::Running->value."') AS running
                  FROM prc_process_reservations
                  WHERE lane_id IN ({$idPlaceholders})
                  GROUP BY lane_id",

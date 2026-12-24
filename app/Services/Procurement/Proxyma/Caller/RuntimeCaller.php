@@ -11,6 +11,7 @@ use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
+use App\Enums\Procurement\Proxy\AdmissionReason;
 use App\Repositories\Procurement\Proxy\CallerOwnershipRepository;
 use App\Services\Procurement\Network\NetworkOwnerFence;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -63,7 +64,7 @@ final class RuntimeCaller
         $source = $this->records->source($plan->targetId->value);
         if ($source === null || (! is_int($source->platform_id) && $source->platform_id !== null)
             || (! is_string($source->provider_key) && $source->provider_key !== null)) {
-            throw new AdmissionRejected('owner_lost');
+            throw new AdmissionRejected(AdmissionReason::OwnerLost->value);
         }
         $provider = $source->provider_key === null ? null : new ProviderKey($source->provider_key);
         $lease = $execution->lease();
@@ -72,19 +73,19 @@ final class RuntimeCaller
             $state = $this->owners->lock($lease, $snapshot, $provider, $allowPausedOwner);
             if ($state instanceof TransportBlocked) {
                 throw new AdmissionRejected(match ($state->reason) {
-                    NetworkBlockedReason::Paused => 'owner_paused',
-                    NetworkBlockedReason::AdapterHeld => 'handler_hold',
-                    NetworkBlockedReason::ConfigurationHold => 'configuration_hold',
-                    NetworkBlockedReason::PolicyReview => 'policy_review',
-                    NetworkBlockedReason::UrlPolicyDenied => 'url_policy_denied',
-                    NetworkBlockedReason::TargetRetired => 'target_retired',
-                    NetworkBlockedReason::CredentialHold => 'credential_hold',
-                    NetworkBlockedReason::OwnerLost => 'owner_lost',
+                    NetworkBlockedReason::Paused => AdmissionReason::OwnerPaused->value,
+                    NetworkBlockedReason::AdapterHeld => AdmissionReason::HandlerHold->value,
+                    NetworkBlockedReason::ConfigurationHold => AdmissionReason::ConfigurationHold->value,
+                    NetworkBlockedReason::PolicyReview => AdmissionReason::PolicyReview->value,
+                    NetworkBlockedReason::UrlPolicyDenied => AdmissionReason::UrlPolicyDenied->value,
+                    NetworkBlockedReason::TargetRetired => AdmissionReason::TargetRetired->value,
+                    NetworkBlockedReason::CredentialHold => AdmissionReason::CredentialHold->value,
+                    NetworkBlockedReason::OwnerLost => AdmissionReason::OwnerLost->value,
                 });
             }
             if ($state->platformId !== $source->platform_id
                 || $state->providerKey?->value !== $source->provider_key) {
-                throw new AdmissionRejected('owner_lost');
+                throw new AdmissionRejected(AdmissionReason::OwnerLost->value);
             }
 
             return $state;

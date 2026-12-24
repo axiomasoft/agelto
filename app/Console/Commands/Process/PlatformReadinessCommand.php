@@ -10,9 +10,12 @@ use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Network\Outcome\TransportDeferred;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
+use App\Enums\Procurement\Network\OutboundCallerCode;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Repositories\Procurement\Platform\PlatformCatalogRepository;
 use App\Services\Procurement\Health\PlatformCertificateCheck;
@@ -85,11 +88,11 @@ final class PlatformReadinessCommand extends Command
             $id = new ProcessUuid($snapshot->string('id'));
             $members = $profiles->profile($id);
             $platform = app(PlatformCatalogRepository::class)->requireCode($code->value);
-            $result = $outbound->execute(callerCode: 'platform.readiness', platformId: $platform->id,
+            $result = $outbound->execute(callerCode: OutboundCallerCode::PlatformReadiness->value, platformId: $platform->id,
                 providerKey: null, targetKey: $endpoint->targetKey, profileCode: $endpoint->profile->code,
                 url: new SafeUrl($endpoint->url), trafficClass: TrafficClass::Diagnostic,
                 routePolicy: new ProfileBindings(array_values($members->bindings), $id, directOnly: true),
-                controls: ['system', 'monitoring'], deadlineSeconds: 90, sendLimit: 1, probeOnly: true);
+                controls: [ScopeKind::System->value, ControlScopeKey::MONITORING], deadlineSeconds: 90, sendLimit: 1, probeOnly: true);
             if (! $result instanceof TransportSucceeded) {
                 $reason = ($result instanceof TransportBlocked || $result instanceof TransportDeferred)
                     ? $result->reason->value

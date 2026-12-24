@@ -7,6 +7,7 @@ namespace App\Services\Cleanup\Handlers;
 use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\BlobRetentionCandidate;
 use App\Enums\Cleanup\CleanupHandlerKey;
+use App\Enums\Cleanup\CleanupReason;
 use App\Enums\Procurement\Document\RetentionMode;
 use App\Repositories\Cleanup\BlobSweep;
 use App\Repositories\Procurement\Document\ArtifactGcRepository;
@@ -32,7 +33,7 @@ final readonly class DocumentBlobs implements CleanupHandler
     public function run(CleanupContext $context): CleanupResult
     {
         if (! $context->dryRun && ! Config::boolean('documents.retention.enabled')) {
-            return new CleanupResult(reason: 'storage_disabled');
+            return CleanupResult::skippedFor(CleanupReason::StorageDisabled);
         }
 
         return $this->sweep(RetentionMode::from(Config::string('documents.retention.policy')), $context->ttlHours, min(100, $context->limit), ! $context->dryRun, $context->budget);

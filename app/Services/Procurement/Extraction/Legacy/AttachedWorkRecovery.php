@@ -21,6 +21,11 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptEvent;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptOutcome;
+use App\Enums\Procurement\Ai\Execution\EscalatedPurpose;
+use App\Enums\Procurement\Ai\Execution\FailoverScope;
+use App\Enums\Procurement\Ai\Execution\UploadEscalationMode;
 use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
@@ -88,12 +93,12 @@ final readonly class AttachedWorkRecovery implements StageHandler
         $sourceHash = null;
         $saved = $lease->checkpoint?->stageProgress;
         $workScope = match (true) {
-            $saved instanceof AttachedDocumentUpload && $saved->escalationMode === 'second_opinion' => 'extraction_second_opinion',
-            $saved instanceof AttachedDocumentUpload && $saved->escalationMode === 'repair_escalated' => 'extraction_repair',
+            $saved instanceof AttachedDocumentUpload && $saved->escalationMode === UploadEscalationMode::SecondOpinion->value => FailoverScope::ExtractionSecondOpinion->value,
+            $saved instanceof AttachedDocumentUpload && $saved->escalationMode === UploadEscalationMode::RepairEscalated->value => FailoverScope::ExtractionRepair->value,
             default => null,
         };
         $purpose = match (true) {
-            $workScope === 'extraction_second_opinion' => 'extraction:second_opinion',
+            $workScope === FailoverScope::ExtractionSecondOpinion->value => EscalatedPurpose::ExtractionSecondOpinion->value,
             $input->repairKey !== null || ($saved instanceof AttachedDocumentUpload && $saved->reaskCount > 0) => TaskPurpose::Repair->value,
             default => TaskPurpose::AttachedFull->value,
         };
@@ -115,12 +120,12 @@ final readonly class AttachedWorkRecovery implements StageHandler
                         attemptId: $lease->attemptId->value,
                         stage: $lease->stage->value,
                         purpose: $purpose,
-                        outcome: 'blocked',
+                        outcome: AnalysisAttemptOutcome::Blocked->value,
                         llmContext: $llmContext,
                         errorCode: BlockedReason::InvalidRecipeConfiguration->value,
                         errorSummary: 'Attached document extraction recipe/provider configuration invalid',
                         failoverHop: $requests->failoverState($lease->workId, $workScope)['hop_count'] ?? 0,
-                        event: 'stage_blocked',
+                        event: AnalysisAttemptEvent::StageBlocked->value,
                     );
                 }
 
@@ -138,12 +143,12 @@ final readonly class AttachedWorkRecovery implements StageHandler
                     attemptId: $lease->attemptId->value,
                     stage: $lease->stage->value,
                     purpose: $purpose,
-                    outcome: 'blocked',
+                    outcome: AnalysisAttemptOutcome::Blocked->value,
                     llmContext: $llmContext,
                     errorCode: BlockedReason::InvalidRecipeConfiguration->value,
                     errorSummary: 'Missing attached_schema/attached_system/attached_user in pinned context',
                     failoverHop: $requests->failoverState($lease->workId, $workScope)['hop_count'] ?? 0,
-                    event: 'stage_blocked',
+                    event: AnalysisAttemptEvent::StageBlocked->value,
                 );
 
                 return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
@@ -244,7 +249,7 @@ final readonly class AttachedWorkRecovery implements StageHandler
             if ($declined !== null) {
                 return new StageSucceeded($declined);
             }
-            $isPendingSecondOpinion = $progress instanceof AttachedDocumentUpload && $progress->escalationMode === 'second_opinion';
+            $isPendingSecondOpinion = $progress instanceof AttachedDocumentUpload && $progress->escalationMode === UploadEscalationMode::SecondOpinion->value;
             $isNonDeferredFailure = $failure instanceof OperationDenied
                 && (in_array($failure->getMessage(), RepairDeclined::REASONS, true)
                     || ($isPendingSecondOpinion && ! ($this->sendPolicy->fromFailure($failure, $progress) instanceof StageDeferred)));
@@ -306,7 +311,7 @@ final readonly class AttachedWorkRecovery implements StageHandler
             : null;
 
         $reconciledSecondOpinion = null;
-        $isSecondOpinionRun = $progress instanceof AttachedDocumentUpload && $progress->escalationMode === 'second_opinion';
+        $isSecondOpinionRun = $progress instanceof AttachedDocumentUpload && $progress->escalationMode === UploadEscalationMode::SecondOpinion->value;
         $primaryCallId = $isSecondOpinionRun && $progress->previousJobId !== null
             ? $requests->completedCallIdForRemoteJob($run->id, $lease->workId, $progress->previousJobId)
             : null;
@@ -348,13 +353,13 @@ final readonly class AttachedWorkRecovery implements StageHandler
                         attemptId: $lease->attemptId->value,
                         stage: $lease->stage->value,
                         purpose: $purpose,
-                        outcome: $isSecondOpinionRun ? 'failed' : 'blocked',
+                        outcome: $isSecondOpinionRun ? AnalysisAttemptOutcome::Failed->value : AnalysisAttemptOutcome::Blocked->value,
                         llmContext: $receipt->call->context,
                         physicalCallId: $receipt->call->authorization->physicalCallId,
                         remoteJobId: $jobId,
                         errorCode: $reason,
                         errorSummary: 'AgentHubDocumentRead rejected output: '.$reason,
-                        event: 'validation_blocked',
+                        event: AnalysisAttemptEvent::ValidationBlocked->value,
                     );
                     if ($isSecondOpinionRun
                         && $pendingCanonicalJson !== null
@@ -482,13 +487,13 @@ final readonly class AttachedWorkRecovery implements StageHandler
                 attemptId: $lease->attemptId->value,
                 stage: $lease->stage->value,
                 purpose: $purpose,
-                outcome: 'blocked',
+                outcome: AnalysisAttemptOutcome::Blocked->value,
                 llmContext: $receipt->call->context,
                 physicalCallId: $receipt->call->authorization->physicalCallId,
                 remoteJobId: is_string($jobId) ? $jobId : null,
                 errorCode: BlockedReason::AiResponseInvalid->value,
                 errorSummary: $failure->getMessage(),
-                event: 'validation_blocked',
+                event: AnalysisAttemptEvent::ValidationBlocked->value,
             );
 
             return new StageBlocked(BlockedReason::AiResponseInvalid);
@@ -545,11 +550,11 @@ final readonly class AttachedWorkRecovery implements StageHandler
             attemptId: $lease->attemptId->value,
             stage: $lease->stage->value,
             purpose: $purpose,
-            outcome: 'succeeded',
+            outcome: AnalysisAttemptOutcome::Succeeded->value,
             llmContext: $receipt->call->context,
             physicalCallId: $receipt->call->authorization->physicalCallId,
             remoteJobId: $jobId,
-            event: 'stage_succeeded',
+            event: AnalysisAttemptEvent::StageSucceeded->value,
         );
 
         $adoptedPrimary = $reconciledSecondOpinion !== null
@@ -655,7 +660,7 @@ final readonly class AttachedWorkRecovery implements StageHandler
             errorCode: $desc['error_code'],
             errorSummary: $desc['error_summary'],
             failoverHop: $requests?->failoverState($lease->workId)['hop_count'] ?? 0,
-            event: $invalidRecipe ? 'stage_blocked' : 'stage_failure',
+            event: $invalidRecipe ? AnalysisAttemptEvent::StageBlocked->value : AnalysisAttemptEvent::StageFailure->value,
         );
     }
 

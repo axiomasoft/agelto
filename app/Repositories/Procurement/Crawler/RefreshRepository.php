@@ -16,16 +16,19 @@ use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\AccountingRole;
+use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Core\RunWorkRelation;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -62,24 +65,30 @@ final readonly class RefreshRepository
         if ($limit < 1 || $limit > 100) {
             throw new \InvalidArgumentException('Invalid refresh scan bound.');
         }
+        $workSucceeded = WorkState::Succeeded->value;
+        $intentTerminal = IntentState::Terminal->value;
+        $stageDetail = StageCode::Detail->value;
+        $subjectProcurements = SubjectKind::Procurement->value;
+        $stageStatusRefresh = StageCode::StatusRefresh->value;
+        $workStateOpenIntents = WorkStateSql::OPEN_INTENTS;
         $rows = LedgerRow::all("SELECT p.id, due.status_due, due.detail_due
             FROM prc_procurements p
             CROSS JOIN LATERAL (
                 SELECT COALESCE(p.next_status_due_at <= statement_timestamp(), false)
                     AND NOT EXISTS (
                         SELECT 1 FROM prc_operation_intents a
-                        WHERE a.subject_kind = 'prc_procurements' AND a.subject_id = p.id::text
-                          AND a.stage = 'status_refresh' AND a.state IN ('active', 'pending')
+                        WHERE a.subject_kind = '{$subjectProcurements}' AND a.subject_id = p.id::text
+                          AND a.stage = '{$stageStatusRefresh}' AND a.state IN ({$workStateOpenIntents})
                     ) AS status_due,
                     EXISTS (
                         SELECT 1 FROM prc_operation_intents i
-                        WHERE i.subject_kind = 'prc_procurements' AND i.subject_id = p.id::text
-                          AND i.stage = 'detail' AND i.state = 'terminal' AND i.next_due_at <= statement_timestamp()
+                        WHERE i.subject_kind = '{$subjectProcurements}' AND i.subject_id = p.id::text
+                          AND i.stage = '{$stageDetail}' AND i.state = '{$intentTerminal}' AND i.next_due_at <= statement_timestamp()
                     )
                     AND NOT EXISTS (
                         SELECT 1 FROM prc_operation_intents a
-                        WHERE a.subject_kind = 'prc_procurements' AND a.subject_id = p.id::text
-                          AND a.stage = 'detail' AND a.state IN ('active', 'pending')
+                        WHERE a.subject_kind = '{$subjectProcurements}' AND a.subject_id = p.id::text
+                          AND a.stage = '{$stageDetail}' AND a.state IN ({$workStateOpenIntents})
                     ) AS detail_due
             ) due
             WHERE (due.status_due OR due.detail_due)
@@ -87,8 +96,8 @@ final readonly class RefreshRepository
                 SELECT 1 FROM prc_operation_intents tpl
                 JOIN prc_process_work w ON w.intent_id = tpl.id
                 JOIN prc_process_runs r ON r.id = w.origin_run_id
-                WHERE tpl.subject_kind = 'prc_procurements' AND tpl.subject_id = p.id::text
-                  AND tpl.stage = 'detail' AND tpl.state = 'terminal' AND w.state = 'succeeded'
+                WHERE tpl.subject_kind = '{$subjectProcurements}' AND tpl.subject_id = p.id::text
+                  AND tpl.stage = '{$stageDetail}' AND tpl.state = '{$intentTerminal}' AND w.state = '{$workSucceeded}'
             )
             ORDER BY p.id LIMIT ?", [$limit]);
         $works = [];
@@ -109,22 +118,28 @@ final readonly class RefreshRepository
     {
         return $this->transactions->run(function () use ($procurementId, $stage): ?WorkId {
             $p = Procurement::query()->lockForUpdate()->findOrFail($procurementId);
-            if (LedgerRow::one("SELECT id FROM prc_operation_intents WHERE subject_kind='prc_procurements' AND subject_id=?
-                AND stage=? AND state IN ('active','pending') LIMIT 1", [(string) $p->id, $stage->value]) !== null) {
+            $subjectProcurements = SubjectKind::Procurement->value;
+            $workStateOpenIntents = WorkStateSql::OPEN_INTENTS;
+            if (LedgerRow::one("SELECT id FROM prc_operation_intents WHERE subject_kind='{$subjectProcurements}' AND subject_id=?
+                AND stage=? AND state IN ({$workStateOpenIntents}) LIMIT 1", [(string) $p->id, $stage->value]) !== null) {
                 return null;
             }
             // Latest published complete detail pins locator, adapter and both policy dimensions.
+            $workSucceeded = WorkState::Succeeded->value;
+            $intentTerminal = IntentState::Terminal->value;
+            $stageDetail = StageCode::Detail->value;
+            $subjectProcurements = SubjectKind::Procurement->value;
             $template = LedgerRow::one("SELECT w.input_payload::text AS payload, w.cohort_key, i.id,
                     EXISTS (
                         SELECT 1 FROM prc_operation_intents d
-                        WHERE d.subject_kind='prc_procurements' AND d.subject_id=i.subject_id
-                          AND d.stage='detail' AND d.state='terminal' AND d.next_due_at<=clock_timestamp()
+                        WHERE d.subject_kind='{$subjectProcurements}' AND d.subject_id=i.subject_id
+                          AND d.stage='{$stageDetail}' AND d.state='{$intentTerminal}' AND d.next_due_at<=clock_timestamp()
                     ) AS due,
                     r.configuration_snapshot::text AS configuration, r.configuration_schema_version
                 FROM prc_operation_intents i JOIN prc_process_work w ON w.intent_id=i.id
                 JOIN prc_process_runs r ON r.id=w.origin_run_id
-                WHERE i.subject_kind='prc_procurements' AND i.subject_id=? AND i.stage='detail'
-                  AND i.state='terminal' AND w.state='succeeded' ORDER BY i.requested_at DESC,i.id DESC LIMIT 1", [(string) $p->id]);
+                WHERE i.subject_kind='{$subjectProcurements}' AND i.subject_id=? AND i.stage='{$stageDetail}'
+                  AND i.state='{$intentTerminal}' AND w.state='{$workSucceeded}' ORDER BY i.requested_at DESC,i.id DESC LIMIT 1", [(string) $p->id]);
             if ($template === null) {
                 return null;
             }
@@ -152,7 +167,7 @@ final readonly class RefreshRepository
             if ($stage === StageCode::Detail) {
                 $input = new DetailInput($p->id, $intent, $p->head_generation, $semantic, $base->accessPolicyHash, $base->adapterVersion);
                 // Consume this due trigger atomically; the new cycle owns its next due on finish.
-                DB::update("UPDATE prc_operation_intents SET next_due_at=NULL WHERE subject_kind='prc_procurements' AND subject_id=? AND stage='detail' AND state='terminal' AND next_due_at IS NOT NULL", [(string) $p->id]);
+                DB::update("UPDATE prc_operation_intents SET next_due_at=NULL WHERE subject_kind='".SubjectKind::Procurement->value."' AND subject_id=? AND stage='".StageCode::Detail->value."' AND state='".IntentState::Terminal->value."' AND next_due_at IS NOT NULL", [(string) $p->id]);
             } else {
                 $input = new StatusRefreshInput($p->id, $cycle, $semantic, $base->adapterVersion);
                 $seconds = $this->statusSeconds($p);
@@ -196,14 +211,14 @@ final readonly class RefreshRepository
             projectionMessageId: ListingStoreRepository::id('work-project:'.$intent->value),
         ));
         $this->works->linkRun($run, $work, RunWorkRelation::Created, AccountingRole::Required);
-        DB::update("UPDATE prc_process_runs SET discovery_outcome='complete', discovery_closed_at=clock_timestamp(),transition_seq=2 WHERE id=?", [$run->value]);
+        DB::update("UPDATE prc_process_runs SET discovery_outcome='".DiscoveryOutcome::Complete->value."', discovery_closed_at=clock_timestamp(),transition_seq=2 WHERE id=?", [$run->value]);
         $this->transitions->recordRun(new TransitionData(
             eventId: ListingStoreRepository::id('close-event:'.$intent->value),
             projectionMessageId: ListingStoreRepository::id('close-project:'.$intent->value),
             entityId: $run,
             entitySeq: 2,
-            previousState: 'collecting',
-            newState: 'complete',
+            previousState: DiscoveryOutcome::Collecting->value,
+            newState: DiscoveryOutcome::Complete->value,
             reasonCode: null,
             actor: ActorKind::System,
         ));

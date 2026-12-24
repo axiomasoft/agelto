@@ -5,19 +5,29 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Process\Projection;
 
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
+use App\Dto\Procurement\Process\Authority\CohortKey;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Dto\Procurement\Process\Governance\WorkStateCount;
 use App\Dto\Procurement\Process\Primitives\DbInstant;
 use App\Dto\Procurement\Process\Projection\MetricMeasurement;
 use App\Dto\Procurement\Process\Projection\PlatformMetricsSnapshot;
+use App\Enums\Procurement\Crawler\ListingProofOutcome;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ControlMode;
+use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\ClaimStatus;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Projection\MeasurementState;
+use App\Enums\Procurement\Process\Projection\ProjectorKey;
+use App\Enums\Procurement\Process\Projection\TransitionEntityKind;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Projection\ProjectionRegistry;
@@ -66,7 +76,7 @@ final readonly class PlatformMetricsReadRepository
             }
         }
         $through = $gap ? null : $through;
-        $projection = $this->projections->activeSnapshot('work_transitions');
+        $projection = $this->projections->activeSnapshot(ProjectorKey::WorkTransitions->value);
         $state = $projection->state;
         $lag = $this->projectionLag($platform);
         $matching = [];
@@ -79,12 +89,12 @@ final readonly class PlatformMetricsReadRepository
         $modes = $this->controlModes($platform);
         $paused = array_keys(array_filter($modes, static fn (ControlMode $mode): bool => $mode === ControlMode::Paused));
         $requiredKeys = [
-            'system',
-            'acquisition',
-            'acquisition:stage:listing',
-            'acquisition:stage:detail',
-            'acquisition:stage:status_refresh',
-            'acquisition:platform:'.$platform->value,
+            ScopeKind::System->value,
+            ScopeKind::Acquisition->value,
+            ControlScopeKey::stage(StageCode::Listing)->value,
+            ControlScopeKey::stage(StageCode::Detail)->value,
+            ControlScopeKey::stage(StageCode::StatusRefresh)->value,
+            ControlScopeKey::platform(ScopeKind::Acquisition, $platform->value)->value,
         ];
         $allRequiredPresent = true;
         foreach ($requiredKeys as $requiredKey) {
@@ -106,7 +116,7 @@ final readonly class PlatformMetricsReadRepository
                 : new MetricMeasurement(MeasurementState::Known, $partitions->int('complete') / $closed),
             $closed, $partitions->int('collecting'),
             $state === null ? new MetricMeasurement(MeasurementState::Unknown, null, 'projection_unavailable')
-                : ($state->catalogHash->hex !== $this->registry->catalogHash($this->registry->get('work_transitions'))->hex
+                : ($state->catalogHash->hex !== $this->registry->catalogHash($this->registry->get(ProjectorKey::WorkTransitions->value))->hex
                     ? new MetricMeasurement(MeasurementState::Unknown, null, 'catalog_mismatch')
                     : new MetricMeasurement(MeasurementState::Known, $lag)),
             $state, $matching, $paused, $this->workCounts($platform),
@@ -123,10 +133,14 @@ final readonly class PlatformMetricsReadRepository
      */
     private function coverage(PlatformCode $platform): array
     {
+        $proofIncomplete = ListingProofOutcome::Incomplete->value;
+        $proofObserved = ListingProofOutcome::Observed->value;
+        $proofComplete = ListingProofOutcome::Complete->value;
+
         return LedgerRow::all("SELECT b.partition_payload->>'streamKey' AS stream,
                 b.partition_payload->>'windowStart' AS start, b.partition_payload->>'windowEnd' AS finish,
-                bool_and(b.terminal_proof IS NOT NULL) AND bool_or(b.terminal_proof->>'outcome'='complete') AND
-                  NOT bool_or(COALESCE(b.terminal_proof->>'outcome' IN ('observed','incomplete'),true)) AS complete
+                bool_and(b.terminal_proof IS NOT NULL) AND bool_or(b.terminal_proof->>'outcome'='{$proofComplete}') AND
+                  NOT bool_or(COALESCE(b.terminal_proof->>'outcome' IN ('{$proofObserved}','{$proofIncomplete}'),true)) AS complete
             FROM prc_crawl_blocks b JOIN prc_crawl_runs c ON c.id=b.crawl_run_id
             JOIN prc_registries r ON r.id=(b.partition_payload->>'registryId')::bigint
             JOIN prc_platforms p ON p.id=r.platform_id
@@ -138,31 +152,38 @@ final readonly class PlatformMetricsReadRepository
     private function partitions(PlatformCode $platform): LedgerRow
     {
         // Only the terminal leaf proof counts: page/pass/split are traversal, not closed partitions.
+        $workSucceeded = WorkState::Succeeded->value;
+        $proofComplete = ListingProofOutcome::Complete->value;
+        $proofIncomplete = ListingProofOutcome::Incomplete->value;
+
         return LedgerRow::one("SELECT count(DISTINCT b.id) FILTER (WHERE b.terminal_proof IS NULL) AS collecting,
-                count(DISTINCT b.id) FILTER (WHERE b.terminal_proof->>'outcome' IN ('complete','incomplete')
+                count(DISTINCT b.id) FILTER (WHERE b.terminal_proof->>'outcome' IN ('{$proofComplete}','{$proofIncomplete}')
                   AND t.occurred_at>=clock_timestamp()-interval '24 hours'
                   AND (b.partition_payload->>'closesAt')::timestamptz<=clock_timestamp()) AS closed,
-                count(DISTINCT b.id) FILTER (WHERE b.terminal_proof->>'outcome'='complete'
+                count(DISTINCT b.id) FILTER (WHERE b.terminal_proof->>'outcome'='{$proofComplete}'
                   AND t.occurred_at>=clock_timestamp()-interval '24 hours'
                   AND (b.partition_payload->>'closesAt')::timestamptz<=clock_timestamp()) AS complete
             FROM prc_crawl_blocks b
             JOIN prc_registries r ON r.id=(b.partition_payload->>'registryId')::bigint
             JOIN prc_platforms p ON p.id=r.platform_id
             LEFT JOIN prc_process_work w ON w.crawl_block_id=b.id
-            LEFT JOIN prc_process_transitions t ON t.work_id=w.id AND t.new_state='succeeded'
+            LEFT JOIN prc_process_transitions t ON t.work_id=w.id AND t.new_state='{$workSucceeded}'
             WHERE p.code=?", [$platform->value]) ?? throw new \LogicException('Partition aggregate unavailable.');
     }
 
     private function projectionLag(PlatformCode $platform): int
     {
+        $claimStatusCapacityWait = ClaimStatus::CapacityWait->value;
+        $workAdmitted = WorkState::Admitted->value;
+        $entityWork = TransitionEntityKind::Work->value;
         $row = LedgerRow::one("SELECT COALESCE(floor(extract(epoch FROM clock_timestamp()-min(t.occurred_at))),0)::bigint AS lag
             FROM prc_process_transitions t JOIN prc_process_work w ON w.id=t.work_id
             WHERE (w.cohort_key=? OR w.platform_id=(SELECT id FROM prc_platforms WHERE code=?))
-              AND NOT (t.entity_kind = 'work' AND t.previous_state = 'admitted' AND t.new_state = 'admitted' AND t.reason_code = 'capacity_wait')
+              AND NOT (t.entity_kind = '{$entityWork}' AND t.previous_state = '{$workAdmitted}' AND t.new_state = '{$workAdmitted}' AND t.reason_code = '{$claimStatusCapacityWait}')
               AND NOT EXISTS (SELECT 1 FROM prc_process_projection_receipts r
               WHERE r.projector_key='work_transitions' AND r.event_occurred_at=t.occurred_at AND r.event_id=t.event_id)
               AND NOT EXISTS (SELECT 1 FROM prc_process_projection_checkpoints cp
-              WHERE cp.projector_key='work_transitions' AND t.occurred_at < cp.covered_until)", ['platform:'.$platform->value, $platform->value]);
+              WHERE cp.projector_key='work_transitions' AND t.occurred_at < cp.covered_until)", [CohortKey::platform($platform->value), $platform->value]);
 
         return max(0, $row?->int('lag') ?? 0);
     }
@@ -170,45 +191,54 @@ final readonly class PlatformMetricsReadRepository
     /** @return list<WorkStateCount> */
     private function workCounts(PlatformCode $platform): array
     {
+        $workStateOutstanding = WorkStateSql::OUTSTANDING;
+
         return array_map(static fn (LedgerRow $row): WorkStateCount => new WorkStateCount(
             StageCode::from($row->string('stage')), WorkState::from($row->string('state')),
             DeferralReason::tryFrom($row->nullableString('reason_code') ?? '')
                 ?? BlockedReason::tryFrom($row->nullableString('reason_code') ?? ''), $row->int('n'),
         ), LedgerRow::all("SELECT stage, state, reason_code, count(*) AS n FROM prc_process_work
             WHERE (cohort_key=? OR platform_id=(SELECT id FROM prc_platforms WHERE code=?))
-              AND state IN ('ready','admitted','running','deferred','blocked')
-            GROUP BY stage, state, reason_code ORDER BY stage::text, state::text, reason_code", ['platform:'.$platform->value, $platform->value]));
+              AND state IN ({$workStateOutstanding})
+            GROUP BY stage, state, reason_code ORDER BY stage::text, state::text, reason_code", [CohortKey::platform($platform->value), $platform->value]));
     }
 
     private function dueLag(PlatformCode $platform, StageCode $stage): MetricMeasurement
     {
         $keys = array_map(static fn (ScopeDefinition $scope): string => $scope->key,
-            $this->policy->workScopes($stage, 'platform:'.$platform->value));
+            $this->policy->workScopes($stage, CohortKey::platform($platform->value)));
         $platformId = $this->platformId($platform);
         if ($platformId !== null) {
-            $keys[] = 'acquisition:platform:'.$platformId;
+            $keys[] = ControlScopeKey::platform(ScopeKind::Acquisition, $platformId)->value;
             $keys = array_values(array_unique($keys));
         }
-        $paused = LedgerRow::one("SELECT EXISTS(SELECT 1 FROM prc_control_scopes WHERE desired_mode='paused'
+        $paused = LedgerRow::one("SELECT EXISTS(SELECT 1 FROM prc_control_scopes WHERE desired_mode='".ControlMode::Paused->value."'
             AND scope_key IN (".LedgerRow::placeholders(count($keys)).')) AS paused', $keys);
         if ($paused?->bool('paused')) {
             return new MetricMeasurement(MeasurementState::NotApplicable, null, 'paused');
         }
         // Status cadence belongs to the subject. Detail combines pending intent cadence and ready work age.
+        $stageStatusRefresh = StageCode::StatusRefresh->value;
+        $workRunning = WorkState::Running->value;
+        $workAdmitted = WorkState::Admitted->value;
+        $workReady = WorkState::Ready->value;
+        $stageDetail = StageCode::Detail->value;
+        $intentTerminal = IntentState::Terminal->value;
+        $subjectProcurements = SubjectKind::Procurement->value;
         $due = $stage === StageCode::StatusRefresh
             ? "SELECT p.next_status_due_at AS due FROM prc_procurements p JOIN prc_platforms platform ON platform.id=p.platform_id
                 WHERE platform.code=? AND p.next_status_due_at IS NOT NULL AND NOT EXISTS
-                (SELECT 1 FROM prc_process_work w WHERE w.procurement_id=p.id AND w.stage='status_refresh' AND w.state='blocked')"
+                (SELECT 1 FROM prc_process_work w WHERE w.procurement_id=p.id AND w.stage='{$stageStatusRefresh}' AND w.state='".WorkState::Blocked->value."')"
             : "SELECT i.next_due_at AS due FROM prc_operation_intents i
-                JOIN prc_procurements p ON i.subject_id=p.id::text AND i.subject_kind='prc_procurements'
+                JOIN prc_procurements p ON i.subject_id=p.id::text AND i.subject_kind='{$subjectProcurements}'
                 JOIN prc_platforms platform ON platform.id=p.platform_id
-                WHERE platform.code=? AND i.stage='detail' AND i.state='terminal' AND i.next_due_at IS NOT NULL
+                WHERE platform.code=? AND i.stage='{$stageDetail}' AND i.state='{$intentTerminal}' AND i.next_due_at IS NOT NULL
                 UNION ALL SELECT w.created_at AS due FROM prc_process_work w
                 WHERE (w.cohort_key=? OR w.platform_id=(SELECT id FROM prc_platforms WHERE code=?))
-                  AND w.stage='detail' AND w.state IN ('ready','admitted','running')";
+                  AND w.stage='{$stageDetail}' AND w.state IN ('{$workReady}','{$workAdmitted}','{$workRunning}')";
         $bindings = $stage === StageCode::StatusRefresh
             ? [$platform->value]
-            : [$platform->value, 'platform:'.$platform->value, $platform->value];
+            : [$platform->value, CohortKey::platform($platform->value), $platform->value];
         $row = LedgerRow::one('SELECT floor(extract(epoch FROM clock_timestamp()-min(due)))::bigint AS lag FROM ('.$due.') due', $bindings);
         $lag = $row?->nullableInt('lag');
 
@@ -221,16 +251,16 @@ final readonly class PlatformMetricsReadRepository
     {
         $modes = [];
         $keys = [
-            'system',
-            'acquisition',
-            'acquisition:stage:listing',
-            'acquisition:stage:detail',
-            'acquisition:stage:status_refresh',
-            'acquisition:platform:'.$platform->value,
+            ScopeKind::System->value,
+            ScopeKind::Acquisition->value,
+            ControlScopeKey::stage(StageCode::Listing)->value,
+            ControlScopeKey::stage(StageCode::Detail)->value,
+            ControlScopeKey::stage(StageCode::StatusRefresh)->value,
+            ControlScopeKey::platform(ScopeKind::Acquisition, $platform->value)->value,
         ];
         $platformId = $this->platformId($platform);
         if ($platformId !== null) {
-            $keys[] = 'acquisition:platform:'.$platformId;
+            $keys[] = ControlScopeKey::platform(ScopeKind::Acquisition, $platformId)->value;
         }
         foreach (LedgerRow::all('SELECT scope_key, desired_mode FROM prc_control_scopes
             WHERE scope_key IN ('.LedgerRow::placeholders(count($keys)).') ORDER BY scope_key', $keys) as $row) {

@@ -5,7 +5,17 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Process\Diagnostics;
 
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\ControlMode;
+use App\Enums\Procurement\Process\Governance\HandlerEligibility;
+use App\Enums\Procurement\Process\Governance\IncidentState;
+use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Procurement\Process\Projection\TransitionEntityKind;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Model;
@@ -17,14 +27,14 @@ final readonly class ProcessLedgerReadRepository
 {
     public function openIncidents(): int
     {
-        return DB::table('prc_process_incidents')->where('state', 'open')->count();
+        return DB::table('prc_process_incidents')->where('state', IncidentState::Open->value)->count();
     }
 
     /** @return Collection<int, \stdClass> */
     public function topIncidents(): Collection
     {
         return DB::table('prc_process_incidents')
-            ->where('state', 'open')
+            ->where('state', IncidentState::Open->value)
             ->selectRaw('kind, scope_key, count(*) as total')
             ->groupBy('kind', 'scope_key')
             ->orderByDesc('total')
@@ -36,8 +46,8 @@ final readonly class ProcessLedgerReadRepository
     public function blocked(): int
     {
         return DB::table('prc_process_work')
-            ->where('state', 'blocked')
-            ->whereRaw("reason_code IS DISTINCT FROM 'paused'")
+            ->where('state', WorkState::Blocked->value)
+            ->whereRaw("reason_code IS DISTINCT FROM '".BlockedReason::Paused->value."'")
             ->count();
     }
 
@@ -45,8 +55,8 @@ final readonly class ProcessLedgerReadRepository
     public function topBlocked(): Collection
     {
         return DB::table('prc_process_work')
-            ->where('state', 'blocked')
-            ->whereRaw("reason_code IS DISTINCT FROM 'paused'")
+            ->where('state', WorkState::Blocked->value)
+            ->whereRaw("reason_code IS DISTINCT FROM '".BlockedReason::Paused->value."'")
             ->selectRaw("stage, COALESCE(reason_code, 'unknown') AS reason_code, count(*) AS total")
             ->groupBy('stage', 'reason_code')
             ->orderByDesc('total')
@@ -66,19 +76,19 @@ final readonly class ProcessLedgerReadRepository
     /** @return Collection<int, \stdClass> */
     public function orderedHolds(): Collection
     {
-        return DB::table('prc_process_handler_holds')->where('state', 'held')->orderBy('stage')->get(['stage', 'handler_version']);
+        return DB::table('prc_process_handler_holds')->where('state', HandlerEligibility::Held->value)->orderBy('stage')->get(['stage', 'handler_version']);
     }
 
     /** @return list<string> */
     public function pausedDocumentScopes(PlatformCode $platform): array
     {
         return array_values(DB::table('prc_control_scopes')
-            ->where('desired_mode', 'paused')
+            ->where('desired_mode', ControlMode::Paused->value)
             ->where(static function (Builder $query) use ($platform): void {
-                $query->where('scope_key', 'system')
-                    ->orWhere('scope_key', 'documents')
+                $query->where('scope_key', ScopeKind::System->value)
+                    ->orWhere('scope_key', ScopeKind::Documents->value)
                     ->orWhere('scope_key', 'like', 'documents:stage:%')
-                    ->orWhere('scope_key', 'documents:platform:'.$platform->value);
+                    ->orWhere('scope_key', ControlScopeKey::platform(ScopeKind::Documents, $platform->value)->value);
             })
             ->orderBy('scope_key')
             ->pluck('scope_key')
@@ -89,6 +99,16 @@ final readonly class ProcessLedgerReadRepository
     /** @return list<LedgerRow> */
     public function workByStage(): array
     {
+        $blockedPaused = BlockedReason::Paused->value;
+        $workBlocked = WorkState::Blocked->value;
+        $workDeferred = WorkState::Deferred->value;
+        $workAdmitted = WorkState::Admitted->value;
+        $workReady = WorkState::Ready->value;
+        $deferNoRoute = DeferralReason::NoRoute->value;
+        $deferStorageUnavailable = DeferralReason::StorageUnavailable->value;
+        $deferWaitingRemoteJob = DeferralReason::WaitingRemoteJob->value;
+        $intentPending = IntentState::Pending->value;
+
         return LedgerRow::all("
             WITH observation AS MATERIALIZED (SELECT clock_timestamp() AS measured_at),
             work_flags AS (
@@ -97,25 +117,25 @@ final readonly class ProcessLedgerReadRepository
                     w.cohort_key,
                     (
                         (
-                            w.state IN ('ready', 'admitted')
-                            OR (w.state = 'deferred' AND w.due_at <= observation.measured_at)
+                            w.state IN ('{$workReady}', '{$workAdmitted}')
+                            OR (w.state = '{$workDeferred}' AND w.due_at <= observation.measured_at)
                         )
                         AND NOT EXISTS (
                             SELECT 1 FROM prc_operation_intents i
-                            WHERE i.id = w.intent_id AND i.state = 'pending'
+                            WHERE i.id = w.intent_id AND i.state = '{$intentPending}'
                         )
                     ) AS is_due,
-                    (w.state = 'blocked' AND w.reason_code = 'paused') AS is_paused,
-                    (w.state = 'deferred' AND w.reason_code = 'waiting_remote_job' AND w.due_at > observation.measured_at) AS is_waiting_remote,
-                    (w.state = 'deferred' AND w.reason_code = 'storage_unavailable' AND w.due_at > observation.measured_at) AS is_storage_unavailable,
-                    (w.state = 'deferred' AND w.reason_code = 'no_route' AND w.due_at > observation.measured_at) AS is_no_route,
+                    (w.state = '{$workBlocked}' AND w.reason_code = '{$blockedPaused}') AS is_paused,
+                    (w.state = '{$workDeferred}' AND w.reason_code = '{$deferWaitingRemoteJob}' AND w.due_at > observation.measured_at) AS is_waiting_remote,
+                    (w.state = '{$workDeferred}' AND w.reason_code = '{$deferStorageUnavailable}' AND w.due_at > observation.measured_at) AS is_storage_unavailable,
+                    (w.state = '{$workDeferred}' AND w.reason_code = '{$deferNoRoute}' AND w.due_at > observation.measured_at) AS is_no_route,
                     GREATEST(0, EXTRACT(EPOCH FROM (observation.measured_at - CASE
-                        WHEN w.state = 'deferred' THEN w.due_at
-                        WHEN w.state = 'admitted' THEN w.updated_at
+                        WHEN w.state = '{$workDeferred}' THEN w.due_at
+                        WHEN w.state = '{$workAdmitted}' THEN w.updated_at
                         ELSE LEAST(w.created_at, w.updated_at) END))) AS age_seconds
                 FROM prc_process_work w CROSS JOIN observation
-                WHERE w.state IN ('ready', 'admitted', 'deferred')
-                    OR (w.state = 'blocked' AND w.reason_code = 'paused')
+                WHERE w.state IN ('{$workReady}', '{$workAdmitted}', '{$workDeferred}')
+                    OR (w.state = '{$workBlocked}' AND w.reason_code = '{$blockedPaused}')
             )
             SELECT
                 stage,
@@ -134,13 +154,13 @@ final readonly class ProcessLedgerReadRepository
     /** @return Collection<int, mixed> */
     public function pausedKeys(): Collection
     {
-        return DB::table('prc_control_scopes')->where('desired_mode', 'paused')->pluck('scope_key');
+        return DB::table('prc_control_scopes')->where('desired_mode', ControlMode::Paused->value)->pluck('scope_key');
     }
 
     /** @return Collection<int, \stdClass> */
     public function heldHandlers(): Collection
     {
-        return DB::table('prc_process_handler_holds')->where('state', 'held')->get(['stage', 'handler_version']);
+        return DB::table('prc_process_handler_holds')->where('state', HandlerEligibility::Held->value)->get(['stage', 'handler_version']);
     }
 
     /**
@@ -160,7 +180,7 @@ final readonly class ProcessLedgerReadRepository
             WHERE EXISTS (
                 SELECT 1 FROM prc_process_transitions t
                 JOIN prc_process_work w ON w.id = t.work_id
-                WHERE t.entity_kind = 'work' AND t.new_state = 'succeeded' AND w.stage = limits.key
+                WHERE t.entity_kind = '".TransitionEntityKind::Work->value."' AND t.new_state = '".WorkState::Succeeded->value."' AND w.stage = limits.key
                     AND t.occurred_at >= observation.measured_at - make_interval(mins => limits.value::int)
             )
         ", [json_encode($minutesByStage, JSON_THROW_ON_ERROR)]);
@@ -181,13 +201,13 @@ final readonly class ProcessLedgerReadRepository
     /** @return list<mixed> */
     public function orderedPausedKeys(): array
     {
-        return array_values(DB::table('prc_control_scopes')->where('desired_mode', 'paused')->orderBy('scope_key')->pluck('scope_key')->all());
+        return array_values(DB::table('prc_control_scopes')->where('desired_mode', ControlMode::Paused->value)->orderBy('scope_key')->pluck('scope_key')->all());
     }
 
     /** @template T of Model
      * @param EloquentBuilder<T> $query */
     public function visibleOpenIncidents(EloquentBuilder $query): int
     {
-        return $query->where('state', 'open')->count();
+        return $query->where('state', IncidentState::Open->value)->count();
     }
 }

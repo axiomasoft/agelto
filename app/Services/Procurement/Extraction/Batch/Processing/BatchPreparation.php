@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Extraction\Batch\Processing;
 
 use App\Dto\Procurement\Ai\Batch\DirectBatchItemRecord;
 use App\Dto\Procurement\Ai\Batch\DirectBatchRecord;
+use App\Enums\Procurement\Ai\Batch\DirectBatchDenial;
 use App\Enums\Procurement\Ai\Batch\DirectBatchItemConsumerState;
 use App\Enums\Procurement\Ai\Batch\DirectBatchItemFinancialState;
 use App\Enums\Procurement\Ai\Batch\DirectBatchState;
@@ -48,7 +49,7 @@ final readonly class BatchPreparation
                     batchId: $batch->id,
                     terminalState: DirectBatchState::CancelledBeforeSubmit,
                     expectedRevision: $locked->revision,
-                    lastErrorCode: 'direct_batch_empty',
+                    lastErrorCode: DirectBatchDenial::Empty->value,
                 );
 
                 return null;
@@ -137,7 +138,7 @@ final readonly class BatchPreparation
                     batchId: $batch->id,
                     terminalState: DirectBatchState::CancelledBeforeSubmit,
                     expectedRevision: $lockedBatch->revision,
-                    lastErrorCode: 'direct_batch_pruned_empty',
+                    lastErrorCode: DirectBatchDenial::PrunedEmpty->value,
                 );
 
                 return null;
@@ -179,7 +180,7 @@ final readonly class BatchPreparation
 
         $items = $this->batches->itemsForBatch($pruned->id);
         if ($items === []) {
-            $this->failures->cancelBatchBeforeSubmit($pruned, 'direct_batch_empty');
+            $this->failures->cancelBatchBeforeSubmit($pruned, DirectBatchDenial::Empty->value);
 
             return null;
         }
@@ -190,7 +191,7 @@ final readonly class BatchPreparation
         } catch (DaemonStopRequested $stop) {
             throw $stop;
         } catch (Throwable) {
-            $this->failures->cancelBatchBeforeSubmit($pruned, 'direct_batch_manifest_invalid');
+            $this->failures->cancelBatchBeforeSubmit($pruned, DirectBatchDenial::ManifestInvalid->value);
 
             return null;
         }

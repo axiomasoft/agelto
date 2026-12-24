@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Ai\Execution\RepresentationRoutingMetrics;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\CorePromptStep;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\PageTextStatus;
@@ -94,7 +96,7 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
             pageCount: $pageCount,
             expectedPrefixReuses: 1,
             isScanned: $isScanned,
-            spendScopeKey: $documentVersionId !== null ? 'doc_ver:'.$documentVersionId : null,
+            spendScopeKey: $documentVersionId !== null ? DocumentSpendScope::forVersion($documentVersionId)->value : null,
         );
 
         if ($documentVersionId !== null) {
@@ -115,7 +117,7 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
             $retryAfterSeconds = max(1, $resolved->nextRetryAt->getTimestamp() - time());
 
             throw new OperationDenied(
-                'llm_all_routes_exhausted',
+                OperationDenialCode::LlmAllRoutesExhausted->value,
                 previous: ($resolved->diagnostics['no_selectable_accounts'] ?? null) === true ? new NoSelectableLlmAccounts : null,
                 retryAfterSeconds: $retryAfterSeconds,
             );

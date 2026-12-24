@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Repositories\Cleanup;
 
+use App\Enums\Cleanup\CleanupHandlerStatus;
+use App\Enums\Cleanup\CleanupReason;
+use App\Enums\Cleanup\CleanupSignalState;
 use App\Services\Cleanup\CleanupPolicy;
 use App\Services\Cleanup\CleanupResult;
 use DateTimeImmutable;
@@ -26,7 +29,7 @@ final class CleanupSignals
         $recent = (clone $runs)->orderByDesc('started_at')->orderByDesc('id')->limit(3)->get();
         $latest = $recent->first();
         $attempt = $latest !== null && is_string($latest->started_at) ? (new DateTimeImmutable($latest->started_at))->getTimestamp() : null;
-        $last = (clone $runs)->where('status', 'success')->max('started_at');
+        $last = (clone $runs)->where('status', CleanupHandlerStatus::Success->value)->max('started_at');
         $success = is_string($last) ? (new DateTimeImmutable($last))->getTimestamp() : null;
         $enabled = filter_var(Cache::get('cleanup.enabled.'.$key), FILTER_VALIDATE_INT);
         $since = is_int($enabled) ? $enabled : ($success ?? $attempt ?? $now);
@@ -41,10 +44,10 @@ final class CleanupSignals
 
         $failures = $full = $ok = 0;
         foreach ($recent as $i => $row) {
-            if ($row->status === 'failed' && $failures === $i) {
+            if ($row->status === CleanupHandlerStatus::Failed->value && $failures === $i) {
                 $failures++;
             }
-            if ($row->status !== 'success') {
+            if ($row->status !== CleanupHandlerStatus::Success->value) {
                 continue;
             }
             if ($ok === $i) {
@@ -59,22 +62,26 @@ final class CleanupSignals
 
         $deferred = Cache::get('cleanup.deferred.'.$key);
         $reason = $current->reason ?? (is_string($deferred) ? $deferred : $latest?->reason);
+        $known = is_string($reason) ? CleanupReason::tryFrom($reason) : null;
         $state = match (true) {
-            ! $policy->active(), $reason === 'storage_disabled' => 'disabled',
-            in_array($reason, ['busy', 'maintenance', 'partial_budget', 'denied'], true) => $reason,
-            $failures >= 3 => 'failing',
-            $failures > 0 => 'failed',
-            $full === 3 => 'saturated',
-            $latest === null => 'pending',
-            $latest->eligible === 0 => 'idle_no_candidates',
-            default => 'ok',
+            ! $policy->active(), $known === CleanupReason::StorageDisabled => CleanupSignalState::Disabled,
+            $known === CleanupReason::Busy => CleanupSignalState::Busy,
+            $known === CleanupReason::Maintenance => CleanupSignalState::Maintenance,
+            $known === CleanupReason::PartialBudget => CleanupSignalState::PartialBudget,
+            $known === CleanupReason::Denied => CleanupSignalState::Denied,
+            $failures >= 3 => CleanupSignalState::Failing,
+            $failures > 0 => CleanupSignalState::Failed,
+            $full === 3 => CleanupSignalState::Saturated,
+            $latest === null => CleanupSignalState::Pending,
+            $latest->eligible === 0 => CleanupSignalState::IdleNoCandidates,
+            default => CleanupSignalState::Ok,
         };
-        $alarm = ! in_array($state, ['disabled', 'maintenance'], true)
-            && ($lag > 2 * $interval + 60 || $failures >= 3 || $latest?->reason === 'denied');
+        $alarm = ! in_array($state, [CleanupSignalState::Disabled, CleanupSignalState::Maintenance], true)
+            && ($lag > 2 * $interval + 60 || $failures >= 3 || $latest?->reason === CleanupReason::Denied->value);
         $open = Cache::get('cleanup.alarm.'.$key) === true;
 
         return [
-            'state' => $state, 'last_attempt' => $attempt, 'last_success' => $success, 'lag_seconds' => $lag,
+            'state' => $state->value, 'last_attempt' => $attempt, 'last_success' => $success, 'lag_seconds' => $lag,
             'alarm' => $alarm || ($open && $ok < 2),
         ];
     }

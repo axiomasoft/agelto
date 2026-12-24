@@ -10,7 +10,9 @@ use App\Models\Ops\Incident;
 use App\Models\Ops\Recipient;
 use App\Models\Ops\Subscription;
 use App\Services\Ops\Data\Channel;
+use App\Services\Ops\Data\DeliveryOutcomeKey;
 use App\Services\Ops\Data\DeliveryState;
+use App\Services\Ops\Data\IncidentEventType;
 use App\Services\Ops\Data\Mode;
 use App\Services\Ops\DeadManSwitch;
 use App\Settings\AlertingAndDiagnosticsSettings;
@@ -30,7 +32,7 @@ final readonly class DeliverOpsNotifications
     /** @return array<string, int> */
     public function run(string $environment, int $limit): array
     {
-        $counts = ['sent' => 0, 'failed' => 0, 'suppressed' => 0, 'retry_wait' => 0, 'ambiguous' => 0];
+        $counts = [DeliveryOutcomeKey::Sent->value => 0, DeliveryOutcomeKey::Failed->value => 0, DeliveryOutcomeKey::Suppressed->value => 0, DeliveryOutcomeKey::RetryWait->value => 0, DeliveryOutcomeKey::Ambiguous->value => 0];
         $started = Monotonic::seconds();
         $settings = new OpsSupervisorSettings;
         $settings->refresh();
@@ -49,7 +51,7 @@ final readonly class DeliverOpsNotifications
             $counts[$result->outcome()]++;
         }
 
-        if ($counts['ambiguous'] === 0 && $counts['failed'] === 0
+        if ($counts[DeliveryOutcomeKey::Ambiguous->value] === 0 && $counts[DeliveryOutcomeKey::Failed->value] === 0
             && ! Delivery::query()->where('environment', $environment)->where('state', DeliveryState::Ambiguous->value)->exists()) {
             $this->heartbeat->sender($this->outbox->oldestCriticalSeconds($environment));
         }
@@ -79,10 +81,10 @@ final readonly class DeliverOpsNotifications
             return new DeliveryResult(DeliveryState::Cancelled, 'telegram_disabled');
         }
 
-        if ($event->event_type === 'resolved') {
-            $accepted = Delivery::query()->where('recipient_id', $recipient->id)->where('state', 'accepted')
+        if ($event->event_type === IncidentEventType::Resolved->value) {
+            $accepted = Delivery::query()->where('recipient_id', $recipient->id)->where('state', DeliveryState::Accepted->value)
                 ->whereIn('event_id', Event::query()->select('id')->where('incident_id', $event->incident_id)
-                    ->whereIn('event_type', ['opened', 'escalated']))->exists();
+                    ->whereIn('event_type', [IncidentEventType::Opened->value, IncidentEventType::Escalated->value]))->exists();
             if (! $accepted) {
                 return new DeliveryResult(DeliveryState::Cancelled, 'no_accepted_alert');
             }

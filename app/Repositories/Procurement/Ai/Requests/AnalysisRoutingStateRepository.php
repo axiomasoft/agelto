@@ -8,6 +8,9 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\Execution\EscalatedPurpose;
+use App\Enums\Procurement\Ai\Execution\FailoverScope;
+use App\Enums\Procurement\Ai\Execution\RuntimeNamespace;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -18,17 +21,17 @@ use ControLlm\Errors\OperationDenied;
 
 final readonly class AnalysisRoutingStateRepository
 {
-    private const string ROUTING_INPUTS_GROUP = 'llm_doc_routing_inputs';
+    private const string ROUTING_INPUTS_GROUP = RuntimeNamespace::LlmDocRoutingInputs->value;
 
-    private const string EXTRACTION_CONTEXT_GROUP = 'llm_run_extraction_context';
+    private const string EXTRACTION_CONTEXT_GROUP = RuntimeNamespace::LlmRunExtractionContext->value;
 
-    private const string COLUMN_MAPPER_CONTEXT_GROUP = 'llm_run_column_mapper_context';
+    private const string COLUMN_MAPPER_CONTEXT_GROUP = RuntimeNamespace::LlmRunColumnMapperContext->value;
 
-    private const string FAILOVER_STATE_GROUP = 'llm_work_failover';
+    private const string FAILOVER_STATE_GROUP = RuntimeNamespace::LlmWorkFailover->value;
 
-    private const string CAPACITY_RETRY_EPOCH_GROUP = 'llm_work_capacity_epoch';
+    private const string CAPACITY_RETRY_EPOCH_GROUP = RuntimeNamespace::LlmWorkCapacityEpoch->value;
 
-    private const string ESCALATED_CONTEXT_GROUP = 'llm_work_escalated_context';
+    private const string ESCALATED_CONTEXT_GROUP = RuntimeNamespace::LlmWorkEscalatedContext->value;
 
     public function __construct(
         private PipelineRunStateRepository $runStates,
@@ -245,11 +248,11 @@ final readonly class AnalysisRoutingStateRepository
         }
 
         $scope = $this->failoverStateScope($purpose);
-        if (in_array($scope, ['screening_second_opinion', 'extraction_second_opinion', 'extraction_repair'], true)) {
+        if (in_array($scope, [FailoverScope::ScreeningSecondOpinion->value, FailoverScope::ExtractionSecondOpinion->value, FailoverScope::ExtractionRepair->value], true)) {
             if (($escalated = $this->workEscalatedContext($workId, $scope)) !== null) {
                 return $escalated;
             }
-            if ($scope === 'screening_second_opinion') {
+            if ($scope === FailoverScope::ScreeningSecondOpinion->value) {
                 throw new OperationDenied('second_opinion_context_missing');
             }
         }
@@ -264,10 +267,12 @@ final readonly class AnalysisRoutingStateRepository
     private function failoverStateScope(TaskPurpose|string|null $purpose = null): string
     {
         return match ($purpose) {
-            TaskPurpose::ColumnMapper, TaskPurpose::ColumnMapper->value => TaskPurpose::ColumnMapper->value,
-            'screening:second_opinion', 'screening_second_opinion' => 'screening_second_opinion',
-            'extraction:second_opinion', 'extraction_second_opinion' => 'extraction_second_opinion',
-            'extraction:repair_escalated', 'extraction_repair' => 'extraction_repair',
+            TaskPurpose::ColumnMapper, TaskPurpose::ColumnMapper->value => FailoverScope::ColumnMapper->value,
+            EscalatedPurpose::ScreeningSecondOpinion->value,
+            FailoverScope::ScreeningSecondOpinion->value => FailoverScope::ScreeningSecondOpinion->value,
+            EscalatedPurpose::ExtractionSecondOpinion->value,
+            FailoverScope::ExtractionSecondOpinion->value => FailoverScope::ExtractionSecondOpinion->value,
+            EscalatedPurpose::ExtractionRepairEscalated->value, FailoverScope::ExtractionRepair->value => FailoverScope::ExtractionRepair->value,
             default => '',
         };
     }
@@ -313,7 +318,7 @@ final readonly class AnalysisRoutingStateRepository
         $scope = $this->failoverStateScope($purpose);
         $failover = $this->failoverState($workId, $purpose);
         if ($failover === null || $failover['hop_count'] <= 0) {
-            $base = in_array($scope, ['screening_second_opinion', 'extraction_second_opinion', 'extraction_repair'], true)
+            $base = in_array($scope, [FailoverScope::ScreeningSecondOpinion->value, FailoverScope::ExtractionSecondOpinion->value, FailoverScope::ExtractionRepair->value], true)
                 ? ProcessUuid::derived('escalated:'.$runId->value.':'.$workId->value->value.':'.$scope)->value
                 : $runId->value;
         } else {

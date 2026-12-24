@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\Billing;
 
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use ControLlm\Contracts\Billing\SpendScopeResolver;
 
 /**
@@ -14,7 +15,7 @@ final readonly class AgeltoSpendScopeResolver implements SpendScopeResolver
     public static function forDocumentVersion(?int $documentVersionId): ?string
     {
         return $documentVersionId !== null && $documentVersionId > 0
-            ? 'doc_ver:'.$documentVersionId
+            ? DocumentSpendScope::forVersion($documentVersionId)->value
             : null;
     }
 
@@ -24,10 +25,8 @@ final readonly class AgeltoSpendScopeResolver implements SpendScopeResolver
             return self::forDocumentVersion($subject);
         }
 
-        if (is_string($subject) && str_starts_with($subject, 'doc_ver:')) {
-            $suffix = substr($subject, 8);
-
-            return $suffix !== '' && ctype_digit($suffix) ? $subject : null;
+        if (is_string($subject)) {
+            return DocumentSpendScope::parse($subject)?->value;
         }
 
         if (is_object($subject)) {

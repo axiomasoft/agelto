@@ -9,10 +9,15 @@ use App\Dto\Procurement\Process\Governance\TransitionData;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Procurement\Process\Core\RecoveryNamespace;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
+use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryState;
 use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
@@ -80,7 +85,7 @@ final readonly class DeclareProviderLoss
             return;
         }
         if ($this->mapping->active($work)?->physicalCallId !== $physical->value) {
-            throw new OperationDenied('provider_linkage_changed');
+            throw new OperationDenied(OperationDenialCode::ProviderLinkageChanged->value);
         }
         $expected = $this->requests->get($physical->value);
         // Includes an orphan upload even when the receipt reference has not been committed.
@@ -94,24 +99,24 @@ final readonly class DeclareProviderLoss
             $command, $actorId, $decision, $intent, $reason, $projection, $feed): void {
             $prefix = $this->authority->lockPrefix($snapshot, skipLockedWork: false);
             if (! $prefix instanceof LockedPrefix) {
-                throw new OperationDenied('provider_owner_changed');
+                throw new OperationDenied(OperationDenialCode::ProviderOwnerChanged->value);
             }
             if ($this->alreadyApplied($work, $physical, $decision)) {
                 return;
             }
             $row = $prefix->work;
-            if ($row->int('transition_seq') !== $expectedTransitionSeq || $row->string('state') !== 'blocked'
-                || $row->nullableString('reason_code') !== 'provider_result_unknown'
+            if ($row->int('transition_seq') !== $expectedTransitionSeq || $row->string('state') !== WorkState::Blocked->value
+                || $row->nullableString('reason_code') !== BlockedReason::ProviderResultUnknown->value
                 || $prefix->group !== null || $prefix->members !== [] || ! $prefix->intentActive
                 || $this->subjects->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)
                 || ! $this->mapping->current($physical->value)) {
-                throw new OperationDenied('provider_owner_changed');
+                throw new OperationDenied(OperationDenialCode::ProviderOwnerChanged->value);
             }
             if ($intent !== null && (! $prefix->controlsEnabled || ! $prefix->handlerHealthy)) {
                 throw new OperationDenied('provider_retry_paused');
             }
             if ($intent !== null && $snapshot->handler->stage === StageCode::Screening
-                && LedgerRow::one("SELECT 1 FROM prc_work_runtime_states WHERE work_id=? AND namespace='provider_recovery'
+                && LedgerRow::one("SELECT 1 FROM prc_work_runtime_states WHERE work_id=? AND namespace='".RecoveryNamespace::ProviderRecovery->value."'
                     AND payload->>'retry_intent' IS NOT NULL", [$work->value->value]) !== null) {
                 throw new OperationDenied('screening_retry_exhausted');
             }
@@ -122,7 +127,7 @@ final readonly class DeclareProviderLoss
                 || $plan->physicalCallId != $physical || $plan->receipt !== null || $plan->expectedInputHash != $snapshot->inputHash
                 || $plan->recipeHash->hex !== $call->recipeHash || $plan->requestEpoch !== $call->authorization->requestEpoch
                 || $plan->logicalRequestId->value !== $call->authorization->logicalRequestId) {
-                throw new OperationDenied('provider_linkage_changed');
+                throw new OperationDenied(OperationDenialCode::ProviderLinkageChanged->value);
             }
             $evidence = $this->schedule->evidence($work, $plan);
             if ($evidence === null || $evidence->int('age') < 86400 || $evidence->int('stable') < 3) {
@@ -134,22 +139,22 @@ final readonly class DeclareProviderLoss
             $changed = DB::update(<<<'SQL'
                 UPDATE prc_work_runtime_states SET payload=payload || ?::jsonb, updated_at=clock_timestamp()
                 WHERE work_id=? AND namespace='provider_recovery' AND state_key=? AND payload->>'mode'='cold'
-                SQL, [json_encode([...$decision, 'mode' => 'lost', 'receipt_id' => $call->receiptId], JSON_THROW_ON_ERROR),
+                SQL, [json_encode([...$decision, 'mode' => ProviderRecoveryState::Lost->value, 'receipt_id' => $call->receiptId], JSON_THROW_ON_ERROR),
                 $work->value->value, $physical->value]);
             if ($changed !== 1) {
                 throw new OperationDenied('provider_loss_unconfirmed');
             }
-            $next = $intent === null ? 'cancelled' : 'ready';
+            $next = $intent === null ? WorkState::Cancelled->value : WorkState::Ready->value;
             $updated = LedgerRow::one(<<<'SQL'
                 UPDATE prc_process_work SET state=?,reason_code=?,provider_recovery_due_at=NULL,
                     generation=generation+1,transition_seq=transition_seq+1,updated_at=clock_timestamp()
                 WHERE id=? AND transition_seq=? AND state='blocked' AND reason_code='provider_result_unknown'
                 RETURNING generation,transition_seq
-                SQL, [$next, $intent === null ? 'cancelled' : null, $work->value->value, $expectedTransitionSeq])
-                ?? throw new OperationDenied('provider_owner_changed');
+                SQL, [$next, $intent === null ? WorkState::Cancelled->value : null, $work->value->value, $expectedTransitionSeq])
+                ?? throw new OperationDenied(OperationDenialCode::ProviderOwnerChanged->value);
             $this->transitions->recordWork(new TransitionData(
                 eventId: $command, projectionMessageId: $projection, entityId: $work->value,
-                entitySeq: $updated->int('transition_seq'), previousState: 'blocked', newState: $next,
+                entitySeq: $updated->int('transition_seq'), previousState: WorkState::Blocked->value, newState: $next,
                 reasonCode: $intent === null ? 'provider_result_lost' : 'provider_logical_retry',
                 actor: ActorKind::Operator, generation: $updated->int('generation'), actorId: $actorId,
                 details: ['reason' => $reason, 'physical_call_id' => $physical->value, 'receipt_id' => $call->receiptId,
@@ -162,9 +167,12 @@ final readonly class DeclareProviderLoss
     /** @param array<string,int|string|null> $decision */
     private function alreadyApplied(WorkId $work, ProcessUuid $physical, array $decision): bool
     {
-        return LedgerRow::one(<<<'SQL'
-            SELECT 1 FROM prc_work_runtime_states WHERE work_id=? AND namespace='provider_recovery'
-                AND state_key=? AND payload->>'mode'='lost' AND payload @> ?::jsonb
+        $recoveryLost = ProviderRecoveryState::Lost->value;
+        $recoveryNamespace = RecoveryNamespace::ProviderRecovery->value;
+
+        return LedgerRow::one(<<<SQL
+            SELECT 1 FROM prc_work_runtime_states WHERE work_id=? AND namespace='{$recoveryNamespace}'
+                AND state_key=? AND payload->>'mode'='{$recoveryLost}' AND payload @> ?::jsonb
             SQL, [$work->value->value, $physical->value, json_encode($decision, JSON_THROW_ON_ERROR)]) !== null;
     }
 }

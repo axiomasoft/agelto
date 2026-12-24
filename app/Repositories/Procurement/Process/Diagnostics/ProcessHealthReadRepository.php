@@ -4,16 +4,22 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Process\Diagnostics;
 
+use App\Enums\Llm\AsyncPollError;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use ControLlm\Domain\Enums\AsyncOperationStatus;
+use ControLlm\Domain\Enums\ReceiptOutcome;
 
 final readonly class ProcessHealthReadRepository
 {
     /** @return list<LedgerRow> */
     public function workCounts(): array
     {
+        $workStateTerminal = WorkStateSql::TERMINAL;
+
         return LedgerRow::all("SELECT stage,state,reason_code,count(*) AS total
-            FROM prc_process_work WHERE state NOT IN ('succeeded','failed_item','cancelled','superseded')
+            FROM prc_process_work WHERE state NOT IN ({$workStateTerminal})
             GROUP BY stage,state,reason_code ORDER BY stage::text,state::text,reason_code");
     }
 
@@ -46,7 +52,7 @@ final readonly class ProcessHealthReadRepository
         return LedgerRow::one("SELECT COUNT(*) AS running_total,
                    COUNT(*) FILTER (WHERE lease_until < clock_timestamp()) AS stale_running
             FROM prc_process_work
-            WHERE state = 'running'");
+            WHERE state = '".WorkState::Running->value."'");
     }
 
     /** @return list<LedgerRow> */
@@ -83,17 +89,19 @@ final readonly class ProcessHealthReadRepository
 
     public function unknownCalls(): ?LedgerRow
     {
-        return LedgerRow::one("SELECT COUNT(*) FILTER (WHERE outcome = 'unknown') AS unknown_calls FROM llm_provider_calls");
+        return LedgerRow::one("SELECT COUNT(*) FILTER (WHERE outcome = '".ReceiptOutcome::Unknown->value."') AS unknown_calls FROM llm_provider_calls");
     }
 
     public function asyncOperations(): ?LedgerRow
     {
         $terminalStatuses = '{'.implode(',', AsyncOperationStatus::terminalValues()).'}';
 
+        $asyncPollErrorRegistrationPending = AsyncPollError::RegistrationPending->value;
+
         return LedgerRow::one(
             "SELECT COUNT(*) FILTER (WHERE NOT (remote_status::text = ANY(?::text[]))) AS active_async_ops,
-                    COUNT(*) FILTER (WHERE last_error_code = 'registration_pending' AND NOT (remote_status::text = ANY(?::text[]))) AS registration_pending_ops,
-                    COUNT(*) FILTER (WHERE last_error_code = 'recovery_ttl_expired') AS recovery_expired_ops
+                    COUNT(*) FILTER (WHERE last_error_code = '{$asyncPollErrorRegistrationPending}' AND NOT (remote_status::text = ANY(?::text[]))) AS registration_pending_ops,
+                    COUNT(*) FILTER (WHERE last_error_code = '".AsyncPollError::RecoveryTtlExpired->value."') AS recovery_expired_ops
              FROM llm_async_operations",
             [$terminalStatuses, $terminalStatuses],
         );

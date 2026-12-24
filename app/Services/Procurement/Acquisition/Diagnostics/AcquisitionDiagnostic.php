@@ -17,13 +17,16 @@ use App\Dto\Procurement\Platform\Capabilities\SupportedDetailCapability;
 use App\Dto\Procurement\Platform\Capabilities\SupportedListingCapability;
 use App\Dto\Procurement\Platform\Definition\PlatformDefinition;
 use App\Dto\Procurement\Platform\Diagnostics\DiagnosticResponse;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network\AdapterVerdict;
+use App\Enums\Procurement\Network\OutboundCallerCode;
 use App\Enums\Procurement\Network\OutboundOperationKind;
 use App\Enums\Procurement\Platform\Completeness;
 use App\Enums\Procurement\Platform\FailureScope;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
@@ -71,8 +74,8 @@ final readonly class AcquisitionDiagnostic
             ?? throw new \InvalidArgumentException('Diagnostic catalog is absent or incompatible.');
         $token = new ProcessUuid((string) Str::uuid());
         $handle = $this->transactions->run(fn () => $this->operations->open(new ProcessUuid((string) Str::uuid()), $token,
-            OutboundOperationKind::Probe, $platformId, 'acquisition.diagnostic', $contract->fingerprint(),
-            ['system', 'monitoring'], 300, 300, probeToken: $token));
+            OutboundOperationKind::Probe, $platformId, OutboundCallerCode::AcquisitionDiagnostic->value, $contract->fingerprint(),
+            [ScopeKind::System->value, ControlScopeKey::MONITORING], 300, 300, probeToken: $token));
         $owner = new OutboundExecutionContext($handle,
             fn ($lease) => $this->transactions->run(fn () => $this->operations->renew($lease, 300)), null, 300, 15);
         try {

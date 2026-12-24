@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Inputs\DetailInput;
 use App\Dto\Procurement\Process\Inputs\StatusRefreshInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Crawler\AcquisitionReadRepository;
 
 final class AcquisitionProvenance
@@ -18,7 +19,7 @@ final class AcquisitionProvenance
     {
         $id = AcquisitionReadRepository::originId((new WorkIdentity($input))->key()->hex);
         if ($id === null && ($input instanceof DetailInput || $input instanceof StatusRefreshInput)) {
-            $stage = $input instanceof DetailInput ? 'detail' : 'status_refresh';
+            $stage = $input instanceof DetailInput ? StageCode::Detail->value : StageCode::StatusRefresh->value;
             $id = AcquisitionReadRepository::latestOriginId($input->procurementId, $stage);
         }
 

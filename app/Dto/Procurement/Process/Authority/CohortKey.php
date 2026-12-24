@@ -14,6 +14,11 @@ final readonly class CohortKey
 
     private const string PLATFORM_PREFIX = 'platform:';
 
+    public static function platform(string $code): string
+    {
+        return self::PLATFORM_PREFIX.$code;
+    }
+
     public static function assert(string $cohort): void
     {
         if ($cohort !== self::MANUAL && preg_match('/^platform:[a-z0-9][a-z0-9_-]{0,62}$/D', $cohort) !== 1) {

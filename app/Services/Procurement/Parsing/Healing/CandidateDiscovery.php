@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Parsing\Healing;
 
 use App\Dto\Procurement\Parsing\Rules\ListingRuleSetDto;
 use App\Enums\Procurement\Parsing\ParsingFormat;
+use App\Enums\Procurement\Platform\CardTab;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Services\Procurement\Parsing\Validation\ParsingRuleValidator;
 use App\Services\Procurement\Platform\Contracts\DomExtractor;
@@ -50,9 +51,9 @@ final class CandidateDiscovery
         $xpath = $this->domExtractor->loadHtml($html);
 
         return match ($part) {
-            'documents' => $this->documents($rules, $xpath),
-            'event-journal', 'events' => $this->eventJournal($rules, $xpath),
-            'common-info', 'dom' => $this->commonInfo($rules, $xpath),
+            CardTab::Documents->value => $this->documents($rules, $xpath),
+            CardTab::EventJournal->value, 'events' => $this->eventJournal($rules, $xpath),
+            CardTab::CommonInfo->value, 'dom' => $this->commonInfo($rules, $xpath),
             default => $this->any([
                 $this->documents($rules, $xpath),
                 $this->eventJournal($rules, $xpath),

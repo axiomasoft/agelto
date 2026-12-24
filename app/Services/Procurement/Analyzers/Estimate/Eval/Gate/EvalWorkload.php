@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Eval\Gate;
 
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\CorePromptStep;
 use App\Enums\Procurement\Ai\TaskPurpose;
@@ -55,7 +56,7 @@ final readonly class EvalWorkload
             expectedPrefixReuses: $workloadRouting['expected_prefix_reuses'],
             isBackgroundRun: true,
             isScanned: $workloadRouting['is_scanned'],
-            spendScopeKey: is_int($workloadRouting['document_version_id'] ?? null) ? 'doc_ver:'.$workloadRouting['document_version_id'] : null,
+            spendScopeKey: is_int($workloadRouting['document_version_id'] ?? null) ? DocumentSpendScope::forVersion($workloadRouting['document_version_id'])->value : null,
         );
 
         if ($routingPolicyId !== null) {
@@ -77,7 +78,7 @@ final readonly class EvalWorkload
                     expectedPrefixReuses: $workloadRouting['expected_prefix_reuses'],
                     isBackgroundRun: true,
                     isScanned: $workloadRouting['is_scanned'],
-                    spendScopeKey: is_int($workloadRouting['document_version_id'] ?? null) ? 'doc_ver:'.$workloadRouting['document_version_id'] : null,
+                    spendScopeKey: is_int($workloadRouting['document_version_id'] ?? null) ? DocumentSpendScope::forVersion($workloadRouting['document_version_id'])->value : null,
                 );
                 $resolved = $this->targetResolver->resolveForCandidatePolicy($fallbackRequest, $policy);
             }
@@ -99,7 +100,7 @@ final readonly class EvalWorkload
                 expectedPrefixReuses: $workloadRouting['expected_prefix_reuses'],
                 isBackgroundRun: true,
                 isScanned: $workloadRouting['is_scanned'],
-                spendScopeKey: is_int($workloadRouting['document_version_id'] ?? null) ? 'doc_ver:'.$workloadRouting['document_version_id'] : null,
+                spendScopeKey: is_int($workloadRouting['document_version_id'] ?? null) ? DocumentSpendScope::forVersion($workloadRouting['document_version_id'])->value : null,
             );
             $resolved = $this->targetResolver->resolve($fallbackRequest);
         }

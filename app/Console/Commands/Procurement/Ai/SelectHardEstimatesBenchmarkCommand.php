@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Ai;
 
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Repositories\Procurement\Ai\Benchmark\HardEstimateCandidateRepository;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
@@ -67,7 +68,7 @@ final class SelectHardEstimatesBenchmarkCommand extends Command
 
             $looksLikeEstimateByName = preg_match('/смет|лср|вор|кс-?[23]|кац|дефект|расч[её]т|объектн|сводн|ссрсс|ведомость объ/iu', $title.' '.$filename) === 1;
             $isEstimateCandidate = $estimateId !== null
-                || $docType === 'estimate'
+                || $docType === AiDocumentType::Estimate->value
                 || in_array($ext, ['gsfx', 'gge'], true)
                 || ($includeAll && $looksLikeEstimateByName);
             if (! $isEstimateCandidate) {

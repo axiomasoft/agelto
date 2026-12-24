@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Proxyma\Caller;
 
+use App\Enums\Procurement\Proxy\DemandWaitReason;
 use ControLlm\Application\Execution\SendClaimResult;
 use ControLlm\Domain\Enums\ProviderSendDenial;
 use Proxyma\Domain\Admission\AdmissionRejected;
@@ -31,7 +32,7 @@ final class ProviderAdmissionPolicy
     /** Удерживать воркер можно только до известного момента снятия ограничения частоты. */
     public static function canWaitInline(DemandWait $wait): bool
     {
-        return in_array($wait->reason, ['rate_wait', 'budget_wait'], true);
+        return in_array(DemandWaitReason::tryFrom($wait->reason), [DemandWaitReason::RateWait, DemandWaitReason::BudgetWait], true);
     }
 
     /** Просроченный срок нельзя использовать для повтора в тесном цикле. */
@@ -46,10 +47,14 @@ final class ProviderAdmissionPolicy
     {
         // Пока освобождали резерв, момент повтора мог уже наступить.
         $wait = self::futureWait($wait, $now);
-        $denial = match ($wait->reason) {
-            'capacity_wait', 'fifo_predecessor', 'fifo_predecessor_wait', 'fifo_skip_bound', 'queue_full' => ProviderSendDenial::CapacityWait,
-            'quota_window_wait', 'quota_exhausted' => ProviderSendDenial::Financial,
-            'slice_exhausted', 'work_budget_exhausted' => ProviderSendDenial::SliceExhausted,
+        $denial = match (DemandWaitReason::tryFrom($wait->reason)) {
+            DemandWaitReason::CapacityWait,
+            DemandWaitReason::FifoPredecessor,
+            DemandWaitReason::FifoPredecessorWait,
+            DemandWaitReason::FifoSkipBound,
+            DemandWaitReason::QueueFull => ProviderSendDenial::CapacityWait,
+            DemandWaitReason::QuotaWindowWait, DemandWaitReason::QuotaExhausted => ProviderSendDenial::Financial,
+            DemandWaitReason::SliceExhausted, DemandWaitReason::WorkBudgetExhausted => ProviderSendDenial::SliceExhausted,
             default => ProviderSendDenial::RateLimit,
         };
 

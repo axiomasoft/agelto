@@ -11,8 +11,13 @@ use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\StorageDomainKey;
 use App\Enums\Procurement\Document\StoragePhase;
+use App\Enums\Procurement\Document\StorageReservationStatus;
+use App\Enums\Procurement\Network\OutboundOperationState;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
+use App\Repositories\Procurement\Document\Storage\StorageReservationSql;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -24,7 +29,7 @@ final readonly class StorageCapacityRepository
 {
     public const int IMPORT_LEASE_SECONDS = 120;
 
-    private const string STORED_UPLOAD = "s.work_id IS NULL AND s.operation_id IS NULL AND s.phase = 'prepare'
+    private const string STORED_UPLOAD = "s.work_id IS NULL AND s.operation_id IS NULL AND s.phase = '".StoragePhase::Prepare->value."'
         AND EXISTS (SELECT 1 FROM prc_storage_domains d WHERE d.id = s.domain_id AND d.domain_key = '".StorageDomainRef::IMPORT_PREFIX."' || s.disk)";
 
     public function __construct(private ProcessTransaction $transactions) {}
@@ -47,9 +52,10 @@ final readonly class StorageCapacityRepository
             if ($row->int('capacity_bytes') === $capacity && $row->int('high_watermark_bytes') === $highWatermark) {
                 return;
             }
+            $accountedStatuses = StorageReservationSql::ACCOUNTED;
             $reserved = LedgerRow::one(
                 "SELECT COALESCE(SUM(byte_upper_bound),0)::bigint AS bytes FROM prc_storage_reservations
-                 WHERE domain_id=? AND status IN ('reserved','writing','staged','cleaning')",
+                 WHERE domain_id=? AND status IN ({$accountedStatuses})",
                 [$id->value],
             )?->int('bytes') ?? 0;
             if ($capacity < $row->int('accounted_durable_bytes') + $reserved) {
@@ -115,8 +121,12 @@ final readonly class StorageCapacityRepository
     {
         $predicate = self::STORED_UPLOAD;
 
+        $reservationStaged = StorageReservationStatus::Staged->value;
+        $reservationWriting = StorageReservationStatus::Writing->value;
+        $reservationReserved = StorageReservationStatus::Reserved->value;
+
         return LedgerRow::one(
-            sql: "SELECT (s.status NOT IN ('reserved', 'writing', 'staged') OR clock_timestamp() >= s.created_at + make_interval(secs => ?)) AS expired
+            sql: "SELECT (s.status NOT IN ('{$reservationReserved}', '{$reservationWriting}', '{$reservationStaged}') OR clock_timestamp() >= s.created_at + make_interval(secs => ?)) AS expired
              FROM prc_storage_reservations s WHERE s.id = ? AND s.owner_token = ? AND s.generation = ? AND {$predicate}",
             bindings: [self::IMPORT_LEASE_SECONDS + $graceSeconds, $request->id->value, $request->ownerToken->value, $request->generation],
         )?->bool('expired');
@@ -126,8 +136,9 @@ final readonly class StorageCapacityRepository
     public function accountStoredLocked(BlobReference $blob): void
     {
         CallerTransaction::require('Stored artifact accounting');
+        $accountedStatuses = StorageReservationSql::ACCOUNTED;
         $changed = DB::update("UPDATE prc_storage_domains SET accounted_durable_bytes=accounted_durable_bytes+? WHERE id=? AND accounted_durable_bytes+?+
-            (SELECT coalesce(sum(byte_upper_bound),0) FROM prc_storage_reservations WHERE domain_id=? AND status IN ('reserved','writing','staged','cleaning')) <= high_watermark_bytes", [$blob->sizeBytes, $blob->domainId->value, $blob->sizeBytes, $blob->domainId->value]);
+            (SELECT coalesce(sum(byte_upper_bound),0) FROM prc_storage_reservations WHERE domain_id=? AND status IN ({$accountedStatuses})) <= high_watermark_bytes", [$blob->sizeBytes, $blob->domainId->value, $blob->sizeBytes, $blob->domainId->value]);
         if ($changed !== 1) {
             throw new ArtifactUnavailable('Stored object capacity unavailable.');
         }
@@ -154,17 +165,17 @@ final readonly class StorageCapacityRepository
         if ($existing !== null) {
             $this->assertIdentity($request, $existing);
 
-            return in_array($existing->string('status'), ['reserved', 'writing', 'staged'], true);
+            return in_array($existing->string('status'), [StorageReservationStatus::Reserved->value, StorageReservationStatus::Writing->value, StorageReservationStatus::Staged->value], true);
         }
         $domain = LedgerRow::one('SELECT * FROM prc_storage_domains WHERE id=?', [$request->domainId->value]) ?? throw new \LogicException('Missing storage domain.');
-        $used = LedgerRow::one("SELECT COALESCE(SUM(byte_upper_bound),0)::bigint AS bytes FROM prc_storage_reservations WHERE domain_id=? AND status IN ('reserved','writing','staged','cleaning')", [$request->domainId->value])?->int('bytes') ?? 0;
+        $used = LedgerRow::one('SELECT COALESCE(SUM(byte_upper_bound),0)::bigint AS bytes FROM prc_storage_reservations WHERE domain_id=? AND status IN ('.StorageReservationSql::ACCOUNTED.')', [$request->domainId->value])?->int('bytes') ?? 0;
         $limit = $useHighWatermark ? $domain->int('high_watermark_bytes') : $domain->int('capacity_bytes');
         $available = $limit - $domain->int('accounted_durable_bytes') - $used;
         if ($request->byteUpperBound > $available || ! (new DocumentBackpressure)->fitsLocked($request, $prepareOutput)) {
             return false;
         }
         DB::insert("INSERT INTO prc_storage_reservations(id,domain_id,work_id,attempt_id,operation_id,upload_intent_id,owner_token,generation,byte_upper_bound,phase,status,disk,object_key,created_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,'reserved',?,?,clock_timestamp())", [$request->id->value, $request->domainId->value,
+            VALUES (?,?,?,?,?,?,?,?,?,?,'".StorageReservationStatus::Reserved->value."',?,?,clock_timestamp())", [$request->id->value, $request->domainId->value,
             $request->workId?->value, $request->attemptId?->value, $request->operationId?->value, $request->id->value,
             $request->ownerToken->value, $request->generation, $request->byteUpperBound, $request->phase->value, $request->disk, $request->objectKey()]);
 
@@ -175,20 +186,20 @@ final readonly class StorageCapacityRepository
     public function beginWrite(StorageReservationRequest $request): void
     {
         $this->mutate($request, function (LedgerRow $row) use ($request): void {
-            if ($row->string('status') !== 'reserved') {
+            if ($row->string('status') !== StorageReservationStatus::Reserved->value) {
                 throw new \LogicException('Upload already claimed; verify or reconcile instead of overwriting.');
             }
-            DB::update("UPDATE prc_storage_reservations SET status='writing' WHERE id=?", [$request->id->value]);
+            DB::update("UPDATE prc_storage_reservations SET status='".StorageReservationStatus::Writing->value."' WHERE id=?", [$request->id->value]);
         });
     }
 
     public function finishWrite(StorageReservationRequest $request): void
     {
         $this->mutate($request, function (LedgerRow $row) use ($request): void {
-            if ($row->string('status') !== 'writing') {
+            if ($row->string('status') !== StorageReservationStatus::Writing->value) {
                 throw new \LogicException('Upload writer ownership changed.');
             }
-            DB::update("UPDATE prc_storage_reservations SET status='staged' WHERE id=?", [$request->id->value]);
+            DB::update("UPDATE prc_storage_reservations SET status='".StorageReservationStatus::Staged->value."' WHERE id=?", [$request->id->value]);
         });
     }
 
@@ -199,9 +210,9 @@ final readonly class StorageCapacityRepository
             if (LedgerRow::one('SELECT 1 AS canonical FROM prc_document_blobs WHERE id=? OR (disk=? AND object_key=?)', [$request->id->value, $request->disk, $request->objectKey()]) !== null) {
                 throw new \LogicException('Canonical blob reservation cannot be stopped as staging.');
             }
-            if ($row->string('status') === 'writing') {
-                DB::update("UPDATE prc_storage_reservations SET status='staged' WHERE id=?", [$request->id->value]);
-            } elseif (! in_array($row->string('status'), ['staged', 'cleaning', 'cleaned'], true)) {
+            if ($row->string('status') === StorageReservationStatus::Writing->value) {
+                DB::update("UPDATE prc_storage_reservations SET status='".StorageReservationStatus::Staged->value."' WHERE id=?", [$request->id->value]);
+            } elseif (! in_array($row->string('status'), [StorageReservationStatus::Staged->value, StorageReservationStatus::Cleaning->value, StorageReservationStatus::Cleaned->value], true)) {
                 throw new \LogicException('Workspace stop acknowledgement has no writer.');
             }
         });
@@ -211,7 +222,7 @@ final readonly class StorageCapacityRepository
     {
         $row = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=?', [$request->id->value]) ?? throw new \LogicException('Missing reservation.');
         $this->assertIdentity($request, $row);
-        if ($row->string('status') !== 'staged') {
+        if ($row->string('status') !== StorageReservationStatus::Staged->value) {
             throw new \LogicException('Object is not a stopped, staged upload.');
         }
     }
@@ -232,18 +243,21 @@ final readonly class StorageCapacityRepository
     public function cleanupCandidates(?ProcessUuid $afterId = null, int $limit = 50): array
     {
         $storedUpload = self::STORED_UPLOAD;
+        $operationOpen = OutboundOperationState::Open->value;
+        $workRunning = WorkState::Running->value;
+        $accountedStatuses = StorageReservationSql::ACCOUNTED;
         $rows = LedgerRow::all(
             "SELECT s.* FROM prc_storage_reservations s
              LEFT JOIN prc_process_work w ON w.id = s.work_id
              LEFT JOIN prc_outbound_operations o ON o.id = s.operation_id
-             WHERE s.status IN ('reserved','writing','staged','cleaning')
+             WHERE s.status IN ({$accountedStatuses})
                AND NOT EXISTS (SELECT 1 FROM prc_document_blobs b WHERE b.disk=s.disk AND b.object_key=s.object_key)
                AND (
-                   (s.work_id IS NOT NULL AND (w.state<>'running' OR w.generation<>s.generation OR w.owner_token IS DISTINCT FROM s.owner_token))
-                   OR (s.work_id IS NULL AND s.operation_id IS NOT NULL AND o.state IS DISTINCT FROM 'open')
+                   (s.work_id IS NOT NULL AND (w.state<>'{$workRunning}' OR w.generation<>s.generation OR w.owner_token IS DISTINCT FROM s.owner_token))
+                   OR (s.work_id IS NULL AND s.operation_id IS NOT NULL AND o.state IS DISTINCT FROM '{$operationOpen}')
                    OR (({$storedUpload}) AND clock_timestamp() >= s.created_at + make_interval(secs => ?))
                )
-               AND (s.operation_id IS NULL OR o.state IS DISTINCT FROM 'open')
+               AND (s.operation_id IS NULL OR o.state IS DISTINCT FROM '{$operationOpen}')
                AND (?::uuid IS NULL OR s.id>?::uuid)
              ORDER BY s.id LIMIT ?",
             [self::IMPORT_LEASE_SECONDS, $afterId?->value, $afterId?->value, max(1, min(100, $limit))],
@@ -251,19 +265,23 @@ final readonly class StorageCapacityRepository
 
         return array_map(static fn (LedgerRow $row): StorageCleanupCandidate => new StorageCleanupCandidate(
             reservation: self::requestFromRow($row),
-            writing: $row->string('status') === 'writing',
+            writing: $row->string('status') === StorageReservationStatus::Writing->value,
         ), $rows);
     }
 
     /** @return list<StorageReservationRequest> */
     public function abandonedPrepareWrites(?ProcessUuid $afterId, int $limit): array
     {
+        $workRunning = WorkState::Running->value;
+        $stagePrepare = StageCode::Prepare->value;
+        $storagePhasePrepare = StoragePhase::Prepare->value;
+        $reservationWriting = StorageReservationStatus::Writing->value;
         $rows = LedgerRow::all(
             "SELECT s.* FROM prc_storage_reservations s
              JOIN prc_storage_domains d ON d.id=s.domain_id
              JOIN prc_process_work w ON w.id=s.work_id
-             WHERE s.status='writing' AND s.phase='prepare' AND s.operation_id IS NULL
-               AND d.domain_key=? AND s.disk=? AND w.stage='prepare' AND w.state<>'running'
+             WHERE s.status='{$reservationWriting}' AND s.phase='{$storagePhasePrepare}' AND s.operation_id IS NULL
+               AND d.domain_key=? AND s.disk=? AND w.stage='{$stagePrepare}' AND w.state<>'{$workRunning}'
                AND NOT EXISTS (SELECT 1 FROM prc_document_blobs b WHERE b.disk=s.disk AND b.object_key=s.object_key)
                AND (?::uuid IS NULL OR s.id>?::uuid)
              ORDER BY s.id LIMIT ?",
@@ -330,14 +348,14 @@ final readonly class StorageCapacityRepository
     {
         if ($reservation->workId !== null) {
             return LedgerRow::one(
-                "SELECT 1 FROM prc_process_work WHERE id = ? AND state = 'running' AND generation = ? AND owner_token = ?",
+                "SELECT 1 FROM prc_process_work WHERE id = ? AND state = '".WorkState::Running->value."' AND generation = ? AND owner_token = ?",
                 [$reservation->workId->value, $reservation->generation, $reservation->ownerToken->value],
             ) !== null;
         }
 
         if ($reservation->operationId !== null) {
             return LedgerRow::one(
-                "SELECT 1 FROM prc_outbound_operations WHERE id = ? AND state = 'open'",
+                "SELECT 1 FROM prc_outbound_operations WHERE id = ? AND state = '".OutboundOperationState::Open->value."'",
                 [$reservation->operationId->value],
             ) !== null;
         }
@@ -349,7 +367,7 @@ final readonly class StorageCapacityRepository
     {
         return LedgerRow::one("SELECT w.stage, clock_timestamp()::text AS db_now, a.finished_at,
             GREATEST(a.started_at, a.last_heartbeat_at, a.last_checkpoint_at) AS last_renewal,
-            CASE WHEN w.state = 'running' AND w.generation = a.generation THEN w.lease_until END AS lease_until
+            CASE WHEN w.state = '".WorkState::Running->value."' AND w.generation = a.generation THEN w.lease_until END AS lease_until
             FROM prc_process_attempts a JOIN prc_process_work w ON w.id = a.work_id WHERE a.id = ?", [$attemptId->value]);
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Cleanup\Handlers;
 
+use App\Enums\Cleanup\CleanupReason;
 use App\Repositories\Procurement\Process\Projection\TransitionStorage;
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\CleanupHandler;
@@ -43,7 +44,7 @@ final readonly class Transitions implements CleanupHandler
             $result = $this->pruner->prune($ids);
             $deleted += $result->pruned;
             if ($result->deferredForMaintenance) {
-                return new CleanupResult($eligible, $deleted, reason: 'maintenance');
+                return new CleanupResult($eligible, $deleted, reason: CleanupReason::Maintenance->value);
             }
             if ($cursor === null || $deleted >= $context->limit) {
                 break;

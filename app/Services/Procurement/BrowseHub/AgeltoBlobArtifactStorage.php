@@ -8,6 +8,8 @@ use App\Dto\Procurement\Document\Storage\StoredBlobUpload;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\BrowseHub\TaskKind;
+use App\Enums\Procurement\Document\DesktopTaskError;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
@@ -85,14 +87,14 @@ final readonly class AgeltoBlobArtifactStorage implements ArtifactStorage
                 );
             } catch (BoundedStreamException $exception) {
                 if ($exception->reason === BoundedStreamException::REASON_OVERFLOW) {
-                    throw new InvalidArgumentException('payload_too_large', previous: $exception);
+                    throw new InvalidArgumentException(DesktopTaskError::PayloadTooLarge->value, previous: $exception);
                 }
 
                 throw new RuntimeException('Failed reading upload stream.', previous: $exception);
             }
 
             if ($hashed->bytes === 0) {
-                throw new InvalidArgumentException('upstream_empty_body');
+                throw new InvalidArgumentException(DesktopTaskError::UpstreamEmptyBody->value);
             }
 
             if (! hash_equals(strtolower($expectedSha256), $hashed->sha256)) {
@@ -115,7 +117,7 @@ final readonly class AgeltoBlobArtifactStorage implements ArtifactStorage
             $detectedMime = MimeDetector::of($prefix);
             $validation = $this->validator->validate($task, $prefix, $detectedMime, $task->allow_html);
             if (! $validation->valid) {
-                throw new InvalidArgumentException($validation->errorCode ?? 'challenge_or_html_payload');
+                throw new InvalidArgumentException($validation->errorCode ?? DesktopTaskError::ChallengeOrHtmlPayload->value);
             }
 
             $resolvedFilename = $this->resolveFilename($task, $filename);
@@ -161,7 +163,7 @@ final readonly class AgeltoBlobArtifactStorage implements ArtifactStorage
 
     public static function restoreGeneration(Task $task): ?int
     {
-        return $task->consumer_key === 'agelto:document'
+        return $task->consumer_key === TaskKind::Document->consumerKey()
             ? ArtifactRepairRepository::restoreAuthorization(new ProcessUuid($task->consumer_ref))?->generation
             : null;
     }
@@ -169,7 +171,7 @@ final readonly class AgeltoBlobArtifactStorage implements ArtifactStorage
     /** @return array<string, string> */
     public static function verifyStaging(BlobStore $blobs, Task $task, VerifiedArtifact $verified, ?int $generation = null): array
     {
-        $workId = $task->consumer_key === 'agelto:document' ? new ProcessUuid($task->consumer_ref) : null;
+        $workId = $task->consumer_key === TaskKind::Document->consumerKey() ? new ProcessUuid($task->consumer_ref) : null;
         $restored = $blobs->verifyDesktopUpload($verified, $workId, $generation);
         $metadata = $generation === null ? [] : ['restore_generation' => (string) $generation];
         if ($restored === null) {
@@ -187,7 +189,7 @@ final readonly class AgeltoBlobArtifactStorage implements ArtifactStorage
             throw new LogicException('AgeltoBlobArtifactStorage::commitLocked requires a VerifiedArtifact attachment.');
         }
 
-        $restore = $task->consumer_key === 'agelto:document'
+        $restore = $task->consumer_key === TaskKind::Document->consumerKey()
             ? ArtifactRepairRepository::restoreAuthorization(new ProcessUuid($task->consumer_ref), lock: true)
             : null;
         if ($restore !== null && ($staged->metadata['restore_generation'] ?? null) !== (string) $restore->generation) {
@@ -238,15 +240,15 @@ final readonly class AgeltoBlobArtifactStorage implements ArtifactStorage
         }
 
         return match ($task->consumer_key) {
-            'agelto:listing_csv' => 'listing.csv',
-            'agelto:detail_part' => 'detail-part.html',
+            TaskKind::ListingCsv->consumerKey() => 'listing.csv',
+            TaskKind::DetailPart->consumerKey() => 'detail-part.html',
             default => 'document',
         };
     }
 
     private function appendTextCharsetIfApplicable(Task $task, string $detectedMime, ?string $httpMime): string
     {
-        if (! in_array($task->consumer_key, ['agelto:listing_csv', 'agelto:detail_part'], true)) {
+        if (! in_array($task->consumer_key, [TaskKind::ListingCsv->consumerKey(), TaskKind::DetailPart->consumerKey()], true)) {
             return $detectedMime;
         }
 

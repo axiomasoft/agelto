@@ -7,6 +7,8 @@ namespace App\Repositories\Procurement\Process\Projection;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\AccountingRole;
+use App\Enums\Procurement\Process\Core\RunWorkRelation;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Support\Telemetry\TraceId;
@@ -72,7 +74,7 @@ final readonly class RunReadRepository
             "SELECT w.id, w.origin_run_id, r.configuration_snapshot->>'trace_id' AS run_trace_id
              FROM prc_process_work w
              LEFT JOIN prc_process_runs r ON r.id = w.origin_run_id
-             WHERE w.stage = 'detail' AND w.procurement_id = ?
+             WHERE w.stage = '".StageCode::Detail->value."' AND w.procurement_id = ?
              ORDER BY w.created_at DESC, w.id DESC
              LIMIT 1",
             [$procurementId],
@@ -86,7 +88,7 @@ final readonly class RunReadRepository
             "SELECT w.id, w.origin_run_id, r.configuration_snapshot->>'trace_id' AS run_trace_id
              FROM prc_process_work w
              LEFT JOIN prc_process_runs r ON r.id = w.origin_run_id
-             WHERE w.stage = 'prepare' AND w.document_version_id = ?
+             WHERE w.stage = '".StageCode::Prepare->value."' AND w.document_version_id = ?
              ORDER BY w.created_at DESC, w.id DESC
              LIMIT 1",
             [$documentVersionId],
@@ -147,7 +149,7 @@ final readonly class RunReadRepository
              FROM prc_process_runs r
              LEFT JOIN (
                  SELECT rw.run_id, w.state, rw.accounting_role, count(*) AS links,
-                        count(*) FILTER (WHERE rw.relation = 'created') AS created
+                        count(*) FILTER (WHERE rw.relation = '".RunWorkRelation::Created->value."') AS created
                  FROM prc_process_run_work rw JOIN prc_process_work w ON w.id = rw.work_id
                  WHERE rw.run_id = ? GROUP BY rw.run_id, w.state, rw.accounting_role
              ) g ON g.run_id = r.id
@@ -180,12 +182,16 @@ final readonly class RunReadRepository
     /** @return list<array{role: string, stage: string, state: string, reason: ?string, count: int, first_due_at: ?string, example_work_id: string}> */
     public function workGroups(ProcessUuid $runId): array
     {
+        $workDeferred = WorkState::Deferred->value;
+        $workFailedItem = WorkState::FailedItem->value;
+        $workBlocked = WorkState::Blocked->value;
+        $accountingRoleRequired = AccountingRole::Required->value;
         $rows = LedgerRow::all("SELECT rw.accounting_role, w.stage, w.state, w.reason_code, count(*) AS total,
                 min(w.id::text) AS example_id, min(w.due_at) AS first_due_at
             FROM prc_process_run_work rw JOIN prc_process_work w ON w.id = rw.work_id
             WHERE rw.run_id = ? GROUP BY rw.accounting_role, w.stage, w.state, w.reason_code
-            ORDER BY (rw.accounting_role = 'required') DESC,
-                (w.state IN ('blocked','failed_item')) DESC, (w.state = 'deferred') DESC,
+            ORDER BY (rw.accounting_role = '{$accountingRoleRequired}') DESC,
+                (w.state IN ('{$workBlocked}','{$workFailedItem}')) DESC, (w.state = '{$workDeferred}') DESC,
                 total DESC, w.stage, w.state, w.reason_code LIMIT 20", [$runId->value]);
 
         return array_map(static fn (LedgerRow $row): array => [

@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Dto\Procurement\Process\Execution\QueueRoute;
 use App\Dto\Procurement\Process\Governance\StageWorkload;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Delivery\StageQueueStatus;
 use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use App\Services\Procurement\Process\Execution\StageQueueMap;
 use App\Services\Procurement\Process\Execution\StageRegistry;
@@ -70,7 +71,7 @@ final readonly class StageQueueInspector
                 $unconsumedWithBacklog[] = "{$stage}({$entry['eligible_backlog']})";
             }
 
-            if ($entry['status'] === 'stalled_progress') {
+            if ($entry['status'] === StageQueueStatus::StalledProgress->value) {
                 $findings['stage_stalled_'.$stage] = "Стадия {$stage} ({$entry['connection']}:{$entry['queue']}) не продвигается: eligible backlog={$entry['eligible_backlog']}, oldest={$entry['oldest_eligible_age_seconds']}с";
             }
         }
@@ -164,7 +165,7 @@ final readonly class StageQueueInspector
                     $hasActiveConsumer,
                     $supervisors !== [],
                     isset($overdue[$stage]) && ! isset($completed[$stage]),
-                ),
+                )->value,
                 'has_active_consumer' => $hasActiveConsumer,
                 'processes' => $processes,
                 'unconsumed_queues' => $missing,
@@ -209,38 +210,35 @@ final readonly class StageQueueInspector
         return $totals;
     }
 
-    /**
-     * @return 'no_work'|'paused'|'waiting_remote_job'|'storage_unavailable'|'no_route'|'active_backlog'|'unconsumed_queue'|'stalled_progress'
-     */
     private function classifyStageStatus(
         StageWorkload $workload,
         bool $isStagePaused,
         bool $hasActiveConsumer,
         bool $hasSupervisors,
         bool $isStalled,
-    ): string {
+    ): StageQueueStatus {
         if ($workload->eligible === 0) {
             if ($workload->paused > 0 || $isStagePaused) {
-                return 'paused';
+                return StageQueueStatus::Paused;
             }
             if ($workload->storageUnavailable > 0) {
-                return 'storage_unavailable';
+                return StageQueueStatus::StorageUnavailable;
             }
             if ($workload->noRoute > 0) {
-                return 'no_route';
+                return StageQueueStatus::NoRoute;
             }
             if ($workload->waitingRemote > 0) {
-                return 'waiting_remote_job';
+                return StageQueueStatus::WaitingRemoteJob;
             }
 
-            return 'no_work';
+            return StageQueueStatus::NoWork;
         }
 
         if (! $hasActiveConsumer && ($hasSupervisors || ! $isStalled)) {
-            return 'unconsumed_queue';
+            return StageQueueStatus::UnconsumedQueue;
         }
 
-        return $isStalled ? 'stalled_progress' : 'active_backlog';
+        return $isStalled ? StageQueueStatus::StalledProgress : StageQueueStatus::ActiveBacklog;
     }
 
     /**
@@ -363,8 +361,8 @@ final readonly class StageQueueInspector
     {
         $defaultMinutes = DiagnosticValues::intConfig('process.diagnostic_thresholds.document_stuck_minutes', 60);
         $thresholds = [
-            'screening' => DiagnosticValues::intConfig('process.diagnostic_thresholds.analysis_stuck_minutes', 30),
-            'extraction' => DiagnosticValues::intConfig('process.diagnostic_thresholds.checkpoint_stuck_minutes', $defaultMinutes),
+            StageCode::Screening->value => DiagnosticValues::intConfig('process.diagnostic_thresholds.analysis_stuck_minutes', 30),
+            StageCode::Extraction->value => DiagnosticValues::intConfig('process.diagnostic_thresholds.checkpoint_stuck_minutes', $defaultMinutes),
         ];
 
         return $thresholds[$stageEnum->value] ?? $defaultMinutes;

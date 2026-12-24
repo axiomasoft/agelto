@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\DocumentExtractionProgress;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
@@ -17,10 +18,18 @@ use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Provider\ProviderCallOutcome;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Llm\FileAssetState;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\Execution\EscalatedPurpose;
+use App\Enums\Procurement\Ai\Execution\FailoverScope;
+use App\Enums\Procurement\Ai\Execution\UploadEscalationMode;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Exceptions\Procurement\Process\LeaseLost;
@@ -51,6 +60,7 @@ use ControLlm\Domain\Dto\Requests\ProviderCall;
 use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
 use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
 use ControLlm\Errors\OperationDenied;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Support\Str;
@@ -81,10 +91,10 @@ final readonly class AnalysisCallCoordinator
         $synced = null;
         $hold = $this->transactions->run(function () use ($lease, $operation, $snapshot, &$synced): ?string {
             $prefix = $this->authority->lockPrefix($snapshot, skipLockedWork: false);
-            if (! $prefix instanceof LockedPrefix || $prefix->work->string('state') !== 'running'
+            if (! $prefix instanceof LockedPrefix || $prefix->work->string('state') !== WorkState::Running->value
                 || $prefix->work->int('generation') !== $lease->generation || $prefix->work->nullableString('owner_token') !== $lease->token->value
                 || $prefix->work->bool('lease_expired') || $snapshot->inputHash != $lease->inputHash
-                || ! $this->authority->exactMembership($snapshot, $prefix, 'running')
+                || ! $this->authority->exactMembership($snapshot, $prefix, AdmissionGroupState::Running->value)
                 || $prefix->group?->nullableString('attempt_id') !== $lease->attemptId->value) {
                 throw LeaseLost::forWork($lease->workId->value->value);
             }
@@ -97,20 +107,20 @@ final readonly class AnalysisCallCoordinator
             if ($call->authorization != $operation || ! $plan instanceof ProviderRecoveryPlan
                 || $mapping?->physicalCallId !== $operation->physicalCallId
                 || $plan->physicalCallId->value !== $operation->physicalCallId) {
-                throw new OperationDenied('unsafe_provider_retry');
+                throw new OperationDenied(OperationDenialCode::UnsafeProviderRetry->value);
             }
             // После обрыва между authorize и claim закрываем резерв под теми же блокировками, что и при отправке.
             if (! $call->claimed && $call->outcome === null) {
                 $this->requests->interruptLocked($call);
                 $call = $this->requests->get($operation->physicalCallId);
             }
-            if (! in_array($call->outcome, ['not_sent', 'known_nonbillable_cache_miss', 'known_retryable_nonbillable'], true)) {
-                throw new OperationDenied('unsafe_provider_retry');
+            if (ProviderCallOutcome::parse($call->outcome)?->notSentOrNonBillable() !== true) {
+                throw new OperationDenied(OperationDenialCode::UnsafeProviderRetry->value);
             }
             $synced = $this->works->pinProviderOperationLocked($lease, new ProviderRecoveryPlan(ProviderRecoveryMode::KnownRetryEligible,
                 $plan->logicalRequestId, $plan->physicalCallId, $plan->purpose, null, $plan->expectedInputHash, $plan->recipeHash, $plan->requestEpoch));
 
-            return ! $prefix->controlsEnabled ? 'paused' : (! $prefix->handlerHealthy ? 'handler_hold' : null);
+            return ! $prefix->controlsEnabled ? OperationDenialCode::Paused->value : (! $prefix->handlerHealthy ? OperationDenialCode::HandlerHold->value : null);
         });
         $this->applyCheckpointSync($execution, $synced);
 
@@ -135,18 +145,18 @@ final readonly class AnalysisCallCoordinator
         $operation = $this->transactions->run(function () use ($lease, $runId, $plan, $periodId, $snapshot, $ids, $linkId, $wire, $afterAuthorize, &$synced): AuthorizedProviderOperation {
             $prefix = $this->authority->lockPrefix($snapshot, skipLockedWork: false);
             if (! $prefix instanceof LockedPrefix || ! $prefix->intentActive
-                || $prefix->work->string('state') !== 'running' || $prefix->work->int('generation') !== $lease->generation
+                || $prefix->work->string('state') !== WorkState::Running->value || $prefix->work->int('generation') !== $lease->generation
                 || $prefix->work->nullableString('owner_token') !== $lease->token->value || $prefix->work->bool('lease_expired')
                 || $snapshot->inputHash != $lease->inputHash || $snapshot->handler->handlerVersion !== $lease->handlerVersion
-                || ! $this->authority->exactMembership($snapshot, $prefix, 'running') || $prefix->group?->nullableString('attempt_id') !== $lease->attemptId->value
+                || ! $this->authority->exactMembership($snapshot, $prefix, AdmissionGroupState::Running->value) || $prefix->group?->nullableString('attempt_id') !== $lease->attemptId->value
                 || $this->subjects->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
                 throw LeaseLost::forWork($lease->workId->value->value);
             }
             if (! $prefix->controlsEnabled) {
-                throw new OperationDenied('paused');
+                throw new OperationDenied(OperationDenialCode::Paused->value);
             }
             if (! $prefix->handlerHealthy) {
-                throw new OperationDenied('handler_hold');
+                throw new OperationDenied(OperationDenialCode::HandlerHold->value);
             }
             $run = $this->analyses->getRun($runId);
             $generationPurpose = $plan->generation !== null ? TaskPurpose::fromPurpose($plan->generation->purpose) : null;
@@ -176,10 +186,10 @@ final readonly class AnalysisCallCoordinator
                     } else {
                         $effectiveMode = $this->mapping->effectiveInputMode($run, $lease->workId);
                         $expectedOrdinal = $progress instanceof AttachedDocumentUpload ? $progress->reaskCount : 0;
-                        $isAttachedSecondOpinion = $progress instanceof AttachedDocumentUpload && $progress->escalationMode === 'second_opinion';
+                        $isAttachedSecondOpinion = $progress instanceof AttachedDocumentUpload && $progress->escalationMode === UploadEscalationMode::SecondOpinion->value;
                         $isAttachedRepair = $progress instanceof AttachedDocumentUpload && $progress->reaskCount > 0 && ! $isAttachedSecondOpinion;
                         $expectedTaskPurposes = match (true) {
-                            $isAttachedSecondOpinion => ['extraction:second_opinion'],
+                            $isAttachedSecondOpinion => [EscalatedPurpose::ExtractionSecondOpinion->value],
                             $isAttachedRepair => [TaskPurpose::Repair->value],
                             default => [TaskPurpose::AttachedFull->value, null],
                         };
@@ -213,7 +223,7 @@ final readonly class AnalysisCallCoordinator
             } catch (PublicationBlocked|\InvalidArgumentException $invalid) {
                 throw new OperationDenied('analysis_source_plan_invalid', previous: $invalid);
             }
-            $isScreeningSecondOpinion = $snapshot->input instanceof ScreeningInput && $plan->identity->taskPurpose === 'screening:second_opinion';
+            $isScreeningSecondOpinion = $snapshot->input instanceof ScreeningInput && $plan->identity->taskPurpose === EscalatedPurpose::ScreeningSecondOpinion->value;
             if ($snapshot->input instanceof ScreeningInput) {
                 $screeningRun = $this->analyses->forScreening($snapshot->input);
                 $progress = $this->works->lockedCheckpoint($prefix->work)?->stageProgress;
@@ -283,12 +293,12 @@ final readonly class AnalysisCallCoordinator
                 }
             }
             $contextScope = match (true) {
-                $plan->identity->taskPurpose === 'screening:second_opinion' => 'screening_second_opinion',
-                $plan->identity->taskPurpose === 'extraction:second_opinion' => 'extraction_second_opinion',
+                $plan->identity->taskPurpose === EscalatedPurpose::ScreeningSecondOpinion->value => FailoverScope::ScreeningSecondOpinion->value,
+                $plan->identity->taskPurpose === EscalatedPurpose::ExtractionSecondOpinion->value => FailoverScope::ExtractionSecondOpinion->value,
                 $plan->identity->taskPurpose === TaskPurpose::Repair->value
                     && $snapshot->input instanceof DocumentExtractionInput
                     && $this->works->lockedCheckpoint($prefix->work)?->stageProgress instanceof AttachedDocumentUpload
-                    && $this->works->lockedCheckpoint($prefix->work)->stageProgress->escalationMode === 'repair_escalated' => 'extraction_repair',
+                    && $this->works->lockedCheckpoint($prefix->work)->stageProgress->escalationMode === UploadEscalationMode::RepairEscalated->value => FailoverScope::ExtractionRepair->value,
                 default => $generationPurpose,
             };
             $expectedLlm = $this->mapping->effectiveContext($run, $lease->workId, $contextScope);
@@ -331,8 +341,8 @@ final readonly class AnalysisCallCoordinator
                 if (! $reservation['allowed']) {
                     throw new OperationDenied($reservation['reason']);
                 }
-            } elseif ($plan->identity->taskPurpose === 'screening:second_opinion' || $plan->identity->taskPurpose === 'extraction:second_opinion') {
-                $opinionStage = $plan->identity->taskPurpose === 'screening:second_opinion' ? 'screening' : 'extraction';
+            } elseif ($plan->identity->taskPurpose === EscalatedPurpose::ScreeningSecondOpinion->value || $plan->identity->taskPurpose === EscalatedPurpose::ExtractionSecondOpinion->value) {
+                $opinionStage = $plan->identity->taskPurpose === EscalatedPurpose::ScreeningSecondOpinion->value ? 'screening' : 'extraction';
                 if ($opinionStage === 'extraction' && ! AgentHubAsyncGeneration::isSubscriptionCliContext($plan->context)) {
                     throw new OperationDenied('second_opinion_subscription_required');
                 }
@@ -340,7 +350,7 @@ final readonly class AnalysisCallCoordinator
                     throw new OperationDenied('second_opinion_exhausted');
                 }
             }
-            $operation = $this->ledger->authorize($plan, $lease->attemptId->value, $lease->generation, $periodId, $ids, $wire, 'doc_ver:'.$run->documentVersionId);
+            $operation = $this->ledger->authorize($plan, $lease->attemptId->value, $lease->generation, $periodId, $ids, $wire, DocumentSpendScope::forVersion($run->documentVersionId)->value);
             if ($plan->identity->taskPurpose === TaskPurpose::Repair->value) {
                 $this->mapping->recordRepairPhysicalCall($run->documentVersionId, $operation->physicalCallId);
             }
@@ -348,7 +358,7 @@ final readonly class AnalysisCallCoordinator
             if ($prior !== null && $prior->physicalCallId !== $operation->physicalCallId) {
                 $old = $this->requests->get($prior->physicalCallId);
                 if ($old->authorization->logicalRequestId !== $operation->logicalRequestId
-                    || ! in_array($old->outcome, ['not_sent', 'known_retryable_nonbillable', 'known_nonbillable_cache_miss'], true)) {
+                    || ProviderCallOutcome::parse($old->outcome)?->notSentOrNonBillable() !== true) {
                     throw new OperationDenied('prior_operation_not_consumed');
                 }
                 $this->mapping->consumeLocked($lease->workId, $old->authorization->physicalCallId);
@@ -415,13 +425,13 @@ final readonly class AnalysisCallCoordinator
         $this->withAgentHubSettlementAuthority($lease, $call, function (LockedPrefix $prefix) use ($lease, $call, $scope, &$synced): void {
             $locked = $this->requests->lock($call);
             $physical = $locked->authorization->physicalCallId;
-            if ($locked->outcome === 'not_sent') {
+            if ($locked->outcome === ProviderCallOutcome::NOT_SENT) {
                 // A proven pre-send failure has no receipt. Require its exact known-safe checkpoint.
                 $synced = $this->works->consumeProviderRetryLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
-            } elseif ($locked->receiptHash !== null && in_array($locked->outcome, ['known_retryable_nonbillable', 'known_nonbillable_cache_miss'], true)) {
+            } elseif ($locked->receiptHash !== null && ProviderCallOutcome::parse($locked->outcome)?->nonBillableReceipt() === true) {
                 $synced = $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
             } else {
-                throw new OperationDenied('unsafe_provider_retry');
+                throw new OperationDenied(OperationDenialCode::UnsafeProviderRetry->value);
             }
             $this->mapping->consumeLocked($lease->workId, $physical);
             ProviderEvidenceRetention::resumeExpiryLocked($physical);
@@ -433,7 +443,7 @@ final readonly class AnalysisCallCoordinator
     public function consumeSettledOperation(ExecutionLease $lease, string $physicalCallId, ?ExecutionContext $execution = null): void
     {
         $call = $this->requests->get($physicalCallId);
-        if ($call->receiptHash === null || $call->outcome === 'unknown') {
+        if ($call->receiptHash === null || $call->outcome === ReceiptOutcome::Unknown->value) {
             throw new \LogicException('Settled operation consumption requires finalized receipt.');
         }
         $synced = null;
@@ -472,7 +482,7 @@ final readonly class AnalysisCallCoordinator
             if ($runId !== null && $pollFileKeyHash !== null && $asset instanceof ProviderFileAsset) {
                 if ($asset->usable()) {
                     $this->mapping->clearFilePollOrdinal($runId, $lease->workId, $pollFileKeyHash);
-                } elseif ($asset->state === 'PROCESSING' && $completedPollOrdinal !== null) {
+                } elseif ($asset->state === FileAssetState::Processing->value && $completedPollOrdinal !== null) {
                     $this->mapping->advanceFilePollOrdinal($runId, $lease->workId, $pollFileKeyHash, $completedPollOrdinal);
                 }
             }
@@ -502,15 +512,15 @@ final readonly class AnalysisCallCoordinator
         }
         $this->transactions->run(function () use ($snapshot, $lease, $call, $settle): void {
             $prefix = $this->authority->lockPrefix($snapshot, skipLockedWork: false);
-            if (! $prefix instanceof LockedPrefix || $prefix->work->string('state') !== 'running' || $prefix->work->bool('lease_expired')
+            if (! $prefix instanceof LockedPrefix || $prefix->work->string('state') !== WorkState::Running->value || $prefix->work->bool('lease_expired')
                 || $prefix->work->int('generation') !== $lease->generation || $prefix->work->nullableString('owner_token') !== $lease->token->value
-                || $snapshot->inputHash != $lease->inputHash || ! $this->authority->exactMembership($snapshot, $prefix, 'running')
+                || $snapshot->inputHash != $lease->inputHash || ! $this->authority->exactMembership($snapshot, $prefix, AdmissionGroupState::Running->value)
                 || $prefix->group?->nullableString('attempt_id') !== $lease->attemptId->value) {
                 throw LeaseLost::forWork($lease->workId->value->value);
             }
             $link = $this->mapping->active($lease->workId);
             if ($link?->physicalCallId !== $call->authorization->physicalCallId || $link->expectedWorkInputHash != $lease->inputHash) {
-                throw new OperationDenied('provider_receipt_identity_drift');
+                throw new OperationDenied(OperationDenialCode::ProviderReceiptIdentityDrift->value);
             }
             $settle($prefix);
         });

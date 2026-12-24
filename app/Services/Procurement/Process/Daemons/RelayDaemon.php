@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Daemons;
 
 use App\Dto\Procurement\Process\Execution\ClaimedOutboxMessage;
+use App\Dto\Procurement\Process\Execution\OutboxQuarantineCode;
 use App\Dto\Procurement\Process\Execution\WorkWake;
 use App\Dto\Procurement\Process\Governance\DaemonTick;
 use App\Enums\Procurement\Process\Core\OutboxKind;
+use App\Enums\Procurement\Process\Delivery\OutboxFailure;
+use App\Enums\Procurement\Process\Governance\DaemonErrorCode;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
@@ -64,7 +67,7 @@ final class RelayDaemon implements ProcessDaemon
                 }
             } catch (\Throwable $failure) {
                 $boundary->restore();
-                $code = $failure instanceof DaemonStopRequested ? 'relay_stopped' : 'relay_quarantine_failed';
+                $code = $failure instanceof DaemonStopRequested ? OutboxFailure::RelayStopped->value : OutboxFailure::RelayQuarantineFailed->value;
                 $this->delivery->release($this->kind(), array_slice($messages, $index), $code);
 
                 throw $failure;
@@ -74,19 +77,19 @@ final class RelayDaemon implements ProcessDaemon
             } catch (\PDOException|\LogicException $failure) {
                 // Выбор очереди может обращаться к БД до отправки в Redis.
                 $boundary->restore();
-                $this->delivery->release($this->kind(), array_slice($messages, $index), 'relay_route_failed');
+                $this->delivery->release($this->kind(), array_slice($messages, $index), OutboxFailure::RelayRouteFailed->value);
 
                 throw $failure;
             } catch (\Throwable $failure) {
                 $leaked = $boundary->restore();
-                ProcessLog::daemonError('relay', 'redis_publish_failed', $failure, ['message_id' => $message->messageId->value]);
-                $this->delivery->release($this->kind(), array_slice($messages, $index), 'redis_publish_failed');
+                ProcessLog::daemonError(DaemonKind::Relay->value, DaemonErrorCode::RedisPublishFailed->value, $failure, ['message_id' => $message->messageId->value]);
+                $this->delivery->release($this->kind(), array_slice($messages, $index), OutboxFailure::RedisPublishFailed->value);
                 if ($leaked) {
                     throw new \LogicException('Daemon operation changed the transaction level.', previous: $failure);
                 }
                 $this->publishFailures++;
 
-                return new DaemonTick($published, 'redis_publish_failed');
+                return new DaemonTick($published, DaemonErrorCode::RedisPublishFailed->value);
             }
             try {
                 $boundary->assertClean();
@@ -97,7 +100,7 @@ final class RelayDaemon implements ProcessDaemon
             } catch (\Throwable $failure) {
                 // У текущего сообщения исход подтверждения неизвестен. Остаток не отправляли.
                 $boundary->restore();
-                $this->delivery->release($this->kind(), array_slice($messages, $index + 1), 'relay_mark_failed');
+                $this->delivery->release($this->kind(), array_slice($messages, $index + 1), OutboxFailure::RelayMarkFailed->value);
 
                 throw $failure;
             }
@@ -110,7 +113,7 @@ final class RelayDaemon implements ProcessDaemon
     public function delayMs(DaemonTick $last): int
     {
         // Недоступный Redis: backoff, даже если часть batch уже опубликована.
-        if ($last->errorCode === 'redis_publish_failed') {
+        if ($last->errorCode === DaemonErrorCode::RedisPublishFailed->value) {
             return $this->policy->backoffJitteredMs($this->publishFailures);
         }
 
@@ -127,18 +130,18 @@ final class RelayDaemon implements ProcessDaemon
         try {
             $wake = $this->codec->decodeWorkWake($message->payload);
         } catch (\InvalidArgumentException) {
-            return 'payload_invalid';
+            return OutboxQuarantineCode::PAYLOAD_INVALID;
         }
         if (! $wake->envelope()->supported()) {
-            return 'schema_unsupported';
+            return OutboxQuarantineCode::SCHEMA_UNSUPPORTED;
         }
         if ($wake->messageId->value !== $message->messageId->value) {
-            return 'payload_invalid';
+            return OutboxQuarantineCode::PAYLOAD_INVALID;
         }
         try {
             $this->routes->forStage($wake->stage);
         } catch (\LogicException) {
-            return 'route_missing';
+            return OutboxQuarantineCode::ROUTE_MISSING;
         }
 
         return $wake;

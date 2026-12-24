@@ -4,9 +4,15 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
+use App\Enums\Llm\ProviderRequestState;
 use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Enums\Procurement\Ai\Execution\PublicationStatus;
+use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Models\Procurement\Ai\Analysis;
 use App\Repositories\Procurement\Ai\Execution\WorkFailureSql;
+use ControLlm\Domain\Enums\ReceiptOutcome;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\JoinClause;
@@ -18,17 +24,17 @@ use Illuminate\Support\Facades\DB;
 final readonly class AnalysisReadRepository
 {
     private const string PROBLEMATIC_WORK_PREDICATE = "(
-        w.state IN ('blocked', 'failed_item')
+        w.state IN ('".WorkState::Blocked->value."', '".WorkState::FailedItem->value."')
         OR (
-            w.state = 'cancelled'
+            w.state = '".WorkState::Cancelled->value."'
             AND dv.published_analysis_run_id IS NULL
-            AND r.publication_status = 'unpublished'
+            AND r.publication_status = '".PublicationStatus::Unpublished->value."'
             AND NOT EXISTS (
                 SELECT 1
                 FROM prc_process_work w_active
                 WHERE (w_active.analysis_run_id = r.id OR w_active.analysis_window_id = ANY(".WorkFailureSql::RUN_WINDOW_IDS."))
-                  AND w_active.stage IN ('extraction', 'publication')
-                  AND w_active.state IN ('ready', 'admitted', 'running', 'deferred', 'succeeded')
+                  AND w_active.stage IN ('".StageCode::Extraction->value."', '".StageCode::Publication->value."')
+                  AND w_active.state IN ('".WorkState::Ready->value."', '".WorkState::Admitted->value."', '".WorkState::Running->value."', '".WorkState::Deferred->value."', '".WorkState::Succeeded->value."')
             )
         )
     )";
@@ -97,13 +103,16 @@ final readonly class AnalysisReadRepository
             ->whereColumn('dv.id', 'prc_ai_analyses.document_version_id')
             ->whereNull('prc_ai_analyses.superseded_at')
             ->whereRaw(self::PROBLEMATIC_WORK_PREDICATE)
-            ->orderByRaw("CASE w.state WHEN 'blocked' THEN 0 WHEN 'failed_item' THEN 1 ELSE 2 END")
+            ->orderByRaw("CASE w.state WHEN '".WorkState::Blocked->value."' THEN 0 WHEN '".WorkState::FailedItem->value."' THEN 1 ELSE 2 END")
             ->orderByDesc('w.updated_at')
             ->orderByDesc('w.id')
             ->limit(1)
             ->select(['w.id', 'w.stage', 'w.state', 'w.reason_code', 'w.last_error_code', 'w.updated_at', 'r.id as run_id']);
 
         // Только для выбранной задачи читаем попытки и ответы провайдера.
+        $receiptOutcomeUnknown = ReceiptOutcome::Unknown->value;
+        $requestUnknown = ProviderRequestState::Unknown->value;
+        $requestSending = ProviderRequestState::Sending->value;
         $issueSub = WorkFailureSql::joinEvidence(DB::query()->fromSub($work, 'w'))
             ->selectRaw('
                 w.id::text AS failed_work_id,
@@ -120,7 +129,7 @@ final readonly class AnalysisReadRepository
                     JOIN llm_provider_calls c2 ON c2.physical_call_id = m2.physical_call_id
                     JOIN llm_provider_requests q2 ON q2.logical_request_id = c2.logical_request_id
                     WHERE m2.analysis_run_id = w.run_id
-                      AND (q2.state IN ('sending', 'unknown') OR c2.outcome = 'unknown')
+                      AND (q2.state IN ('{$requestSending}', '{$requestUnknown}') OR c2.outcome = '{$receiptOutcomeUnknown}')
                 ) AS has_unresolved_provider
             ");
 
@@ -182,15 +191,15 @@ final readonly class AnalysisReadRepository
             ->joinLateral($links, 'linked')
             ->join('prc_analysis_runs as r', 'r.id', '=', 'linked.run_id')
             ->joinSub($effective, 'dv', 'dv.run_id', '=', 'r.id')
-            ->whereRaw("(w.analysis_run_id IS NOT NULL OR w.analysis_window_id IS NOT NULL OR w.stage = 'screening')")
+            ->whereRaw("(w.analysis_run_id IS NOT NULL OR w.analysis_window_id IS NOT NULL OR w.stage = '".StageCode::Screening->value."')")
             ->select('dv.id')
             ->distinct();
 
         if ($reason === null) {
-            $matches->whereIn('w.state', ['blocked', 'failed_item', 'cancelled'])
+            $matches->whereIn('w.state', [WorkState::Blocked->value, WorkState::FailedItem->value, WorkState::Cancelled->value])
                 ->whereRaw(self::PROBLEMATIC_WORK_PREDICATE);
         } else {
-            $matches->whereIn('w.state', ['blocked', 'failed_item']);
+            $matches->whereIn('w.state', [WorkState::Blocked->value, WorkState::FailedItem->value]);
             AnalysisRunReadRepository::applyWorkReasonFilter($matches, $reason);
         }
 
@@ -206,21 +215,24 @@ final readonly class AnalysisReadRepository
      */
     public function filterNeedsReview(Builder $query): Builder
     {
+        $dispositionReview = ScreeningDisposition::Review->value;
+        $analysisStepScreening = AnalysisStep::Screening->value;
+
         return $query
             ->whereNull('prc_ai_analyses.superseded_at')
             ->where('prc_ai_analyses.review_status', 'unreviewed')
             ->whereRaw("(
                 (prc_ai_analyses.result->>'needs_review')::boolean IS TRUE
                 OR (
-                    prc_ai_analyses.step = 'screening'
-                    AND (prc_ai_analyses.result->'decision'->>'disposition') = 'review'
+                    prc_ai_analyses.step = '{$analysisStepScreening}'
+                    AND (prc_ai_analyses.result->'decision'->>'disposition') = '{$dispositionReview}'
                 )
                 OR EXISTS (
                     SELECT 1
                     FROM prc_analysis_runs r
                     WHERE r.id = prc_ai_analyses.analysis_run_id
-                      AND prc_ai_analyses.step = 'screening'
-                      AND r.screening_disposition = 'review'
+                      AND prc_ai_analyses.step = '{$analysisStepScreening}'
+                      AND r.screening_disposition = '{$dispositionReview}'
                 )
                 OR EXISTS (
                     SELECT 1

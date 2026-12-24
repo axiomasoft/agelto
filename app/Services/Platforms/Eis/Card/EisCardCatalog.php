@@ -6,6 +6,7 @@ namespace App\Services\Platforms\Eis\Card;
 
 use App\Dto\Platforms\Eis\EisCardRoutes;
 use App\Enums\Platforms\Eis\EisProcedureType;
+use App\Enums\Procurement\Platform\CardTab;
 use App\Services\Procurement\Platform\Contracts\DocumentRefererResolver;
 
 /** Pure adapter route catalog, shared by bootstrap and deterministic reference seeds. */
@@ -49,8 +50,8 @@ final readonly class EisCardCatalog implements DocumentRefererResolver
      */
     public function cardUrlTemplates(): array
     {
-        $tabs = ['common-info', 'documents', 'event-journal', 'supplier-results'];
-        $withoutSupplierResults = ['common-info', 'documents', 'event-journal'];
+        $tabs = [CardTab::CommonInfo->value, CardTab::Documents->value, CardTab::EventJournal->value, CardTab::SupplierResults->value];
+        $withoutSupplierResults = [CardTab::CommonInfo->value, CardTab::Documents->value, CardTab::EventJournal->value];
 
         $templates = [];
 
@@ -65,13 +66,13 @@ final readonly class EisCardCatalog implements DocumentRefererResolver
                 $templates[$type][$tab] = $this->cardUrl(type: $type, tab: $tab);
             }
 
-            $templates[$type]['supplier-results'] = null;
+            $templates[$type][CardTab::SupplierResults->value] = null;
         }
 
         return $templates;
     }
 
-    public function canonicalCardUrl(string $regNumber, ?string $procedureType = null, ?string $procedureTypeRaw = null, string $tab = 'common-info'): string
+    public function canonicalCardUrl(string $regNumber, ?string $procedureType = null, ?string $procedureTypeRaw = null, string $tab = CardTab::CommonInfo->value): string
     {
         $encoded = rawurlencode($regNumber);
         $procedureKey = null;

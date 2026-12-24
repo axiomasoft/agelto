@@ -6,7 +6,10 @@ namespace App\Services\Ops\Delivery;
 
 use App\Models\Ops\Event;
 use App\Services\Ops\Data\Channel;
+use App\Services\Ops\Data\CheckCode;
 use App\Services\Ops\Data\DeliveryState;
+use App\Services\Ops\Data\IncidentEventType;
+use App\Services\Ops\Data\Severity;
 use App\Support\SecretRedactor;
 use Illuminate\Mail\SentMessage;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -33,14 +36,14 @@ final class OpsIncidentNotification extends Notification
             || ! is_string($observation['scope'] ?? null) || ! is_string($snapshot['environment'] ?? null)) {
             throw new \InvalidArgumentException('Malformed Ops event');
         }
-        $this->critical = ($snapshot['severity'] ?? null) === 'critical';
+        $this->critical = ($snapshot['severity'] ?? null) === Severity::Critical->value;
         $rule = $observation['check_id'];
         $this->subject = SecretRedactor::text(sprintf('[%s] %s · %s · %s · #%s',
             strtoupper($event->event_type), $this->critical ? 'CRITICAL' : 'WARNING',
             $snapshot['environment'], $rule, substr($event->incident_id, 0, 8)));
 
         $lines = [$observation['scope'].' · '.$event->occurred_at->utc()->toIso8601String()];
-        if ($event->event_type === 'resolved' && is_string($snapshot['first_seen'] ?? null)) {
+        if ($event->event_type === IncidentEventType::Resolved->value && is_string($snapshot['first_seen'] ?? null)) {
             $firstSeen = strtotime($snapshot['first_seen']);
             if ($firstSeen !== false) {
                 $seconds = max(0, $event->occurred_at->getTimestamp() - $firstSeen);
@@ -62,8 +65,8 @@ final class OpsIncidentNotification extends Notification
             }
         }
         $lines[] = match ($rule) {
-            'T03' => 'Проверьте свободное место на томе приложения.',
-            'T07' => 'Проверьте очереди extraction и publication в Horizon.',
+            CheckCode::T03->value => 'Проверьте свободное место на томе приложения.',
+            CheckCode::T07->value => 'Проверьте очереди extraction и publication в Horizon.',
             default => 'Проверьте состояние конвейера через php artisan process:status.',
         };
         $this->body = SecretRedactor::text(implode("\n", $lines));

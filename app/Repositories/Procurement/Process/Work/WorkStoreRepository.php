@@ -25,12 +25,14 @@ use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Enums\Procurement\Process\Core\AccountingRole;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
 use App\Enums\Procurement\Process\Core\RunWorkRelation;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\AuthorityGap;
 use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Enums\Procurement\Process\Outcomes\AttemptTerminalKind;
 use App\Enums\Procurement\Process\Outcomes\CheckpointStatus;
 use App\Enums\Procurement\Process\Outcomes\ClaimStatus;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
@@ -98,7 +100,7 @@ final readonly class WorkStoreRepository implements LeaseKeeper
             return $this->transaction->run(function () use ($lease): LeaseRenewal {
                 $row = LedgerRow::one(
                     "UPDATE prc_process_work SET lease_until = clock_timestamp() + make_interval(secs => ?), heartbeat_at = clock_timestamp()
-                     WHERE id = ? AND generation = ? AND owner_token = ? AND state = 'running' AND lease_until > clock_timestamp()
+                     WHERE id = ? AND generation = ? AND owner_token = ? AND state = '".WorkState::Running->value."' AND lease_until > clock_timestamp()
                      RETURNING lease_until::text AS lease_until",
                     [$this->policy->leaseSeconds($lease->stage), $lease->workId->value->value, $lease->generation, $lease->token->value],
                 );
@@ -180,20 +182,26 @@ final readonly class WorkStoreRepository implements LeaseKeeper
         CallerTransaction::require('Work supersede');
         $previous = $prefix->work->string('state');
         $keepPlan = $this->lockedCheckpoint($prefix->work)?->providerRecoveryPlan instanceof ProviderRecoveryPlan;
+        $workBlocked = WorkState::Blocked->value;
+        $workRunning = WorkState::Running->value;
+        $workAdmitted = WorkState::Admitted->value;
+        $workDeferred = WorkState::Deferred->value;
+        $workReady = WorkState::Ready->value;
+        $workSuperseded = WorkState::Superseded->value;
         $row = LedgerRow::one(
             "UPDATE prc_process_work
-             SET state = 'superseded', reason_code = 'input_invalidated', generation = generation + 1, owner_token = NULL,
+             SET state = '{$workSuperseded}', reason_code = 'input_invalidated', generation = generation + 1, owner_token = NULL,
                  lease_until = NULL, dispatch_claim_until = NULL, due_at = NULL, provider_recovery_due_at = NULL,
                  quarantine_tier = NULL, quarantined_at = NULL,
                  checkpoint = CASE WHEN ?::boolean THEN checkpoint ELSE NULL END,
                  checkpoint_schema_version = CASE WHEN ?::boolean THEN checkpoint_schema_version ELSE NULL END,
                  transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-             WHERE id = ? AND generation = ? AND state IN ('ready', 'deferred', 'admitted', 'running', 'blocked')
+             WHERE id = ? AND generation = ? AND state IN ('{$workReady}', '{$workDeferred}', '{$workAdmitted}', '{$workRunning}', '{$workBlocked}')
              RETURNING generation, transition_seq",
             [$keepPlan, $keepPlan, $snapshot->workId->value->value, $prefix->work->int('generation')],
         ) ?? throw new \LogicException('Supersede fence did not match the locked work.');
         if ($previous === WorkState::Running->value) {
-            if (DB::update("UPDATE prc_process_attempts SET finished_at = clock_timestamp(), terminal_kind = 'superseded' WHERE work_id = ? AND generation = ? AND finished_at IS NULL", [$snapshot->workId->value->value, $prefix->work->int('generation')]) !== 1) {
+            if (DB::update("UPDATE prc_process_attempts SET finished_at = clock_timestamp(), terminal_kind = '".AttemptTerminalKind::Superseded->value."' WHERE work_id = ? AND generation = ? AND finished_at IS NULL", [$snapshot->workId->value->value, $prefix->work->int('generation')]) !== 1) {
                 throw new \LogicException('Running supersede must close exactly the current attempt.');
             }
         }
@@ -359,7 +367,7 @@ final readonly class WorkStoreRepository implements LeaseKeeper
         if ($refusal !== null) {
             return ClaimResult::refused($refusal);
         }
-        if (! $this->authority->exactMembership($snapshot, $prefix, 'admitted')) {
+        if (! $this->authority->exactMembership($snapshot, $prefix, AdmissionGroupState::Admitted->value)) {
             $corrupt = true;
 
             return ClaimResult::refused(ClaimStatus::InvariantViolation);

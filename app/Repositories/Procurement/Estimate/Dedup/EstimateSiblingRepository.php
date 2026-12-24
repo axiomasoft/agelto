@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Estimate\Dedup;
 
+use App\Enums\Procurement\Ai\Execution\PublicationStatus;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Support\Database\PostgresBulkInserter;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +31,7 @@ final readonly class EstimateSiblingRepository
                         AND EXISTS (
                             SELECT 1 FROM prc_analysis_runs ar
                             WHERE ar.id = e.analysis_run_id
-                              AND ar.publication_status = 'published'
+                              AND ar.publication_status = '".PublicationStatus::Published->value."'
                         )
                     )
                     OR (
@@ -93,6 +95,9 @@ final readonly class EstimateSiblingRepository
 
         $primaryFilter = self::activePrimaryEstimateSqlFilter();
 
+        $kindTextGrid = RepresentationKind::TextGrid->value;
+        $kindStructuredXml = RepresentationKind::StructuredXml->value;
+
         return LedgerRow::all(
             "SELECT e.id, e.estimate_number,
                     e.total_amount::text AS total_amount, e.currency,
@@ -100,7 +105,7 @@ final readonly class EstimateSiblingRepository
                     d.id AS document_id, d.title AS document_title, d.extension AS document_extension,
                     (SELECT r.meta::text FROM prc_document_representations r
                      WHERE r.document_version_id = e.document_version_id AND r.range_key = 'complete'
-                     ORDER BY CASE r.kind WHEN 'structured_xml' THEN 1 WHEN 'text_grid' THEN 2 ELSE 3 END, r.id DESC LIMIT 1) AS repr_meta,
+                     ORDER BY CASE r.kind WHEN '{$kindStructuredXml}' THEN 1 WHEN '{$kindTextGrid}' THEN 2 ELSE 3 END, r.id DESC LIMIT 1) AS repr_meta,
                     COALESCE(e.rows_extracted, (SELECT count(*) FROM prc_estimate_items i WHERE i.estimate_id = e.id)) AS item_count
              FROM prc_estimates e
              JOIN prc_document_versions v ON v.id = e.document_version_id

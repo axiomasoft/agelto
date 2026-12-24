@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Process\Work;
 
 use App\Dto\Procurement\Process\Authority\AdmissionResult;
 use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
+use App\Dto\Procurement\Process\Authority\CohortKey;
 use App\Dto\Procurement\Process\Authority\ControlSnapshot;
 use App\Dto\Procurement\Process\Authority\FairnessCursor;
 use App\Dto\Procurement\Process\Authority\HandlerAuthoritySnapshot;
@@ -15,6 +16,7 @@ use App\Dto\Procurement\Process\Primitives\DeliveryGeneration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Core\WorkState;
@@ -22,6 +24,7 @@ use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\AuthorityGap;
 use App\Enums\Procurement\Process\Governance\CapacityKind;
 use App\Enums\Procurement\Process\Governance\HandlerEligibility;
+use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\AdmissionStatus;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
@@ -29,6 +32,7 @@ use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Support\LockedPrefix;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\SubjectLockResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
@@ -53,9 +57,9 @@ final readonly class AdmissionRepository
 
     private const int DEFAULT_MAX_CONCURRENT_WINDOWS_PER_DOCUMENT = 2;
 
-    private const string ELIGIBLE_WORK = "w.state IN ('ready', 'deferred')
-        AND (w.state = 'ready' OR (w.state = 'deferred' AND w.due_at <= clock_timestamp()))
-        AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.id = w.intent_id AND i.state = 'pending')";
+    private const string ELIGIBLE_WORK = 'w.state IN ('.WorkStateSql::RUNNABLE.")
+        AND (w.state = '".WorkState::Ready->value."' OR (w.state = '".WorkState::Deferred->value."' AND w.due_at <= clock_timestamp()))
+        AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.id = w.intent_id AND i.state = '".IntentState::Pending->value."')";
 
     public function __construct(
         private AuthorityRepository $authority,
@@ -120,6 +124,8 @@ final readonly class AdmissionRepository
         $bindings = $values;
         $documentFilter = $this->documentCapFilterSql($stages, 'w.stage', $bindings);
 
+        $workStateRunnable = WorkStateSql::RUNNABLE;
+
         return array_map(static fn (LedgerRow $row): array => ['stage' => StageCode::from($row->string('stage')), 'cohort' => $row->string('cohort_key')], LedgerRow::all(
             "WITH RECURSIVE requested(stage) AS (VALUES {$stageValues}),
              stage_cohorts(stage, cohort_key) AS (
@@ -128,7 +134,7 @@ final readonly class AdmissionRepository
                  CROSS JOIN LATERAL (
                      SELECT w.cohort_key
                      FROM prc_process_work w
-                     WHERE w.stage = req.stage AND w.state IN ('ready', 'deferred')
+                     WHERE w.stage = req.stage AND w.state IN ({$workStateRunnable})
                      ORDER BY w.cohort_key ASC
                      LIMIT 1
                  ) first_row
@@ -138,7 +144,7 @@ final readonly class AdmissionRepository
                  CROSS JOIN LATERAL (
                      SELECT w.cohort_key
                      FROM prc_process_work w
-                     WHERE w.stage = sc.stage AND w.state IN ('ready', 'deferred')
+                     WHERE w.stage = sc.stage AND w.state IN ({$workStateRunnable})
                        AND w.cohort_key > sc.cohort_key
                      ORDER BY w.cohort_key ASC
                      LIMIT 1
@@ -249,7 +255,7 @@ final readonly class AdmissionRepository
     private function candidateBucket(StageCode $code, string $cohort, ?array $cursor, bool $aged, string $capFilter, array &$bindings): string
     {
         $bucket = $aged ? 0 : 1;
-        $byPriority = ! $aged && $cohort !== 'manual';
+        $byPriority = ! $aged && $cohort !== CohortKey::MANUAL;
         $priority = $byPriority ? 'w.priority' : ($aged ? '0' : '100');
         $order = ($byPriority ? 'w.priority, ' : '').'w.created_at, w.id';
         // Scalar initplan keeps the time bound in Index Cond even if no work has aged yet.
@@ -267,7 +273,7 @@ final readonly class AdmissionRepository
             array_push($bindings, $cursor['created_at'], $cursor['id']);
         }
         if ($byPriority) {
-            $filter .= " AND w.cohort_key <> 'manual'";
+            $filter .= " AND w.cohort_key <> '".CohortKey::MANUAL."'";
         }
 
         return "SELECT w.id, c.aged_before::text AS aged_before, {$bucket} AS bucket,
@@ -414,6 +420,8 @@ final readonly class AdmissionRepository
         }
         $documentFilter = $this->documentCapFilterSql($stages, 'w.stage', $bindings);
 
+        $workStateRunnable = WorkStateSql::RUNNABLE;
+
         return array_map(static fn (LedgerRow $row): array => [
             'cohort' => $row->string('cohort_key'),
             'handler' => new HandlerAuthoritySnapshot(
@@ -438,7 +446,7 @@ final readonly class AdmissionRepository
                  CROSS JOIN LATERAL (
                      SELECT w.cohort_key
                      FROM prc_process_work w
-                     WHERE w.stage = ah.stage AND w.state IN ('ready', 'deferred')
+                     WHERE w.stage = ah.stage AND w.state IN ({$workStateRunnable})
                      ORDER BY w.cohort_key ASC
                      LIMIT 1
                  ) first_row
@@ -448,7 +456,7 @@ final readonly class AdmissionRepository
                  CROSS JOIN LATERAL (
                      SELECT w.cohort_key
                      FROM prc_process_work w
-                     WHERE w.stage = sc.stage AND w.state IN ('ready', 'deferred')
+                     WHERE w.stage = sc.stage AND w.state IN ({$workStateRunnable})
                        AND w.cohort_key > sc.cohort_key
                      ORDER BY w.cohort_key ASC
                      LIMIT 1
@@ -509,7 +517,7 @@ final readonly class AdmissionRepository
              LEFT JOIN prc_analysis_windows aw ON aw.id = w.analysis_window_id
              JOIN prc_analysis_runs ar ON ar.id = COALESCE(w.analysis_run_id, aw.run_id)
              WHERE r.lane_id = ?
-               AND w.state IN ('admitted', 'running')
+               AND w.state IN ('".WorkState::Admitted->value."', '".WorkState::Running->value."')
                AND ar.document_version_id = ?",
             [$leafLaneId, $documentVersionId],
         ) ?? throw new \LogicException('Aggregate query always returns a row.'))->int('active');
@@ -528,7 +536,7 @@ final readonly class AdmissionRepository
                  LEFT JOIN prc_analysis_windows aw ON aw.id = w.analysis_window_id
                  JOIN prc_analysis_runs ar ON ar.id = COALESCE(w.analysis_run_id, aw.run_id)
                  WHERE l.lane_key = ?
-                   AND w.state IN ('admitted', 'running')
+                   AND w.state IN ('".WorkState::Admitted->value."', '".WorkState::Running->value."')
                  GROUP BY ar.document_version_id
                  HAVING count(*) >= ?",
                 [$leafLaneKey, $maxPerDocument],
@@ -575,7 +583,7 @@ final readonly class AdmissionRepository
         $dispatchGeneration = $prefix->work->int('dispatch_generation') + 1;
         DB::insert(
             "INSERT INTO prc_admission_groups (id, work_id, dispatch_generation, required_lane_set_hash, state, admitted_at)
-             VALUES (?, ?, ?, decode(?, 'hex'), 'admitted', clock_timestamp())",
+             VALUES (?, ?, ?, decode(?, 'hex'), '".AdmissionGroupState::Admitted->value."', clock_timestamp())",
             [$ids['group']->value, $workId, $dispatchGeneration, $this->policy->requiredLaneSetHash($code)->hex],
         );
         foreach ($snapshot->capacity as $authority) {
@@ -583,16 +591,18 @@ final readonly class AdmissionRepository
                 continue;
             }
             DB::insert(
-                "INSERT INTO prc_process_reservations (admission_group_id, lane_id, work_id, stage, state) VALUES (?, ?, ?, ?, 'admitted')",
+                "INSERT INTO prc_process_reservations (admission_group_id, lane_id, work_id, stage, state) VALUES (?, ?, ?, ?, '".AdmissionGroupState::Admitted->value."')",
                 [$ids['group']->value, $authority->id->value, $workId, $code->value],
             );
         }
+        $workAdmitted = WorkState::Admitted->value;
+        $workStateRunnable = WorkStateSql::RUNNABLE;
         $row = LedgerRow::one(
             "UPDATE prc_process_work
-             SET state = 'admitted', due_at = NULL, reason_code = NULL, dispatch_generation = ?,
+             SET state = '{$workAdmitted}', due_at = NULL, reason_code = NULL, dispatch_generation = ?,
                  dispatch_claim_until = clock_timestamp() + make_interval(secs => ?),
                  transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-             WHERE id = ? AND state IN ('ready', 'deferred') AND dispatch_generation = ?
+             WHERE id = ? AND state IN ({$workStateRunnable}) AND dispatch_generation = ?
              RETURNING transition_seq",
             [$dispatchGeneration, $this->policy->claimVisibilitySeconds($code), $workId, $dispatchGeneration - 1],
         ) ?? throw new \LogicException('Admission fence did not match the locked work.');

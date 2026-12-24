@@ -6,9 +6,11 @@ namespace App\Repositories\Procurement\Network;
 
 use App\Dto\Procurement\Network\Control\OutboundOperationHandle;
 use App\Dto\Procurement\Network\Control\ProviderKey;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network\OutboundOperationKind;
+use App\Enums\Procurement\Network\OutboundOperationState;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use Illuminate\Support\Facades\DB;
@@ -55,7 +57,7 @@ final readonly class OutboundOperationRepository
         if ($parentAttemptId !== null && $kind !== OutboundOperationKind::Probe) {
             throw new \InvalidArgumentException('Only a probe can be attached to a Process attempt.');
         }
-        if ($providerKey !== null && ($platformId !== null || ! in_array('provider:'.$providerKey->value, $controlScopeKeys, true))) {
+        if ($providerKey !== null && ($platformId !== null || ! in_array(ControlScopeKey::provider($providerKey->value)->value, $controlScopeKeys, true))) {
             throw new \InvalidArgumentException('Provider operation requires its exact provider control.');
         }
         $controls = self::lockControlClosure($controlScopeKeys);
@@ -63,7 +65,7 @@ final readonly class OutboundOperationRepository
         $row = LedgerRow::one(
             "INSERT INTO prc_outbound_operations
                (id, operation_key, kind, platform_id, provider_key, caller_code, state, owner_token, generation, lease_until, deadline_at, created_at, probe_token, policy_hash, parent_attempt_id)
-             SELECT ?, ?, ?, ?, ?, ?, 'open', ?, 1, least(n.t + make_interval(secs => ?), n.t + make_interval(secs => ?)),
+             SELECT ?, ?, ?, ?, ?, ?, '".OutboundOperationState::Open->value."', ?, 1, least(n.t + make_interval(secs => ?), n.t + make_interval(secs => ?)),
                      n.t + make_interval(secs => ?), n.t, ?, decode(?, 'hex'), ?
              FROM (SELECT clock_timestamp() AS t) n
              RETURNING floor(extract(epoch FROM lease_until) * 1000000)::bigint AS lease_us,
@@ -95,7 +97,7 @@ final readonly class OutboundOperationRepository
         $row = LedgerRow::one(
             "UPDATE prc_outbound_operations
              SET lease_until = least(deadline_at, clock_timestamp() + make_interval(secs => ?))
-             WHERE id = ? AND generation = ? AND owner_token = ? AND state = 'open'
+             WHERE id = ? AND generation = ? AND owner_token = ? AND state = '".OutboundOperationState::Open->value."'
                AND lease_until > clock_timestamp() AND deadline_at > clock_timestamp()
              RETURNING floor(extract(epoch FROM lease_until) * 1000000)::bigint AS lease_us",
             [$leaseSeconds, $handle->id->value, $handle->generation, $handle->ownerToken->value],
@@ -118,8 +120,8 @@ final readonly class OutboundOperationRepository
     {
         CallerTransaction::require('Outbound operation close');
         $closed = LedgerRow::one(
-            "UPDATE prc_outbound_operations SET state = 'closed', finished_at = clock_timestamp()
-             WHERE id = ? AND generation = ? AND owner_token = ? AND state = 'open' RETURNING id",
+            "UPDATE prc_outbound_operations SET state = '".OutboundOperationState::Closed->value."', finished_at = clock_timestamp()
+             WHERE id = ? AND generation = ? AND owner_token = ? AND state = '".OutboundOperationState::Open->value."' RETURNING id",
             [$handle->id->value, $handle->generation, $handle->ownerToken->value],
         );
         if ($closed === null) {
@@ -138,8 +140,8 @@ final readonly class OutboundOperationRepository
     {
         CallerTransaction::require('Outbound operation expiry');
         $expired = LedgerRow::all(
-            "UPDATE prc_outbound_operations o SET state = 'expired', finished_at = clock_timestamp()
-             FROM (SELECT id FROM prc_outbound_operations WHERE state = 'open' AND lease_until <= clock_timestamp()
+            "UPDATE prc_outbound_operations o SET state = '".OutboundOperationState::Expired->value."', finished_at = clock_timestamp()
+             FROM (SELECT id FROM prc_outbound_operations WHERE state = '".OutboundOperationState::Open->value."' AND lease_until <= clock_timestamp()
                    ORDER BY lease_until, id LIMIT ? FOR UPDATE SKIP LOCKED) stale
              WHERE o.id = stale.id RETURNING o.id",
             [max(1, $limit)],

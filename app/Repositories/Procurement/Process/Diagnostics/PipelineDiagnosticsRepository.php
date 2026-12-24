@@ -8,6 +8,11 @@ use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\ControlMode;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
+use App\Enums\Procurement\Process\Projection\TransitionEntityKind;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
@@ -21,7 +26,7 @@ final readonly class PipelineDiagnosticsRepository
 {
     public function stuckWork(AnalysisStep $step, int $minutes): int
     {
-        return DB::table('prc_process_work')->where('stage', $step->value)->where('state', 'running')
+        return DB::table('prc_process_work')->where('stage', $step->value)->where('state', WorkState::Running->value)
             ->whereRaw('lease_until<clock_timestamp()')->whereRaw("updated_at<clock_timestamp()-(? * interval '1 minute')", [$minutes])->count();
     }
 
@@ -87,10 +92,10 @@ final readonly class PipelineDiagnosticsRepository
     public function outcomes(int $windowHours): ?\stdClass
     {
         return DB::table('prc_process_transitions as t')->join('prc_process_work as w', 'w.id', '=', 't.work_id')
-            ->where('t.entity_kind', 'work')->whereIn('w.stage', ['screening', 'extraction'])
+            ->where('t.entity_kind', TransitionEntityKind::Work->value)->whereIn('w.stage', [StageCode::Screening->value, StageCode::Extraction->value])
             ->whereRaw(sql: "t.occurred_at >= clock_timestamp() - (? * interval '1 hour')", bindings: [$windowHours])
-            ->whereIn('t.new_state', ['succeeded', 'failed_item'])
-            ->selectRaw("COUNT(*) AS total, COUNT(*) FILTER (WHERE t.new_state = 'failed_item') AS failed")
+            ->whereIn('t.new_state', [WorkState::Succeeded->value, WorkState::FailedItem->value])
+            ->selectRaw("COUNT(*) AS total, COUNT(*) FILTER (WHERE t.new_state = '".WorkState::FailedItem->value."') AS failed")
             ->first();
     }
 
@@ -105,8 +110,8 @@ final readonly class PipelineDiagnosticsRepository
     public function recentCompletions(int $minutes): bool
     {
         return DB::table('prc_process_transitions as t')->join('prc_process_work as w', 'w.id', '=', 't.work_id')
-            ->where('t.entity_kind', 'work')->whereIn('w.stage', ['screening', 'extraction'])
-            ->where('t.new_state', 'succeeded')
+            ->where('t.entity_kind', TransitionEntityKind::Work->value)->whereIn('w.stage', [StageCode::Screening->value, StageCode::Extraction->value])
+            ->where('t.new_state', WorkState::Succeeded->value)
             ->whereRaw(sql: "t.occurred_at >= clock_timestamp() - (? * interval '1 minute')", bindings: [$minutes])
             ->exists();
     }
@@ -125,7 +130,7 @@ final readonly class PipelineDiagnosticsRepository
     /** @return Collection<int, \stdClass> */
     public function stageTotals(): Collection
     {
-        return DB::table('prc_process_work')->whereIn('stage', ['download', 'prepare', 'screening', 'extraction', 'publication'])
+        return DB::table('prc_process_work')->whereIn('stage', [StageCode::Download->value, StageCode::Prepare->value, StageCode::Screening->value, StageCode::Extraction->value, StageCode::Publication->value])
             ->selectRaw('stage, state, count(*) as total')
             ->groupBy('stage', 'state')
             ->get();
@@ -154,8 +159,8 @@ final readonly class PipelineDiagnosticsRepository
     public function blockedAndDeferred(): Collection
     {
         return DB::table('prc_process_work')
-            ->whereIn('stage', ['download', 'prepare', 'screening', 'extraction', 'publication'])
-            ->whereIn('state', ['blocked', 'deferred'])
+            ->whereIn('stage', [StageCode::Download->value, StageCode::Prepare->value, StageCode::Screening->value, StageCode::Extraction->value, StageCode::Publication->value])
+            ->whereIn('state', [WorkState::Blocked->value, WorkState::Deferred->value])
             ->selectRaw("stage, state, COALESCE(reason_code, 'none') as reason_code, count(*) as total")
             ->groupBy('stage', 'state', 'reason_code')
             ->orderByDesc('total')
@@ -167,10 +172,10 @@ final readonly class PipelineDiagnosticsRepository
     public function pausedScopes(): array
     {
         return array_values(DB::table('prc_control_scopes')
-            ->where('desired_mode', 'paused')
+            ->where('desired_mode', ControlMode::Paused->value)
             ->where(static function (Builder $query): void {
-                $query->where('scope_key', 'system')
-                    ->orWhere('scope_key', 'documents')
+                $query->where('scope_key', ScopeKind::System->value)
+                    ->orWhere('scope_key', ScopeKind::Documents->value)
                     ->orWhere('scope_key', 'like', 'documents:%');
             })
             ->orderBy('scope_key')
@@ -215,9 +220,9 @@ final readonly class PipelineDiagnosticsRepository
         /** @var Collection<string,int> $totals */
         $totals = DB::table('prc_process_transitions as t')
             ->join('prc_process_work as w', 'w.id', '=', 't.work_id')
-            ->where('t.entity_kind', 'work')->where('w.stage', $step->value)
+            ->where('t.entity_kind', TransitionEntityKind::Work->value)->where('w.stage', $step->value)
             ->where('t.occurred_at', '>=', $since)
-            ->whereIn('t.new_state', ['succeeded', 'failed_item'])
+            ->whereIn('t.new_state', [WorkState::Succeeded->value, WorkState::FailedItem->value])
             ->selectRaw('t.new_state, count(*) as total')->groupBy('t.new_state')
             ->pluck('total', 'new_state');
 

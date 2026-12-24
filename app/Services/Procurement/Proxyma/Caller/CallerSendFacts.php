@@ -8,6 +8,7 @@ use App\Dto\Procurement\Network\Control\HttpRouteBinding;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Proxy\AdmissionReason;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Proxy\CallerEvidenceRepository;
 use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
@@ -31,7 +32,7 @@ final class CallerSendFacts
         return app(RuntimeCaller::class)->run($plan, $context, function () use ($routes, $plan, $context): array {
             $target = CallerEvidenceRepository::targetId($plan->targetId->value);
             if (! is_string($target)) {
-                throw new AdmissionRejected('target_missing');
+                throw new AdmissionRejected(AdmissionReason::TargetMissing->value);
             }
             $settings = CallerPolicyContext::resolve($plan, $context);
             $policy = app(PolicyResolver::class)->resolveEffective($settings->subjects, new Uuid($target), $settings->slot, panelKey: $settings->panel, bypassCache: true);

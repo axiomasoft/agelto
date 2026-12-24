@@ -17,6 +17,8 @@ use App\Dto\Procurement\Ai\Verification\VerificationResult;
 use App\Dto\Procurement\Analyzers\Estimate\RowAttributes;
 use App\Dto\Procurement\Analyzers\Estimate\RowModifier;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\AnalysisTrack;
+use App\Enums\Procurement\Ai\Execution\RepairDeclineReason;
 use App\Enums\Procurement\Estimate\CalcMethod;
 use App\Enums\Procurement\Estimate\EstimateTarget;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
@@ -311,7 +313,7 @@ final readonly class CanonicalEstimateDocument
             procurement: $procurement,
             platform: $platform,
             deterministicNative: true,
-            analysisTrack: 'track_1_native',
+            analysisTrack: AnalysisTrack::Track1Native->value,
             reaskAttempts: 0,
             reaskReason: null,
             verificationResult: $verificationResult,
@@ -637,13 +639,13 @@ final readonly class CanonicalEstimateDocument
             $verificationResult = (new EstimateArithmeticVerifier)->verifyAttached(
                 $estimate,
                 $arithmeticCtx,
-                $analysisTrack ?? ($deterministicNative ? 'track_1_native' : null),
+                $analysisTrack ?? ($deterministicNative ? AnalysisTrack::Track1Native->value : null),
             );
         }
 
         [$validationStatus, $validationNotes] = self::resolvePublicationValidation(
             verificationResult: $verificationResult,
-            analysisTrack: $analysisTrack ?? ($deterministicNative ? 'track_1_native' : null),
+            analysisTrack: $analysisTrack ?? ($deterministicNative ? AnalysisTrack::Track1Native->value : null),
             reaskAttempts: $reaskAttempts,
             reaskReason: $reaskReason,
             deterministicNative: $deterministicNative,
@@ -724,7 +726,7 @@ final readonly class CanonicalEstimateDocument
                 $notes['verifier_version'] = EstimateArithmeticVerifier::VERSION;
                 // Publication owns the assembled estimate, not the closed extraction
                 // leases. Never authorize a different fragment under the last lease.
-                if ($effectiveAttempts === 0 && $decision->reason === 'budget_pricing_unavailable'
+                if ($effectiveAttempts === 0 && $decision->reason === RepairDeclineReason::BudgetPricingUnavailable->value
                     && ($reaskReason === null || $reaskReason === 'reask_target_outside_range')) {
                     $reaskReason = in_array([], $fragments, true)
                         ? 'repair_target_unresolved'

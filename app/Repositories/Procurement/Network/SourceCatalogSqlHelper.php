@@ -10,6 +10,7 @@ use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Network\OutboundPolicy;
 use App\Support\SecretRedactor;
@@ -147,7 +148,7 @@ final readonly class SourceCatalogSqlHelper
 
     public static function lockSystemAuthority(): LedgerRow
     {
-        return LedgerRow::one("SELECT id, desired_mode, control_version FROM prc_control_scopes WHERE scope_key = 'system' FOR UPDATE")
+        return LedgerRow::one("SELECT id, desired_mode, control_version FROM prc_control_scopes WHERE scope_key = '".ScopeKind::System->value."' FOR UPDATE")
             ?? throw new \LogicException('Network catalog mutation requires the materialized system authority.');
     }
 

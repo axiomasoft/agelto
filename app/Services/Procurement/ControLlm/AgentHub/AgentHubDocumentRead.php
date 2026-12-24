@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Enums\Llm\BillingMode;
 use App\Enums\Llm\BuiltinProvider;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use Illuminate\Support\Str;
@@ -15,7 +16,7 @@ final class AgentHubDocumentRead
     {
         // ExecutionTargetSnapshot pairs CLI with subscription_quota and API with metered_api.
         return $context->provider === BuiltinProvider::AgentHub->value
-            && ($context->options['billing_mode'] ?? $context->billingMode) !== 'metered_api';
+            && ($context->options['billing_mode'] ?? $context->billingMode) !== BillingMode::MeteredApi->value;
     }
 
     /**

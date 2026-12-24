@@ -9,6 +9,9 @@ use App\Dto\Procurement\Ai\Verification\ReaskDecision;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Ai\Verification\VerificationDiagnostic;
 use App\Dto\Procurement\Ai\Verification\VerificationResult;
+use App\Enums\Procurement\Ai\AnalysisTrack;
+use App\Enums\Procurement\Ai\Execution\RepairDeclineReason;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\DiscrepancyTriageClass;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Settings\EstimateParsingSettings;
@@ -25,7 +28,7 @@ use Throwable;
  */
 final readonly class ReaskPolicy
 {
-    public const string REPAIR_PURPOSE = 'repair';
+    public const string REPAIR_PURPOSE = TaskPurpose::Repair->value;
 
     public const string REPAIR_PROMPT_STEP = 'extraction:repair';
 
@@ -40,9 +43,9 @@ final readonly class ReaskPolicy
 
     /** @var list<string> Детерминированные треки без LLM-галлюцинаций чисел (reask запрещён). */
     public const array DETERMINISTIC_TRACKS = [
-        'track_1_native',
-        'track_2a_hybrid_excel',
-        'track_2a_smeta_ru_structured',
+        AnalysisTrack::Track1Native->value,
+        AnalysisTrack::Track2aHybridExcel->value,
+        AnalysisTrack::Track2aSmetaRuStructured->value,
     ];
 
     /** @var list<string> Диагностики, на которые строго запрещено тратить токены переспроса. */
@@ -168,7 +171,7 @@ final readonly class ReaskPolicy
 
         // 3. Hard attempt cap (max 1 targeted arithmetic re-ask per document — NEVER infinite loop!).
         if ($budget->reaskCount >= $maxReasks) {
-            return $this->terminalDecision($result, $budget, 'reask_exhausted');
+            return $this->terminalDecision($result, $budget, RepairDeclineReason::ReaskExhausted->value);
         }
 
         // 4. Hard discrepancy ratio cap (<= 35%, derived from repair target amounts when omitted).
@@ -179,11 +182,11 @@ final readonly class ReaskPolicy
 
         // 5. Missing/unavailable/zero pricing is ALWAYS a terminal budget decision (NEVER approve primary=0 & estimated=0).
         if ($primaryCost === null || $nextCost === null || bccomp($nextCost, '0', 8) <= 0) {
-            return $this->terminalDecision($result, $budget, 'budget_pricing_unavailable');
+            return $this->terminalDecision($result, $budget, RepairDeclineReason::BudgetPricingUnavailable->value);
         }
 
         if (bccomp($primaryCost, '0', 8) <= 0) {
-            return $this->terminalDecision($result, $budget, 'budget_cap_exceeded');
+            return $this->terminalDecision($result, $budget, RepairDeclineReason::BudgetCapExceeded->value);
         }
 
         // 6. Hard budget ceiling (BCMath, scale = 8): cumulative + next <= primary_cost * 0.35.
@@ -191,7 +194,7 @@ final readonly class ReaskPolicy
         $budgetLimit = EstimateBcMath::mul($primaryCost, $capRatio, 8);
 
         if (bccomp($projectedTotal, $budgetLimit, 8) > 0) {
-            return $this->terminalDecision($result, $budget, 'budget_cap_exceeded');
+            return $this->terminalDecision($result, $budget, RepairDeclineReason::BudgetCapExceeded->value);
         }
 
         // 6. Approved targeted repair on ONLY the problematic section(s)/page(s).

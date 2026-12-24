@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement;
 
 use App\Enums\Cleanup\CleanupHandlerKey;
+use App\Enums\Cleanup\CleanupHandlerStatus;
 use App\Enums\Procurement\Document\RetentionMode;
 use App\Repositories\Cleanup\CleanupPolicyRepository;
 use App\Services\Cleanup\CleanupPipeline;
@@ -49,6 +50,6 @@ final class DocumentBlobGcCommand extends Command
             : $blobs->preview($mode, $hours);
         $this->line(($apply ? 'apply' : 'dry-run')." policy={$mode->value} eligible={$result->eligible} bytes={$result->bytes} evicted={$result->deleted} skipped={$result->skipped} failed={$result->failed} orphans={$result->orphans}");
 
-        return $result->status() === 'success' ? self::SUCCESS : self::FAILURE;
+        return $result->handlerStatus() === CleanupHandlerStatus::Success ? self::SUCCESS : self::FAILURE;
     }
 }

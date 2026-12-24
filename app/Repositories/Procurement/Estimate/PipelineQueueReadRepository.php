@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Estimate;
 
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
+use App\Enums\Procurement\Process\Core\ManagedLane;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Repositories\Procurement\Process\Support\TelemetryValue;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -12,21 +16,21 @@ final readonly class PipelineQueueReadRepository
 {
     /** @var list<string> */
     private const array LANE_ORDER = [
-        'download',
-        'prepare',
-        'analysis',
-        'analysis.screening',
-        'analysis.extraction',
-        'publication',
+        ManagedLane::Download->value,
+        ManagedLane::Prepare->value,
+        ManagedLane::Analysis->value,
+        ManagedLane::AnalysisScreening->value,
+        ManagedLane::AnalysisExtraction->value,
+        ManagedLane::Publication->value,
     ];
 
     /** @var list<string> */
     private const array STAGE_ORDER = [
-        'download',
-        'prepare',
-        'screening',
-        'extraction',
-        'publication',
+        StageCode::Download->value,
+        StageCode::Prepare->value,
+        StageCode::Screening->value,
+        StageCode::Extraction->value,
+        StageCode::Publication->value,
     ];
 
     /** @return list<array{lane_key: string, active: int, outstanding: int, max_running: int, max_outstanding: int}> */
@@ -39,7 +43,7 @@ final readonly class PipelineQueueReadRepository
 
         $countsByLaneId = [];
         $rows = DB::table('prc_process_reservations')
-            ->selectRaw("lane_id, count(*) AS outstanding, count(*) FILTER (WHERE state = 'running') AS running")
+            ->selectRaw("lane_id, count(*) AS outstanding, count(*) FILTER (WHERE state = '".AdmissionGroupState::Running->value."') AS running")
             ->groupBy('lane_id')
             ->get();
 
@@ -89,9 +93,9 @@ final readonly class PipelineQueueReadRepository
 
         $rows = DB::table('prc_process_work as w')
             ->whereIn('w.stage', self::STAGE_ORDER)
-            ->whereIn('w.state', ['ready', 'admitted', 'running', 'deferred', 'blocked', 'failed_item'])
+            ->whereIn('w.state', [WorkState::Ready->value, WorkState::Admitted->value, WorkState::Running->value, WorkState::Deferred->value, WorkState::Blocked->value, WorkState::FailedItem->value])
             ->where(static function (Builder $query): void {
-                $query->where('w.state', '<>', 'failed_item')
+                $query->where('w.state', '<>', WorkState::FailedItem->value)
                     ->orWhereNotExists(static function (Builder $sub): void {
                         $sub->select(DB::raw('1'))
                             ->from('prc_process_work as s')
@@ -110,15 +114,15 @@ final readonly class PipelineQueueReadRepository
             }
             $count = TelemetryValue::count($row->total);
             match ($state) {
-                'ready' => $byStage[$stage]['ready'] = $count,
-                'admitted' => $byStage[$stage]['admitted'] = $count,
-                'running' => $byStage[$stage]['running'] = $count,
-                'deferred' => $byStage[$stage]['deferred'] = $count,
-                'blocked' => $byStage[$stage]['blocked'] = $count,
-                'failed_item' => $byStage[$stage]['failed_item'] = $count,
+                WorkState::Ready->value => $byStage[$stage]['ready'] = $count,
+                WorkState::Admitted->value => $byStage[$stage]['admitted'] = $count,
+                WorkState::Running->value => $byStage[$stage]['running'] = $count,
+                WorkState::Deferred->value => $byStage[$stage]['deferred'] = $count,
+                WorkState::Blocked->value => $byStage[$stage]['blocked'] = $count,
+                WorkState::FailedItem->value => $byStage[$stage]['failed_item'] = $count,
                 default => null,
             };
-            if (in_array($state, ['ready', 'admitted', 'deferred'], true)) {
+            if (in_array($state, [WorkState::Ready->value, WorkState::Admitted->value, WorkState::Deferred->value], true)) {
                 $byStage[$stage]['total_pending'] += $count;
             }
         }
@@ -131,9 +135,9 @@ final readonly class PipelineQueueReadRepository
     {
         $rows = DB::table('prc_process_work as w')
             ->whereIn('w.stage', self::STAGE_ORDER)
-            ->whereIn('w.state', ['failed_item', 'blocked'])
+            ->whereIn('w.state', [WorkState::FailedItem->value, WorkState::Blocked->value])
             ->where(static function (Builder $query): void {
-                $query->where('w.state', '<>', 'failed_item')
+                $query->where('w.state', '<>', WorkState::FailedItem->value)
                     ->orWhereNotExists(static function (Builder $sub): void {
                         $sub->select(DB::raw('1'))
                             ->from('prc_process_work as s')

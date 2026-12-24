@@ -16,10 +16,18 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Provider\ProviderCallOutcome;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Llm\ProviderApiSurface;
+use App\Enums\Llm\ProviderRequestState;
+use App\Enums\Procurement\Ai\Execution\EscalatedPurpose;
+use App\Enums\Procurement\Ai\Execution\FailoverScope;
+use App\Enums\Procurement\Ai\Execution\UploadEscalationMode;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Enums\Procurement\Proxy\AdmissionReason;
 use App\Exceptions\Procurement\Ai\JointProviderSendRejected;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Exceptions\Procurement\Process\SliceExhausted;
@@ -96,15 +104,15 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         $lease = $this->context->lease();
         $savedProgress = $lease->checkpoint?->stageProgress;
         $serviceScope = $this->contextScope ?? match (true) {
-            $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === 'second_opinion' => 'extraction_second_opinion',
-            $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === 'repair_escalated' => 'extraction_repair',
+            $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === UploadEscalationMode::SecondOpinion->value => FailoverScope::ExtractionSecondOpinion->value,
+            $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === UploadEscalationMode::RepairEscalated->value => FailoverScope::ExtractionRepair->value,
             default => null,
         };
         $llm = $this->mapping->effectiveContext($run, $lease->workId, $serviceScope);
         $path = parse_url($plan->url->reveal(), PHP_URL_PATH);
         if ($llm->provider !== BuiltinProvider::AgentHub->value || $plan->targetId != $this->target
             || ! $this->urlPolicy->allows($plan->url)) {
-            throw new OperationDenied('consumer_operation_drift');
+            throw new OperationDenied(OperationDenialCode::ConsumerOperationDrift->value);
         }
         if ($path !== '/v1/files') {
             $link = $this->mapping->active($this->context->lease()->workId);
@@ -115,7 +123,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                 || ! in_array($path, $job === null
                     ? ['/v1/jobs/by-idempotency/'.$link->physicalCallId]
                     : ['/v1/jobs/'.$job, '/v1/jobs/'.$job.'/receipt', '/v1/jobs/'.$job.'/result', '/v1/jobs/'.$job.'/cancel'], true)) {
-                throw new OperationDenied('consumer_operation_drift');
+                throw new OperationDenied(OperationDenialCode::ConsumerOperationDrift->value);
             }
         }
 
@@ -128,23 +136,29 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         try {
             return $this->claimSendChecked($operation, $wireRequest);
         } catch (OperationDenied $denied) {
-            if ($denied->getMessage() !== 'already_claimed') {
+            if ($denied->getMessage() !== OperationDenialCode::AlreadyClaimed->value) {
                 $this->revoke($operation);
             }
 
             return new SendClaimResult(null, match ($denied->getMessage()) {
-                'already_claimed' => ProviderSendDenial::AlreadyClaimed,
-                'sealed_wire_conflict' => ProviderSendDenial::WireMismatch,
-                'full_timeout_does_not_fit' => ProviderSendDenial::SliceExhausted,
-                'network_wait_exhausted' => ProviderSendDenial::RateLimit,
-                'paused' => ProviderSendDenial::Paused,
-                'account_cooldown' => ProviderSendDenial::TargetCooldown,
-                'account_unknown_hold', 'account_exposure_hold',
-                'billing_group_balance_exhausted', 'account_balance_exhausted', 'account_spend_limit_exceeded',
-                'account_disabled', 'account_unavailable_remote', 'account_unavailable',
-                'target_disabled', 'target_unavailable_remote' => ProviderSendDenial::PolicyReview,
-                'pricing_or_reservation_expired' => ProviderSendDenial::Financial,
-                'authorization_revoked', 'financial_reservation_not_active', 'consumer_operation_drift' => ProviderSendDenial::Revoked,
+                OperationDenialCode::AlreadyClaimed->value => ProviderSendDenial::AlreadyClaimed,
+                OperationDenialCode::SealedWireConflict->value => ProviderSendDenial::WireMismatch,
+                OperationDenialCode::FullTimeoutDoesNotFit->value => ProviderSendDenial::SliceExhausted,
+                OperationDenialCode::NetworkWaitExhausted->value => ProviderSendDenial::RateLimit,
+                OperationDenialCode::Paused->value => ProviderSendDenial::Paused,
+                OperationDenialCode::AccountCooldown->value => ProviderSendDenial::TargetCooldown,
+                OperationDenialCode::AccountUnknownHold->value, OperationDenialCode::AccountExposureHold->value,
+                OperationDenialCode::BillingGroupBalanceExhausted->value,
+                OperationDenialCode::AccountBalanceExhausted->value,
+                OperationDenialCode::AccountSpendLimitExceeded->value,
+                OperationDenialCode::AccountDisabled->value,
+                OperationDenialCode::AccountUnavailableRemote->value,
+                OperationDenialCode::AccountUnavailable->value,
+                OperationDenialCode::TargetDisabled->value, OperationDenialCode::TargetUnavailableRemote->value => ProviderSendDenial::PolicyReview,
+                OperationDenialCode::PricingOrReservationExpired->value => ProviderSendDenial::Financial,
+                OperationDenialCode::AuthorizationRevoked->value,
+                OperationDenialCode::FinancialReservationNotActive->value,
+                OperationDenialCode::ConsumerOperationDrift->value => ProviderSendDenial::Revoked,
                 default => ProviderSendDenial::Configuration,
             });
         } catch (SliceExhausted) {
@@ -241,7 +255,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                     }));
                     break;
                 } catch (AdmissionRejected $denied) {
-                    if ($denied->reason !== 'send_budget_unavailable'
+                    if ($denied->reason !== AdmissionReason::SendBudgetUnavailable->value
                         || Monotonic::nanoseconds() + 100_000_000 >= $prepared->claimDeadlineNs) {
                         throw $denied;
                     }
@@ -320,25 +334,59 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             }
             $this->requests->interruptLocked($call, provedNotSent: true);
 
-            return new SendClaimResult(null, $this->requests->get($operation->physicalCallId)->outcome === 'not_sent'
+            return new SendClaimResult(null, $this->requests->get($operation->physicalCallId)->outcome === ProviderCallOutcome::NOT_SENT
                 ? ProviderSendDenial::Dependency : ProviderSendDenial::PolicyReview);
         });
     }
 
     private static function admissionDenial(string $reason): ProviderSendDenial
     {
-        return match ($reason) {
-            'already_claimed', 'permit_already_claimed' => ProviderSendDenial::AlreadyClaimed,
-            'provider_route_unavailable', 'no_route', 'health_unavailable', 'route_health_unavailable', 'target_health_unavailable' => ProviderSendDenial::Network,
-            'owner_paused' => ProviderSendDenial::Paused,
-            'handler_hold', 'configuration_hold' => ProviderSendDenial::HandlerHold,
-            'policy_review', 'url_policy_denied', 'cross_tenant_denied', 'shared_grant_changed', 'shared_grant_missing_or_retired', 'direct_not_allowed', 'direct_profile_required' => ProviderSendDenial::PolicyReview,
-            'capacity_unavailable' => ProviderSendDenial::CapacityWait,
-            'target_cooldown' => ProviderSendDenial::TargetCooldown,
-            'send_budget_unavailable', 'quota_exhausted', 'quota_window_exhausted' => ProviderSendDenial::RateLimit,
-            'operation_deadline', 'operation_deadline_out_of_bounds', 'slice_exhausted', 'work_budget_exhausted', 'reservation_cost_or_work_conflict' => ProviderSendDenial::SliceExhausted,
-            'reservation_deadline', 'claim_deadline', 'final_send_cas_denied', 'demand_terminal', 'policy_revision_changed', 'policy_or_binding_changed', 'policy_snapshot_stale', 'claim_evidence_changed', 'profile_membership_changed', 'route_revision_changed', 'target_revision_changed', 'endpoint_revision_changed', 'route_scope_snapshot_changed', 'conflict_set_changed' => ProviderSendDenial::Dependency,
-            'owner_lost', 'owner_deadline', 'owner_snapshot_stale', 'operation_owner_lost', 'operation_not_active', 'probe_ownership_lost' => ProviderSendDenial::Revoked,
+        return match (AdmissionReason::tryFrom($reason)) {
+            AdmissionReason::AlreadyClaimed, AdmissionReason::PermitAlreadyClaimed => ProviderSendDenial::AlreadyClaimed,
+            AdmissionReason::ProviderRouteUnavailable,
+            AdmissionReason::NoRoute,
+            AdmissionReason::HealthUnavailable,
+            AdmissionReason::RouteHealthUnavailable,
+            AdmissionReason::TargetHealthUnavailable => ProviderSendDenial::Network,
+            AdmissionReason::OwnerPaused => ProviderSendDenial::Paused,
+            AdmissionReason::HandlerHold, AdmissionReason::ConfigurationHold => ProviderSendDenial::HandlerHold,
+            AdmissionReason::PolicyReview,
+            AdmissionReason::UrlPolicyDenied,
+            AdmissionReason::CrossTenantDenied,
+            AdmissionReason::SharedGrantChanged,
+            AdmissionReason::SharedGrantMissingOrRetired,
+            AdmissionReason::DirectNotAllowed,
+            AdmissionReason::DirectProfileRequired => ProviderSendDenial::PolicyReview,
+            AdmissionReason::CapacityUnavailable => ProviderSendDenial::CapacityWait,
+            AdmissionReason::TargetCooldown => ProviderSendDenial::TargetCooldown,
+            AdmissionReason::SendBudgetUnavailable,
+            AdmissionReason::QuotaExhausted,
+            AdmissionReason::QuotaWindowExhausted => ProviderSendDenial::RateLimit,
+            AdmissionReason::OperationDeadline,
+            AdmissionReason::OperationDeadlineOutOfBounds,
+            AdmissionReason::SliceExhausted,
+            AdmissionReason::WorkBudgetExhausted,
+            AdmissionReason::ReservationCostOrWorkConflict => ProviderSendDenial::SliceExhausted,
+            AdmissionReason::ReservationDeadline,
+            AdmissionReason::ClaimDeadline,
+            AdmissionReason::FinalSendCasDenied,
+            AdmissionReason::DemandTerminal,
+            AdmissionReason::PolicyRevisionChanged,
+            AdmissionReason::PolicyOrBindingChanged,
+            AdmissionReason::PolicySnapshotStale,
+            AdmissionReason::ClaimEvidenceChanged,
+            AdmissionReason::ProfileMembershipChanged,
+            AdmissionReason::RouteRevisionChanged,
+            AdmissionReason::TargetRevisionChanged,
+            AdmissionReason::EndpointRevisionChanged,
+            AdmissionReason::RouteScopeSnapshotChanged,
+            AdmissionReason::ConflictSetChanged => ProviderSendDenial::Dependency,
+            AdmissionReason::OwnerLost,
+            AdmissionReason::OwnerDeadline,
+            AdmissionReason::OwnerSnapshotStale,
+            AdmissionReason::OperationOwnerLost,
+            AdmissionReason::OperationNotActive,
+            AdmissionReason::ProbeOwnershipLost => ProviderSendDenial::Revoked,
             default => ProviderSendDenial::Configuration,
         };
     }
@@ -352,11 +400,11 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         $savedProgress = $lease->checkpoint?->stageProgress;
         $taskPurpose = $wire->operation->identity->taskPurpose;
         $purpose = match (true) {
-            $taskPurpose === 'screening:second_opinion', $taskPurpose === 'extraction:second_opinion' => $taskPurpose,
+            $taskPurpose === EscalatedPurpose::ScreeningSecondOpinion->value, $taskPurpose === EscalatedPurpose::ExtractionSecondOpinion->value => $taskPurpose,
             $taskPurpose === TaskPurpose::ExtractTechSpecProposal->value => TaskPurpose::ExtractTechSpecProposal,
             $savedProgress instanceof DocumentExtractionProgress => TaskPurpose::ExtractTechSpecProposal,
-            $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === 'second_opinion' => 'extraction_second_opinion',
-            $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === 'repair_escalated' => 'extraction_repair',
+            $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === UploadEscalationMode::SecondOpinion->value => FailoverScope::ExtractionSecondOpinion->value,
+            $savedProgress instanceof AttachedDocumentUpload && $savedProgress->escalationMode === UploadEscalationMode::RepairEscalated->value => FailoverScope::ExtractionRepair->value,
             $wire->operation->generation !== null => TaskPurpose::fromPurpose($wire->operation->generation->purpose),
             default => null,
         };
@@ -367,7 +415,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             || $link->expectedWorkInputHash->hex !== $lease->inputHash->hex || $link->recipeHash->hex !== $wire->operation->identity->recipeHash
             || $run->recipe->hash->hex !== $wire->operation->identity->recipeHash || $effectiveLlm != $wire->operation->context
             || ($wire->operation->generation !== null && ! $run->recipe->tasks->matches($wire->operation->generation))) {
-            throw new OperationDenied('consumer_operation_drift');
+            throw new OperationDenied(OperationDenialCode::ConsumerOperationDrift->value);
         }
     }
 
@@ -378,13 +426,13 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             $lockedAccount = null;
             $call = $this->requests->lock(expected: $this->requests->get($operation->physicalCallId), lockedAccount: $lockedAccount);
             if ($call->authorization != $operation || $call->wireFingerprint !== $wire->fingerprint) {
-                throw new OperationDenied('sealed_wire_conflict');
+                throw new OperationDenied(OperationDenialCode::SealedWireConflict->value);
             }
             if ($call->claimed) {
-                throw new OperationDenied('already_claimed');
+                throw new OperationDenied(OperationDenialCode::AlreadyClaimed->value);
             }
-            if ($call->requestState !== 'sending') {
-                throw new OperationDenied('authorization_revoked');
+            if ($call->requestState !== ProviderRequestState::Sending->value) {
+                throw new OperationDenied(OperationDenialCode::AuthorizationRevoked->value);
             }
             $this->finance->assertSendEligible(account: $lockedAccount, newExposure: $call->upperBound, alreadyReserved: true);
         });
@@ -441,7 +489,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         $path = is_string($path) ? $path : '';
 
         return match ($context->provider) {
-            BuiltinProvider::OpenAi->value => 'responses',
+            BuiltinProvider::OpenAi->value => ProviderApiSurface::Responses->value,
             BuiltinProvider::Gemini->value => (in_array($wire->operation->identity->purpose, [
                 OperationPurpose::FileUpload,
                 OperationPurpose::CacheCreate,
@@ -449,11 +497,11 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                 OperationPurpose::Lookup,
                 OperationPurpose::Delete,
             ], true) || str_contains($path, '/files'))
-                ? 'generateContent'
-                : ((str_ends_with($path, '/interactions') || ($context->options['api_surface'] ?? null) === 'interactions')
-                    ? 'interactions'
-                    : 'generateContent'),
-            default => 'generateContent',
+                ? ProviderApiSurface::GenerateContent->value
+                : ((str_ends_with($path, '/interactions') || ($context->options['api_surface'] ?? null) === ProviderApiSurface::Interactions->value)
+                    ? ProviderApiSurface::Interactions->value
+                    : ProviderApiSurface::GenerateContent->value),
+            default => ProviderApiSurface::GenerateContent->value,
         };
     }
 

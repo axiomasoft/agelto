@@ -7,11 +7,15 @@ namespace App\Repositories\Procurement\Ai;
 use App\Dto\Procurement\Ai\Execution\ManualAnalysisCommand;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
+use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Enums\Procurement\Process\Core\RunKind;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use Illuminate\Database\Query\Builder;
@@ -117,6 +121,14 @@ final readonly class DocumentAnalysisRequestRepository
 
         // Типы полей JSON проверяются по одной заявке. Ошибка приведения в SELECT
         // остановила бы все 50 команд. Документ берём из независимого ключа запуска.
+        $stageDownload = StageCode::Download->value;
+        $subjectDocuments = SubjectKind::Document->value;
+        $stagePrepare = StageCode::Prepare->value;
+        $discoveryCollecting = DiscoveryOutcome::Collecting->value;
+        $runKindManual = RunKind::Manual->value;
+        $workStateOutstanding = WorkStateSql::OUTSTANDING;
+        $workStateOpenIntents = WorkStateSql::OPEN_INTENTS;
+
         return LedgerRow::all("SELECT r.id, r.requested_at::text AS requested_at, r.trigger_key, r.requested_by, r.xmin::text, r.ctid::text,
                 r.configuration_snapshot::text AS configuration, r.configuration_schema_version,
                 encode(r.configuration_hash, 'hex') AS configuration_hash,
@@ -129,17 +141,17 @@ final readonly class DocumentAnalysisRequestRepository
                 THEN split_part(r.trigger_key, ':', 2)::bigint END
             LEFT JOIN prc_document_versions v ON v.id=d.current_version_id
             LEFT JOIN prc_document_blobs b ON b.id=v.blob_id
-            WHERE r.trigger_key LIKE ? AND r.kind='manual' AND r.discovery_outcome='collecting' AND r.cancel_requested_at IS NULL
+            WHERE r.trigger_key LIKE ? AND r.kind='{$runKindManual}' AND r.discovery_outcome='{$discoveryCollecting}' AND r.cancel_requested_at IS NULL
               AND (d.id IS NULL OR d.removed_at IS NOT NULL
                   OR (r.configuration_snapshot->>'restore_version_id' IS NOT NULL
                       AND r.configuration_snapshot->>'restore_version_id' IS DISTINCT FROM d.current_version_id::text)
                   OR (NOT EXISTS (
                   SELECT 1 FROM prc_process_runs o JOIN prc_process_work w ON w.origin_run_id=o.id
-                  WHERE o.trigger_key='archive-member-restore:' || r.id::text AND w.stage='prepare'
-                    AND w.state IN ('ready','admitted','running','deferred','blocked')
+                  WHERE o.trigger_key='archive-member-restore:' || r.id::text AND w.stage='{$stagePrepare}'
+                    AND w.state IN ({$workStateOutstanding})
               ) AND NOT EXISTS (
-                  SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
-                  AND i.subject_id=d.id::text AND i.stage='download' AND i.state IN ('active','pending')
+                  SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='{$subjectDocuments}'
+                  AND i.subject_id=d.id::text AND i.stage='{$stageDownload}' AND i.state IN ({$workStateOpenIntents})
               ))){$cursorSql}
             ORDER BY r.requested_at, r.id LIMIT ?", $bindings);
     }
@@ -188,14 +200,14 @@ final readonly class DocumentAnalysisRequestRepository
         CallerTransaction::require('Manual document analysis allocation');
 
         return LedgerRow::one("SELECT id FROM prc_process_runs WHERE id=? AND xmin::text=? AND ctid::text=?
-            AND discovery_outcome='collecting' AND cancel_requested_at IS NULL FOR UPDATE",
+            AND discovery_outcome='".DiscoveryOutcome::Collecting->value."' AND cancel_requested_at IS NULL FOR UPDATE",
             [$request->string('id'), $request->string('xmin'), $request->string('ctid')]) !== null;
     }
 
     public function hasPending(int $documentId): bool
     {
         return DB::table('prc_process_runs')->where('trigger_key', 'like', self::prefix($documentId).'%')
-            ->where('discovery_outcome', 'collecting')->whereNull('cancel_requested_at')->exists();
+            ->where('discovery_outcome', DiscoveryOutcome::Collecting->value)->whereNull('cancel_requested_at')->exists();
     }
 
     /**
@@ -210,7 +222,7 @@ final readonly class DocumentAnalysisRequestRepository
 
         $prefixLen = strlen(self::TRIGGER_PREFIX);
         $keys = DB::table('prc_process_runs')
-            ->where('discovery_outcome', 'collecting')
+            ->where('discovery_outcome', DiscoveryOutcome::Collecting->value)
             ->whereNull('cancel_requested_at')
             ->where(static function (Builder $query) use ($documentIds): void {
                 foreach ($documentIds as $documentId) {

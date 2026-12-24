@@ -15,6 +15,7 @@ use App\Enums\Procurement\Intelligence\Storage\SubjectKindCode;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Intelligence\Membership\MembershipEvent;
@@ -129,19 +130,23 @@ final readonly class DocumentCatalogRepository
         if ($row->int('acquisition_cycle_seq') > 0 && $row->nullableInt('current_version_id') === null && ! $row->bool('failed_permanently')) {
             $prior = LedgerRow::one("SELECT i.cycle_seq,i.state,i.id,i.expected_head_generation,
                     EXISTS (SELECT FROM prc_process_work w WHERE w.intent_id=i.id) AS started
-                FROM prc_operation_intents i WHERE i.subject_kind='prc_documents' AND i.subject_id=?
-                    AND i.stage='download' AND i.cycle_seq=?", [(string) $id, $row->int('acquisition_cycle_seq')]);
-            if ($prior !== null && $prior->string('state') !== 'terminal') {
+                FROM prc_operation_intents i WHERE i.subject_kind='".SubjectKind::Document->value."' AND i.subject_id=?
+                    AND i.stage='".StageCode::Download->value."' AND i.cycle_seq=?", [(string) $id, $row->int('acquisition_cycle_seq')]);
+            if ($prior !== null && $prior->string('state') !== IntentState::Terminal->value) {
                 return new UpsertReferenceWithDelta(
                     new ReferenceUpsertResult(new DocumentReferenceId($id), new ProcessUuid($prior->string('id')),
                         IntentState::from($prior->string('state'))),
                     $membershipEvent,
                 );
             }
+            $intentActive = IntentState::Active->value;
+            $intentPending = IntentState::Pending->value;
+            $subjectDocuments = SubjectKind::Document->value;
+            $stageDownload = StageCode::Download->value;
             if ($prior !== null && ! $row->bool('live') && ! $prior->bool('started')
                 && $prior->int('expected_head_generation') === $row->int('head_generation')
-                && LedgerRow::one("SELECT 1 FROM prc_operation_intents WHERE stage='download' AND subject_kind='prc_documents'
-                    AND subject_id=? AND state IN ('pending','active')", [(string) $id]) === null) {
+                && LedgerRow::one("SELECT 1 FROM prc_operation_intents WHERE stage='{$stageDownload}' AND subject_kind='{$subjectDocuments}'
+                    AND subject_id=? AND state IN ('{$intentPending}','{$intentActive}')", [(string) $id]) === null) {
                 $cycle = $prior->int('cycle_seq') + 1;
             }
         }
@@ -152,7 +157,7 @@ final readonly class DocumentCatalogRepository
             DB::update('UPDATE prc_documents SET acquisition_cycle_seq=? WHERE id=?', [$cycle, $id]);
             $this->works->storeIntent($intent, $key, StageCode::Download, new SubjectKey(SubjectKind::Document, $id),
                 ContentHash::of('document-reference:v1'), $accessPolicyHash, $cycle, $row->int('head_generation'), IntentState::Pending);
-            DB::update("UPDATE prc_operation_intents SET pending_reason='handler_not_activated' WHERE id=?", [$intent->value]);
+            DB::update("UPDATE prc_operation_intents SET pending_reason='".BlockedReason::HandlerNotActivated->value."' WHERE id=?", [$intent->value]);
         }
 
         return new UpsertReferenceWithDelta(
@@ -218,13 +223,16 @@ final readonly class DocumentCatalogRepository
             if (! $row instanceof \stdClass || ! is_int($row->document_id)) {
                 throw new \LogicException('Invalid document relationship identity.');
             }
+            $documentDeduplicatedSibling = DocumentStatus::DeduplicatedSibling->value;
+            $documentDiscovered = DocumentStatus::Discovered->value;
+            $documentPrepared = DocumentStatus::Prepared->value;
             DB::update(
                 "UPDATE prc_documents
-                 SET status = CASE WHEN current_version_id IS NOT NULL THEN 'prepared' ELSE 'discovered' END,
+                 SET status = CASE WHEN current_version_id IS NOT NULL THEN '{$documentPrepared}' ELSE '{$documentDiscovered}' END,
                      deduplicated_by_document_id = NULL,
                      deduplication_reason = NULL,
                      updated_at = clock_timestamp()
-                 WHERE procurement_id = ? AND deduplicated_by_document_id = ? AND status = 'deduplicated_sibling'",
+                 WHERE procurement_id = ? AND deduplicated_by_document_id = ? AND status = '{$documentDeduplicatedSibling}'",
                 [$procurementId, $row->document_id],
             );
             $this->procurements->storeEvent(procurementId: $procurementId,

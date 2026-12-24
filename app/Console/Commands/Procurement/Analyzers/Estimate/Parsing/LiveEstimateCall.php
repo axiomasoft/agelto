@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement\Analyzers\Estimate\Parsing;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
@@ -97,7 +98,7 @@ final readonly class LiveEstimateCall
                 schema: $this->schemaCompiler->compile($snapshot->schema),
                 purpose: $purpose,
             ),
-            spendScopeKey: 'doc_ver:'.$session->run->documentVersionId,
+            spendScopeKey: DocumentSpendScope::forVersion($session->run->documentVersionId)->value,
         );
 
         $wire = $this->executor->compileGeneration($plan, $session->connection->origin);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Batch;
 
+use App\Enums\Procurement\Ai\Batch\DirectBatchProvider;
 use InvalidArgumentException;
 use stdClass;
 
@@ -33,8 +34,8 @@ final readonly class DirectBatchReceiptMapper
         string $customId = '',
     ): array {
         return match ($provider) {
-            'openai' => $this->mapOpenAiLine($entry, $jobId, $manifestHash, $errorFileId, $customId),
-            'gemini' => $this->mapGeminiEntry($entry),
+            DirectBatchProvider::OpenAi->value => $this->mapOpenAiLine($entry, $jobId, $manifestHash, $errorFileId, $customId),
+            DirectBatchProvider::Gemini->value => $this->mapGeminiEntry($entry),
             default => throw new InvalidArgumentException("Unsupported DirectBatch provider: {$provider}."),
         };
     }

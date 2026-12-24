@@ -13,6 +13,8 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptOutcome;
 use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
@@ -61,7 +63,7 @@ final readonly class AnalysisSendPolicy
                 ProviderSendDenial::CapacityWait => DeferralReason::CapacityWait->value,
                 ProviderSendDenial::TargetCooldown => DeferralReason::TargetCooldown->value,
                 ProviderSendDenial::Dependency => DeferralReason::ProviderUnavailable->value,
-                ProviderSendDenial::SliceExhausted => 'slice_exhausted',
+                ProviderSendDenial::SliceExhausted => OperationDenialCode::SliceExhausted->value,
                 ProviderSendDenial::Paused => BlockedReason::Paused->value,
                 ProviderSendDenial::HandlerHold => BlockedReason::HandlerHold->value,
                 ProviderSendDenial::PolicyReview, ProviderSendDenial::AlreadyClaimed => BlockedReason::PolicyReview->value,
@@ -71,9 +73,11 @@ final readonly class AnalysisSendPolicy
             };
             $outcome = match ($denial) {
                 ProviderSendDenial::Network, ProviderSendDenial::Financial, ProviderSendDenial::RateLimit,
-                ProviderSendDenial::CapacityWait, ProviderSendDenial::TargetCooldown, ProviderSendDenial::Dependency => 'deferred',
-                ProviderSendDenial::SliceExhausted => 'partial',
-                default => 'blocked',
+                ProviderSendDenial::CapacityWait,
+                ProviderSendDenial::TargetCooldown,
+                ProviderSendDenial::Dependency => AnalysisAttemptOutcome::Deferred->value,
+                ProviderSendDenial::SliceExhausted => AnalysisAttemptOutcome::Partial->value,
+                default => AnalysisAttemptOutcome::Blocked->value,
             };
 
             return [
@@ -86,7 +90,7 @@ final readonly class AnalysisSendPolicy
         if ($failure instanceof OutboundUnavailable) {
             if ($failure->outcome instanceof TransportDeferred) {
                 return [
-                    'outcome' => 'deferred',
+                    'outcome' => AnalysisAttemptOutcome::Deferred->value,
                     'error_code' => $failure->outcome->reason->value,
                     'error_summary' => 'Outbound transport deferred: '.$failure->outcome->reason->value,
                 ];
@@ -98,7 +102,7 @@ final readonly class AnalysisSendPolicy
             };
 
             return [
-                'outcome' => 'blocked',
+                'outcome' => AnalysisAttemptOutcome::Blocked->value,
                 'error_code' => $blockedCode,
                 'error_summary' => 'Outbound transport blocked: '.$failure->outcome->reason->value,
             ];
@@ -106,19 +110,31 @@ final readonly class AnalysisSendPolicy
 
         $msg = trim($failure->getMessage());
         $code = $msg !== '' ? $msg : 'operation_denied';
+        $denial = OperationDenialCode::tryFrom($code);
         $deferredCodes = [
-            'provider_budget', 'pricing_or_period_expired', 'pricing_or_reservation_expired',
-            'no_route', 'llm_all_routes_exhausted', 'rate_limit', 'account_cooldown', 'target_cooldown',
-            'capacity_wait', 'pool_busy', 'concurrent_job_limit', 'direct_batch_account_limit_reached',
-            'provider_send_not_sent', 'provider_unavailable', 'route_unavailable', 'no_eligible_route', 'node_unavailable',
-            'provider_file_processing', 'provider_upload_unavailable',
+            OperationDenialCode::ProviderBudget, OperationDenialCode::PricingOrPeriodExpired, OperationDenialCode::PricingOrReservationExpired,
+            OperationDenialCode::NoRoute,
+            OperationDenialCode::LlmAllRoutesExhausted,
+            OperationDenialCode::RateLimit,
+            OperationDenialCode::AccountCooldown,
+            OperationDenialCode::TargetCooldown,
+            OperationDenialCode::CapacityWait,
+            OperationDenialCode::PoolBusy,
+            OperationDenialCode::ConcurrentJobLimit,
+            OperationDenialCode::DirectBatchAccountLimitReached,
+            OperationDenialCode::ProviderSendNotSent,
+            OperationDenialCode::ProviderUnavailable,
+            OperationDenialCode::RouteUnavailable,
+            OperationDenialCode::NoEligibleRoute,
+            OperationDenialCode::NodeUnavailable,
+            OperationDenialCode::ProviderFileProcessing, OperationDenialCode::ProviderUploadUnavailable,
         ];
         $outcome = match (true) {
-            $code === 'provider_failover_retry' => 'failover_retry',
-            in_array($code, $deferredCodes, true) => 'deferred',
-            $code === 'slice_exhausted' => 'partial',
-            in_array($code, ['provider_result_unknown', 'invalid_receipt_capture'], true) => 'unknown',
-            default => 'blocked',
+            $denial === OperationDenialCode::ProviderFailoverRetry => AnalysisAttemptOutcome::FailoverRetry->value,
+            in_array($denial, $deferredCodes, true) => AnalysisAttemptOutcome::Deferred->value,
+            $denial === OperationDenialCode::SliceExhausted => AnalysisAttemptOutcome::Partial->value,
+            in_array($denial, [OperationDenialCode::ProviderResultUnknown, OperationDenialCode::InvalidReceiptCapture], true) => AnalysisAttemptOutcome::Unknown->value,
+            default => AnalysisAttemptOutcome::Blocked->value,
         };
 
         return [
@@ -174,23 +190,36 @@ final readonly class AnalysisSendPolicy
         return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
     }
 
-    public function deniedOutcome(OperationDenied $denied, StageCheckpoint $progress, string $sliceMissingPart = 'slice_exhausted'): StageOutcome
+    public function deniedOutcome(OperationDenied $denied, StageCheckpoint $progress, string $sliceMissingPart = OperationDenialCode::SliceExhausted->value): StageOutcome
     {
-        if (in_array($denied->getMessage(), ['consumer_send_authority_revoked', 'consumer_authority_missing'], true)) {
+        $denial = OperationDenialCode::tryFrom($denied->getMessage());
+        if (in_array($denial, [OperationDenialCode::ConsumerSendAuthorityRevoked, OperationDenialCode::ConsumerAuthorityMissing], true)) {
             throw new LeaseLost('Provider send ownership revoked: '.$denied->getMessage());
         }
         $classified = LlmFailure::fromOperationDeniedCode($denied->getMessage());
         if ($classified !== null) {
             FailureClassifier::record($classified);
         }
-        $reason = match ($denied->getMessage()) {
-            'provider_budget', 'pricing_or_period_expired', 'pricing_or_reservation_expired' => DeferralReason::ProviderBudget,
-            'no_route', 'llm_all_routes_exhausted' => DeferralReason::NoRoute,
-            'rate_limit' => DeferralReason::RateLimit,
-            'provider_failover_retry', 'account_cooldown', 'target_cooldown' => DeferralReason::TargetCooldown,
-            'capacity_wait', 'pool_busy', 'concurrent_job_limit', 'direct_batch_account_limit_reached' => DeferralReason::CapacityWait,
-            'provider_send_not_sent', 'provider_unavailable', 'route_unavailable', 'no_eligible_route', 'node_unavailable', 'provider_file_processing' => DeferralReason::ProviderUnavailable,
-            'provider_upload_unavailable' => DeferralReason::ProviderUploadUnavailable,
+        $reason = match ($denial) {
+            OperationDenialCode::ProviderBudget,
+            OperationDenialCode::PricingOrPeriodExpired,
+            OperationDenialCode::PricingOrReservationExpired => DeferralReason::ProviderBudget,
+            OperationDenialCode::NoRoute, OperationDenialCode::LlmAllRoutesExhausted => DeferralReason::NoRoute,
+            OperationDenialCode::RateLimit => DeferralReason::RateLimit,
+            OperationDenialCode::ProviderFailoverRetry,
+            OperationDenialCode::AccountCooldown,
+            OperationDenialCode::TargetCooldown => DeferralReason::TargetCooldown,
+            OperationDenialCode::CapacityWait,
+            OperationDenialCode::PoolBusy,
+            OperationDenialCode::ConcurrentJobLimit,
+            OperationDenialCode::DirectBatchAccountLimitReached => DeferralReason::CapacityWait,
+            OperationDenialCode::ProviderSendNotSent,
+            OperationDenialCode::ProviderUnavailable,
+            OperationDenialCode::RouteUnavailable,
+            OperationDenialCode::NoEligibleRoute,
+            OperationDenialCode::NodeUnavailable,
+            OperationDenialCode::ProviderFileProcessing => DeferralReason::ProviderUnavailable,
+            OperationDenialCode::ProviderUploadUnavailable => DeferralReason::ProviderUploadUnavailable,
             default => null,
         };
         if ($reason !== null) {
@@ -198,24 +227,32 @@ final readonly class AnalysisSendPolicy
 
             return new StageDeferred($reason, new RetryAt($this->clock->dbNow()->value->modify("+{$delaySeconds} seconds")));
         }
-        if ($denied->getMessage() === 'slice_exhausted') {
+        if ($denial === OperationDenialCode::SliceExhausted) {
             return new StagePartial($progress, new MissingParts([$sliceMissingPart]));
         }
 
-        $blocked = match ($denied->getMessage()) {
-            'paused' => BlockedReason::Paused,
-            'handler_hold' => BlockedReason::HandlerHold,
-            'context_length_exceeded' => BlockedReason::ModelResponseIncomplete,
-            'provider_result_unknown', 'invalid_receipt_capture' => BlockedReason::ProviderResultUnknown,
-            'ai_response_invalid' => BlockedReason::AiResponseInvalid,
-            'agenthub_upload_input_rejected', 'inline_pdf_memory_limit', BlockedReason::DocumentQuality->value => BlockedReason::DocumentQuality,
-            'agenthub_upload_access_denied', BlockedReason::InvalidRecipeConfiguration->value => BlockedReason::InvalidRecipeConfiguration,
-            'agenthub_upload_attempts_exhausted', 'provider_error_review', 'max_failover_hops_reached', BlockedReason::PolicyReview->value,
-            'physical_attempt_budget_exhausted', 'account_unknown_hold', 'account_exposure_hold',
-            'billing_group_balance_exhausted', 'account_balance_exhausted', 'account_spend_limit_exceeded',
-            'account_disabled', 'account_unavailable_remote', 'account_unavailable',
-            'target_disabled', 'target_unavailable_remote',
-            'max_cost_per_document_exceeded', 'repair_budget_exceeded' => BlockedReason::PolicyReview,
+        $blocked = match ($denial) {
+            OperationDenialCode::Paused => BlockedReason::Paused,
+            OperationDenialCode::HandlerHold => BlockedReason::HandlerHold,
+            OperationDenialCode::ContextLengthExceeded => BlockedReason::ModelResponseIncomplete,
+            OperationDenialCode::ProviderResultUnknown, OperationDenialCode::InvalidReceiptCapture => BlockedReason::ProviderResultUnknown,
+            OperationDenialCode::AiResponseInvalid => BlockedReason::AiResponseInvalid,
+            OperationDenialCode::AgentHubUploadInputRejected,
+            OperationDenialCode::InlinePdfMemoryLimit,
+            OperationDenialCode::DocumentQuality => BlockedReason::DocumentQuality,
+            OperationDenialCode::AgentHubUploadAccessDenied,
+            OperationDenialCode::InvalidRecipeConfiguration => BlockedReason::InvalidRecipeConfiguration,
+            OperationDenialCode::AgentHubUploadAttemptsExhausted,
+            OperationDenialCode::ProviderErrorReview,
+            OperationDenialCode::MaxFailoverHopsReached,
+            OperationDenialCode::PolicyReview,
+            OperationDenialCode::PhysicalAttemptBudgetExhausted, OperationDenialCode::AccountUnknownHold, OperationDenialCode::AccountExposureHold,
+            OperationDenialCode::BillingGroupBalanceExhausted,
+            OperationDenialCode::AccountBalanceExhausted,
+            OperationDenialCode::AccountSpendLimitExceeded,
+            OperationDenialCode::AccountDisabled, OperationDenialCode::AccountUnavailableRemote, OperationDenialCode::AccountUnavailable,
+            OperationDenialCode::TargetDisabled, OperationDenialCode::TargetUnavailableRemote,
+            OperationDenialCode::MaxCostPerDocumentExceeded, OperationDenialCode::RepairBudgetExceeded => BlockedReason::PolicyReview,
             default => BlockedReason::InvalidRecipeConfiguration,
         };
         $logClassified = $classified ?? ($blocked === BlockedReason::InvalidRecipeConfiguration ? LlmFailure::Configuration : null);

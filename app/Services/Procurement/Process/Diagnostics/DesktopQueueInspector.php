@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Diagnostics;
 
+use App\Enums\Procurement\BrowseHub\TaskKind;
 use App\Repositories\Procurement\BrowseHub\DesktopQueueReadRepository;
 
 /**
@@ -41,7 +42,7 @@ final readonly class DesktopQueueInspector
     public function __construct(private DesktopQueueReadRepository $diagnostics = new DesktopQueueReadRepository) {}
 
     /** @var list<string> */
-    private const array KNOWN_KINDS = ['document', 'listing_csv', 'detail_part'];
+    private const array KNOWN_KINDS = [TaskKind::Document->value, TaskKind::ListingCsv->value, TaskKind::DetailPart->value];
 
     /** @return DesktopQueueReport */
     public function inspect(): array

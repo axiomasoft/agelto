@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Batch;
 
+use App\Dto\Procurement\Ai\Batch\DirectBatchError;
 use App\Dto\Procurement\Ai\Batch\DirectBatchItemRecord;
 use App\Dto\Procurement\Ai\Batch\DirectBatchRecord;
 use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
@@ -14,20 +15,29 @@ use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Procurement\Ai\Batch\DirectBatchDenial;
 use App\Enums\Procurement\Ai\Batch\DirectBatchItemConsumerState;
 use App\Enums\Procurement\Ai\Batch\DirectBatchItemFinancialState;
+use App\Enums\Procurement\Ai\Batch\DirectBatchProvider;
 use App\Enums\Procurement\Ai\Batch\DirectBatchState;
 use App\Enums\Procurement\Network\IdempotencyClass;
+use App\Enums\Procurement\Network\OutboundCallerCode;
 use App\Enums\Procurement\Network\OutboundOperationKind;
+use App\Enums\Procurement\Network\RequestProfileCode;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\AuthorityGap;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
+use App\Enums\Procurement\Proxy\AdmissionReason;
 use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Process\SliceExhausted;
 use App\Repositories\Procurement\Ai\Batch\DirectBatchRepository;
@@ -76,7 +86,7 @@ use Throwable;
  */
 final readonly class DirectBatchSendGate
 {
-    private const string PROFILE_CODE = 'provider.batch';
+    private const string PROFILE_CODE = RequestProfileCode::ProviderBatch->value;
 
     public function __construct(
         private DirectBatchRepository $batches,
@@ -105,22 +115,22 @@ final readonly class DirectBatchSendGate
         $submitAttemptId ??= (string) Str::uuid();
         $batchRow = $this->batches->findBatch($batchId);
         if ($batchRow === null) {
-            throw new OperationDenied('direct_batch_not_found');
+            throw new OperationDenied(DirectBatchDenial::NotFound->value);
         }
 
-        $allowedInitialState = $batchRow->provider === 'openai'
+        $allowedInitialState = $batchRow->provider === DirectBatchProvider::OpenAi->value
             ? DirectBatchState::Uploaded
             : DirectBatchState::Sealed;
         if ($batchRow->state !== $allowedInitialState) {
-            throw new OperationDenied('direct_batch_invalid_state');
+            throw new OperationDenied(DirectBatchDenial::InvalidState->value);
         }
-        if ($batchRow->provider === 'openai' && ($batchRow->remoteInputFileId === null || $batchRow->remoteInputFileId === '')) {
-            throw new OperationDenied('direct_batch_input_file_missing');
+        if ($batchRow->provider === DirectBatchProvider::OpenAi->value && ($batchRow->remoteInputFileId === null || $batchRow->remoteInputFileId === '')) {
+            throw new OperationDenied(DirectBatchDenial::InputFileMissing->value);
         }
 
         $items = $this->batches->itemsForBatch($batchId);
         if ($items === [] || count($items) !== $batchRow->itemCount) {
-            throw new OperationDenied('direct_batch_item_count_mismatch');
+            throw new OperationDenied(DirectBatchDenial::ItemCountMismatch->value);
         }
 
         /** @var list<DirectBatchItemRecord> $itemsSorted */
@@ -139,25 +149,25 @@ final readonly class DirectBatchSendGate
         foreach ($itemsSorted as $item) {
             $wire = $this->wires->restore($item);
             if ($wire->fingerprint !== $item->wireFingerprint) {
-                $preCheckFailureReason = 'direct_batch_wire_fingerprint_mismatch';
+                $preCheckFailureReason = DirectBatchDenial::WireFingerprintMismatch->value;
                 break;
             }
             $wires[] = $wire;
 
             if ($item->financialState !== DirectBatchItemFinancialState::Queued
                 || $item->consumerState !== DirectBatchItemConsumerState::Waiting) {
-                $preCheckFailureReason = 'direct_batch_item_not_waiting';
+                $preCheckFailureReason = DirectBatchDenial::ItemNotWaiting->value;
                 break;
             }
 
             $snapshot = $this->authorities->readRecoverySnapshot(new WorkId(new ProcessUuid($item->workId)), executing: true);
             if ($snapshot instanceof AuthorityGap) {
-                $preCheckFailureReason = 'direct_batch_work_authority_gap:'.$snapshot->value;
+                $preCheckFailureReason = DirectBatchError::authorityGap($snapshot->value)->value;
                 break;
             }
 
             if (isset($snapshotsByWorkId[$item->workId])) {
-                $preCheckFailureReason = 'direct_batch_duplicate_work';
+                $preCheckFailureReason = DirectBatchDenial::DuplicateWork->value;
                 break;
             }
             $snapshotsByWorkId[$item->workId] = $snapshot;
@@ -169,10 +179,10 @@ final readonly class DirectBatchSendGate
 
         $batch = new DirectBatch($wires);
         if ($batch->hash !== $batchRow->manifestHash) {
-            $this->cancelBeforeSubmit($batchId, $itemsSorted, 'direct_batch_manifest_drift');
+            $this->cancelBeforeSubmit($batchId, $itemsSorted, DirectBatchDenial::ManifestDrift->value);
         }
 
-        $firstWire = $wires[0] ?? throw new OperationDenied('direct_batch_item_count_mismatch');
+        $firstWire = $wires[0] ?? throw new OperationDenied(DirectBatchDenial::ItemCountMismatch->value);
         $submitPlan = new ProviderOperationPlan(
             identity: new RequestIdentity(
                 recipeHash: $firstWire->operation->identity->recipeHash,
@@ -192,20 +202,20 @@ final readonly class DirectBatchSendGate
             ? $this->connections->for($firstWire->operation->context)
             : null;
         $resolvedApiKey = $apiKey ?? $connection->credential();
-        $resolvedUrlPolicy = $urlPolicy ?? $this->urls ?? ($connection !== null ? $connection->urlPolicy : null) ?? throw new OperationDenied('provider_configuration_hold');
+        $resolvedUrlPolicy = $urlPolicy ?? $this->urls ?? ($connection !== null ? $connection->urlPolicy : null) ?? throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
 
         $canonicalOrigin = CanonicalOrigin::fromUrl($submitWire->allowedOrigin);
         $url = new SafeUrl($submitWire->endpoint);
         if (! $url->origin->equals($canonicalOrigin) || ! $resolvedUrlPolicy->allows($url)) {
-            throw new OperationDenied('provider_configuration_hold');
+            throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
         }
 
         $target = $this->targets->targetForCall(
             platformId: null,
             providerKey: $batchRow->provider,
-            capability: 'provider',
+            capability: SourceCapability::Provider->value,
             origin: $canonicalOrigin->value(),
-        ) ?? throw new OperationDenied('provider_target_missing');
+        ) ?? throw new OperationDenied(OperationDenialCode::ProviderTargetMissing->value);
 
         $profile = $this->batchProfile($target->string('endpoint_policy'));
         $plan = new OutboundRequestPlan(
@@ -220,14 +230,14 @@ final readonly class DirectBatchSendGate
             sendLimit: 1,
         );
 
-        $extraScopes = ['system', 'provider:'.$batchRow->provider];
+        $extraScopes = [ScopeKind::System->value, ControlScopeKey::provider($batchRow->provider)->value];
         $deadline = min(420, $profile->totalSeconds + 35);
         $handle = $this->transactions->run(fn () => $this->operations->open(
             id: ProcessUuid::random(),
             ownerToken: ProcessUuid::random(),
             kind: OutboundOperationKind::Standalone,
             platformId: null,
-            callerCode: 'llm.direct_batch.submit',
+            callerCode: OutboundCallerCode::LlmDirectBatchSubmit->value,
             policyHash: ContentHash::of(json_encode($profile->toArray(), JSON_THROW_ON_ERROR)),
             controlScopeKeys: $extraScopes,
             leaseSeconds: $deadline,
@@ -310,13 +320,13 @@ final readonly class DirectBatchSendGate
                 ),
             );
         } catch (ReservationDeferred) {
-            throw new OperationDenied('provider_unavailable');
+            throw new OperationDenied(OperationDenialCode::ProviderUnavailable->value);
         } catch (AdmissionRejected $denied) {
-            if (in_array($denied->reason, ['network_wait_exhausted', 'full_timeout_does_not_fit', 'slice_exhausted'], true)) {
-                throw new OperationDenied('provider_unavailable');
+            if (in_array($denied->reason, [AdmissionReason::NetworkWaitExhausted->value, AdmissionReason::FullTimeoutDoesNotFit->value, AdmissionReason::SliceExhausted->value], true)) {
+                throw new OperationDenied(OperationDenialCode::ProviderUnavailable->value);
             }
 
-            $this->cancelBeforeSubmit($batchRow->id, $itemsSorted, 'direct_batch_admission_rejected:'.$denied->reason);
+            $this->cancelBeforeSubmit($batchRow->id, $itemsSorted, DirectBatchError::rejected($denied->reason)->value);
         }
     }
 
@@ -351,7 +361,7 @@ final readonly class DirectBatchSendGate
         $prepared = null;
         $authorized = false;
         $shouldCancelBeforeSubmit = false;
-        $cancelReason = 'direct_batch_claim_rejected';
+        $cancelReason = DirectBatchDenial::ClaimRejected->value;
 
         try {
             $prepared = $network->prepare(
@@ -369,7 +379,7 @@ final readonly class DirectBatchSendGate
             do {
                 $context->tick();
                 if (! $context->canStart($requiredDuration)) {
-                    throw new AdmissionRejected('slice_exhausted');
+                    throw new AdmissionRejected(AdmissionReason::SliceExhausted->value);
                 }
                 $claims->prepare($prepared->permit, $prepared->input, $prepared->wire);
 
@@ -407,29 +417,29 @@ final readonly class DirectBatchSendGate
                                 extraControlScopeKeys: $extraScopes,
                             );
                             if ($prefixes instanceof PrefixFailure) {
-                                throw new OperationDenied('direct_batch_prefix_failure:'.$prefixes->value);
+                                throw new OperationDenied(DirectBatchError::prefixFailure($prefixes->value)->value);
                             }
 
                             // 2) Проверка каждой строки в детерминированном порядке physical_call_id.
                             foreach ($itemsSorted as $item) {
-                                $snapshot = $snapshotsByWorkId[$item->workId] ?? throw new OperationDenied('direct_batch_snapshot_missing');
-                                $prefix = $prefixes[$item->workId] ?? throw new OperationDenied('direct_batch_prefix_missing');
+                                $snapshot = $snapshotsByWorkId[$item->workId] ?? throw new OperationDenied(DirectBatchDenial::SnapshotMissing->value);
+                                $prefix = $prefixes[$item->workId] ?? throw new OperationDenied(DirectBatchDenial::PrefixMissing->value);
 
                                 if (! $prefix->intentActive || ! $prefix->controlsEnabled || ! $prefix->handlerHealthy) {
-                                    throw new OperationDenied('direct_batch_work_not_active');
+                                    throw new OperationDenied(DirectBatchDenial::WorkNotActive->value);
                                 }
                                 if (array_diff($extraScopes, $prefix->enabledScopeKeys) !== []) {
-                                    throw new OperationDenied('direct_batch_scope_disabled');
+                                    throw new OperationDenied(DirectBatchDenial::ScopeDisabled->value);
                                 }
                                 if ($prefix->work->string('state') !== WorkState::Deferred->value
                                     || $prefix->work->nullableString('reason_code') !== DeferralReason::WaitingRemoteJob->value) {
-                                    throw new OperationDenied('direct_batch_work_not_deferred');
+                                    throw new OperationDenied(DirectBatchDenial::WorkNotDeferred->value);
                                 }
                                 if ($prefix->work->string('input_hash') !== $snapshot->inputHash->hex
                                     || $prefix->work->string('input_hash') !== $item->expectedInputHash
                                     || $prefix->work->int('input_revision') !== $snapshot->inputRevision
                                     || $this->subjects->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
-                                    throw new OperationDenied('direct_batch_input_drift');
+                                    throw new OperationDenied(DirectBatchDenial::InputDrift->value);
                                 }
 
                                 $linkRow = $this->batches->activeRequestLinkForItem($item->physicalCallId);
@@ -441,7 +451,7 @@ final readonly class DirectBatchSendGate
                                     || $linkRow->string('logical_request_id') !== $item->logicalRequestId
                                     || $linkRow->string('expected_input_hash') !== $item->expectedInputHash
                                     || $linkRow->string('recipe_hash') !== $item->recipeHash) {
-                                    throw new OperationDenied('direct_batch_request_link_drift');
+                                    throw new OperationDenied(DirectBatchDenial::RequestLinkDrift->value);
                                 }
 
                                 $lockedItem = $this->batches->lockItemByPhysicalCall($item->physicalCallId);
@@ -449,7 +459,7 @@ final readonly class DirectBatchSendGate
                                     || $lockedItem->batchId !== $batchRow->id
                                     || $lockedItem->consumerState !== DirectBatchItemConsumerState::Waiting
                                     || $lockedItem->financialState !== DirectBatchItemFinancialState::Queued) {
-                                    throw new OperationDenied('direct_batch_item_state_drift');
+                                    throw new OperationDenied(DirectBatchDenial::ItemStateDrift->value);
                                 }
                             }
 
@@ -463,11 +473,11 @@ final readonly class DirectBatchSendGate
                                     || $call->wireFingerprint !== $item->wireFingerprint
                                     || $call->claimed
                                     || $call->outcome !== null) {
-                                    throw new OperationDenied('direct_batch_financial_identity_drift');
+                                    throw new OperationDenied(DirectBatchDenial::FinancialIdentityDrift->value);
                                 }
 
                                 if (! $this->requests->claimFinancialLocked($call->authorization, $item->wireFingerprint)) {
-                                    throw new OperationDenied('direct_batch_financial_claim_denied');
+                                    throw new OperationDenied(DirectBatchDenial::FinancialClaimDenied->value);
                                 }
                             }
 
@@ -479,7 +489,7 @@ final readonly class DirectBatchSendGate
                                 || $lockedBatch->itemCount !== count($itemsSorted)
                                 || $lockedBatch->manifestHash !== $manifestHash
                                 || $lockedBatch->remoteInputFileId !== $batchRow->remoteInputFileId) {
-                                throw new OperationDenied('direct_batch_revision_conflict');
+                                throw new OperationDenied(DirectBatchDenial::RevisionConflict->value);
                             }
 
                             // 5) Proxyma owner + SendClaim.
@@ -503,7 +513,7 @@ final readonly class DirectBatchSendGate
 
                     break;
                 } catch (AdmissionRejected $denied) {
-                    if ($denied->reason !== 'send_budget_unavailable'
+                    if ($denied->reason !== AdmissionReason::SendBudgetUnavailable->value
                         || Monotonic::nanoseconds() + 100_000_000 >= $prepared->claimDeadlineNs) {
                         throw $denied;
                     }
@@ -556,14 +566,14 @@ final readonly class DirectBatchSendGate
         } catch (ReservationDeferred $deferred) {
             throw $deferred;
         } catch (AdmissionRejected $denied) {
-            if (! in_array($denied->reason, ['network_wait_exhausted', 'full_timeout_does_not_fit', 'slice_exhausted'], true)) {
+            if (! in_array($denied->reason, [AdmissionReason::NetworkWaitExhausted->value, AdmissionReason::FullTimeoutDoesNotFit->value, AdmissionReason::SliceExhausted->value], true)) {
                 $shouldCancelBeforeSubmit = true;
-                $cancelReason = 'direct_batch_admission_rejected:'.$denied->reason;
+                $cancelReason = DirectBatchError::rejected($denied->reason)->value;
             }
             throw $denied;
         } catch (OperationDenied|AuthorizationDenied|\DomainException|\InvalidArgumentException $rejected) {
             $shouldCancelBeforeSubmit = true;
-            $cancelReason = $rejected->getMessage() !== '' ? $rejected->getMessage() : 'direct_batch_claim_rejected';
+            $cancelReason = $rejected->getMessage() !== '' ? $rejected->getMessage() : DirectBatchDenial::ClaimRejected->value;
             throw $rejected;
         } finally {
             if ($prepared !== null && ! $authorized) {
@@ -581,13 +591,13 @@ final readonly class DirectBatchSendGate
         if ($currentBatch === null
             || $currentBatch->revision !== $expectedBatch->revision
             || $currentBatch->state !== $allowedInitialState) {
-            throw new OperationDenied('direct_batch_revision_conflict');
+            throw new OperationDenied(DirectBatchDenial::RevisionConflict->value);
         }
 
         foreach ($this->batches->itemsForBatch($expectedBatch->id) as $item) {
             if ($item->financialState !== DirectBatchItemFinancialState::Queued
                 || $item->consumerState !== DirectBatchItemConsumerState::Waiting) {
-                throw new OperationDenied('direct_batch_item_state_drift');
+                throw new OperationDenied(DirectBatchDenial::ItemStateDrift->value);
             }
         }
     }
@@ -628,7 +638,7 @@ final readonly class DirectBatchSendGate
             );
         });
 
-        throw new OperationDenied('direct_batch_cancelled_before_submit');
+        throw new OperationDenied(DirectBatchDenial::CancelledBeforeSubmit->value);
     }
 
     private function batchProfile(string $endpointPolicy): RequestProfile
@@ -659,6 +669,6 @@ final readonly class DirectBatchSendGate
             }
         }
 
-        throw new OperationDenied('provider_configuration_hold');
+        throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
     }
 }

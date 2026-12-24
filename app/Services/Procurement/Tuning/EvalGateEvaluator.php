@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Tuning;
 
+use App\Enums\Procurement\Ai\Evaluation\EvalSplit;
 use Illuminate\Support\Collection;
 use RuntimeException;
 
@@ -249,7 +250,7 @@ final readonly class EvalGateEvaluator
     ): array {
         $subsamples = [];
 
-        foreach (['tune', 'holdout'] as $subsample) {
+        foreach ([EvalSplit::Tune->value, EvalSplit::Holdout->value] as $subsample) {
             $baseSub = $this->filterBySubsample($baseResults, $holdoutCodes, $subsample);
             $candidateSub = $this->filterBySubsample($candidateResults, $holdoutCodes, $subsample);
 
@@ -281,7 +282,7 @@ final readonly class EvalGateEvaluator
                 : sprintf('(б) holdout.overall.f1 упал на %.4f — больше порога %.4f (%s)', -$holdoutF1Delta, $thresholds['holdout_f1'], $suffix);
         }
 
-        foreach (['tune', 'holdout'] as $subsample) {
+        foreach ([EvalSplit::Tune->value, EvalSplit::Holdout->value] as $subsample) {
             $rowCoverageDelta = $subsamples[$subsample]['delta']['row_coverage'];
             $threshold = $thresholds['row_coverage'][$subsample];
 

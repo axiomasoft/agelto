@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\GenerationRequest;
+use App\Dto\Procurement\Ai\Execution\InteractionScope;
 use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
 use App\Dto\Procurement\Ai\Output\ExtractionOutputV2;
@@ -27,6 +28,12 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Llm\ProviderApiSurface;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptEvent;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptOutcome;
+use App\Enums\Procurement\Ai\Execution\EscalatedPurpose;
+use App\Enums\Procurement\Ai\Execution\FailoverScope;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
@@ -261,8 +268,8 @@ final readonly class AnalysisGeneration
                 'instruction' => 'Независимая вторая проверка (second_opinion): перепроверь превью документа с нуля, не полагаясь на предварительную оценку.',
                 'primary_hypothesis' => $primarySummary,
             ],
-            taskPurpose: 'screening:second_opinion',
-            contextScope: 'screening_second_opinion',
+            taskPurpose: EscalatedPurpose::ScreeningSecondOpinion->value,
+            contextScope: FailoverScope::ScreeningSecondOpinion->value,
         ));
     }
 
@@ -388,7 +395,7 @@ final readonly class AnalysisGeneration
                     errorCode: $desc['error_code'],
                     errorSummary: $desc['error_summary'],
                     failoverHop: $this->mapping->failoverState($lease->workId, $effectiveScope)['hop_count'] ?? 0,
-                    event: 'attempt_denied',
+                    event: AnalysisAttemptEvent::AttemptDenied->value,
                 );
             }
 
@@ -398,8 +405,8 @@ final readonly class AnalysisGeneration
         $trackJournal = $agentHub || $hadSandboxAtEntry;
         $hop = $trackJournal ? ($this->mapping->failoverState($lease->workId, $effectiveScope)['hop_count'] ?? 0) : 0;
         $isGeminiInteractions = $llmContext->provider === BuiltinProvider::Gemini->value
-            && ($llmContext->options['api_surface'] ?? null) === 'interactions';
-        $interactionScope = $purpose === TaskPurpose::Discovery ? 'discovery' : 'work:'.$lease->workId->value->value;
+            && ($llmContext->options['api_surface'] ?? null) === ProviderApiSurface::Interactions->value;
+        $interactionScope = $purpose === TaskPurpose::Discovery ? InteractionScope::discovery()->value : InteractionScope::work($lease->workId)->value;
         $startedAt = null;
         $directPhysicalCallId = null;
 
@@ -425,11 +432,11 @@ final readonly class AnalysisGeneration
                         lease: $lease,
                         llmContext: $llmContext,
                         purpose: $purpose->value,
-                        outcome: 'completed',
+                        outcome: AnalysisAttemptOutcome::Completed->value,
                         physicalCallId: $receipt->call->authorization->physicalCallId,
                         finishedAt: gmdate('c'),
                         failoverHop: $hop,
-                        event: 'attempt_completed',
+                        event: AnalysisAttemptEvent::AttemptCompleted->value,
                     );
                 }
 
@@ -483,7 +490,7 @@ final readonly class AnalysisGeneration
                 providerKey: $plan->context->provider,
                 capability: 'provider',
                 origin: CanonicalOrigin::fromUrl($connection->origin)->value(),
-            ) ?? throw new OperationDenied('provider_target_missing');
+            ) ?? throw new OperationDenied(OperationDenialCode::ProviderTargetMissing->value);
             $period = $connection->periodId !== ''
                 ? $connection->periodId
                 : $this->finance->currentPeriod(account: $plan->context->account, currency: $plan->pricing->currency);
@@ -503,11 +510,11 @@ final readonly class AnalysisGeneration
                     lease: $lease,
                     llmContext: $llmContext,
                     purpose: $purpose->value,
-                    outcome: 'started',
+                    outcome: AnalysisAttemptOutcome::Started->value,
                     physicalCallId: $directPhysicalCallId,
                     startedAt: $startedAt,
                     failoverHop: $hop,
-                    event: 'attempt_started',
+                    event: AnalysisAttemptEvent::AttemptStarted->value,
                 );
             }
             $gate = app()->make(
@@ -547,12 +554,12 @@ final readonly class AnalysisGeneration
                     lease: $lease,
                     llmContext: $llmContext,
                     purpose: $purpose->value,
-                    outcome: 'completed',
+                    outcome: AnalysisAttemptOutcome::Completed->value,
                     physicalCallId: $call->authorization->physicalCallId,
                     startedAt: $startedAt,
                     finishedAt: gmdate('c'),
                     failoverHop: $hop,
-                    event: 'attempt_completed',
+                    event: AnalysisAttemptEvent::AttemptCompleted->value,
                 );
             }
 
@@ -576,7 +583,7 @@ final readonly class AnalysisGeneration
                     errorCode: $desc['error_code'],
                     errorSummary: $desc['error_summary'],
                     failoverHop: $hop,
-                    event: 'attempt_failed',
+                    event: AnalysisAttemptEvent::AttemptFailed->value,
                 );
             }
 

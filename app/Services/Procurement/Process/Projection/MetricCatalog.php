@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Projection;
 
+use App\Dto\Procurement\Process\Authority\CohortKey;
 use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ControlMode;
+use App\Enums\Procurement\Process\Governance\IncidentState;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Procurement\Process\Projection\MetricKey;
 use App\Exceptions\Procurement\Process\ProjectionSchemaError;
 
 /**
@@ -25,7 +28,7 @@ final class MetricCatalog
     private const string PLATFORM_PATTERN = '/^[a-z][a-z0-9_]{0,31}$/D';
 
     /** @var list<string> */
-    private const array INCIDENT_STATES = ['open', 'acknowledged', 'resolved'];
+    private const array INCIDENT_STATES = [IncidentState::Open->value, IncidentState::Acknowledged->value, IncidentState::Resolved->value];
 
     /** @return list<string> */
     public static function metrics(): array
@@ -48,7 +51,7 @@ final class MetricCatalog
         foreach ($definition as $name => $allowed) {
             $value = $dimensions[$name] ?? throw new ProjectionSchemaError('dimension_set_invalid');
             $valid = $allowed === null
-                ? ($value === 'manual' || preg_match(self::PLATFORM_PATTERN, $value) === 1)
+                ? ($value === CohortKey::MANUAL || preg_match(self::PLATFORM_PATTERN, $value) === 1)
                 : in_array($value, $allowed, true);
             if (! $valid) {
                 throw new ProjectionSchemaError('dimension_value_invalid');
@@ -62,7 +65,7 @@ final class MetricCatalog
     /** Платформа cohort work: `manual` либо `platform:<code>`; иное — вне каталога. */
     public static function platformOf(string $cohortKey): string
     {
-        if ($cohortKey === 'manual') {
+        if ($cohortKey === CohortKey::MANUAL) {
             return 'manual';
         }
         if (preg_match('/^platform:([a-z][a-z0-9_]{0,31})$/D', $cohortKey, $match) !== 1) {
@@ -94,12 +97,12 @@ final class MetricCatalog
         $stages = self::values(StageCode::cases());
 
         return [
-            'work_transition_total' => ['platform' => null, 'stage' => $stages, 'state' => self::values(WorkState::cases())],
-            'stage_deferred_total' => ['platform' => null, 'stage' => $stages, 'reason' => self::values(DeferralReason::cases())],
+            MetricKey::WorkTransitionTotal->value => ['platform' => null, 'stage' => $stages, 'state' => self::values(WorkState::cases())],
+            MetricKey::StageDeferredTotal->value => ['platform' => null, 'stage' => $stages, 'reason' => self::values(DeferralReason::cases())],
             // Run transition пишет discovery_outcome: collecting при создании, complete/incomplete после closure/cancel.
-            'run_transition_total' => ['state' => self::values(DiscoveryOutcome::cases())],
-            'control_transition_total' => ['mode' => self::values(ControlMode::cases())],
-            'incident_transition_total' => ['state' => self::INCIDENT_STATES],
+            MetricKey::RunTransitionTotal->value => ['state' => self::values(DiscoveryOutcome::cases())],
+            MetricKey::ControlTransitionTotal->value => ['mode' => self::values(ControlMode::cases())],
+            MetricKey::IncidentTransitionTotal->value => ['state' => self::INCIDENT_STATES],
         ];
     }
 

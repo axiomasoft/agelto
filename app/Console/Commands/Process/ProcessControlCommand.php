@@ -7,6 +7,8 @@ namespace App\Console\Commands\Process;
 use App\Dto\Procurement\Process\Governance\OperatorCommandResult;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Process\Governance\ControlAction;
+use App\Enums\Procurement\Process\Governance\OperatorCommandStatus;
 use App\Models\User;
 use App\Repositories\Admin\AdministratorRepository;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
@@ -27,8 +29,6 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[Signature('process:control {action : pause|resume|cancel-work|cancel-run|retry-fault|retry-quarantine|retry-failed-item|release-reviewed-listing|release-reviewed-work|ack-incident|release-handler-hold} {target : scope key, work id, run id, incident id или handler hold (id|stage:handler_version)} {--user= : id или email оператора} {--reason= : причина для audit} {--expected= : ожидаемая control_version либо transition_seq} {--command-id= : UUID команды для dedup retry-fault/retry-failed-item}')]
 final class ProcessControlCommand extends Command
 {
-    private const array ACTIONS = ['pause', 'resume', 'cancel-work', 'cancel-run', 'retry-fault', 'retry-quarantine', 'retry-failed-item', 'release-reviewed-listing', 'release-reviewed-work', 'ack-incident', 'release-handler-hold'];
-
     public function __construct(private readonly AdministratorRepository $admins)
     {
         parent::__construct();
@@ -36,14 +36,15 @@ final class ProcessControlCommand extends Command
 
     public function handle(ProcessOperatorCommands $commands): int
     {
-        $action = (string) $this->argument('action');
+        $rawAction = (string) $this->argument('action');
+        $action = ControlAction::tryFrom($rawAction);
         $target = (string) $this->argument('target');
         $reason = trim((string) $this->option('reason'));
         $expected = $this->option('expected');
         $actor = $this->actor();
 
-        if (! in_array($action, self::ACTIONS, true)) {
-            $this->error("Неизвестное действие '{$action}'. Допустимо: ".implode(', ', self::ACTIONS).'.');
+        if ($action === null) {
+            $this->error("Неизвестное действие '{$rawAction}'. Допустимо: ".implode(', ', array_column(ControlAction::cases(), 'value')).'.');
 
             return self::INVALID;
         }
@@ -66,16 +67,17 @@ final class ProcessControlCommand extends Command
 
         try {
             $result = match ($action) {
-                'pause' => $commands->pauseScope($actor, $target, $version, $reason),
-                'resume' => $commands->resumeScope($actor, $target, $version, $reason),
-                'release-reviewed-listing' => $commands->releaseReviewedListing($actor, new WorkId(new ProcessUuid($target)), $version, $reason),
-                'release-reviewed-work' => $commands->releaseReviewedWork($actor, new WorkId(new ProcessUuid($target)), $version, $reason),
-                'cancel-work' => $commands->cancelWork($actor, new WorkId(new ProcessUuid($target)), $version, $reason),
-                'cancel-run' => $commands->cancelRun($actor, new ProcessUuid($target), $version, $reason),
-                'retry-fault', 'retry-quarantine' => $commands->retryHandlerFaultedWork($actor, new WorkId(new ProcessUuid($target)), $version, new ProcessUuid($this->commandId()), $reason, quarantine: $action === 'retry-quarantine'),
-                'retry-failed-item' => $commands->retryFailedItem($actor, new WorkId(new ProcessUuid($target)), $version, new ProcessUuid($this->commandId()), $reason),
-                'ack-incident' => $commands->acknowledgeIncident($actor, new ProcessUuid($target), $version, $reason),
-                'release-handler-hold' => $commands->releaseHandlerHold($actor, $target, $version, $reason),
+                ControlAction::Pause => $commands->pauseScope($actor, $target, $version, $reason),
+                ControlAction::Resume => $commands->resumeScope($actor, $target, $version, $reason),
+                ControlAction::ReleaseReviewedListing => $commands->releaseReviewedListing($actor, new WorkId(new ProcessUuid($target)), $version, $reason),
+                ControlAction::ReleaseReviewedWork => $commands->releaseReviewedWork($actor, new WorkId(new ProcessUuid($target)), $version, $reason),
+                ControlAction::CancelWork => $commands->cancelWork($actor, new WorkId(new ProcessUuid($target)), $version, $reason),
+                ControlAction::CancelRun => $commands->cancelRun($actor, new ProcessUuid($target), $version, $reason),
+                ControlAction::RetryFault,
+                ControlAction::RetryQuarantine => $commands->retryHandlerFaultedWork($actor, new WorkId(new ProcessUuid($target)), $version, new ProcessUuid($this->commandId()), $reason, quarantine: $action === ControlAction::RetryQuarantine),
+                ControlAction::RetryFailedItem => $commands->retryFailedItem($actor, new WorkId(new ProcessUuid($target)), $version, new ProcessUuid($this->commandId()), $reason),
+                ControlAction::AckIncident => $commands->acknowledgeIncident($actor, new ProcessUuid($target), $version, $reason),
+                ControlAction::ReleaseHandlerHold => $commands->releaseHandlerHold($actor, $target, $version, $reason),
             };
         } catch (AuthorizationException $exception) {
             $this->error($exception->getMessage());
@@ -87,7 +89,7 @@ final class ProcessControlCommand extends Command
             return self::INVALID;
         }
 
-        return $this->report($action, $result);
+        return $this->report($action->value, $result);
     }
 
     private function report(string $action, OperatorCommandResult $result): int
@@ -104,7 +106,7 @@ final class ProcessControlCommand extends Command
 
             return self::SUCCESS;
         }
-        if ($result->status->value === 'version_conflict' && $result->controlVersion === null) {
+        if ($result->status === OperatorCommandStatus::VersionConflict && $result->controlVersion === null) {
             $line .= ' (перечитайте актуальный transition_seq / control_version и повторите команду)';
         }
         $this->error($line);

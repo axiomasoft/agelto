@@ -7,6 +7,7 @@ namespace App\Services\Procurement\BrowseHub;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Process\Governance\TransitionData;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Document\DesktopTaskError;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
@@ -77,7 +78,7 @@ final readonly class AgeltoProcessCoreTaskObserver implements TaskLifecycleObser
     public function onFailed(Task $task, string $errorCode, ?string $detail): void
     {
         $this->withTaskTrace($task, function (?string $traceId) use ($task, $errorCode): void {
-            $work = $errorCode === 'owner_terminal' ? null : $this->work->lockedWorkForTask($task->id);
+            $work = $errorCode === DesktopTaskError::OwnerTerminal->value ? null : $this->work->lockedWorkForTask($task->id);
             $this->work->retireFailed($task->id);
 
             if ($work !== null && $work->string('state') === WorkState::Deferred->value) {

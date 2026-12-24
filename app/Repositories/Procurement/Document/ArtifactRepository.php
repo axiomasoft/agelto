@@ -9,6 +9,7 @@ use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Document\Storage\VerifiedStoredArtifact;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Document\StorageReservationStatus;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -26,7 +27,7 @@ final readonly class ArtifactRepository
         $request = $artifact->reservation;
         $reservation = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=? FOR UPDATE', [$request->id->value]) ?? throw new \LogicException('Missing upload reservation.');
         $this->capacity->assertIdentity($request, $reservation);
-        if (! in_array($reservation->string('status'), ['staged', 'transferred'], true)) {
+        if (! in_array($reservation->string('status'), [StorageReservationStatus::Staged->value, StorageReservationStatus::Transferred->value], true)) {
             throw new ArtifactUnavailable('Upload is being cleaned or is not verified.');
         }
         $existing = LedgerRow::one("SELECT *,encode(content_hash,'hex') AS hash FROM prc_document_blobs WHERE storage_domain_id=? AND content_hash=decode(?,'hex') FOR UPDATE", [$request->domainId->value, $artifact->hash->hex]);
@@ -41,14 +42,14 @@ final readonly class ArtifactRepository
             // Duplicate staged object remains charged until verified deletion of ITS unique key.
             return self::reference($existing);
         }
-        if ($reservation->string('status') !== 'staged') {
+        if ($reservation->string('status') !== StorageReservationStatus::Staged->value) {
             throw new ArtifactUnavailable('Previously transferred blob no longer exists.');
         }
         DB::insert("INSERT INTO prc_document_blobs(id,storage_domain_id,content_hash,disk,object_key,size_bytes,verified_at,deletion_generation)
             VALUES (?,?,decode(?,'hex'),?,?,?,clock_timestamp(),0)", [$request->id->value, $request->domainId->value,
             $artifact->hash->hex, $request->disk, $request->objectKey(), $artifact->sizeBytes]);
         DB::update('UPDATE prc_storage_domains SET accounted_durable_bytes=accounted_durable_bytes+? WHERE id=?', [$artifact->sizeBytes, $request->domainId->value]);
-        DB::update("UPDATE prc_storage_reservations SET status='transferred' WHERE id=?", [$request->id->value]);
+        DB::update("UPDATE prc_storage_reservations SET status='".StorageReservationStatus::Transferred->value."' WHERE id=?", [$request->id->value]);
 
         return new BlobReference($request->id, $request->domainId, $artifact->hash, $request->disk, $request->objectKey(), $artifact->sizeBytes);
     }

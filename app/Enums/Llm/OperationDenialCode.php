@@ -1,0 +1,82 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Enums\Llm;
+
+enum OperationDenialCode: string
+{
+    case ConsumerSendAuthorityRevoked = 'consumer_send_authority_revoked';
+    case ConsumerAuthorityMissing = 'consumer_authority_missing';
+    case SliceExhausted = 'slice_exhausted';
+    case Paused = 'paused';
+    case HandlerHold = 'handler_hold';
+    case ProviderBudget = 'provider_budget';
+    case PricingOrPeriodExpired = 'pricing_or_period_expired';
+    case PricingOrReservationExpired = 'pricing_or_reservation_expired';
+    case NoRoute = 'no_route';
+    case LlmAllRoutesExhausted = 'llm_all_routes_exhausted';
+    case RateLimit = 'rate_limit';
+    case ProviderFailoverRetry = 'provider_failover_retry';
+    case AccountCooldown = 'account_cooldown';
+    case TargetCooldown = 'target_cooldown';
+    case CapacityWait = 'capacity_wait';
+    case PoolBusy = 'pool_busy';
+    case ConcurrentJobLimit = 'concurrent_job_limit';
+    case DirectBatchAccountLimitReached = 'direct_batch_account_limit_reached';
+    case ProviderSendNotSent = 'provider_send_not_sent';
+    case ProviderUnavailable = 'provider_unavailable';
+    case RouteUnavailable = 'route_unavailable';
+    case NoEligibleRoute = 'no_eligible_route';
+    case NodeUnavailable = 'node_unavailable';
+    case ProviderFileProcessing = 'provider_file_processing';
+    case ProviderUploadUnavailable = 'provider_upload_unavailable';
+    case BillingGroupBalanceExhausted = 'billing_group_balance_exhausted';
+    case AccountBalanceExhausted = 'account_balance_exhausted';
+    case AccountSpendLimitExceeded = 'account_spend_limit_exceeded';
+    case ContextLengthExceeded = 'context_length_exceeded';
+    case ProviderResultUnknown = 'provider_result_unknown';
+    case InvalidReceiptCapture = 'invalid_receipt_capture';
+    case AiResponseInvalid = 'ai_response_invalid';
+    case AgentHubUploadInputRejected = 'agenthub_upload_input_rejected';
+    case DocumentQuality = 'document_quality';
+    case InlinePdfMemoryLimit = 'inline_pdf_memory_limit';
+    case AgentHubUploadAccessDenied = 'agenthub_upload_access_denied';
+    case InvalidRecipeConfiguration = 'invalid_recipe_configuration';
+    case AgentHubUploadAttemptsExhausted = 'agenthub_upload_attempts_exhausted';
+    case ProviderErrorReview = 'provider_error_review';
+    case MaxFailoverHopsReached = 'max_failover_hops_reached';
+    case PolicyReview = 'policy_review';
+    case PhysicalAttemptBudgetExhausted = 'physical_attempt_budget_exhausted';
+    case AccountUnknownHold = 'account_unknown_hold';
+    case AccountExposureHold = 'account_exposure_hold';
+    case AccountDisabled = 'account_disabled';
+    case AccountUnavailableRemote = 'account_unavailable_remote';
+    case AccountUnavailable = 'account_unavailable';
+    case TargetDisabled = 'target_disabled';
+    case TargetUnavailableRemote = 'target_unavailable_remote';
+    case MaxCostPerDocumentExceeded = 'max_cost_per_document_exceeded';
+    case RepairBudgetExceeded = 'repair_budget_exceeded';
+    case AlreadyClaimed = 'already_claimed';
+    case SealedWireConflict = 'sealed_wire_conflict';
+    case FullTimeoutDoesNotFit = 'full_timeout_does_not_fit';
+    case NetworkWaitExhausted = 'network_wait_exhausted';
+    case AuthorizationRevoked = 'authorization_revoked';
+    case FinancialReservationNotActive = 'financial_reservation_not_active';
+    case ConsumerOperationDrift = 'consumer_operation_drift';
+    case ProviderConfigurationHold = 'provider_configuration_hold';
+    case AgentHubUploadIntegrityMismatch = 'agenthub_upload_integrity_mismatch';
+    case ProviderReceiptIdentityDrift = 'provider_receipt_identity_drift';
+    case UnsafeProviderRetry = 'unsafe_provider_retry';
+    case ProviderLinkageChanged = 'provider_linkage_changed';
+    case ProviderOwnerChanged = 'provider_owner_changed';
+    case ColumnMapperRouteMissing = 'column_mapper_route_missing';
+    case FileAssetUnavailable = 'file_asset_unavailable';
+    case ReaskExhausted = 'reask_exhausted';
+    case BudgetCapExceeded = 'budget_cap_exceeded';
+    case BudgetPricingUnavailable = 'budget_pricing_unavailable';
+    case ProviderTargetMissing = 'provider_target_missing';
+    case MissingAgentHubGeneration = 'missing_agenthub_generation';
+    case DirectBatchRevisionConflict = 'direct_batch_revision_conflict';
+    case EvalAttachedSourceMissing = 'eval_attached_source_missing';
+}

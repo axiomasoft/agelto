@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Document;
 
+use App\Dto\Procurement\Process\Authority\CohortKey;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Execution\WorkIdentity;
 use App\Dto\Procurement\Process\Governance\TransitionData;
@@ -15,19 +16,25 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Process\Core\AccountingRole;
+use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Core\RunWorkRelation;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
 use App\Repositories\Procurement\Process\Projection\RunReadRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\Admission\AdmissionSnapshot;
 use App\Services\Procurement\Document\PreparePolicy;
@@ -64,6 +71,10 @@ final readonly class DocumentWorkRepository
     /** @return list<int> */
     public function dueRevalidationDocumentIds(): array
     {
+        $stageDownload = StageCode::Download->value;
+        $subjectDocuments = SubjectKind::Document->value;
+        $workStateOpenIntents = WorkStateSql::OPEN_INTENTS;
+
         return array_map(static fn (LedgerRow $row): int => $row->int('id'), LedgerRow::all(
             "SELECT id FROM prc_documents WHERE source_document_key IS NOT NULL AND removed_at IS NULL
             AND current_version_id IS NOT NULL AND next_revalidation_due_at<=clock_timestamp()
@@ -71,8 +82,8 @@ final readonly class DocumentWorkRepository
                 WHERE v.id=prc_documents.current_version_id AND b.deletion_marked_at IS NOT NULL)
             AND NOT EXISTS (SELECT 1 FROM prc_document_versions child JOIN prc_document_blobs cb ON cb.id=child.blob_id
                 WHERE child.parent_version_id=prc_documents.current_version_id AND cb.deletion_marked_at IS NOT NULL)
-            AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
-                AND i.subject_id=prc_documents.id::text AND i.stage='download' AND i.state IN ('active','pending'))
+            AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='{$subjectDocuments}'
+                AND i.subject_id=prc_documents.id::text AND i.stage='{$stageDownload}' AND i.state IN ({$workStateOpenIntents}))
             ORDER BY next_revalidation_due_at,id LIMIT 50",
         ));
     }
@@ -153,6 +164,10 @@ final readonly class DocumentWorkRepository
     {
         // Correlated probes stop at one match. A semi-join on a new, unanalysed
         // catalogue can scan the whole list for each pending intent before LIMIT.
+        $intentActive = IntentState::Active->value;
+        $stageDownload = StageCode::Download->value;
+        $subjectDocuments = SubjectKind::Document->value;
+
         return array_map(static fn (LedgerRow $row): int => $row->int('id'), LedgerRow::all(
             "SELECT d.id FROM prc_documents d
              WHERE d.current_version_id IS NULL AND d.removed_at IS NULL AND d.failed_permanently=false
@@ -162,8 +177,8 @@ final readonly class DocumentWorkRepository
                     WHERE pd.document_id=d.id AND pd.removed_at IS NULL LIMIT 1)
                AND (SELECT true FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
                    AND i.subject_id=d.id::text AND i.stage='download' AND i.state='pending' LIMIT 1)
-               AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
-                   AND i.subject_id=d.id::text AND i.stage='download' AND i.state='active')
+               AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='{$subjectDocuments}'
+                   AND i.subject_id=d.id::text AND i.stage='{$stageDownload}' AND i.state='{$intentActive}')
                AND NOT EXISTS (SELECT 1 FROM prc_process_runs r WHERE ".self::OPEN_MANUAL_REQUEST_SQL.')
              ORDER BY d.id LIMIT ?'.($lock ? ' FOR UPDATE OF d SKIP LOCKED' : ''),
             [$limit],
@@ -237,10 +252,14 @@ final readonly class DocumentWorkRepository
     public function orphanedInitialDownloads(): array
     {
         // Never retire a running transfer or a valid grant paused only by the global switches.
+        $stageDownload = StageCode::Download->value;
+        $intentActive = IntentState::Active->value;
+        $workStateRunnable = WorkStateSql::RUNNABLE;
+
         return LedgerRow::all("SELECT w.id,w.document_id,w.transition_seq,d.head_generation
             FROM prc_process_work w JOIN prc_documents d ON d.id=w.document_id
-            JOIN prc_operation_intents i ON i.id=w.intent_id AND i.state='active'
-            WHERE w.stage='download' AND w.state IN ('ready','deferred')
+            JOIN prc_operation_intents i ON i.id=w.intent_id AND i.state='{$intentActive}'
+            WHERE w.stage='{$stageDownload}' AND w.state IN ({$workStateRunnable})
               AND d.current_version_id IS NULL AND d.removed_at IS NULL AND d.source_document_key IS NOT NULL
               AND d.head_generation=w.input_revision
               AND NOT (".DocumentAccessReadRepository::LIVE_REFERENCE_SQL.'
@@ -252,8 +271,11 @@ final readonly class DocumentWorkRepository
     {
         CallerTransaction::require('Revalidate orphaned download');
 
+        $stageDownload = StageCode::Download->value;
+        $workStateRunnable = WorkStateSql::RUNNABLE;
+
         return LedgerRow::one("SELECT w.id FROM prc_process_work w JOIN prc_documents d ON d.id=w.document_id
-            WHERE w.id=? AND w.transition_seq=? AND w.stage='download' AND w.state IN ('ready','deferred')
+            WHERE w.id=? AND w.transition_seq=? AND w.stage='{$stageDownload}' AND w.state IN ({$workStateRunnable})
               AND d.current_version_id IS NULL AND d.head_generation=w.input_revision
               AND NOT EXISTS (SELECT FROM prc_analysis_llm_requests ar WHERE ar.work_id=w.id)
               AND NOT (".DocumentAccessReadRepository::LIVE_REFERENCE_SQL.'
@@ -282,16 +304,21 @@ final readonly class DocumentWorkRepository
             ? 'EXISTS (SELECT 1 FROM prc_process_runs r WHERE '.self::MANUAL_REQUESTS_SQL.')'
             : 'd.current_version_id IS NOT NULL';
 
+        $intentActive = IntentState::Active->value;
+        $stageDownload = StageCode::Download->value;
+        $subjectDocuments = SubjectKind::Document->value;
+        $intentPending = IntentState::Pending->value;
+
         return array_map(static fn (LedgerRow $row): int => $row->int('id'), LedgerRow::all(
             'SELECT d.id FROM prc_documents d
              LEFT JOIN prc_document_versions v ON v.id=d.current_version_id
              LEFT JOIN prc_document_blobs b ON b.id=v.blob_id
              WHERE d.removed_at IS NULL AND '.$scope.'
                AND '.DocumentAccessReadRepository::LIVE_REFERENCE_SQL."
-               AND EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
-                   AND i.subject_id=d.id::text AND i.stage='download' AND i.state='pending')
-               AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
-                   AND i.subject_id=d.id::text AND i.stage='download' AND i.state='active')
+               AND EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='{$subjectDocuments}'
+                   AND i.subject_id=d.id::text AND i.stage='{$stageDownload}' AND i.state='{$intentPending}')
+               AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='{$subjectDocuments}'
+                   AND i.subject_id=d.id::text AND i.stage='{$stageDownload}' AND i.state='{$intentActive}')
                AND ((?::boolean = false AND b.deletion_marked_at IS NULL) OR EXISTS (
                    SELECT 1 FROM prc_process_runs r WHERE ".self::OPEN_MANUAL_REQUEST_SQL."
                      AND r.configuration_snapshot->>'document_id'=d.id::text
@@ -315,6 +342,11 @@ final readonly class DocumentWorkRepository
             return [];
         }
 
+        $stagePrepare = StageCode::Prepare->value;
+        $documentPrepared = DocumentStatus::Prepared->value;
+        $documentExpanded = DocumentStatus::Expanded->value;
+        $documentDownloaded = DocumentStatus::Downloaded->value;
+
         return array_map(static fn (LedgerRow $row): int => $row->int('id'), LedgerRow::all(
             "SELECT d.id
             FROM prc_documents d
@@ -322,7 +354,7 @@ final readonly class DocumentWorkRepository
             WHERE d.removed_at IS NULL
               AND d.current_version_id IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM prc_document_blobs b WHERE b.id=v.blob_id AND b.deletion_marked_at IS NOT NULL)
-              AND d.status = 'downloaded'
+              AND d.status = '{$documentDownloaded}'
               AND d.failed_permanently = false
               AND d.deduplicated_by_document_id IS NULL
               AND (
@@ -332,13 +364,13 @@ final readonly class DocumentWorkRepository
                       FROM prc_documents p
                       WHERE p.id = d.parent_document_id
                         AND p.removed_at IS NULL
-                        AND p.status IN ('expanded', 'prepared')
+                        AND p.status IN ('{$documentExpanded}', '{$documentPrepared}')
                         AND p.current_version_id = v.parent_version_id
                   )
               )
               AND NOT EXISTS (
                   SELECT 1 FROM prc_process_work w
-                  WHERE w.stage = 'prepare'
+                  WHERE w.stage = '{$stagePrepare}'
                     AND w.document_version_id = d.current_version_id
                     AND w.input_payload->>'preparation_recipe_hash' = ?
               )
@@ -355,18 +387,25 @@ final readonly class DocumentWorkRepository
             return [];
         }
 
+        $subjectDocuments = SubjectKind::Document->value;
+        $stageDownload = StageCode::Download->value;
+        $deferStorageUnavailable = DeferralReason::StorageUnavailable->value;
+        $workDeferred = WorkState::Deferred->value;
+        $stagePrepare = StageCode::Prepare->value;
+        $workStateOpenIntents = WorkStateSql::OPEN_INTENTS;
+
         return LedgerRow::all("SELECT w.id, d.id AS document_id, d.head_generation, b.disk, b.object_key
             FROM prc_process_work w
             JOIN prc_document_versions v ON v.id=w.document_version_id
             JOIN prc_documents d ON d.id=v.document_id AND d.current_version_id=v.id
             JOIN prc_document_blobs b ON b.id=v.blob_id
-            WHERE w.stage='prepare' AND w.state='deferred' AND w.reason_code='storage_unavailable'
+            WHERE w.stage='{$stagePrepare}' AND w.state='{$workDeferred}' AND w.reason_code='{$deferStorageUnavailable}'
               AND d.removed_at IS NULL AND d.source_document_key IS NOT NULL AND b.deletion_marked_at IS NULL
               AND w.input_payload->>'preparation_recipe_hash'=?
               AND (?::uuid IS NULL OR w.id > ?::uuid)
-              AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.stage='download'
-                  AND i.subject_kind='prc_documents' AND i.subject_id=d.id::text
-                  AND i.state IN ('active', 'pending'))
+              AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.stage='{$stageDownload}'
+                  AND i.subject_kind='{$subjectDocuments}' AND i.subject_id=d.id::text
+                  AND i.state IN ({$workStateOpenIntents}))
             ORDER BY w.id LIMIT ?", [$this->prepare->hash->hex, $afterId?->value, $afterId?->value, max(1, min(100, $limit))]);
     }
 
@@ -377,12 +416,15 @@ final readonly class DocumentWorkRepository
         $head = LedgerRow::one('SELECT current_version_id,head_generation,acquisition_cycle_seq FROM prc_documents WHERE id=?
                 AND source_document_key IS NOT NULL AND removed_at IS NULL AND current_version_id IS NOT NULL
                 AND next_revalidation_due_at<=clock_timestamp() FOR UPDATE', [$documentId]);
+        $subjectDocuments = SubjectKind::Document->value;
+        $stageDownload = StageCode::Download->value;
+        $workStateOpenIntents = WorkStateSql::OPEN_INTENTS;
         if ($head === null || $this->markedSourceLocked($head->int('current_version_id')) !== null
             || LedgerRow::one('SELECT child.id FROM prc_document_versions child
                 JOIN prc_document_blobs cb ON cb.id=child.blob_id
                 WHERE child.parent_version_id=? AND cb.deletion_marked_at IS NOT NULL LIMIT 1', [$head->int('current_version_id')]) !== null
-            || LedgerRow::one("SELECT id FROM prc_operation_intents WHERE stage='download'
-                AND subject_kind='prc_documents' AND subject_id=? AND state IN ('active','pending')", [(string) $documentId]) !== null) {
+            || LedgerRow::one("SELECT id FROM prc_operation_intents WHERE stage='{$stageDownload}'
+                AND subject_kind='{$subjectDocuments}' AND subject_id=? AND state IN ({$workStateOpenIntents})", [(string) $documentId]) !== null) {
             return null;
         }
 
@@ -419,8 +461,8 @@ final readonly class DocumentWorkRepository
     private function restoreRequestLocked(int $documentId, int $version): ?LedgerRow
     {
         return LedgerRow::one("SELECT id FROM prc_process_runs
-            WHERE kind='manual' AND trigger_key LIKE ? AND requested_by IS NOT NULL
-              AND discovery_outcome='collecting' AND cancel_requested_at IS NULL
+            WHERE kind='".RunKind::Manual->value."' AND trigger_key LIKE ? AND requested_by IS NOT NULL
+              AND discovery_outcome='".DiscoveryOutcome::Collecting->value."' AND cancel_requested_at IS NULL
               AND configuration_snapshot->>'restore_version_id'=? FOR UPDATE",
             ['document-analysis:'.$documentId.':%', (string) $version]);
     }
@@ -441,8 +483,11 @@ final readonly class DocumentWorkRepository
             && $this->restoreRequestLocked($documentId, $head->int('current_version_id'))?->string('id') !== $requestId->value) {
             return false;
         }
-        if (LedgerRow::one("SELECT id FROM prc_operation_intents WHERE stage='download'
-            AND subject_kind='prc_documents' AND subject_id=? AND state IN ('active','pending')", [(string) $documentId]) !== null) {
+        $subjectDocuments = SubjectKind::Document->value;
+        $stageDownload = StageCode::Download->value;
+        $workStateOpenIntents = WorkStateSql::OPEN_INTENTS;
+        if (LedgerRow::one("SELECT id FROM prc_operation_intents WHERE stage='{$stageDownload}'
+            AND subject_kind='{$subjectDocuments}' AND subject_id=? AND state IN ({$workStateOpenIntents})", [(string) $documentId]) !== null) {
             return true;
         }
 
@@ -469,16 +514,17 @@ final readonly class DocumentWorkRepository
             return false;
         }
 
-        $latest = LedgerRow::one("SELECT state FROM prc_process_work WHERE stage='prepare' AND document_version_id=?
+        $latest = LedgerRow::one("SELECT state FROM prc_process_work WHERE stage='".StageCode::Prepare->value."' AND document_version_id=?
             AND input_payload->>'preparation_recipe_hash'=? ORDER BY created_at DESC,id DESC LIMIT 1", [$versionId, $this->prepare->hash->hex]);
 
-        return in_array($latest?->string('state'), ['succeeded', 'failed_item', 'cancelled', 'superseded'], true);
+        return in_array($latest?->string('state'), [WorkState::Succeeded->value, WorkState::FailedItem->value, WorkState::Cancelled->value, WorkState::Superseded->value], true);
     }
 
     private function scheduleDownloadLocked(LedgerRow $head, int $documentId, ProcessUuid $intentId): ?ProcessUuid
     {
+        $stageDownload = StageCode::Download->value;
         $prior = LedgerRow::one("SELECT encode(semantic_policy_hash,'hex') AS semantic,encode(access_policy_hash,'hex') AS access
-                FROM prc_operation_intents WHERE stage='download' AND subject_kind='prc_documents' AND subject_id=?
+                FROM prc_operation_intents WHERE stage='{$stageDownload}' AND subject_kind='".SubjectKind::Document->value."' AND subject_id=?
                 ORDER BY cycle_seq DESC LIMIT 1", [(string) $documentId]);
         if ($prior === null) {
             return null;
@@ -495,7 +541,7 @@ final readonly class DocumentWorkRepository
             expectedHeadGeneration: $head->int('head_generation'),
             state: IntentState::Pending,
         );
-        DB::update("UPDATE prc_operation_intents SET pending_reason='handler_not_activated' WHERE id=?", [$intentId->value]);
+        DB::update("UPDATE prc_operation_intents SET pending_reason='".BlockedReason::HandlerNotActivated->value."' WHERE id=?", [$intentId->value]);
         DB::update('UPDATE prc_documents SET acquisition_cycle_seq=?,next_revalidation_due_at=NULL WHERE id=?', [$cycle, $documentId]);
 
         return $intentId;
@@ -516,26 +562,32 @@ final readonly class DocumentWorkRepository
         CallerTransaction::require('Download activation');
         $document = LedgerRow::one('SELECT d.id,d.current_version_id,d.head_generation,d.platform_id FROM prc_documents d
             WHERE d.id=? AND d.removed_at IS NULL AND '.DocumentAccessReadRepository::LIVE_REFERENCE_SQL.' FOR UPDATE OF d', [$documentId]);
+        $intentActive = IntentState::Active->value;
+        $stageDownload = StageCode::Download->value;
+        $subjectDocuments = SubjectKind::Document->value;
         if ($document === null
             || ($analysisDemand && $document->nullableInt('current_version_id') !== null)
             || (! $analysisDemand && ! $manualOnly && $document->nullableInt('current_version_id') === null)
             || ! $this->downloadAllowedLocked($document, $documentId)
             || ($manualOnly && LedgerRow::one("SELECT id FROM prc_process_runs
-                WHERE kind='manual' AND requested_by IS NOT NULL AND trigger_key LIKE ?
-                  AND configuration_snapshot->>'document_id'=? AND discovery_outcome='collecting'
+                WHERE kind='".RunKind::Manual->value."' AND requested_by IS NOT NULL AND trigger_key LIKE ?
+                  AND configuration_snapshot->>'document_id'=? AND discovery_outcome='".DiscoveryOutcome::Collecting->value."'
                   AND cancel_requested_at IS NULL FOR UPDATE", ['document-analysis:'.$documentId.':%', (string) $documentId]) === null)
-            || LedgerRow::one("SELECT id FROM prc_operation_intents WHERE subject_kind='prc_documents'
-            AND subject_id=? AND stage='download' AND state='active'", [(string) $documentId]) !== null) {
+            || LedgerRow::one("SELECT id FROM prc_operation_intents WHERE subject_kind='{$subjectDocuments}'
+            AND subject_id=? AND stage='{$stageDownload}' AND state='{$intentActive}'", [(string) $documentId]) !== null) {
             return 0;
         }
+        $intentPending = IntentState::Pending->value;
+        $stageDownload = StageCode::Download->value;
+        $subjectDocuments = SubjectKind::Document->value;
         $intent = LedgerRow::one("SELECT id,encode(access_policy_hash,'hex') AS access FROM prc_operation_intents
-            WHERE subject_kind='prc_documents' AND subject_id=? AND stage='download' AND state='pending'
+            WHERE subject_kind='{$subjectDocuments}' AND subject_id=? AND stage='{$stageDownload}' AND state='{$intentPending}'
             ORDER BY cycle_seq,id LIMIT 1 FOR UPDATE", [(string) $documentId]);
         if ($intent === null) {
             return 0;
         }
         $id = new ProcessUuid($intent->string('id'));
-        DB::update("UPDATE prc_operation_intents SET state='active',pending_reason=NULL,expected_head_generation=? WHERE id=?",
+        DB::update("UPDATE prc_operation_intents SET state='".IntentState::Active->value."',pending_reason=NULL,expected_head_generation=? WHERE id=?",
             [$document->int('head_generation'), $id->value]);
         $this->createLocked(new DownloadInput($documentId, $id, $document->int('head_generation'), new ContentHash($intent->string('access'))),
             $document->int('head_generation'), $document->int('platform_id'), $id, analysisDemand: $analysisDemand);
@@ -579,7 +631,7 @@ final readonly class DocumentWorkRepository
             }
 
             $versionId = $head->int('current_version_id');
-            if ($archiveVersionId !== null && ($versionId !== $archiveVersionId || $head->string('status') !== 'expanded')) {
+            if ($archiveVersionId !== null && ($versionId !== $archiveVersionId || $head->string('status') !== DocumentStatus::Expanded->value)) {
                 return false;
             }
             $commandTriggerKey = ($archiveVersionId === null ? 'document-reprepare:' : 'archive-member-restore:').$commandId->value;
@@ -595,15 +647,18 @@ final readonly class DocumentWorkRepository
 
             $input = new PrepareInput($versionId, $this->prepare->hash);
             // Active, blocked, or unresolved failed_item work must never be bypassed by reprepare().
+            $workFailedItem = WorkState::FailedItem->value;
+            $stagePrepare = StageCode::Prepare->value;
+            $workStateOutstanding = WorkStateSql::OUTSTANDING;
             $blocking = LedgerRow::one(
                 "SELECT w.id,w.state
                  FROM prc_process_work w
-                 WHERE w.stage = 'prepare'
+                 WHERE w.stage = '{$stagePrepare}'
                    AND w.document_version_id = ?
                    AND (
-                       w.state IN ('ready', 'admitted', 'running', 'deferred', 'blocked')
+                       w.state IN ({$workStateOutstanding})
                        OR (
-                           w.state = 'failed_item'
+                           w.state = '{$workFailedItem}'
                            AND NOT EXISTS (
                                SELECT 1 FROM prc_process_work s
                                WHERE s.work_identity->'manual_retry'->>'retry_of_work_id' = w.id::text
@@ -615,12 +670,12 @@ final readonly class DocumentWorkRepository
             );
             if ($blocking !== null) {
                 // Serialize concurrent member restores for one archive. Unresolved faults need an operator.
-                return $archiveVersionId !== null && $blocking->string('state') !== 'failed_item';
+                return $archiveVersionId !== null && $blocking->string('state') !== WorkState::FailedItem->value;
             }
 
             $previous = LedgerRow::one(
                 "SELECT id FROM prc_process_work
-                 WHERE stage = 'prepare' AND document_version_id = ?
+                 WHERE stage = '".StageCode::Prepare->value."' AND document_version_id = ?
                  ORDER BY created_at DESC, id DESC LIMIT 1",
                 [$versionId],
             );
@@ -636,7 +691,7 @@ final readonly class DocumentWorkRepository
             }
 
             $activeIntent = LedgerRow::one(
-                "SELECT id FROM prc_operation_intents WHERE stage='prepare' AND subject_kind='prc_document_versions' AND subject_id=? AND state='active'",
+                "SELECT id FROM prc_operation_intents WHERE stage='".StageCode::Prepare->value."' AND subject_kind='".SubjectKind::DocumentVersion->value."' AND subject_id=? AND state='".IntentState::Active->value."'",
                 [(string) $versionId],
             );
             if ($activeIntent !== null) {
@@ -684,7 +739,7 @@ final readonly class DocumentWorkRepository
             : LedgerRow::one('SELECT d.id, d.procurement_id, d.parent_document_id, v.parent_version_id FROM prc_documents d JOIN prc_document_versions v ON v.document_id=d.id WHERE v.id=?',
                 [$input instanceof PrepareInput ? $input->documentVersionId : throw new \LogicException('Unsupported producer input.')]);
         $platformCode = LedgerRow::one('SELECT code FROM prc_platforms WHERE id=?', [$platformId])?->string('code') ?? (string) $platformId;
-        $cohort = $document?->nullableInt('procurement_id') === null ? 'manual' : 'platform:'.$platformCode;
+        $cohort = $document?->nullableInt('procurement_id') === null ? CohortKey::MANUAL : CohortKey::platform($platformCode);
         $identity ??= new WorkIdentity($input);
         $key = $identity->key()->hex;
         if (LedgerRow::one("SELECT id FROM prc_process_work WHERE work_key=decode(?,'hex')", [$key]) !== null) {
@@ -763,14 +818,14 @@ final readonly class DocumentWorkRepository
             identity: $identity,
         ));
         $this->works->linkRun($run, $id, RunWorkRelation::Created, AccountingRole::Required);
-        DB::update("UPDATE prc_process_runs SET discovery_outcome='complete',discovery_closed_at=clock_timestamp(),transition_seq=2 WHERE id=?", [$run->value]);
+        DB::update("UPDATE prc_process_runs SET discovery_outcome='".DiscoveryOutcome::Complete->value."',discovery_closed_at=clock_timestamp(),transition_seq=2 WHERE id=?", [$run->value]);
         $this->transitions->recordRun(new TransitionData(
             eventId: ProcessUuid::derived('document-close:'.$run->value),
             projectionMessageId: ProcessUuid::derived('document-close-project:'.$run->value),
             entityId: $run,
             entitySeq: 2,
-            previousState: 'collecting',
-            newState: 'complete',
+            previousState: DiscoveryOutcome::Collecting->value,
+            newState: DiscoveryOutcome::Complete->value,
             reasonCode: null,
             actor: ActorKind::System,
         ));

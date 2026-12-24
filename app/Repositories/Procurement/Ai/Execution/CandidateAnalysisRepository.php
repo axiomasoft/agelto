@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai\Execution;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\Execution\PublicationStatus;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 
 final readonly class CandidateAnalysisRepository
@@ -43,7 +44,7 @@ final readonly class CandidateAnalysisRepository
     public function lockPublishedBasis(ProcessUuid $basisId, int $versionId): ?LedgerRow
     {
         return LedgerRow::one("SELECT id FROM prc_analysis_runs WHERE id=? AND document_version_id=?
-            AND publication_status='published' FOR UPDATE", [$basisId->value, $versionId]);
+            AND publication_status='".PublicationStatus::Published->value."' FOR UPDATE", [$basisId->value, $versionId]);
     }
 
     public function platformCode(int $platformId): ?string

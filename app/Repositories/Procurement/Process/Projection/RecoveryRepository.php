@@ -12,10 +12,16 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Llm\AsyncPollError;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Enums\Procurement\Process\Governance\HandlerEligibility;
+use App\Enums\Procurement\Process\Outcomes\AttemptTerminalKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\ClaimStatus;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Enums\Procurement\Process\Outcomes\RecoveryOutcome;
@@ -141,7 +147,7 @@ final readonly class RecoveryRepository
         $generation = $work->int('generation');
         $attempt = $this->queries()->runningAttempt($snapshot->workId, $generation);
         $group = $prefix->group;
-        if ($group === null || $attempt === null || ! $this->authority->exactMembership($snapshot, $prefix, 'running')
+        if ($group === null || $attempt === null || ! $this->authority->exactMembership($snapshot, $prefix, AdmissionGroupState::Running->value)
             || $group->nullableString('attempt_id') !== $attempt->string('id')) {
             return RecoveryOutcome::Corrupt;
         }
@@ -204,7 +210,7 @@ final readonly class RecoveryRepository
                  checkpoint_schema_version = CASE WHEN ?::int = 1 THEN ?::smallint ELSE checkpoint_schema_version END,
                  checkpoint_seq = checkpoint_seq + ?, infrastructure_interruptions = infrastructure_interruptions + 1,
                  transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-             WHERE id = ? AND generation = ? AND owner_token = ? AND state = 'running' AND lease_until <= clock_timestamp()
+             WHERE id = ? AND generation = ? AND owner_token = ? AND state = '".WorkState::Running->value."' AND lease_until <= clock_timestamp()
              RETURNING generation, transition_seq",
             [
                 $state->value, $reason, (int) $unknown, self::PROVIDER_RECOVERY_SECONDS,
@@ -212,12 +218,12 @@ final readonly class RecoveryRepository
                 $snapshot->workId->value->value, $generation, $work->nullableString('owner_token'),
             ],
         ) ?? throw new \LogicException('Recovery fence did not match the locked expired work.');
-        if (DB::update("UPDATE prc_process_attempts SET finished_at = clock_timestamp(), terminal_kind = 'interrupted' WHERE id = ? AND finished_at IS NULL", [$attempt->string('id')]) !== 1) {
+        if (DB::update("UPDATE prc_process_attempts SET finished_at = clock_timestamp(), terminal_kind = '".AttemptTerminalKind::Interrupted->value."' WHERE id = ? AND finished_at IS NULL", [$attempt->string('id')]) !== 1) {
             throw new \LogicException('Recovery must close exactly the expired attempt.');
         }
         $details = AttemptFailureRepository::record($snapshot->workId->value->value, $attempt->string('id'),
-            $state, $reason, $reason ?? 'lease_recovery', $snapshot->input, $current?->stageProgress, interrupted: true);
-        $this->works->releaseGroupLocked($group, count($prefix->members), 'lease_recovery');
+            $state, $reason, $reason ?? DeferralReason::LeaseRecovery->value, $snapshot->input, $current?->stageProgress, interrupted: true);
+        $this->works->releaseGroupLocked($group, count($prefix->members), DeferralReason::LeaseRecovery->value);
         if (! $unknown && ! $missingResolution && $hold === null && $interruptionLimitReached) {
             $this->incidents->open(
                 fingerprint: ContentHash::of('infrastructure-interruption-limit:v1:'.$snapshot->workId->value->value),
@@ -246,7 +252,7 @@ final readonly class RecoveryRepository
             entitySeq: $row->int('transition_seq'),
             previousState: WorkState::Running->value,
             newState: $state->value,
-            reasonCode: $reason ?? 'lease_recovery',
+            reasonCode: $reason ?? DeferralReason::LeaseRecovery->value,
             details: $details,
             actor: ActorKind::Reconciler,
             generation: $row->int('generation'),
@@ -272,7 +278,7 @@ final readonly class RecoveryRepository
             return RecoveryOutcome::Skipped;
         }
         $group = $prefix->group;
-        if ($group === null || ! $this->authority->exactMembership($snapshot, $prefix, 'admitted')) {
+        if ($group === null || ! $this->authority->exactMembership($snapshot, $prefix, AdmissionGroupState::Admitted->value)) {
             return RecoveryOutcome::Corrupt;
         }
         $stage = $snapshot->handler->stage;
@@ -287,9 +293,9 @@ final readonly class RecoveryRepository
         $hold = $this->queries()->holdReason($prefix);
         if ($hold !== null) {
             $row = LedgerRow::one(
-                "UPDATE prc_process_work SET state = 'blocked', reason_code = ?, dispatch_claim_until = NULL,
+                "UPDATE prc_process_work SET state = '".WorkState::Blocked->value."', reason_code = ?, dispatch_claim_until = NULL,
                      transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-                 WHERE id = ? AND state = 'admitted' AND dispatch_generation = ?
+                 WHERE id = ? AND state = '".WorkState::Admitted->value."' AND dispatch_generation = ?
                  RETURNING transition_seq",
                 [$hold->value, $snapshot->workId->value->value, $dispatch],
             ) ?? throw new \LogicException('Admitted release fence did not match the locked work.');
@@ -313,7 +319,7 @@ final readonly class RecoveryRepository
         $groupDeadlineExpired = LedgerRow::one(
             "SELECT g.admitted_at + make_interval(secs => ?) <= clock_timestamp() AS expired
              FROM prc_admission_groups g
-             WHERE g.id = ? AND g.state = 'admitted' AND g.dispatch_generation = ?",
+             WHERE g.id = ? AND g.state = '".AdmissionGroupState::Admitted->value."' AND g.dispatch_generation = ?",
             [$maxClaimWindow, $group->string('id'), $dispatch],
         )?->bool('expired') ?? false;
         if (! $work->bool('claim_expired') && ! $groupDeadlineExpired) {
@@ -329,25 +335,28 @@ final readonly class RecoveryRepository
                  ),
                  transition_seq = w.transition_seq + 1, updated_at = clock_timestamp()
              FROM prc_admission_groups g
-             WHERE w.id = ? AND w.state = 'admitted' AND w.dispatch_generation = ? AND w.dispatch_claim_until <= clock_timestamp()
-               AND g.id = ? AND g.state = 'admitted' AND g.dispatch_generation = ?
+             WHERE w.id = ? AND w.state = '".WorkState::Admitted->value."' AND w.dispatch_generation = ? AND w.dispatch_claim_until <= clock_timestamp()
+               AND g.id = ? AND g.state = '".AdmissionGroupState::Admitted->value."' AND g.dispatch_generation = ?
                AND g.admitted_at + make_interval(secs => ?) > clock_timestamp()
              RETURNING w.dispatch_generation, w.transition_seq",
             [$claimVisibility, $maxClaimWindow, $snapshot->workId->value->value, $dispatch, $group->string('id'), $dispatch, $maxClaimWindow],
         );
         if ($row === null) {
+            $groupAdmitted = AdmissionGroupState::Admitted->value;
+            $workAdmitted = WorkState::Admitted->value;
+            $workReady = WorkState::Ready->value;
             $released = LedgerRow::one(
                 "UPDATE prc_process_work w
-                 SET state = 'ready', reason_code = NULL, dispatch_claim_until = NULL,
+                 SET state = '{$workReady}', reason_code = NULL, dispatch_claim_until = NULL,
                      transition_seq = w.transition_seq + 1, updated_at = clock_timestamp()
                  FROM prc_admission_groups g
-                 WHERE w.id = ? AND w.state = 'admitted' AND w.dispatch_generation = ?
-                   AND g.id = ? AND g.state = 'admitted' AND g.dispatch_generation = ?
+                 WHERE w.id = ? AND w.state = '{$workAdmitted}' AND w.dispatch_generation = ?
+                   AND g.id = ? AND g.state = '{$groupAdmitted}' AND g.dispatch_generation = ?
                    AND (w.dispatch_claim_until <= clock_timestamp() OR g.admitted_at + make_interval(secs => ?) <= clock_timestamp())
                  RETURNING w.transition_seq",
                 [$snapshot->workId->value->value, $dispatch, $group->string('id'), $dispatch, $maxClaimWindow],
             ) ?? throw new \LogicException('Admitted deadline release fence did not match the locked work.');
-            $this->works->releaseGroupLocked($group, count($prefix->members), 'claim_expired');
+            $this->works->releaseGroupLocked($group, count($prefix->members), ClaimStatus::ClaimExpired->value);
             $this->transitions->recordWork(new TransitionData(
                 eventId: $ids['event'],
                 projectionMessageId: $ids['projection'],
@@ -355,7 +364,7 @@ final readonly class RecoveryRepository
                 entitySeq: $released->int('transition_seq'),
                 previousState: WorkState::Admitted->value,
                 newState: WorkState::Ready->value,
-                reasonCode: 'claim_expired',
+                reasonCode: ClaimStatus::ClaimExpired->value,
                 actor: ActorKind::Reconciler,
                 generation: $work->int('generation'),
             ));
@@ -367,7 +376,7 @@ final readonly class RecoveryRepository
         }
         if (DB::update(
             "UPDATE prc_admission_groups SET dispatch_generation = ?, version = version + 1
-             WHERE id = ? AND state = 'admitted' AND dispatch_generation = ? AND version = ?",
+             WHERE id = ? AND state = '".AdmissionGroupState::Admitted->value."' AND dispatch_generation = ? AND version = ?",
             [$row->int('dispatch_generation'), $group->string('id'), $dispatch, $group->int('version')],
         ) !== 1) {
             throw new \LogicException('Redelivery must move the whole admission group to the new delivery generation.');
@@ -415,9 +424,10 @@ final readonly class RecoveryRepository
         if ($this->queries()->holdReason($prefix) !== null || $this->queries()->blockedByUnavailableCatalogAccount($snapshot->workId)) {
             return RecoveryOutcome::Skipped;
         }
+        $workReady = WorkState::Ready->value;
         $row = LedgerRow::one(
-            "UPDATE prc_process_work SET state = 'ready', reason_code = NULL, transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-             WHERE id = ? AND state = 'blocked' AND reason_code = ?
+            "UPDATE prc_process_work SET state = '{$workReady}', reason_code = NULL, transition_seq = transition_seq + 1, updated_at = clock_timestamp()
+             WHERE id = ? AND state = '".WorkState::Blocked->value."' AND reason_code = ?
              RETURNING transition_seq",
             [$snapshot->workId->value->value, $reason],
         ) ?? throw new \LogicException('Blocked release fence did not match the locked work.');
@@ -500,11 +510,12 @@ final readonly class RecoveryRepository
         $hold = $terminal ?? $this->queries()->holdReason($prefix);
         $next = $hold === null ? WorkState::Ready : WorkState::Blocked;
         $payload = $this->queries()->envelope($snapshot, $current, $terminal !== null ? new NoProviderRecovery : $finding);
+        $workBlocked = WorkState::Blocked->value;
         $row = LedgerRow::one(
             "UPDATE prc_process_work
              SET state = ?, reason_code = ?, provider_recovery_due_at = NULL, checkpoint = ?::jsonb, checkpoint_schema_version = ?::smallint,
                  checkpoint_seq = checkpoint_seq + 1, transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-             WHERE id = ? AND state = 'blocked' AND reason_code = 'provider_result_unknown' AND checkpoint_seq = ?
+             WHERE id = ? AND state = '{$workBlocked}' AND reason_code = '".BlockedReason::ProviderResultUnknown->value."' AND checkpoint_seq = ?
              RETURNING transition_seq",
             [$next->value, $hold?->value, $payload->json, $payload->schemaVersion, $snapshot->workId->value->value, $pinnedSeq],
         ) ?? throw new \LogicException('Provider recovery fence did not match the locked blocked work.');
@@ -544,7 +555,7 @@ final readonly class RecoveryRepository
                     [self::EXPIRED_PROVIDER_RECOVERY_SECONDS, $snapshot->workId->value->value, $work->string('state')],
                 );
                 DB::update(
-                    "UPDATE llm_async_operations SET last_error_code = 'recovery_ttl_expired', next_poll_at = clock_timestamp() + make_interval(secs => ?), updated_at = clock_timestamp() WHERE physical_call_id = ?",
+                    "UPDATE llm_async_operations SET last_error_code = '".AsyncPollError::RecoveryTtlExpired->value."', next_poll_at = clock_timestamp() + make_interval(secs => ?), updated_at = clock_timestamp() WHERE physical_call_id = ?",
                     [self::EXPIRED_PROVIDER_RECOVERY_SECONDS, $pinned->physicalCallId->value],
                 );
             } else {
@@ -601,7 +612,7 @@ final readonly class RecoveryRepository
         if (DB::update('UPDATE prc_process_attempts SET fault_policy_checked_at = clock_timestamp() WHERE id = ? AND fault_policy_checked_at IS NULL', [$candidate['attempt_id']]) !== 1) {
             return false;
         }
-        if ($hold->string('state') === 'held') {
+        if ($hold->string('state') === HandlerEligibility::Held->value) {
             return true;
         }
         $inputs = $this->queries()->distinctFaultInputs($stage, $version, $candidate['signature'], $candidate['finished_at'], self::FAULT_WINDOW_MINUTES);
@@ -615,10 +626,11 @@ final readonly class RecoveryRepository
             evidence: ['stage' => $stage->value, 'handler_version' => $version, 'distinct_inputs' => $inputs],
             incidentId: $ids['incident'], eventId: $ids['incident_event'], projectionMessageId: $ids['incident_projection'],
         );
+        $handlerEligibilityHeld = HandlerEligibility::Held->value;
         DB::update(
             "UPDATE prc_process_handler_holds
-             SET state = 'held', version = version + 1, fault_signature = decode(?, 'hex'), incident_id = ?, held_at = clock_timestamp()
-             WHERE id = ? AND state = 'healthy'",
+             SET state = '{$handlerEligibilityHeld}', version = version + 1, fault_signature = decode(?, 'hex'), incident_id = ?, held_at = clock_timestamp()
+             WHERE id = ? AND state = '".HandlerEligibility::Healthy->value."'",
             [$candidate['signature'], $incident->value, $hold->string('id')],
         );
 
@@ -630,7 +642,7 @@ final readonly class RecoveryRepository
         CallerTransaction::require('Provider recovery reschedule');
         DB::update(
             "UPDATE prc_process_work SET provider_recovery_due_at = clock_timestamp() + make_interval(secs => ?), updated_at = clock_timestamp()
-             WHERE id = ? AND state = 'blocked' AND reason_code = 'provider_result_unknown'",
+             WHERE id = ? AND state = '".WorkState::Blocked->value."' AND reason_code = '".BlockedReason::ProviderResultUnknown->value."'",
             [$seconds, $workId->value->value],
         );
     }

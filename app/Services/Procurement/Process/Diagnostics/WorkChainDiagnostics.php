@@ -8,6 +8,10 @@ use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Document\DesktopTaskError;
 use App\Enums\Procurement\Errors\FailureNode;
 use App\Enums\Procurement\Errors\FailureRecovery;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Repositories\Procurement\Process\Diagnostics\WorkChainReadRepository;
 use App\Services\Procurement\Process\Execution\FailurePolicy;
 use App\Support\Process\FailureClassifier;
@@ -131,35 +135,35 @@ final readonly class WorkChainDiagnostics
 
     /** @var array<string, int> */
     private const array STAGE_ORDER = [
-        'listing' => 10,
-        'detail' => 20,
-        'status_refresh' => 25,
-        'download' => 30,
-        'prepare' => 40,
-        'screening' => 50,
-        'extraction' => 60,
-        'publication' => 70,
+        StageCode::Listing->value => 10,
+        StageCode::Detail->value => 20,
+        StageCode::StatusRefresh->value => 25,
+        StageCode::Download->value => 30,
+        StageCode::Prepare->value => 40,
+        StageCode::Screening->value => 50,
+        StageCode::Extraction->value => 60,
+        StageCode::Publication->value => 70,
     ];
 
     /** @var array<string, list<string>> */
     private const array STRUCTURAL_PARENT_STAGES = [
-        'listing' => [],
-        'detail' => ['listing'],
-        'status_refresh' => ['detail', 'listing'],
-        'download' => ['detail', 'listing'],
-        'prepare' => ['download', 'detail'],
-        'screening' => ['prepare', 'download'],
-        'extraction' => ['screening', 'prepare', 'download'],
-        'publication' => ['extraction', 'screening', 'prepare'],
+        StageCode::Listing->value => [],
+        StageCode::Detail->value => [StageCode::Listing->value],
+        StageCode::StatusRefresh->value => [StageCode::Detail->value, StageCode::Listing->value],
+        StageCode::Download->value => [StageCode::Detail->value, StageCode::Listing->value],
+        StageCode::Prepare->value => [StageCode::Download->value, StageCode::Detail->value],
+        StageCode::Screening->value => [StageCode::Prepare->value, StageCode::Download->value],
+        StageCode::Extraction->value => [StageCode::Screening->value, StageCode::Prepare->value, StageCode::Download->value],
+        StageCode::Publication->value => [StageCode::Extraction->value, StageCode::Screening->value, StageCode::Prepare->value],
     ];
 
     /** @var list<string> */
     private const array OPERATIONAL_WAIT_DEFERRAL_REASONS = [
-        'waiting_remote_job',
-        'waiting_reference',
-        'proxy_wait',
-        'capacity_wait',
-        'status_refresh_budget',
+        DeferralReason::WaitingRemoteJob->value,
+        DeferralReason::WaitingReference->value,
+        DeferralReason::ProxyWait->value,
+        DeferralReason::CapacityWait->value,
+        DeferralReason::StatusRefreshBudget->value,
     ];
 
     /** @var list<string> */
@@ -365,7 +369,7 @@ final readonly class WorkChainDiagnostics
             $classification = null;
             $nextAction = null;
 
-            if (! $isOperationalWait && in_array($state, ['blocked', 'failed_item', 'deferred'], true)) {
+            if (! $isOperationalWait && in_array($state, [WorkState::Blocked->value, WorkState::FailedItem->value, WorkState::Deferred->value], true)) {
                 $classification = $this->classifyNodeFailure(
                     $failureContext,
                     $errorCode ?? $reasonCode,
@@ -486,7 +490,7 @@ final readonly class WorkChainDiagnostics
                 if ($childTraceId !== null && $childTraceId === ($workTraceIds[$candidate['id']] ?? null)) {
                     $score += 4;
                 }
-                if (! in_array($candidate['state'], ['cancelled', 'superseded'], true)) {
+                if (! in_array($candidate['state'], [WorkState::Cancelled->value, WorkState::Superseded->value], true)) {
                     $score += 2;
                 }
                 if ($candidate['created_at'] <= $work['created_at']) {
@@ -547,11 +551,11 @@ final readonly class WorkChainDiagnostics
 
     private function isOperationalWait(string $state, ?string $reasonCode): bool
     {
-        if ($state === 'deferred' && $reasonCode !== null) {
+        if ($state === WorkState::Deferred->value && $reasonCode !== null) {
             return in_array($reasonCode, self::OPERATIONAL_WAIT_DEFERRAL_REASONS, true);
         }
 
-        return $state === 'blocked' && $reasonCode === 'paused';
+        return $state === WorkState::Blocked->value && $reasonCode === BlockedReason::Paused->value;
     }
 
     /**
@@ -842,19 +846,19 @@ final readonly class WorkChainDiagnostics
             $nodesById[$id] = $node;
             $state = $node['state'];
 
-            if ($node['is_operational_wait'] || in_array($state, ['succeeded', 'ready', 'admitted', 'running'], true)) {
+            if ($node['is_operational_wait'] || in_array($state, [WorkState::Succeeded->value, WorkState::Ready->value, WorkState::Admitted->value, WorkState::Running->value], true)) {
                 $hasHealthyOrWaiting = true;
 
                 continue;
             }
 
-            if (in_array($state, ['blocked', 'failed_item', 'deferred'], true)) {
+            if (in_array($state, [WorkState::Blocked->value, WorkState::FailedItem->value, WorkState::Deferred->value], true)) {
                 $activeFailureIds[$id] = true;
 
                 continue;
             }
 
-            if ($state === 'cancelled') {
+            if ($state === WorkState::Cancelled->value) {
                 $cancelledIds[$id] = true;
             }
         }

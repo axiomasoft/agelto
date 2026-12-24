@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services\Procurement\BrowseHub;
 
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
+use App\Enums\Procurement\BrowseHub\TaskKind;
+use App\Enums\Procurement\Document\DesktopTaskError;
 use App\Services\Procurement\Document\Download\FilestoreJsonErrorDetector;
 use App\Services\Procurement\Platform\PlatformChallengeResolver;
 use BrowseHub\Contracts\Challenges\PayloadValidator;
@@ -71,13 +73,13 @@ final readonly class AgeltoPayloadValidator implements PayloadValidator
             return PayloadValidationResult::rejected(
                 BrowseHubErrorCode::UpstreamErrorPage->wireCode(),
                 'Upstream error page rejected.',
-                'upstream_error_page',
+                DesktopTaskError::UpstreamErrorPage->value,
             );
         }
 
-        if (in_array($task->consumer_key, ['agelto:listing_csv', 'agelto:detail_part'], true) && str_contains($prefix, "\0")) {
+        if (in_array($task->consumer_key, [TaskKind::ListingCsv->consumerKey(), TaskKind::DetailPart->consumerKey()], true) && str_contains($prefix, "\0")) {
             return PayloadValidationResult::rejected(
-                'invalid_csv_payload',
+                DesktopTaskError::InvalidCsvPayload->value,
                 'Binary payload rejected for text acquisition task.',
                 'invalid_text_payload',
             );

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Process;
 
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\ControlAction;
 use App\Repositories\Procurement\Process\Diagnostics\QuarantineReadRepository;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -28,7 +30,7 @@ final class ProcessQuarantineCommand extends Command
         }
         $code = $this->option('code');
         foreach ($queries->items(is_string($code) ? $code : null, $limit) as $row) {
-            $action = $row->string('state') === 'failed_item' ? 'retry-failed-item' : 'retry-quarantine';
+            $action = $row->string('state') === WorkState::FailedItem->value ? ControlAction::RetryFailedItem->value : ControlAction::RetryQuarantine->value;
             $this->line($row->string('quarantined_at').' '.$row->string('stage').' '.$row->string('error_summary'));
             $this->line('peak_memory_bytes='.($row->nullableInt('peak_memory_bytes') ?? 'unknown').' '.$row->string('context'));
             $this->line('process:control '.$action.' '.$row->string('id').' --expected='.$row->int('transition_seq').' --user=<оператор> --reason=<обоснование>');

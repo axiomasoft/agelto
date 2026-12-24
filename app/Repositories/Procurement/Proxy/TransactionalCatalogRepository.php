@@ -8,6 +8,7 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Execution\Uuid;
+use Proxyma\Domain\Health\HealthScope;
 use Proxyma\Domain\Policy\BudgetConstraint;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\PackageSchema;
@@ -85,13 +86,13 @@ final readonly class TransactionalCatalogRepository
                 ]);
         }
 
-        DB::table($tables['target_health'])->insertOrIgnore([
+        DB::table($tables[HealthScope::Target->value])->insertOrIgnore([
             'tenant_key' => TenantKey::SYSTEM,
             'target_id' => $targetId->value,
         ]);
 
         foreach ($activeRoutes as $route) {
-            DB::table($tables['route_target_health'])->insertOrIgnore([
+            DB::table($tables[HealthScope::RouteTarget->value])->insertOrIgnore([
                 'tenant_key' => TenantKey::SYSTEM,
                 'route_id' => $route->string('id'),
                 'target_id' => $targetId->value,

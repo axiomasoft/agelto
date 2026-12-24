@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai\Execution;
 
+use App\Enums\Llm\AsyncPollError;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use ControLlm\Database\SchemaTables;
 use Illuminate\Support\Facades\DB;
@@ -60,11 +64,15 @@ final readonly class AnalysisWorkRepository
 
     public function wakeRemoteWait(string $workId): ?LedgerRow
     {
+        $deferWaitingRemoteJob = DeferralReason::WaitingRemoteJob->value;
+        $workDeferred = WorkState::Deferred->value;
+        $workReady = WorkState::Ready->value;
+
         return LedgerRow::one(
             "UPDATE prc_process_work
-             SET state = 'ready', reason_code = NULL, due_at = NULL,
+             SET state = '{$workReady}', reason_code = NULL, due_at = NULL,
                  transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-             WHERE id = ? AND state = 'deferred' AND reason_code = 'waiting_remote_job'
+             WHERE id = ? AND state = '{$workDeferred}' AND reason_code = '{$deferWaitingRemoteJob}'
              RETURNING transition_seq",
             [$workId],
         );
@@ -76,9 +84,13 @@ final readonly class AnalysisWorkRepository
         string $checkpointJson,
         int $checkpointSchemaVersion,
     ): ?LedgerRow {
+        $deferWaitingRemoteJob = DeferralReason::WaitingRemoteJob->value;
+        $workDeferred = WorkState::Deferred->value;
+        $workReady = WorkState::Ready->value;
+
         return LedgerRow::one(
             "UPDATE prc_process_work
-             SET state = 'ready',
+             SET state = '{$workReady}',
                  reason_code = NULL,
                  due_at = NULL,
                  checkpoint = ?::jsonb,
@@ -87,8 +99,8 @@ final readonly class AnalysisWorkRepository
                  transition_seq = transition_seq + 1,
                  updated_at = clock_timestamp()
              WHERE id = ?
-               AND state = 'deferred'
-               AND reason_code = 'waiting_remote_job'
+               AND state = '{$workDeferred}'
+               AND reason_code = '{$deferWaitingRemoteJob}'
                AND checkpoint_seq = ?
              RETURNING transition_seq",
             [$checkpointJson, $checkpointSchemaVersion, $workId, $expectedCheckpointSeq],
@@ -100,7 +112,7 @@ final readonly class AnalysisWorkRepository
         return DB::update(
             "UPDATE prc_process_work
              SET provider_recovery_due_at = clock_timestamp(), updated_at = clock_timestamp()
-             WHERE id = ? AND state = 'blocked' AND reason_code = 'provider_result_unknown'",
+             WHERE id = ? AND state = '".WorkState::Blocked->value."' AND reason_code = '".BlockedReason::ProviderResultUnknown->value."'",
             [$workId],
         ) === 1;
     }
@@ -119,7 +131,7 @@ final readonly class AnalysisWorkRepository
         DB::update(
             "UPDATE {$asyncTable}
              SET next_poll_at = clock_timestamp(),
-                 last_error_code = CASE WHEN last_error_code = 'recovery_ttl_expired' THEN NULL ELSE last_error_code END,
+                 last_error_code = CASE WHEN last_error_code = '".AsyncPollError::RecoveryTtlExpired->value."' THEN NULL ELSE last_error_code END,
                  updated_at = clock_timestamp()
              WHERE physical_call_id = ?",
             [$physicalCallId],

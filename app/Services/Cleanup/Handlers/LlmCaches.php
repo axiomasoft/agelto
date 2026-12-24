@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Cleanup\Handlers;
 
+use App\Enums\Cleanup\CleanupReason;
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\CleanupHandler;
 use App\Services\Cleanup\CleanupResult;
@@ -17,7 +18,7 @@ final readonly class LlmCaches implements CleanupHandler
     public function run(CleanupContext $context): CleanupResult
     {
         if ($context->dryRun) {
-            return new CleanupResult(reason: 'preview_unavailable');
+            return CleanupResult::skippedFor(CleanupReason::PreviewUnavailable);
         }
 
         $assets = $this->assets->pruneExpired();

@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Parsing\Engine;
 
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Parsing\Rules\CardRoutesRule;
+use App\Enums\Procurement\Platform\CardTab;
 use App\Services\Procurement\Platform\Contracts\CardUrlRouter;
 use InvalidArgumentException;
 
@@ -17,10 +18,10 @@ final class UniversalCardUrlRouter implements CardUrlRouter
     public function buildUrl(CardRoutesRule $routes, string $tab, string $baseUrl, string $regNumber): ?string
     {
         $template = match ($tab) {
-            'common-info', 'common_info' => $routes->commonInfoPath,
-            'documents' => $routes->documentsPath,
-            'event-journal', 'event_journal', 'journal' => $routes->journalPath,
-            'supplier-results', 'supplier_results' => $routes->supplierResultsPath,
+            CardTab::CommonInfo->value, 'common_info' => $routes->commonInfoPath,
+            CardTab::Documents->value => $routes->documentsPath,
+            CardTab::EventJournal->value, 'event_journal', 'journal' => $routes->journalPath,
+            CardTab::SupplierResults->value, 'supplier_results' => $routes->supplierResultsPath,
             'lot' => $routes->lotPath,
             default => null,
         };
@@ -58,16 +59,16 @@ final class UniversalCardUrlRouter implements CardUrlRouter
         $tabs = [];
 
         if ($routes->commonInfoPath !== null) {
-            $tabs[] = 'common-info';
+            $tabs[] = CardTab::CommonInfo->value;
         }
         if ($routes->documentsPath !== null) {
-            $tabs[] = 'documents';
+            $tabs[] = CardTab::Documents->value;
         }
         if ($routes->journalPath !== null) {
-            $tabs[] = 'event-journal';
+            $tabs[] = CardTab::EventJournal->value;
         }
         if ($routes->supplierResultsPath !== null) {
-            $tabs[] = 'supplier-results';
+            $tabs[] = CardTab::SupplierResults->value;
         }
         if ($routes->lotPath !== null) {
             $tabs[] = 'lot';

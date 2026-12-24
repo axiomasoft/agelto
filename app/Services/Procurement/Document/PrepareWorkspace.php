@@ -8,6 +8,7 @@ use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\StoragePhase;
+use App\Enums\Procurement\Document\StorageReservationStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
@@ -82,7 +83,7 @@ final readonly class PrepareWorkspace
                 $this->locks->acquire($lockPath);
                 $row = $this->capacity->reservation($reservation);
                 $this->capacity->assertIdentity($reservation, $row);
-                if ($row->string('status') !== 'reserved') {
+                if ($row->string('status') !== StorageReservationStatus::Reserved->value) {
                     $cleanupOnFailure = false;
 
                     throw new \LogicException('Upload already claimed; verify or reconcile instead of overwriting.');
@@ -227,7 +228,7 @@ final readonly class PrepareWorkspace
                 $this->capacity->lockReservationClaim($reservation);
                 $row = $this->capacity->reservation($reservation);
                 $this->capacity->assertIdentity($reservation, $row);
-                if ($row->string('status') !== 'reserved') {
+                if ($row->string('status') !== StorageReservationStatus::Reserved->value) {
                     throw new \LogicException('Upload already claimed; verify or reconcile instead of overwriting.');
                 }
                 if (! $disk->makeDirectory(dirname($reservation->objectKey()))) {
@@ -241,7 +242,7 @@ final readonly class PrepareWorkspace
         } catch (\Throwable $failure) {
             if ($wroteOwner && is_file($ownerPath)) {
                 $status = $this->capacity->reservationStatus($reservation);
-                if ($status === 'reserved') {
+                if ($status === StorageReservationStatus::Reserved->value) {
                     @unlink($ownerPath);
                 }
             }
@@ -265,7 +266,7 @@ final readonly class PrepareWorkspace
         try {
             if (is_file($path.'.owner')) {
                 $status = $this->capacity->reservationStatus($reservation);
-                if ($status === 'writing') {
+                if ($status === StorageReservationStatus::Writing->value) {
                     throw new \LogicException('Upload already claimed; verify or reconcile instead of overwriting.');
                 }
             }

@@ -6,6 +6,9 @@ namespace App\Services\Procurement\Process\Projection;
 
 use App\Dto\Procurement\Process\Projection\MetricDelta;
 use App\Dto\Procurement\Process\Projection\ProjectedEvent;
+use App\Enums\Procurement\Process\Projection\MetricKey;
+use App\Enums\Procurement\Process\Projection\ProjectorKey;
+use App\Enums\Procurement\Process\Projection\TransitionEntityKind;
 use App\Services\Procurement\Process\Contracts\ProjectionReducer;
 
 /**
@@ -17,7 +20,7 @@ final class RunMetricReducer implements ProjectionReducer
 {
     public function key(): string
     {
-        return 'run_transitions';
+        return ProjectorKey::RunTransitions->value;
     }
 
     public function version(): int
@@ -27,16 +30,16 @@ final class RunMetricReducer implements ProjectionReducer
 
     public function entityKinds(): array
     {
-        return ['run'];
+        return [TransitionEntityKind::Run->value];
     }
 
     public function metrics(): array
     {
-        return ['run_transition_total'];
+        return [MetricKey::RunTransitionTotal->value];
     }
 
     public function reduce(ProjectedEvent $event): array
     {
-        return [new MetricDelta('run_transition_total', MetricCatalog::dimensionKey('run_transition_total', ['state' => $event->newState]))];
+        return [new MetricDelta(MetricKey::RunTransitionTotal->value, MetricCatalog::dimensionKey(MetricKey::RunTransitionTotal->value, ['state' => $event->newState]))];
     }
 }

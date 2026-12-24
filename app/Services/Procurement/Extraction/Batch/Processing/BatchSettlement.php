@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Batch\Processing;
 
+use App\Dto\Procurement\Ai\Batch\DirectBatchError;
 use App\Dto\Procurement\Ai\Batch\DirectBatchItemRecord;
 use App\Dto\Procurement\Ai\Batch\DirectBatchRecord;
 use App\Enums\Procurement\Ai\Batch\DirectBatchItemFinancialState;
@@ -98,7 +99,7 @@ final readonly class BatchSettlement
                 terminalState: $anyUnknown ? DirectBatchState::AmbiguousUnknown : DirectBatchState::Failed,
                 expectedRevision: $locked->revision,
                 lastHttpStatus: $status,
-                lastErrorCode: 'submit_rejected_http_'.$status,
+                lastErrorCode: DirectBatchError::submit('rejected_http_'.$status)->value,
             );
         });
     }

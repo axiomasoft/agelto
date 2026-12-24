@@ -11,6 +11,7 @@ use App\Dto\Procurement\Ai\Planning\PositionRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\ProviderApiSurface;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
 use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
@@ -59,7 +60,7 @@ final readonly class GenerationAttachments
 
         return new ProviderCapabilities(
             context: $context,
-            apiSurface: 'responses',
+            apiSurface: ProviderApiSurface::Responses->value,
             version: 'catalog/2',
             validUntil: gmdate('c', time() + 86400),
             files: (bool) ($caps['files_api'] ?? false),
@@ -102,7 +103,7 @@ final readonly class GenerationAttachments
             if (($isGeminiInteractions && ! $run->usesPositionPlan()) || $requiresRawPdfVision) {
                 $geminiCapabilities = $this->gemini->geminiCapabilities(
                     $llmContext,
-                    $isGeminiInteractions ? 'interactions' : 'generateContent',
+                    $isGeminiInteractions ? ProviderApiSurface::Interactions->value : ProviderApiSurface::GenerateContent->value,
                 );
                 $sliceStart = null;
                 $sliceEnd = null;

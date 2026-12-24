@@ -8,6 +8,7 @@ use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Outcome\TransportOutcome;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\BrowseHub\TaskKind;
 
 /**
  * Нейтральный контракт асинхронного получения текстового артефакта (CSV/RSS листинга,
@@ -29,7 +30,7 @@ interface DesktopListingTransport
         bool $allowDirect = false,
         int $pollDeferSeconds = 30,
         int $maxAttempts = 3,
-        string $taskKind = 'listing_csv',
+        string $taskKind = TaskKind::ListingCsv->value,
         bool $allowHtml = false,
         ?string $expectedFormat = null,
         ?string $readingKey = null,

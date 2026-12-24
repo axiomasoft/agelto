@@ -12,6 +12,10 @@ use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Repositories\Procurement\Intelligence\Membership\PackageMembershipEventRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -63,7 +67,7 @@ final readonly class DownloadFinalizer implements StagePublicationPreparation, S
         }
         $owner = $result->artifact->reservation;
         $work = $owner->workId === null || $owner->attemptId === null ? null : LedgerRow::one("SELECT id, intent_id FROM prc_process_work
-            WHERE id=? AND document_id=? AND state='running' AND generation=? AND owner_token=?
+            WHERE id=? AND document_id=? AND state='".WorkState::Running->value."' AND generation=? AND owner_token=?
               AND (intent_id=? OR (work_identity->'manual_retry'->>'intent_id' = intent_id::text AND work_identity->'input'->>'acquisition_intent_id' = ?))",
             [$owner->workId->value, $input->documentId, $owner->generation, $owner->ownerToken->value, $input->acquisitionIntentId->value, $input->acquisitionIntentId->value]);
         if ($work === null || ($activeIntentId = $work->nullableString('intent_id')) === null) {
@@ -85,8 +89,12 @@ final readonly class DownloadFinalizer implements StagePublicationPreparation, S
             $revisionOutcome = $this->versions->observeLockedWithDelta($result->head, $result->artifact, $result->metadata);
             $revision = $revisionOutcome->revision;
         }
-        if (DB::update("UPDATE prc_operation_intents SET state='terminal',next_due_at=clock_timestamp()+(? * interval '1 second')
-            WHERE id=? AND stage='download' AND subject_kind='prc_documents' AND subject_id=? AND state='active'
+        $intentActive = IntentState::Active->value;
+        $subjectDocuments = SubjectKind::Document->value;
+        $stageDownload = StageCode::Download->value;
+        $intentTerminal = IntentState::Terminal->value;
+        if (DB::update("UPDATE prc_operation_intents SET state='{$intentTerminal}',next_due_at=clock_timestamp()+(? * interval '1 second')
+            WHERE id=? AND stage='{$stageDownload}' AND subject_kind='{$subjectDocuments}' AND subject_id=? AND state='{$intentActive}'
             AND expected_head_generation=? AND access_policy_hash=decode(?,'hex')", [$this->policy->revalidationSeconds,
             $activeIntentId, (string) $input->documentId, $input->expectedDocumentHeadGeneration, $input->accessPolicyHash->hex]) !== 1) {
             throw new \LogicException('Download acquisition intent fence failed.');

@@ -6,8 +6,10 @@ namespace App\Services\Procurement\Extraction\Provider;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Enums\Llm\BillingMode;
 use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Llm\ExecutionVia;
+use App\Enums\Llm\OperationDenialCode;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubPricing;
@@ -19,6 +21,7 @@ use ControLlm\Application\Providers\GeminiGenerateContentClient;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Enums\LlmAccountStatus;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Errors\OperationDenied;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
@@ -84,11 +87,11 @@ final class AnalysisProviderConnections
         if ($context->provider === BuiltinProvider::AgentHub->value) {
             $id = $context->options['connection_id'] ?? null;
             if (! is_string($id) || ($context->options['failover_policy'] ?? null) !== 'none') {
-                throw new OperationDenied('provider_configuration_hold');
+                throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
             }
             $connection = AgeltoAgentHubConnection::configured($id);
             if ($connection->account !== $context->account || ! self::sameOrigin($context->options['origin'] ?? null, $connection->origin)) {
-                throw new OperationDenied('provider_configuration_hold');
+                throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
             }
             try {
                 $pinnedPricing = $context->options['agenthub_pricing'] ?? null;
@@ -97,13 +100,13 @@ final class AnalysisProviderConnections
                     $pinnedPricing = $context->options['external_pricing'] ?? null;
                 }
                 $pricing = match ($context->options['billing_mode'] ?? null) {
-                    'subscription_quota' => new PricingSnapshot('USD', 'agenthub/1', OperationPurpose::Generate, 0, 0, 0, false, 0, 0, 0, 0, 0, 0, 0,
+                    BillingMode::SubscriptionQuota->value => new PricingSnapshot('USD', 'agenthub/1', OperationPurpose::Generate, 0, 0, 0, false, 0, 0, 0, 0, 0, 0, 0,
                         'agenthub:subscription_quota:strict', '9999-12-31T00:00:00Z'),
-                    'metered_api' => AgentHubPricing::metered(CanonicalJson::decodeAssocObject(is_string($pinnedPricing) ? $pinnedPricing : '')),
-                    default => throw new OperationDenied('provider_configuration_hold'),
+                    BillingMode::MeteredApi->value => AgentHubPricing::metered(CanonicalJson::decodeAssocObject(is_string($pinnedPricing) ? $pinnedPricing : '')),
+                    default => throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value),
                 };
             } catch (\InvalidArgumentException|\JsonException) {
-                throw new OperationDenied('provider_configuration_hold');
+                throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
             }
 
             return new AnalysisProviderConnection($context, $connection->origin, $pricing, '', AgentHubNetwork::profile($connection), $connection->credential());
@@ -114,12 +117,12 @@ final class AnalysisProviderConnections
             return $this->connections[$hash];
         }
 
-        return $this->resolveFromCatalog($context) ?? throw new OperationDenied('provider_configuration_hold');
+        return $this->resolveFromCatalog($context) ?? throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
     }
 
     public function preferred(): AnalysisProviderConnection
     {
-        return $this->preferred === null ? throw new OperationDenied('provider_configuration_hold') : $this->for($this->preferred);
+        return $this->preferred === null ? throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value) : $this->for($this->preferred);
     }
 
     /**
@@ -270,47 +273,47 @@ final class AnalysisProviderConnections
     private function assertResolvedCatalogEligible(LlmAccount $account, ?LlmModel $model): void
     {
         if (! $account->provider->is_active) {
-            throw new OperationDenied('provider_configuration_hold');
+            throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
         }
         if (! $account->locally_enabled) {
-            throw new OperationDenied('account_disabled');
+            throw new OperationDenied(OperationDenialCode::AccountDisabled->value);
         }
         if (! $account->is_available_remote) {
-            throw new OperationDenied('account_unavailable_remote');
+            throw new OperationDenied(OperationDenialCode::AccountUnavailableRemote->value);
         }
-        if ($account->status !== 'active') {
+        if ($account->status !== LlmAccountStatus::Active->value) {
             throw new OperationDenied(match ($account->status) {
-                'balance_exhausted' => 'account_balance_exhausted',
-                'spend_limit_exceeded' => 'account_spend_limit_exceeded',
-                default => 'account_unavailable',
+                LlmAccountStatus::BalanceExhausted->value => OperationDenialCode::AccountBalanceExhausted->value,
+                LlmAccountStatus::SpendLimitExceeded->value => OperationDenialCode::AccountSpendLimitExceeded->value,
+                default => OperationDenialCode::AccountUnavailable->value,
             });
         }
         $now = null;
         if ($account->cooldown_until !== null) {
             $now = self::dbClockNow();
             if ($account->cooldown_until->gt($now)) {
-                throw new OperationDenied('account_cooldown', retryAfterSeconds: max(1, $account->cooldown_until->getTimestamp() - $now->getTimestamp()));
+                throw new OperationDenied(OperationDenialCode::AccountCooldown->value, retryAfterSeconds: max(1, $account->cooldown_until->getTimestamp() - $now->getTimestamp()));
             }
         }
         if ($this->catalog->isBillingGroupHeld($account)) {
-            throw new OperationDenied('billing_group_balance_exhausted');
+            throw new OperationDenied(OperationDenialCode::BillingGroupBalanceExhausted->value);
         }
         if ($model !== null) {
             if (! $model->is_active) {
-                throw new OperationDenied('provider_configuration_hold');
+                throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
             }
             $target = $this->catalog->executionTarget($account, $model);
             if ($target !== null) {
                 if (! $target->locally_enabled) {
-                    throw new OperationDenied('target_disabled');
+                    throw new OperationDenied(OperationDenialCode::TargetDisabled->value);
                 }
                 if (! $target->is_available_remote) {
-                    throw new OperationDenied('target_unavailable_remote');
+                    throw new OperationDenied(OperationDenialCode::TargetUnavailableRemote->value);
                 }
                 if ($target->cooldown_until !== null) {
                     $now ??= self::dbClockNow();
                     if ($target->cooldown_until->gt($now)) {
-                        throw new OperationDenied('target_cooldown', retryAfterSeconds: max(1, $target->cooldown_until->getTimestamp() - $now->getTimestamp()));
+                        throw new OperationDenied(OperationDenialCode::TargetCooldown->value, retryAfterSeconds: max(1, $target->cooldown_until->getTimestamp() - $now->getTimestamp()));
                     }
                 }
             }

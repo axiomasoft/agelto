@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Enums\Procurement\Ai\Evaluation\EvalCiStatus;
+use App\Enums\Procurement\Ai\Evaluation\EvalSplit;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\EvalRun;
@@ -88,8 +91,8 @@ final readonly class GoldenEvalGateService
      * }
      */
     public function run(
-        string $task = 'extraction',
-        string $split = 'all',
+        string $task = AnalysisStep::Extraction->value,
+        string $split = EvalSplit::All->value,
         ?string $datasetVersion = null,
         ?int $limit = null,
         bool $dryRun = false,
@@ -102,22 +105,22 @@ final readonly class GoldenEvalGateService
         ?int $maxExamplesPerSlice = null,
         ?int $sliceDeadlineSeconds = null,
     ): array {
-        if (! in_array($task, ['extraction', 'screening'], true)) {
+        if (! in_array($task, [AnalysisStep::Extraction->value, AnalysisStep::Screening->value], true)) {
             throw new UnexpectedValueException("Неизвестный --task={$task} (ожидается extraction|screening).");
         }
 
-        if (! in_array($split, ['tune', 'holdout', 'all'], true)) {
+        if (! in_array($split, [EvalSplit::Tune->value, EvalSplit::Holdout->value, EvalSplit::All->value], true)) {
             throw new UnexpectedValueException("Неизвестный --split={$split} (ожидается tune|holdout|all).");
         }
 
         $resolvedDatasetVersion = $this->dataset->resolveDatasetVersion($datasetVersion);
-        if ($split !== 'all') {
+        if ($split !== EvalSplit::All->value) {
             $this->splitPlanner->loadHoldoutCodes();
         }
         $splitMeta = $this->dataset->loadSplitMetadata();
         $holdoutCodes = $splitMeta['holdout'];
         $examples = $this->datasetExamples->forTask($task, $split, $holdoutCodes, $limit);
-        $documentType = $task === 'screening' ? DocumentTypeScope::Any->value : AiDocumentType::Estimate->value;
+        $documentType = $task === AnalysisStep::Screening->value ? DocumentTypeScope::Any->value : AiDocumentType::Estimate->value;
 
         if ($dryRun || $examples->isEmpty()) {
             return $this->runs->finishWithoutPredictions(
@@ -126,7 +129,7 @@ final readonly class GoldenEvalGateService
         }
 
         try {
-            if ($task === 'extraction') {
+            if ($task === AnalysisStep::Extraction->value) {
                 $baseline = $this->evalRunReads->latestPassedBaseline($task, $documentType, $resolvedDatasetVersion, $runId ?? 0);
                 if ($baseline !== null && $baseline->metrics?->get('metrics_version') !== EvalMetrics::VERSION) {
                     throw new UnexpectedValueException('Разные версии метрик. Для нового эталона задайте отдельный --dataset-version.');
@@ -152,7 +155,7 @@ final readonly class GoldenEvalGateService
                         $existingMetrics = $preRun->metrics?->all() ?? [];
                         $existingMetrics['error'] = $failure->getMessage();
                         $this->evalRuns->finish($preRun, [
-                            'ci_status' => 'fail',
+                            'ci_status' => EvalCiStatus::Fail->value,
                             'finished_at' => now(),
                             'metrics' => $existingMetrics,
                         ]);
@@ -240,7 +243,7 @@ final readonly class GoldenEvalGateService
             $runMetrics = [
                 'is_dry_run' => false,
                 'is_canonical' => true,
-                ...($task === 'extraction' ? ['metrics_version' => EvalMetrics::VERSION] : []),
+                ...($task === AnalysisStep::Extraction->value ? ['metrics_version' => EvalMetrics::VERSION] : []),
                 'split' => $split,
                 'split_snapshot' => $splitMeta,
                 'rules_hash' => $composed->rulesHash,
@@ -270,7 +273,7 @@ final readonly class GoldenEvalGateService
 
                 $this->evalRuns->finish($run, [
                     'metrics' => $finalMetrics,
-                    'ci_status' => $evaluated['passed'] ? 'pass' : 'fail',
+                    'ci_status' => $evaluated['passed'] ? EvalCiStatus::Pass->value : EvalCiStatus::Fail->value,
                     'finished_at' => now(),
                 ]);
 

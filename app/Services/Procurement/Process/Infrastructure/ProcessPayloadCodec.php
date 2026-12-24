@@ -26,6 +26,7 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Dto\Procurement\Process\Provider\ReceiptRef;
+use App\Enums\Procurement\Process\Core\RecoveryNamespace;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
@@ -139,7 +140,7 @@ final class ProcessPayloadCodec
 
         return $this->payload([
             'stage_progress' => $this->encodeProgress($checkpoint->stageProgress),
-            'provider_recovery_plan' => $this->encodeRecovery($checkpoint->providerRecoveryPlan),
+            RecoveryNamespace::ProviderRecoveryPlan->value => $this->encodeRecovery($checkpoint->providerRecoveryPlan),
         ]);
     }
 
@@ -149,11 +150,11 @@ final class ProcessPayloadCodec
             return null;
         }
         $reader = $this->required($payload);
-        $reader->keys(['stage_progress', 'provider_recovery_plan']);
+        $reader->keys(['stage_progress', RecoveryNamespace::ProviderRecoveryPlan->value]);
 
         return new WorkCheckpointEnvelope(
             $this->decodeProgress($reader->object('stage_progress')),
-            $this->decodeRecovery($reader->object('provider_recovery_plan')),
+            $this->decodeRecovery($reader->object(RecoveryNamespace::ProviderRecoveryPlan->value)),
         );
     }
 

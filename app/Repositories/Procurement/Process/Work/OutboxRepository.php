@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Process\Work;
 
 use App\Dto\Procurement\Process\Execution\ClaimedOutboxMessage;
+use App\Dto\Procurement\Process\Execution\OutboxQuarantineCode;
 use App\Dto\Procurement\Process\Primitives\DeliveryGeneration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\OutboxKind;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
@@ -49,7 +51,7 @@ final readonly class OutboxRepository
         )?->string('created_at') ?? throw new \LogicException('Failed to reserve work_wake dedup key.');
         DB::insert(
             "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at, created_at)
-             VALUES (?, ?, 'work_wake', ?::jsonb, ?, clock_timestamp() + make_interval(secs => ?), ?::timestamptz)",
+             VALUES (?, ?, '".OutboxKind::WorkWake->value."', ?::jsonb, ?, clock_timestamp() + make_interval(secs => ?), ?::timestamptz)",
             [$messageId->value, $dedupKey, $payload->json, $payload->schemaVersion, $delaySeconds, $createdAt],
         );
     }
@@ -76,7 +78,7 @@ final readonly class OutboxRepository
         }
         DB::insert(
             "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at, created_at)
-             VALUES (?, ?, 'feeder_wake', ?::jsonb, ?, clock_timestamp(), ?::timestamptz)",
+             VALUES (?, ?, '".OutboxKind::FeederWake->value."', ?::jsonb, ?, clock_timestamp(), ?::timestamptz)",
             [$messageId->value, $dedup->string('dedup_key'), $payload->json, $payload->schemaVersion, $dedup->string('created_at')],
         );
     }
@@ -98,7 +100,7 @@ final readonly class OutboxRepository
         )?->string('created_at') ?? throw new \LogicException('Failed to reserve work-scoped feeder wake dedup key.');
         DB::insert(
             "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at, created_at)
-             VALUES (?, ?, 'feeder_wake', ?::jsonb, ?, clock_timestamp(), ?::timestamptz)",
+             VALUES (?, ?, '".OutboxKind::FeederWake->value."', ?::jsonb, ?, clock_timestamp(), ?::timestamptz)",
             [$messageId->value, $dedupKey, $payload->json, $payload->schemaVersion, $createdAt],
         );
     }
@@ -246,7 +248,7 @@ final readonly class OutboxRepository
     }
 
     /** Код ошибки quarantine всегда начинается с этого префикса: retry publish его не использует. */
-    public const string QUARANTINE_PREFIX = 'quarantined_';
+    public const string QUARANTINE_PREFIX = OutboxQuarantineCode::PREFIX;
 
     /** Для heartbeat достаточно первой строки, даже когда в карантине вся пачка. */
     public function hasQuarantined(OutboxKind $kind): bool
@@ -286,13 +288,17 @@ final readonly class OutboxRepository
     {
         CallerTransaction::require('Admitted work wake');
 
+        $workAdmitted = WorkState::Admitted->value;
+        $outboxKindWorkWake = OutboxKind::WorkWake->value;
+        $workRunning = WorkState::Running->value;
+
         return DB::update(
-            <<<'SQL'
+            <<<SQL
             WITH lane_running AS (
                 SELECT l.id AS lane_id, l.max_running,
                        count(rr.work_id) AS running
                 FROM prc_process_lanes l
-                LEFT JOIN prc_process_reservations rr ON rr.lane_id = l.id AND rr.state = 'running'
+                LEFT JOIN prc_process_reservations rr ON rr.lane_id = l.id AND rr.state = '{$workRunning}'
                 WHERE l.id = ? OR l.parent_lane_id = ?
                 GROUP BY l.id, l.max_running
             ),
@@ -302,14 +308,14 @@ final readonly class OutboxRepository
                 JOIN prc_process_work w ON w.id = r.work_id
                 JOIN prc_process_outbox o2
                   ON o2.dedup_key = 'wake:' || w.id::text || ':' || w.dispatch_generation::text
-                 AND o2.kind = 'work_wake'
+                 AND o2.kind = '{$outboxKindWorkWake}'
                  AND o2.published_at IS NULL
                  AND o2.available_at > clock_timestamp()
                  AND starts_with(o2.last_error_code, ?) IS NOT TRUE
                  AND (o2.claim_until IS NULL OR o2.claim_until <= clock_timestamp())
                 WHERE r.lane_id = ?
-                  AND r.state = 'admitted'
-                  AND w.state = 'admitted'
+                  AND r.state = '{$workAdmitted}'
+                  AND w.state = '{$workAdmitted}'
                   AND w.dispatch_claim_until > clock_timestamp()
                   AND NOT EXISTS (
                       SELECT 1
@@ -347,7 +353,7 @@ final readonly class OutboxRepository
         )?->string('created_at') ?? throw new \LogicException('Failed to reserve projection dedup key.');
         DB::insert(
             "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at, created_at)
-             VALUES (?, ?, 'projection', ?::jsonb, 1, clock_timestamp(), ?::timestamptz)",
+             VALUES (?, ?, '".OutboxKind::Projection->value."', ?::jsonb, 1, clock_timestamp(), ?::timestamptz)",
             [$messageId->value, $dedupKey, json_encode(['event_id' => $eventId->value], JSON_THROW_ON_ERROR), $createdAt],
         );
     }

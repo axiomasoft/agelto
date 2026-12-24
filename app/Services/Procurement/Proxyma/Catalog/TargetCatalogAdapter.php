@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Proxyma\Catalog;
 
 use App\Dto\Procurement\Network\Control\ProviderKey;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Repositories\Procurement\Proxy\TargetMappingRepository;
 use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
@@ -27,7 +28,7 @@ final readonly class TargetCatalogAdapter
         return $this->mapped($source);
     }
 
-    public function provider(ProviderKey $provider, string $key, string $capability = 'provider'): Target
+    public function provider(ProviderKey $provider, string $key, string $capability = SourceCapability::Provider->value): Target
     {
         $source = $this->mappings->provider($this->scope->connection, $provider, $key, $capability);
 

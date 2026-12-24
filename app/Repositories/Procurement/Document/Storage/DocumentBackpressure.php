@@ -6,7 +6,13 @@ namespace App\Repositories\Procurement\Document\Storage;
 
 use App\Dto\Procurement\Document\Storage\StorageDomainRef;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
+use App\Enums\Procurement\Document\AdmissionStopReason;
+use App\Enums\Procurement\Document\DocumentHoldClass;
+use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\StoragePhase;
+use App\Enums\Procurement\Process\Core\LaneKey;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Repositories\Procurement\Document\Admission\DocumentHolds;
 use App\Repositories\Procurement\Document\Admission\ResumeBudget;
 use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
@@ -25,7 +31,7 @@ use Illuminate\Support\Facades\DB;
 final readonly class DocumentBackpressure
 {
     private const string DOWNLOADED = "FROM prc_documents d
-        WHERE d.status='downloaded' AND d.current_version_id IS NOT NULL AND d.removed_at IS NULL
+        WHERE d.status='".DocumentStatus::Downloaded->value."' AND d.current_version_id IS NOT NULL AND d.removed_at IS NULL
           AND NOT d.failed_permanently AND d.deduplicated_by_document_id IS NULL";
 
     public function consumersReady(): bool
@@ -86,7 +92,7 @@ final readonly class DocumentBackpressure
         $row = LedgerRow::one($this->storageSql(true), $this->domains());
 
         return $row !== null && $row->int('bytes') < $download
-            && $this->diskStops($row) === ['download' => null, 'prepare' => null];
+            && $this->diskStops($row) === [LaneKey::Download->value => null, LaneKey::Prepare->value => null];
     }
 
     /** Compare both policies at the same PostgreSQL statement timestamp, without granting work. */
@@ -106,8 +112,8 @@ final readonly class DocumentBackpressure
                 'active' => $snapshot->prepared, 'operator' => $snapshot->operator,
                 'awaiting_resume' => $snapshot->awaitingResume, 'bytes' => $snapshot->bytes,
                 'unknown_codes' => $snapshot->unknownCodes, 'occupied' => $snapshot->initialOccupied,
-                'download_stop' => $snapshot->reason('download', automatic: true),
-                'prepare_stop' => $snapshot->reason('prepare'),
+                'download_stop' => $snapshot->reason(LaneKey::Download->value, automatic: true),
+                'prepare_stop' => $snapshot->reason(LaneKey::Prepare->value),
             ];
             if ($total !== $snapshot->legacyPrepared || $snapshot->unknownCodes > 0) {
                 ProcessLog::deliveryWarning('document_admission_mismatch', $context);
@@ -121,14 +127,14 @@ final readonly class DocumentBackpressure
 
     public function grantLimit(string $lane, int $requested, int $outstanding): int
     {
-        if ($lane === 'acquisition') {
+        if ($lane === LaneKey::Acquisition->value) {
             return $this->collectionStop() === null ? $requested : 0;
         }
-        if (! in_array($lane, ['download', 'prepare'], true)) {
+        if (! in_array($lane, [LaneKey::Download->value, LaneKey::Prepare->value], true)) {
             return $requested;
         }
 
-        if ($lane === 'download' && ! $this->consumersReady()) {
+        if ($lane === LaneKey::Download->value && ! $this->consumersReady()) {
             return 0;
         }
         $snapshot = $this->current();
@@ -225,15 +231,18 @@ final readonly class DocumentBackpressure
             $bindings[] = $report ? null : $maxPrepared;
         }
         if ($initialLimit > 0) {
+            $stageDownload = StageCode::Download->value;
+            $stageScreening = StageCode::Screening->value;
+            $stagePrepare = StageCode::Prepare->value;
             $sql .= ", (SELECT count(*) FROM initial_slots) AS occupied,
-                (SELECT count(*) FROM initial_slots WHERE slot_stage='download') AS initial_downloads,
-                (SELECT count(*) FROM initial_slots WHERE slot_stage='prepare') AS initial_preparing,
-                (SELECT count(*) FROM initial_slots WHERE slot_stage='screening') AS initial_screening,
-                (SELECT count(*) FROM initial_slots WHERE manual AND slot_stage='download') AS manual_downloads,
+                (SELECT count(*) FROM initial_slots WHERE slot_stage='{$stageDownload}') AS initial_downloads,
+                (SELECT count(*) FROM initial_slots WHERE slot_stage='{$stagePrepare}') AS initial_preparing,
+                (SELECT count(*) FROM initial_slots WHERE slot_stage='{$stageScreening}') AS initial_screening,
+                (SELECT count(*) FROM initial_slots WHERE manual AND slot_stage='{$stageDownload}') AS manual_downloads,
                 (".DocumentAccessReadRepository::AUTOMATIC_SWITCH_SQL.') AS enabled';
             if ($classified) {
                 $sources = "FROM prc_process_work w JOIN prc_process_runs r ON r.id=w.origin_run_id
-                    WHERE w.stage='download' AND (r.configuration_snapshot->>'analysis_demand'='true'
+                    WHERE w.stage='".StageCode::Download->value."' AND (r.configuration_snapshot->>'analysis_demand'='true'
                         OR r.configuration_snapshot->>'initial_manual'='true')";
                 $sql .= ", (SELECT count(*) $sources AND w.created_at > statement_timestamp() - ? * interval '1 millisecond') AS recent_grants,
                     coalesce((SELECT r.configuration_snapshot->>'initial_manual' IS NULL $sources
@@ -252,13 +261,16 @@ final readonly class DocumentBackpressure
             $sql .= ', storage.*';
         }
         if ($holds) {
-            $unknown = $shadow ? " (SELECT count(*) FROM evidence WHERE state='blocked'
+            $unknown = $shadow ? " (SELECT count(*) FROM evidence WHERE state='".WorkState::Blocked->value."'
                 AND NOT jsonb_exists(?::jsonb,coalesce(reason_code,''))) AS unknown_codes," : '';
-            $sql .= ' FROM ('.DocumentHolds::query()." SELECT $unknown count(*) FILTER (WHERE class='active') AS prepared,
-                count(*) FILTER (WHERE class='operator') AS operators,
-                count(*) FILTER (WHERE class='awaiting_resume') AS awaiting,
-                coalesce(sum(size_bytes) FILTER (WHERE class='operator'),0) AS operator_bytes,
-                coalesce(sum(size_bytes) FILTER (WHERE class='awaiting_resume'),0) AS awaiting_bytes FROM holds) totals";
+            $holdAwaitingResume = DocumentHoldClass::AwaitingResume->value;
+            $holdOperator = DocumentHoldClass::Operator->value;
+            $holdActive = DocumentHoldClass::Active->value;
+            $sql .= ' FROM ('.DocumentHolds::query()." SELECT $unknown count(*) FILTER (WHERE class='{$holdActive}') AS prepared,
+                count(*) FILTER (WHERE class='{$holdOperator}') AS operators,
+                count(*) FILTER (WHERE class='{$holdAwaitingResume}') AS awaiting,
+                coalesce(sum(size_bytes) FILTER (WHERE class='{$holdOperator}'),0) AS operator_bytes,
+                coalesce(sum(size_bytes) FILTER (WHERE class='{$holdAwaitingResume}'),0) AS awaiting_bytes FROM holds) totals";
             $bindings[] = DocumentHolds::registry();
             if ($shadow) {
                 $bindings[] = DocumentHolds::registry();
@@ -273,11 +285,11 @@ final readonly class DocumentBackpressure
         $awaiting = $row->nullableInt('awaiting') ?? 0;
         $operatorBytes = $row->nullableInt('operator_bytes') ?? 0;
         $awaitingBytes = $row->nullableInt('awaiting_bytes') ?? 0;
-        $stop = $initialLimit > 0 && ! $row->bool('enabled') ? 'automatic_disabled' : null;
+        $stop = $initialLimit > 0 && ! $row->bool('enabled') ? AdmissionStopReason::AutomaticDisabled->value : null;
         if ($classified) {
             $operatorFull = $this->full('operator', $operators, $operatorBytes);
             $awaitingFull = $this->full('awaiting', $awaiting, $awaitingBytes);
-            $stop ??= $operatorFull ? 'operator_full' : ($awaitingFull ? 'awaiting_full' : null);
+            $stop ??= $operatorFull ? AdmissionStopReason::OperatorFull->value : ($awaitingFull ? AdmissionStopReason::AwaitingFull->value : null);
         }
         $paused = ! $row->bool('unpaused');
         $disk = $strict ? $this->diskStops($row) : null;
@@ -289,9 +301,9 @@ final readonly class DocumentBackpressure
             maxDownloaded: $maxDownloaded, maxPrepared: $maxPrepared,
             downloaded: $row->nullableInt('downloaded') ?? 0, prepared: $row->nullableInt('prepared') ?? 0,
             bytes: $row->nullableInt('bytes') ?? 0, downloadBytes: $download, prepareBytes: $prepare,
-            operator: $operators, awaitingResume: $awaiting, automaticStop: $stop, diskStop: $disk['prepare'] ?? null,
+            operator: $operators, awaitingResume: $awaiting, automaticStop: $stop, diskStop: $disk[LaneKey::Prepare->value] ?? null,
             batchLimit: $classified || $initialLimit > 0 ? max(1, $row->int('batch_limit')) : PHP_INT_MAX,
-            downloadStop: $paused ? 'paused' : ($disk['download'] ?? $quarantineStop),
+            downloadStop: $paused ? AdmissionStopReason::Paused->value : ($disk[LaneKey::Download->value] ?? $quarantineStop),
             initialOccupied: $row->nullableInt('occupied') ?? 0,
             initialDownloads: $row->nullableInt('initial_downloads') ?? 0,
             manualDownloads: $row->nullableInt('manual_downloads') ?? 0,
@@ -328,7 +340,7 @@ final readonly class DocumentBackpressure
         $resume = $request->phase === StoragePhase::Prepare && ($request->workId !== null || $prepareOutput);
 
         return $row !== null && $request->byteUpperBound <= ($resume ? $prepare : $download) - $row->int('bytes')
-            && $this->diskStops($row, $request)[$resume ? 'prepare' : 'download'] === null;
+            && $this->diskStops($row, $request)[$resume ? LaneKey::Prepare->value : LaneKey::Download->value] === null;
     }
 
     /** @return array{download:?string,prepare:?string} */
@@ -337,7 +349,7 @@ final readonly class DocumentBackpressure
         $budget = DiskBudget::configured();
 
         if ($row->int('provisioned') !== count(array_unique($this->domains()))) {
-            return ['download' => 'capacity_unknown', 'prepare' => 'capacity_unknown'];
+            return [LaneKey::Download->value => AdmissionStopReason::CapacityUnknown->value, LaneKey::Prepare->value => AdmissionStopReason::CapacityUnknown->value];
         }
         $resume = ResumeBudget::forPending($row);
 
@@ -356,11 +368,13 @@ final readonly class DocumentBackpressure
         $where = $strict ? 'TRUE' : "d.domain_key IN (SELECT key FROM configured WHERE ordinal <= 2) OR d.domain_key LIKE '".StorageDomainRef::IMPORT_PREFIX."%'";
         $resume = $strict ? ResumeBudget::SQL : '';
 
+        $accountedStatuses = StorageReservationSql::ACCOUNTED;
+
         return "WITH configured(key,ordinal) AS (VALUES (?::text,1),(?,2),(?,3),(?,4)),
             domains AS (SELECT * FROM prc_storage_domains d WHERE $where),
             pending AS (SELECT s.disk,sum(s.byte_upper_bound)::bigint AS bytes,count(*) AS n
                 FROM prc_storage_reservations s JOIN domains d ON d.id=s.domain_id
-                WHERE s.status IN ('reserved','writing','staged','cleaning') GROUP BY s.disk)
+                WHERE s.status IN ({$accountedStatuses}) GROUP BY s.disk)
             SELECT $resume (coalesce((SELECT sum(accounted_durable_bytes) FROM domains),0)+coalesce(sum(bytes),0))::bigint AS bytes,
                 (SELECT count(*) FROM domains WHERE domain_key IN (SELECT key FROM configured)) AS provisioned,
                 coalesce(jsonb_object_agg(disk,jsonb_build_array(bytes,n)),'{}'::jsonb)::text AS charges FROM pending";

@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Governance\TransitionData;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
+use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
@@ -41,7 +42,7 @@ final readonly class RunStoreRepository
             "INSERT INTO prc_process_runs
                (id, kind, trigger_key, profile_id, configuration_snapshot, configuration_schema_version, configuration_hash,
                 requested_by, requested_at, discovery_outcome, transition_seq)
-             VALUES (?, ?, ?, ?, ?::jsonb, ?, decode(?, 'hex'), ?, clock_timestamp(), 'collecting', 1)",
+             VALUES (?, ?, ?, ?, ?::jsonb, ?, decode(?, 'hex'), ?, clock_timestamp(), '".DiscoveryOutcome::Collecting->value."', 1)",
             [
                 $id->value, $kind->value, $triggerKey, $profileId, $configuration->json, $configuration->schemaVersion,
                 ContentHash::of($configuration->json)->hex, $requestedBy,
@@ -53,7 +54,7 @@ final readonly class RunStoreRepository
             entityId: $id,
             entitySeq: 1,
             previousState: null,
-            newState: 'collecting',
+            newState: DiscoveryOutcome::Collecting->value,
             reasonCode: null,
             actor: ActorKind::System,
         ));
@@ -70,7 +71,7 @@ final readonly class RunStoreRepository
         CallerTransaction::require('New process run discovery completion');
         DB::update(
             "UPDATE prc_process_runs
-             SET discovery_outcome='complete',discovery_closed_at=clock_timestamp(),transition_seq=2 WHERE id=?",
+             SET discovery_outcome='".DiscoveryOutcome::Complete->value."',discovery_closed_at=clock_timestamp(),transition_seq=2 WHERE id=?",
             [$runId->value],
         );
         $this->transitions->recordRun(new TransitionData(
@@ -78,8 +79,8 @@ final readonly class RunStoreRepository
             projectionMessageId: $projectionMessageId,
             entityId: $runId,
             entitySeq: 2,
-            previousState: 'collecting',
-            newState: 'complete',
+            previousState: DiscoveryOutcome::Collecting->value,
+            newState: DiscoveryOutcome::Complete->value,
             reasonCode: null,
             actor: $actor,
             actorId: $actorId,
@@ -89,8 +90,9 @@ final readonly class RunStoreRepository
     public function failCreatedRunLocked(ProcessUuid $runId, string $reason, ProcessUuid $eventId, ProcessUuid $projectionMessageId): void
     {
         CallerTransaction::require('Incomplete process run discovery closure');
-        $changed = DB::update("UPDATE prc_process_runs SET discovery_outcome='incomplete',discovery_closed_at=clock_timestamp(),
-            discovery_reason_code=?,transition_seq=2 WHERE id=? AND discovery_outcome='collecting' AND transition_seq=1", [$reason, $runId->value]);
+        $discoveryCollecting = DiscoveryOutcome::Collecting->value;
+        $changed = DB::update("UPDATE prc_process_runs SET discovery_outcome='".DiscoveryOutcome::Incomplete->value."',discovery_closed_at=clock_timestamp(),
+            discovery_reason_code=?,transition_seq=2 WHERE id=? AND discovery_outcome='{$discoveryCollecting}' AND transition_seq=1", [$reason, $runId->value]);
         if ($changed !== 1) {
             throw new \LogicException('The process run discovery is no longer open.');
         }
@@ -99,8 +101,8 @@ final readonly class RunStoreRepository
             projectionMessageId: $projectionMessageId,
             entityId: $runId,
             entitySeq: 2,
-            previousState: 'collecting',
-            newState: 'incomplete',
+            previousState: DiscoveryOutcome::Collecting->value,
+            newState: DiscoveryOutcome::Incomplete->value,
             reasonCode: $reason,
             actor: ActorKind::System,
         ));

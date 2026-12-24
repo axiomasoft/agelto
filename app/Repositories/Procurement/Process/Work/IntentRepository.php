@@ -13,10 +13,12 @@ use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use Illuminate\Support\Facades\DB;
 
@@ -34,8 +36,8 @@ final readonly class IntentRepository
     {
         CallerTransaction::require('Pending intent retirement');
         DB::update(
-            "UPDATE prc_operation_intents SET state='terminal',pending_reason=NULL
-             WHERE stage=? AND subject_kind=? AND subject_id=? AND state='pending'",
+            "UPDATE prc_operation_intents SET state='".IntentState::Terminal->value."',pending_reason=NULL
+             WHERE stage=? AND subject_kind=? AND subject_id=? AND state='".IntentState::Pending->value."'",
             [
                 $stage->value,
                 $subject->kind->value,
@@ -64,17 +66,23 @@ final readonly class IntentRepository
         $subjectId = $intent->string('subject_id');
         if ($intent->string('state') !== IntentState::Terminal->value) {
             // Pending intent, чья work завершилась до активации, выходит из очереди и не активируется пустым.
+            $intentActive = IntentState::Active->value;
+            $workSucceeded = WorkState::Succeeded->value;
+            $intentTerminal = IntentState::Terminal->value;
+            $stageDetail = StageCode::Detail->value;
+            $subjectProcurements = SubjectKind::Procurement->value;
+            $workStateOpenIntents = WorkStateSql::OPEN_INTENTS;
             DB::update(
                 "UPDATE prc_operation_intents
-                 SET state = 'terminal',
-                     next_due_at = CASE WHEN stage = 'detail' AND state = 'active' AND next_due_at IS NULL
+                 SET state = '{$intentTerminal}',
+                     next_due_at = CASE WHEN stage = '{$stageDetail}' AND state = '{$intentActive}' AND next_due_at IS NULL
                          AND EXISTS (
                              SELECT 1 FROM prc_operation_intents s JOIN prc_process_work sw ON sw.intent_id = s.id
-                             WHERE s.subject_kind = 'prc_procurements' AND s.subject_id = prc_operation_intents.subject_id
-                               AND s.stage = 'detail' AND s.state = 'terminal' AND sw.state = 'succeeded'
+                             WHERE s.subject_kind = '{$subjectProcurements}' AND s.subject_id = prc_operation_intents.subject_id
+                               AND s.stage = '{$stageDetail}' AND s.state = '{$intentTerminal}' AND sw.state = '{$workSucceeded}'
                          )
                          THEN clock_timestamp() + (? * interval '1 second') ELSE next_due_at END
-                 WHERE id = ? AND state IN ('active', 'pending')",
+                 WHERE id = ? AND state IN ({$workStateOpenIntents})",
                 [(new RefreshPolicy)->detailSeconds, $intentId],
             );
         }
@@ -84,7 +92,7 @@ final readonly class IntentRepository
                 DB::update(
                     "UPDATE prc_documents
                      SET next_revalidation_due_at = COALESCE(next_revalidation_due_at, clock_timestamp() + interval '1 day')
-                     WHERE id = ? AND ? = 'download' AND current_version_id IS NOT NULL AND removed_at IS NULL",
+                     WHERE id = ? AND ? = '".StageCode::Download->value."' AND current_version_id IS NOT NULL AND removed_at IS NULL",
                     [(int) $subjectId, $stage],
                 );
             }
@@ -99,7 +107,7 @@ final readonly class IntentRepository
     {
         CallerTransaction::require('Intent activation');
         $active = LedgerRow::one(
-            "SELECT id FROM prc_operation_intents WHERE stage = ? AND subject_kind = ? AND subject_id = ? AND state = 'active'",
+            "SELECT id FROM prc_operation_intents WHERE stage = ? AND subject_kind = ? AND subject_id = ? AND state = '".IntentState::Active->value."'",
             [$stage, $subjectKind, $subjectId],
         );
         if ($active !== null) {
@@ -107,7 +115,7 @@ final readonly class IntentRepository
         }
         $next = LedgerRow::one(
             "SELECT id FROM prc_operation_intents
-             WHERE stage = ? AND subject_kind = ? AND subject_id = ? AND state = 'pending' AND pending_reason IS NULL
+             WHERE stage = ? AND subject_kind = ? AND subject_id = ? AND state = '".IntentState::Pending->value."' AND pending_reason IS NULL
                AND EXISTS (SELECT 1 FROM prc_process_work w WHERE w.intent_id = prc_operation_intents.id)
              ORDER BY requested_at, id LIMIT 1 FOR UPDATE",
             [$stage, $subjectKind, $subjectId],
@@ -127,7 +135,7 @@ final readonly class IntentRepository
         $headGeneration = $head->int('head_generation');
         $nextId = $next->string('id');
         DB::update(
-            "UPDATE prc_operation_intents SET state = 'active', expected_head_generation = ? WHERE id = ? AND state = 'pending'",
+            "UPDATE prc_operation_intents SET state = '".IntentState::Active->value."', expected_head_generation = ? WHERE id = ? AND state = '".IntentState::Pending->value."'",
             [$headGeneration, $nextId],
         );
         $this->repinHeadPinnedWorksLocked($nextId, $headGeneration);
@@ -142,11 +150,12 @@ final readonly class IntentRepository
      */
     private function repinHeadPinnedWorksLocked(string $intentId, int $headGeneration): void
     {
+        $workStateTerminal = WorkStateSql::TERMINAL;
         $works = LedgerRow::all(
             "SELECT id, input_payload::text AS input_payload, input_schema_version, work_identity::text AS work_identity
              FROM prc_process_work
              WHERE intent_id = ?
-               AND state NOT IN ('succeeded', 'failed_item', 'cancelled', 'superseded')
+               AND state NOT IN ({$workStateTerminal})
              ORDER BY id FOR UPDATE",
             [$intentId],
         );
@@ -205,7 +214,7 @@ final readonly class IntentRepository
     public function admissionState(string $stage, string $subjectKind, string $subjectId): IntentState
     {
         return LedgerRow::one(
-            "SELECT 1 AS present FROM prc_operation_intents WHERE stage = ? AND subject_kind = ? AND subject_id = ? AND state = 'active'",
+            "SELECT 1 AS present FROM prc_operation_intents WHERE stage = ? AND subject_kind = ? AND subject_id = ? AND state = '".IntentState::Active->value."'",
             [$stage, $subjectKind, $subjectId],
         ) === null ? IntentState::Active : IntentState::Pending;
     }

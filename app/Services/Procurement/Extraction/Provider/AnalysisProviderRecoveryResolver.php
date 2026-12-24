@@ -7,9 +7,11 @@ namespace App\Services\Procurement\Extraction\Provider;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Dto\Procurement\Process\Provider\ProviderCallOutcome;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Dto\Procurement\Process\Provider\ReceiptRef;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\Batch\DirectBatchItemConsumerState;
 use App\Enums\Procurement\Ai\Batch\DirectBatchItemFinancialState;
 use App\Enums\Procurement\Process\Core\WorkState;
@@ -97,7 +99,7 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
         } catch (OutboundUnavailable $failure) {
             throw new DependencyUnavailable(Dependency::AgentHub, previous: $failure);
         } catch (OperationDenied $failure) {
-            if ($failure->getMessage() === 'provider_unavailable') {
+            if ($failure->getMessage() === OperationDenialCode::ProviderUnavailable->value) {
                 throw new DependencyUnavailable(Dependency::AgentHub, previous: $failure);
             }
             ProcessLog::daemonError('reconcile', 'agenthub_recovery_permanent_denial', $failure, [
@@ -131,10 +133,10 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
             } elseif ($directBatchItem->financialState === DirectBatchItemFinancialState::UnknownUnresolved) {
                 $mode = ProviderRecoveryMode::BlockedUnknown;
                 $batchRecoveryExpired = true;
-            } elseif (! $call->claimed || $call->outcome === 'not_sent') {
+            } elseif (! $call->claimed || $call->outcome === ProviderCallOutcome::NOT_SENT) {
                 $mode = ProviderRecoveryMode::KnownRetryEligible;
             }
-        } elseif (! $call->claimed || $call->outcome === 'not_sent') {
+        } elseif (! $call->claimed || $call->outcome === ProviderCallOutcome::NOT_SENT) {
             $mode = ProviderRecoveryMode::KnownRetryEligible;
         } elseif ($receipt !== null) {
             $mode = match ($receipt->assessment->outcome) {
@@ -189,7 +191,7 @@ final readonly class AnalysisProviderRecoveryResolver implements ProviderRecover
             }
         } elseif ($plan->mode === ProviderRecoveryMode::KnownRetryEligible && ! $call->claimed) {
             $this->requests->interruptLocked($call);
-        } elseif ($plan->mode !== ProviderRecoveryMode::ResumeAsyncOperation && $call->outcome !== 'not_sent') {
+        } elseif ($plan->mode !== ProviderRecoveryMode::ResumeAsyncOperation && $call->outcome !== ProviderCallOutcome::NOT_SENT) {
             throw new \LogicException('Settlement requires verified operation evidence.');
         }
     }

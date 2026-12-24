@@ -5,17 +5,18 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai\Requests;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\Execution\RuntimeNamespace;
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use ControLlm\Application\Schema\CanonicalJson;
 
 final readonly class AnalysisRunDecisionRepository
 {
-    private const string HYBRID_EXCEL_RESULT_GROUP = 'hybrid_excel_result';
+    private const string HYBRID_EXCEL_RESULT_GROUP = RuntimeNamespace::HybridExcelResult->value;
 
-    private const string HYBRID_EXCEL_ESCALATION_GROUP = 'hybrid_excel_escalation';
+    private const string HYBRID_EXCEL_ESCALATION_GROUP = RuntimeNamespace::HybridExcelEscalation->value;
 
-    private const string SECOND_OPINION_AUTH_GROUP = 'llm_run_second_opinion';
+    private const string SECOND_OPINION_AUTH_GROUP = RuntimeNamespace::LlmRunSecondOpinion->value;
 
     public function __construct(
         private PipelineRunStateRepository $runStates,

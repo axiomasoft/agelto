@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Proxyma\Panel;
 
+use App\Enums\Procurement\Network\SourceCapability;
+use App\Enums\Procurement\Proxy\ProxyPanel;
+use App\Enums\Procurement\Proxy\ProxySlot;
+use App\Enums\Procurement\Proxy\ProxySubjectType;
 use App\Guards\Admin\Permissions\System\ProxyPermission;
 use App\Models\Procurement\Crawler\Crawler;
 use App\Models\Procurement\Platform\Platform;
@@ -36,7 +40,7 @@ final readonly class SettingsSections
             throw new \LogicException('Invalid settings owner identity.');
         }
         $platform = $record instanceof Crawler ? $record->registry?->platform_id : $id;
-        $subject = new SubjectRef(TenantKey::system(), $record instanceof Crawler ? 'crawler' : 'platform', (string) $id);
+        $subject = new SubjectRef(TenantKey::system(), $record instanceof Crawler ? ProxySubjectType::Crawler->value : ProxySubjectType::Platform->value, (string) $id);
         $targets = $this->records->forSettings($platform);
         $actions = [];
         foreach ($targets as $target) {
@@ -44,10 +48,10 @@ final readonly class SettingsSections
                 throw new \LogicException('Invalid target mapping projection.');
             }
             $slots = match ($target->capability) {
-                'listing' => ['agelto.acquisition', ['listing']],
-                'detail' => ['agelto.acquisition', ['detail', 'status_refresh']],
-                'download' => ['agelto.document', ['download']],
-                'reference_sync' => ['agelto.reference', ['reference']],
+                SourceCapability::Listing->value => [ProxyPanel::Acquisition->value, [ProxySlot::Listing->value]],
+                SourceCapability::Detail->value => [ProxyPanel::Acquisition->value, [ProxySlot::Detail->value, ProxySlot::StatusRefresh->value]],
+                SourceCapability::Download->value => [ProxyPanel::Document->value, [ProxySlot::Download->value]],
+                SourceCapability::ReferenceSync->value => [ProxyPanel::Reference->value, [ProxySlot::Reference->value]],
                 default => null,
             };
             if ($slots === null) {

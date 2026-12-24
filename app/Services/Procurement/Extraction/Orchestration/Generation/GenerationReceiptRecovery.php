@@ -10,6 +10,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
@@ -60,7 +61,7 @@ final readonly class GenerationReceiptRecovery
             if ($mapping->analysisRunId->value !== $run->id->value || $mapping->expectedWorkInputHash->hex !== $lease->inputHash->hex
                 || $call->recipeHash !== $run->recipe->hash->hex || $call->context != $expectedLlm
                 || $call->inputHash !== $inputHash->hex || $call->purpose !== OperationPurpose::Generate) {
-                throw new OperationDenied('provider_receipt_identity_drift');
+                throw new OperationDenied(OperationDenialCode::ProviderReceiptIdentityDrift->value);
             }
             $receipt = $this->receipts->inspect($call);
             if ($receipt !== null && $receipt->assessment->outcome === ReceiptOutcome::Success) {
@@ -83,7 +84,7 @@ final readonly class GenerationReceiptRecovery
                 );
             }
             if ($call->claimed && ! in_array($call->outcome, ['not_sent', 'known_nonbillable_cache_miss', 'known_retryable_nonbillable'], true)) {
-                throw new OperationDenied('provider_result_unknown');
+                throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
             }
         } elseif ($pinned instanceof ProviderRecoveryPlan) {
             throw new OperationDenied('pinned_mapping_missing');

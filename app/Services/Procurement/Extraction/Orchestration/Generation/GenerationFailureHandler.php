@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Orchestration\Generation;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptEvent;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptOutcome;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
@@ -73,7 +77,7 @@ final readonly class GenerationFailureHandler
         if ($classification?->kind === ProviderErrorKind::ContextLengthExceeded) {
             $this->consumeSettledIfFinalized($lease, $call, $execution);
 
-            throw new OperationDenied('context_length_exceeded');
+            throw new OperationDenied(OperationDenialCode::ContextLengthExceeded->value);
         }
 
         $account = AnalysisRoutingLookup::account($this->catalog, $context);
@@ -109,7 +113,7 @@ final readonly class GenerationFailureHandler
                 expectedPrefixReuses: $stored['expected_prefix_reuses'] ?? ($isMapper ? 1 : 0),
                 preferredMode: $isMapper ? null : ($stored['preferred_mode'] ?? null),
                 excludedAccountIds: $excludedIds,
-                spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+                spendScopeKey: DocumentSpendScope::forVersion($run->documentVersionId)->value,
             );
         }
 
@@ -125,7 +129,7 @@ final readonly class GenerationFailureHandler
         if ($provenSafeFailure && $hopCount >= $maxHops) {
             $this->consumeSettledIfFinalized($lease, $call, $execution);
 
-            throw new OperationDenied('max_failover_hops_reached');
+            throw new OperationDenied(OperationDenialCode::MaxFailoverHopsReached->value);
         }
 
         if ($failoverOutcome instanceof ResolvedExecutionTarget) {
@@ -145,7 +149,7 @@ final readonly class GenerationFailureHandler
                     lease: $lease,
                     llmContext: $context,
                     purpose: $purpose->value,
-                    outcome: 'failover_retry',
+                    outcome: AnalysisAttemptOutcome::FailoverRetry->value,
                     physicalCallId: $call->authorization->physicalCallId,
                     finishedAt: gmdate('c'),
                     errorCode: 'http_'.$receipt->status,
@@ -154,18 +158,18 @@ final readonly class GenerationFailureHandler
                         .($nextEffort !== null ? ' (effort='.$nextEffort.')' : '')
                         .' ['.$nextContext->provider.']',
                     failoverHop: $hopCount,
-                    event: 'failover_scheduled',
+                    event: AnalysisAttemptEvent::FailoverScheduled->value,
                 );
             }
 
-            throw new OperationDenied('provider_failover_retry', retryAfterSeconds: 1);
+            throw new OperationDenied(OperationDenialCode::ProviderFailoverRetry->value, retryAfterSeconds: 1);
         }
 
         if ($failoverOutcome instanceof AllTargetsExhausted) {
             $this->consumeSettledIfFinalized($lease, $call, $execution);
             $retryAfterSeconds = max(1, $failoverOutcome->nextRetryAt->getTimestamp() - time());
 
-            throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
+            throw new OperationDenied(OperationDenialCode::LlmAllRoutesExhausted->value, retryAfterSeconds: $retryAfterSeconds);
         }
 
         return true;
@@ -215,16 +219,16 @@ final readonly class GenerationFailureHandler
                 throw new AnalysisSendDenied($claimResult);
             }
 
-            throw new OperationDenied('provider_send_not_sent', retryAfterSeconds: $receipt?->assessment->retryAfterSeconds);
+            throw new OperationDenied(OperationDenialCode::ProviderSendNotSent->value, retryAfterSeconds: $receipt?->assessment->retryAfterSeconds);
         }
         if ($receipt?->assessment->outcome === ReceiptOutcome::BilledError) {
             if (! $handledByResolver) {
                 AnalysisRoutingLookup::resolver($this->smartResolver)?->handleBilledErrorReceipt($receipt);
             }
 
-            throw new OperationDenied('provider_error_review');
+            throw new OperationDenied(OperationDenialCode::ProviderErrorReview->value);
         }
 
-        throw new OperationDenied('provider_result_unknown');
+        throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
     }
 }

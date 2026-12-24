@@ -6,7 +6,9 @@ namespace App\Repositories\Procurement\Process\Projection;
 
 use App\Dto\Procurement\Process\Governance\TransitionData;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Procurement\Process\Projection\TransitionEntityKind;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use Illuminate\Support\Facades\DB;
@@ -22,35 +24,35 @@ final readonly class TransitionRepository
     public function countWorkDeferrals(WorkId $workId, DeferralReason $reason): int
     {
         return DB::table('prc_process_transitions')->where('work_id', $workId->value->value)
-            ->where('new_state', 'deferred')->where('reason_code', $reason->value)->count();
+            ->where('new_state', WorkState::Deferred->value)->where('reason_code', $reason->value)->count();
     }
 
     public function recordWork(TransitionData $transition, bool $enqueueProjection = true): void
     {
-        $this->record(entityKind: 'work', transition: $transition, enqueueProjection: $enqueueProjection);
+        $this->record(entityKind: TransitionEntityKind::Work, transition: $transition, enqueueProjection: $enqueueProjection);
     }
 
     public function recordRun(TransitionData $transition): void
     {
-        $this->record(entityKind: 'run', transition: $transition);
+        $this->record(entityKind: TransitionEntityKind::Run, transition: $transition);
     }
 
     public function recordControl(TransitionData $transition): void
     {
-        $this->record(entityKind: 'control', transition: $transition);
+        $this->record(entityKind: TransitionEntityKind::Control, transition: $transition);
     }
 
     public function recordIncident(TransitionData $transition): void
     {
-        $this->record(entityKind: 'incident', transition: $transition);
+        $this->record(entityKind: TransitionEntityKind::Incident, transition: $transition);
     }
 
-    private function record(string $entityKind, TransitionData $transition, bool $enqueueProjection = true): void
+    private function record(TransitionEntityKind $entityKind, TransitionData $transition, bool $enqueueProjection = true): void
     {
         CallerTransaction::require('Transition insert');
-        $entityColumn = $entityKind.'_id';
+        $entityColumn = $entityKind->value.'_id';
         $details = $transition->details;
-        if ($entityKind === 'work' && $details === [] && in_array($transition->newState, ['deferred', 'blocked', 'failed_item'], true)) {
+        if ($entityKind === TransitionEntityKind::Work && $details === [] && in_array($transition->newState, [WorkState::Deferred->value, WorkState::Blocked->value, WorkState::FailedItem->value], true)) {
             $details = ['reason' => $transition->reasonCode ?? 'unknown'];
         }
         $hasDetails = $details !== [];
@@ -60,9 +62,9 @@ final readonly class TransitionRepository
                 details, details_schema_version, schema_version)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, 1)",
             [
-                $transition->eventId->value, $entityKind, $transition->entityId->value, $transition->entitySeq,
+                $transition->eventId->value, $entityKind->value, $transition->entityId->value, $transition->entitySeq,
                 $transition->previousState, $transition->newState, $transition->reasonCode, $transition->actor->value,
-                $transition->actorId, $entityKind === 'work' ? $transition->generation : null,
+                $transition->actorId, $entityKind === TransitionEntityKind::Work ? $transition->generation : null,
                 $hasDetails ? json_encode($details, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : null,
                 $hasDetails ? 1 : null,
             ],

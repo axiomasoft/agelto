@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai\Execution;
 
+use App\Enums\Procurement\Ai\AnalysisRunRole;
+use App\Enums\Procurement\Process\Core\StageCode;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -13,8 +15,8 @@ final class WorkFailureSql
     public const string RUN_WINDOW_IDS = 'ARRAY(SELECT aw.id FROM prc_analysis_windows aw WHERE aw.run_id = r.id)';
 
     public const string SCREENING_LINK = "(
-        r.run_role = 'default'
-        AND w.stage = 'screening'
+        r.run_role = '".AnalysisRunRole::Default->value."'
+        AND w.stage = '".StageCode::Screening->value."'
         AND w.document_version_id = r.document_version_id
         AND w.input_revision = r.expected_analysis_generation
         AND w.input_payload->>'screening_recipe_hash' = encode(r.recipe_hash, 'hex')

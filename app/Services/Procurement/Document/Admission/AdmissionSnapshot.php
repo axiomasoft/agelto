@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Document\Admission;
 
+use App\Enums\Procurement\Document\AdmissionStopReason;
+use App\Enums\Procurement\Process\Core\LaneKey;
+use App\Enums\Procurement\Process\Core\StageCode;
+
 final readonly class AdmissionSnapshot
 {
     public string $id;
@@ -48,9 +52,9 @@ final readonly class AdmissionSnapshot
     public function stages(int $limit): array
     {
         return array_slice([
-            ...array_fill(0, $this->initialDownloads, 'download'),
-            ...array_fill(0, $this->initialPreparing, 'prepare'),
-            ...array_fill(0, $this->initialScreening, 'screening'),
+            ...array_fill(0, $this->initialDownloads, StageCode::Download->value),
+            ...array_fill(0, $this->initialPreparing, StageCode::Prepare->value),
+            ...array_fill(0, $this->initialScreening, StageCode::Screening->value),
         ], 0, max(0, $limit));
     }
 
@@ -61,7 +65,7 @@ final readonly class AdmissionSnapshot
             $limit - $this->initialOccupied,
             min($limit, $this->batchLimit) - max($this->initialDownloads, $this->recentGrants),
         );
-        $free = $this->grantLimit('download', $remaining, $this->initialDownloads, $automatic);
+        $free = $this->grantLimit(LaneKey::Download->value, $remaining, $this->initialDownloads, $automatic);
         if (! $competing || $free === 0) {
             return $free;
         }
@@ -79,26 +83,26 @@ final readonly class AdmissionSnapshot
 
     public function reason(string $lane, int $outstanding = 0, bool $automatic = false): ?string
     {
-        if (! in_array($lane, ['download', 'prepare'], true)) {
+        if (! in_array($lane, [LaneKey::Download->value, LaneKey::Prepare->value], true)) {
             return null;
         }
-        $bytes = $lane === 'download' ? $this->downloadBytes : $this->prepareBytes;
+        $bytes = $lane === LaneKey::Download->value ? $this->downloadBytes : $this->prepareBytes;
 
         return match (true) {
             $this->diskStop !== null => $this->diskStop,
-            $lane === 'download' && $this->downloadStop !== null => $this->downloadStop,
-            $bytes > 0 && $this->bytes >= $bytes => 'bytes',
-            $lane === 'download' && $this->maxDownloaded > 0 && $this->downloaded >= $this->maxDownloaded => 'downloaded',
-            $this->maxPrepared > 0 && $this->prepared >= $this->maxPrepared => 'prepared',
-            $this->remaining($lane, $outstanding) === 0 => 'slots',
-            $automatic && $lane === 'download' => $this->automaticStop,
+            $lane === LaneKey::Download->value && $this->downloadStop !== null => $this->downloadStop,
+            $bytes > 0 && $this->bytes >= $bytes => AdmissionStopReason::Bytes->value,
+            $lane === LaneKey::Download->value && $this->maxDownloaded > 0 && $this->downloaded >= $this->maxDownloaded => AdmissionStopReason::Downloaded->value,
+            $this->maxPrepared > 0 && $this->prepared >= $this->maxPrepared => AdmissionStopReason::Prepared->value,
+            $this->remaining($lane, $outstanding) === 0 => AdmissionStopReason::Slots->value,
+            $automatic && $lane === LaneKey::Download->value => $this->automaticStop,
             default => null,
         };
     }
 
     public function grantLimit(string $lane, int $requested, int $outstanding, bool $automatic = false): int
     {
-        if (! in_array($lane, ['download', 'prepare'], true)) {
+        if (! in_array($lane, [LaneKey::Download->value, LaneKey::Prepare->value], true)) {
             return $requested;
         }
 
@@ -108,7 +112,7 @@ final readonly class AdmissionSnapshot
 
     private function remaining(string $lane, int $outstanding): int
     {
-        [$limit, $depth] = $lane === 'download'
+        [$limit, $depth] = $lane === LaneKey::Download->value
             ? [$this->maxDownloaded, $this->downloaded] : [$this->maxPrepared, $this->prepared];
 
         return $limit === 0 ? PHP_INT_MAX : max(0, $limit - $depth - max(0, $outstanding));

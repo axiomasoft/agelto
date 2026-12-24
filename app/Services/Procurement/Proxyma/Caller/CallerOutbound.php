@@ -22,6 +22,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Procurement\Network as E;
+use App\Enums\Procurement\Proxy\AdmissionReason;
 use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Network\ResponseDecodeFailed;
 use App\Exceptions\Procurement\Network\ResponseLimitExceeded;
@@ -82,19 +83,19 @@ final readonly class CallerOutbound
                     'physical_request_id' => $plan->physicalRequestId->value,
                 ]);
             }
-            if (in_array($denied->reason, ['probe_expired_backoff', 'probe_not_due', 'probe_already_owned', 'probe_route_missing'], true)) {
+            if (in_array($denied->reason, [AdmissionReason::ProbeExpiredBackoff->value, AdmissionReason::ProbeNotDue->value, AdmissionReason::ProbeAlreadyOwned->value, AdmissionReason::ProbeRouteMissing->value], true)) {
                 $retry = $this->attempts->targetCooldown($plan)
                     ?? new RetryAt(DatabaseClock::now(DB::connection())->modify('+5 seconds'));
 
                 return new TransportDeferred(E\NetworkDeferralReason::TargetCooldown, $retry);
             }
-            if ($denied->reason === 'owner_paused') {
+            if ($denied->reason === AdmissionReason::OwnerPaused->value) {
                 return new TransportBlocked(E\NetworkBlockedReason::Paused);
             }
-            if ($denied->reason === 'handler_hold') {
+            if ($denied->reason === AdmissionReason::HandlerHold->value) {
                 return new TransportBlocked(E\NetworkBlockedReason::AdapterHeld);
             }
-            if (in_array($denied->reason, ['configuration_hold', 'policy_review', 'url_policy_denied', 'target_retired', 'credential_hold'], true)) {
+            if (in_array($denied->reason, [AdmissionReason::ConfigurationHold->value, AdmissionReason::PolicyReview->value, AdmissionReason::UrlPolicyDenied->value, AdmissionReason::TargetRetired->value, AdmissionReason::CredentialHold->value], true)) {
                 return new TransportBlocked(E\NetworkBlockedReason::from($denied->reason));
             }
 
@@ -298,7 +299,7 @@ final readonly class CallerOutbound
     private function canRevalidateStalePreauthorization(X\ExecutionBlocked $result, OutboundRequestPlan $plan): bool
     {
         if ($result->reason !== X\BlockedReason::ConfigurationHold
-            || ! in_array($result->safeDetails, [['admission_reason' => 'claim_evidence_changed'], ['admission_reason' => 'final_send_cas_denied']], true)
+            || ! in_array($result->safeDetails, [['admission_reason' => AdmissionReason::ClaimEvidenceChanged->value], ['admission_reason' => AdmissionReason::FinalSendCasDenied->value]], true)
             || $result->attemptIds !== []
             || ! in_array($plan->method, ['GET', 'HEAD'], true)
             || $plan->idempotency !== E\IdempotencyClass::ReadOnly

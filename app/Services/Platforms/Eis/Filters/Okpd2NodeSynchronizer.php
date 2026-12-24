@@ -7,7 +7,11 @@ namespace App\Services\Platforms\Eis\Filters;
 use App\Dto\Platforms\Eis\EisPolicy;
 use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\SafeUrl;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
+use App\Enums\Procurement\Network\OutboundCallerCode;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Models\Procurement\Platform\Okpd2Node;
 use App\Models\Procurement\Platform\Platform;
 use App\Repositories\Platforms\Eis\EisCatalogRepository;
@@ -314,10 +318,10 @@ final readonly class Okpd2NodeSynchronizer
             throw new \LogicException('Platform code is unavailable.');
         }
 
-        return $this->outbound->request(callerCode: 'reference.sync', platformId: $platform->id, providerKey: null,
-            capability: 'reference_sync', url: new SafeUrl($url),
+        return $this->outbound->request(callerCode: OutboundCallerCode::ReferenceSync->value, platformId: $platform->id, providerKey: null,
+            capability: SourceCapability::ReferenceSync->value, url: new SafeUrl($url),
             trafficClass: TrafficClass::ReferenceSync, routePolicy: $lease,
-            controls: ['system', 'acquisition', 'acquisition:platform:'.$platformCode], deadlineSeconds: 90,
+            controls: [ScopeKind::System->value, ScopeKind::Acquisition->value, ControlScopeKey::platform(ScopeKind::Acquisition, $platformCode)->value], deadlineSeconds: 90,
             payload: new HttpRequestPayload([
                 'user-agent' => config()->string('outbound.http.user_agent'), 'referer' => 'https://zakupki.gov.ru/',
             ]));

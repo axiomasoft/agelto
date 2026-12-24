@@ -12,16 +12,20 @@ use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
 use App\Dto\Procurement\Ai\Planning\PositionRange;
+use App\Dto\Procurement\Process\Authority\CohortKey;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\ProviderRequestState;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\Execution\PreparedAnalysisQuery;
@@ -29,11 +33,13 @@ use App\Repositories\Procurement\Ai\Execution\PreparedIrInput;
 use App\Repositories\Procurement\Ai\Recipes\AnalysisRecipeRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use App\Services\Procurement\Document\DocumentPriorityScorer;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\AnalysisRangeCodec;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Domain\Enums\ReceiptOutcome;
 use Illuminate\Support\Facades\DB;
 
 /** Typed canonical rows, deliberately independent of the legacy AnalysisRun model binding. */
@@ -252,7 +258,7 @@ final class AnalysisRepository
             throw new \InvalidArgumentException('Reanalysis requires the current source and resolved provider history.');
         }
         $screening = LedgerRow::one(
-            "SELECT w.id FROM prc_process_work w WHERE w.stage='screening' AND w.document_version_id=?
+            "SELECT w.id FROM prc_process_work w WHERE w.stage='".StageCode::Screening->value."' AND w.document_version_id=?
                 AND w.input_revision=?",
             [$previousRun->documentVersionId, $previousRun->expectedAnalysisGeneration],
         );
@@ -264,7 +270,7 @@ final class AnalysisRepository
                 throw new \InvalidArgumentException('Missing original screening work.');
             }
             $priorScreening = LedgerRow::one(
-                "SELECT w.id FROM prc_process_work w WHERE w.stage='screening' AND w.document_version_id=?
+                "SELECT w.id FROM prc_process_work w WHERE w.stage='".StageCode::Screening->value."' AND w.document_version_id=?
                  ORDER BY w.created_at DESC, w.id DESC LIMIT 1",
                 [$previousRun->documentVersionId],
             );
@@ -285,7 +291,7 @@ final class AnalysisRepository
             nextAnalysisGeneration: $version->int('analysis_generation') + 1,
             previousScreeningWorkId: $screeningWorkId,
             platformId: $platformId,
-            cohortKey: $document->nullableInt('procurement_id') === null || $platformCode === null ? 'manual' : 'platform:'.$platformCode,
+            cohortKey: $document->nullableInt('procurement_id') === null || $platformCode === null ? CohortKey::MANUAL : CohortKey::platform($platformCode),
         );
     }
 
@@ -323,7 +329,7 @@ final class AnalysisRepository
         $hasUnresolvedProvider = $this->hasUnresolvedProviderHistory($runId);
 
         $screening = LedgerRow::one(
-            "SELECT w.id FROM prc_process_work w WHERE w.stage='screening' AND w.document_version_id=?
+            "SELECT w.id FROM prc_process_work w WHERE w.stage='".StageCode::Screening->value."' AND w.document_version_id=?
                 AND w.input_revision=?",
             [$run->documentVersionId, $run->expectedAnalysisGeneration],
         );
@@ -336,23 +342,24 @@ final class AnalysisRepository
             );
             if ($isReuseOrAttached) {
                 $screeningWorkId = LedgerRow::one(
-                    "SELECT w.id FROM prc_process_work w WHERE w.stage='screening' AND w.document_version_id=?
+                    "SELECT w.id FROM prc_process_work w WHERE w.stage='".StageCode::Screening->value."' AND w.document_version_id=?
                      ORDER BY w.created_at DESC, w.id DESC LIMIT 1",
                     [$run->documentVersionId],
                 )?->string('id');
             }
         }
 
+        $workStateTerminal = WorkStateSql::TERMINAL;
         $unfinished = $screeningWorkId === null
             ? LedgerRow::all(
                 "SELECT w.id, w.state, w.reason_code, w.transition_seq FROM prc_process_work w
-                 WHERE w.state NOT IN ('succeeded','failed_item','cancelled','superseded')
+                 WHERE w.state NOT IN ({$workStateTerminal})
                    AND (w.analysis_run_id=? OR w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=?))",
                 [$runId->value, $runId->value],
             )
             : LedgerRow::all(
                 "SELECT w.id, w.state, w.reason_code, w.transition_seq FROM prc_process_work w
-                 WHERE w.state NOT IN ('succeeded','failed_item','cancelled','superseded')
+                 WHERE w.state NOT IN ({$workStateTerminal})
                    AND (w.id=? OR w.analysis_run_id=? OR w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=?))",
                 [$screeningWorkId, $runId->value, $runId->value],
             );
@@ -361,7 +368,7 @@ final class AnalysisRepository
         $cancelableBlockedWorks = [];
         $uncancelableBlockedReasons = [];
         foreach ($unfinished as $work) {
-            if ($work->string('state') !== 'blocked') {
+            if ($work->string('state') !== WorkState::Blocked->value) {
                 $hasInFlight = true;
 
                 continue;
@@ -390,10 +397,14 @@ final class AnalysisRepository
 
     private function hasUnresolvedProviderHistory(ProcessUuid $runId): bool
     {
+        $receiptOutcomeUnknown = ReceiptOutcome::Unknown->value;
+        $requestUnknown = ProviderRequestState::Unknown->value;
+        $requestSending = ProviderRequestState::Sending->value;
+
         return LedgerRow::one(
             "SELECT m.id FROM prc_analysis_llm_requests m JOIN llm_provider_calls c ON c.physical_call_id=m.physical_call_id
              JOIN llm_provider_requests q ON q.logical_request_id=c.logical_request_id
-             WHERE m.analysis_run_id=? AND (q.state IN ('sending','unknown') OR c.outcome='unknown') LIMIT 1",
+             WHERE m.analysis_run_id=? AND (q.state IN ('{$requestSending}','{$requestUnknown}') OR c.outcome='{$receiptOutcomeUnknown}') LIMIT 1",
             [$runId->value],
         ) !== null;
     }
@@ -401,15 +412,19 @@ final class AnalysisRepository
     private function hasUnfinishedAnalysisWork(ProcessUuid $runId, ?WorkId $screeningWorkId): bool
     {
         if ($screeningWorkId === null) {
+            $workStateTerminal = WorkStateSql::TERMINAL;
+
             return LedgerRow::one(
-                "SELECT w.id FROM prc_process_work w WHERE w.state NOT IN ('succeeded','failed_item','cancelled','superseded')
+                "SELECT w.id FROM prc_process_work w WHERE w.state NOT IN ({$workStateTerminal})
                  AND (w.analysis_run_id=? OR w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=?)) LIMIT 1",
                 [$runId->value, $runId->value],
             ) !== null;
         }
 
+        $workStateTerminal = WorkStateSql::TERMINAL;
+
         return LedgerRow::one(
-            "SELECT w.id FROM prc_process_work w WHERE w.state NOT IN ('succeeded','failed_item','cancelled','superseded')
+            "SELECT w.id FROM prc_process_work w WHERE w.state NOT IN ({$workStateTerminal})
              AND (w.id=? OR w.analysis_run_id=? OR w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=?)) LIMIT 1",
             [$screeningWorkId->value->value, $runId->value, $runId->value],
         ) !== null;
@@ -594,7 +609,7 @@ final class AnalysisRepository
             "SELECT count(*) AS count FROM prc_analysis_windows aw
              WHERE aw.run_id=? AND (aw.state<>'complete' OR (aw.id<>? AND EXISTS (
                  SELECT 1 FROM prc_process_work w
-                 WHERE w.analysis_window_id=aw.id AND w.stage='extraction' AND w.state<>'succeeded'
+                 WHERE w.analysis_window_id=aw.id AND w.stage='".StageCode::Extraction->value."' AND w.state<>'".WorkState::Succeeded->value."'
              )))",
             [$window->run->id->value, $window->id->value],
         );

@@ -6,11 +6,14 @@ namespace App\Services\Procurement\Extraction\Orchestration\Generation;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Llm\ProviderApiSurface;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
@@ -95,7 +98,7 @@ final readonly class GeminiAssetPreparation
         }
 
         $connection ??= $this->connections->for($llmContext);
-        $uploadCapabilities = $this->geminiCapabilities($llmContext, 'generateContent');
+        $uploadCapabilities = $this->geminiCapabilities($llmContext, ProviderApiSurface::GenerateContent->value);
         $assetRepo = $this->resolveAssetRepository();
 
         $sliceBytes = null;
@@ -132,7 +135,7 @@ final readonly class GeminiAssetPreparation
             providerKey: $llmContext->provider,
             capability: 'provider',
             origin: CanonicalOrigin::fromUrl($connection->origin)->value(),
-        ) ?? throw new OperationDenied('provider_target_missing');
+        ) ?? throw new OperationDenied(OperationDenialCode::ProviderTargetMissing->value);
         $period = $connection->periodId !== ''
             ? $connection->periodId
             : $this->finance->currentPeriod(account: $llmContext->account, currency: $connection->pricing->currency);
@@ -153,7 +156,7 @@ final readonly class GeminiAssetPreparation
         if ($existing !== null && $existing->state === 'PROCESSING') {
             $pollOrdinal = $this->mapping->filePollOrdinal($run->id, $lease->workId, $fileKey->hash);
             if ($pollOrdinal >= 10) {
-                throw new OperationDenied('file_asset_unavailable');
+                throw new OperationDenied(OperationDenialCode::FileAssetUnavailable->value);
             }
             $resource = 'files/'.basename($existing->uri);
             $replayIntent = $this->mapping->filePollReplayIntentId($run->id, $lease->workId, $fileKey->hash, $pollOrdinal);
@@ -174,7 +177,7 @@ final readonly class GeminiAssetPreparation
                 return $refreshed;
             }
 
-            throw new OperationDenied('provider_file_processing', retryAfterSeconds: 3);
+            throw new OperationDenied(OperationDenialCode::ProviderFileProcessing->value, retryAfterSeconds: 3);
         }
 
         if ($sliceBytes === null) {
@@ -210,10 +213,10 @@ final readonly class GeminiAssetPreparation
             return $stored;
         }
         if ($stored->state === 'PROCESSING') {
-            throw new OperationDenied('provider_file_processing', retryAfterSeconds: 3);
+            throw new OperationDenied(OperationDenialCode::ProviderFileProcessing->value, retryAfterSeconds: 3);
         }
 
-        throw new OperationDenied('file_asset_unavailable');
+        throw new OperationDenied(OperationDenialCode::FileAssetUnavailable->value);
     }
 
     private function executeAssetWire(
@@ -243,7 +246,7 @@ final readonly class GeminiAssetPreparation
                 throw new AnalysisSendDenied($executionResult);
             }
 
-            throw new OperationDenied('provider_send_not_sent', retryAfterSeconds: $receipt?->assessment->retryAfterSeconds);
+            throw new OperationDenied(OperationDenialCode::ProviderSendNotSent->value, retryAfterSeconds: $receipt?->assessment->retryAfterSeconds);
         }
 
         $asset = $this->coordinator->settleFileAssetOperation(
@@ -257,7 +260,7 @@ final readonly class GeminiAssetPreparation
             execution: $execution,
         );
         if (! $asset instanceof ProviderFileAsset) {
-            throw new OperationDenied('file_asset_unavailable');
+            throw new OperationDenied(OperationDenialCode::FileAssetUnavailable->value);
         }
 
         return $asset;
@@ -305,7 +308,7 @@ final readonly class GeminiAssetPreparation
             context: $llmContext,
             pricing: $pricing,
             consumerCorrelationId: $lease->workId->value->value,
-            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+            spendScopeKey: DocumentSpendScope::forVersion($run->documentVersionId)->value,
         );
     }
 

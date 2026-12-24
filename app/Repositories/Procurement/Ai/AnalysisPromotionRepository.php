@@ -8,6 +8,7 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\SelectPrimaryResult;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\Execution\PublicationStatus;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use Illuminate\Support\Facades\DB;
@@ -66,7 +67,7 @@ final readonly class AnalysisPromotionRepository
     public function lockPublishedEstimate(ProcessUuid $target, int $versionId): ?LedgerRow
     {
         return LedgerRow::one("SELECT encode(r.publication_digest,'hex') AS digest FROM prc_analysis_runs r
-            WHERE r.id=? AND r.document_version_id=? AND r.publication_status='published'
+            WHERE r.id=? AND r.document_version_id=? AND r.publication_status='".PublicationStatus::Published->value."'
             AND NOT EXISTS (SELECT FROM prc_region_runs b WHERE b.analysis_run_id=r.id AND b.parent_run_id<>r.id)
             AND EXISTS (SELECT 1 FROM prc_estimates e WHERE e.analysis_run_id=r.id) FOR UPDATE OF r", [$target->value, $versionId]);
     }

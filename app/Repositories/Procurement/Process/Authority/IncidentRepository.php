@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Enums\Procurement\Process\Governance\IncidentState;
 use App\Enums\Procurement\Process\Governance\OperatorCommandStatus;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
@@ -59,8 +60,8 @@ final readonly class IncidentRepository
         $row = LedgerRow::one(
             "INSERT INTO prc_process_incidents
                (id, fingerprint, scope_key, kind, state, first_seen_at, last_seen_at, occurrences, transition_seq, evidence, evidence_schema_version)
-             VALUES (?, decode(?, 'hex'), ?, ?, 'open', clock_timestamp(), clock_timestamp(), 1, 1, ?::jsonb, 1)
-             ON CONFLICT (fingerprint) WHERE state <> 'resolved'
+             VALUES (?, decode(?, 'hex'), ?, ?, '".IncidentState::Open->value."', clock_timestamp(), clock_timestamp(), 1, 1, ?::jsonb, 1)
+             ON CONFLICT (fingerprint) WHERE state <> '".IncidentState::Resolved->value."'
              DO UPDATE SET last_seen_at = clock_timestamp(), occurrences = prc_process_incidents.occurrences + 1
              RETURNING id, (xmax = 0) AS inserted",
             [$incidentId->value, $fingerprint->hex, $scopeKey, $kind, json_encode($evidence, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)],
@@ -73,7 +74,7 @@ final readonly class IncidentRepository
                 entityId: $id,
                 entitySeq: 1,
                 previousState: null,
-                newState: 'open',
+                newState: IncidentState::Open->value,
                 reasonCode: $kind,
                 actor: ActorKind::System,
             ));
@@ -109,17 +110,17 @@ final readonly class IncidentRepository
             return OperatorCommandStatus::NotFound;
         }
         $state = $row->string('state');
-        if ($state === 'resolved') {
+        if ($state === IncidentState::Resolved->value) {
             return OperatorCommandStatus::Terminal;
         }
-        if ($state === 'acknowledged') {
+        if ($state === IncidentState::Acknowledged->value) {
             return OperatorCommandStatus::Duplicate;
         }
         if ($row->int('transition_seq') !== $expectedTransitionSeq) {
             return OperatorCommandStatus::VersionConflict;
         }
         $changed = LedgerRow::one(
-            "UPDATE prc_process_incidents SET state = 'acknowledged', acknowledged_by = ?, transition_seq = transition_seq + 1
+            "UPDATE prc_process_incidents SET state = '".IncidentState::Acknowledged->value."', acknowledged_by = ?, transition_seq = transition_seq + 1
              WHERE id = ? RETURNING transition_seq",
             [$actorId, $incidentId->value],
         ) ?? throw new \LogicException('Incident row vanished under its own lock.');
@@ -128,8 +129,8 @@ final readonly class IncidentRepository
             projectionMessageId: $projectionMessageId,
             entityId: $incidentId,
             entitySeq: $changed->int('transition_seq'),
-            previousState: 'open',
-            newState: 'acknowledged',
+            previousState: IncidentState::Open->value,
+            newState: IncidentState::Acknowledged->value,
             reasonCode: 'manual_acknowledge',
             actor: ActorKind::Operator,
             actorId: $actorId,
@@ -147,7 +148,7 @@ final readonly class IncidentRepository
     ): bool {
         CallerTransaction::require('Incident resolve');
         $row = LedgerRow::one(
-            "SELECT id, state FROM prc_process_incidents WHERE fingerprint = decode(?, 'hex') AND state <> 'resolved' FOR UPDATE",
+            "SELECT id, state FROM prc_process_incidents WHERE fingerprint = decode(?, 'hex') AND state <> '".IncidentState::Resolved->value."' FOR UPDATE",
             [$fingerprint->hex],
         );
         if ($row === null) {
@@ -159,7 +160,7 @@ final readonly class IncidentRepository
 
         $changed = LedgerRow::one(
             "UPDATE prc_process_incidents
-             SET state = 'resolved', resolved_at = clock_timestamp(), transition_seq = transition_seq + 1
+             SET state = '".IncidentState::Resolved->value."', resolved_at = clock_timestamp(), transition_seq = transition_seq + 1
              WHERE id = ? RETURNING transition_seq",
             [$incidentId->value],
         ) ?? throw new \LogicException('Incident row vanished under its own lock.');
@@ -170,7 +171,7 @@ final readonly class IncidentRepository
             entityId: $incidentId,
             entitySeq: $changed->int('transition_seq'),
             previousState: $previousState,
-            newState: 'resolved',
+            newState: IncidentState::Resolved->value,
             reasonCode: $reasonCode,
             actor: ActorKind::System,
         ));

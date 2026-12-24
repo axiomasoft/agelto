@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Extraction\Orchestration\Generation;
 
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Enums\Llm\OperationDenialCode;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\Screening\PdfPageSlicer;
 use App\Support\Database\TransactionGuard;
@@ -65,7 +66,7 @@ final readonly class GenerationSourceFiles
                 $encodedSize = 4 * intdiv($sliceSize + 2, 3);
                 $required = $sliceSize + 4 * $encodedSize + 32 * 1024 * 1024;
                 if ($required > $memoryLimit - memory_get_usage(true)) {
-                    throw new OperationDenied('inline_pdf_memory_limit');
+                    throw new OperationDenied(OperationDenialCode::InlinePdfMemoryLimit->value);
                 }
             }
             $sliceBytes = $this->readBoundedFileBytes($slicedPath, InlineFileAttachment::MAX_DECODED_BYTES, $execution);

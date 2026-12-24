@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
+use App\Enums\Procurement\Ai\Evaluation\EvalCiStatus;
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Procurement\Ai\EvalResult;
 use App\Models\Procurement\Ai\EvalRun;
@@ -29,7 +30,7 @@ final readonly class EvalRunReadRepository
     {
         return EvalRun::query()
             ->where('provider', '!=', 'dry-run')
-            ->whereNotIn('ci_status', ['dry_run', 'insufficient_data', 'queued', 'running'])
+            ->whereNotIn('ci_status', [EvalCiStatus::DryRun->value, EvalCiStatus::InsufficientData->value, EvalCiStatus::Queued->value, EvalCiStatus::Running->value])
             ->whereNotNull('finished_at')
             ->whereNotNull('metrics')
             ->whereRaw("metrics->>'run_fingerprint' = ?", [$fingerprint])
@@ -45,7 +46,7 @@ final readonly class EvalRunReadRepository
         $query = EvalRun::query()
             ->where('provider', '!=', 'dry-run')
             ->whereNull('finished_at')
-            ->whereNotIn('ci_status', ['dry_run', 'insufficient_data', 'queued'])
+            ->whereNotIn('ci_status', [EvalCiStatus::DryRun->value, EvalCiStatus::InsufficientData->value, EvalCiStatus::Queued->value])
             ->whereNotNull('metrics')
             ->whereRaw("metrics->>'run_fingerprint' = ?", [$fingerprint])
             ->whereRaw("metrics->>'canonical_eval_run_id' IS NULL")
@@ -68,7 +69,7 @@ final readonly class EvalRunReadRepository
             ->where('dataset_version', $datasetVersion)
             ->where('provider', '!=', 'dry-run')
             ->where('model', '!=', 'dry-run')
-            ->where('ci_status', 'pass')
+            ->where('ci_status', EvalCiStatus::Pass->value)
             ->whereNotNull('finished_at')
             ->whereNotNull('metrics')
             ->whereRaw("COALESCE((metrics->>'is_dry_run')::boolean, false) = false")

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement\Analyzers\Estimate;
 
 use App\Console\Support\EstimateCommandOptions;
+use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Repositories\Procurement\Ai\FixtureStoreRepository;
 use App\Services\Procurement\Fixture\GoldExampleImporter;
@@ -101,7 +102,7 @@ final class GoldImportCommand extends Command
             $goldPath = "{$goldDir}/{$fixture->code}.gold.json";
 
             if (is_file($goldPath)) {
-                $outcome = $this->importer->import($version, $fixture, 'extraction', $goldPath, isScreening: false);
+                $outcome = $this->importer->import($version, $fixture, AnalysisStep::Extraction->value, $goldPath, isScreening: false);
 
                 if ($outcome->isRejected()) {
                     $this->error("{$outcome->code}: {$outcome->reason}");
@@ -114,7 +115,7 @@ final class GoldImportCommand extends Command
             $screeningPath = "{$goldDir}/{$fixture->code}.screening.json";
 
             if (is_file($screeningPath)) {
-                $outcome = $this->importer->import($version, $fixture, 'screening', $screeningPath, isScreening: true);
+                $outcome = $this->importer->import($version, $fixture, AnalysisStep::Screening->value, $screeningPath, isScreening: true);
 
                 if ($outcome->isRejected()) {
                     $this->error("{$outcome->code}: {$outcome->reason}");

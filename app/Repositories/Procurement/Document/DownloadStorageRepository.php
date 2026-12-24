@@ -12,6 +12,9 @@ use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\StoragePhase;
+use App\Enums\Procurement\Network\CallerOwnerType;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Exceptions\Procurement\Process\LeaseLost;
@@ -49,9 +52,9 @@ final readonly class DownloadStorageRepository
             return $this->transactions->run(function () use ($snapshot, $lease, $reservations, $domain, $tmp): DownloadReservations|StageBlocked {
                 $prefix = $this->authority->lockPrefix($snapshot, false, storageDomains: [$domain, $tmp]);
                 if ($prefix instanceof PrefixFailure || ! $prefix->intentActive
-                    || $prefix->work->string('state') !== 'running' || $prefix->work->bool('lease_expired')
+                    || $prefix->work->string('state') !== WorkState::Running->value || $prefix->work->bool('lease_expired')
                     || $prefix->work->int('generation') !== $lease->generation || $prefix->work->nullableString('owner_token') !== $lease->token->value
-                    || ! $this->authority->exactMembership($snapshot, $prefix, 'running')
+                    || ! $this->authority->exactMembership($snapshot, $prefix, AdmissionGroupState::Running->value)
                     || $prefix->group?->nullableString('attempt_id') !== $lease->attemptId->value
                     || $this->subjects->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
                     throw new LeaseLost('Download storage reservation lost its execution fence.');
@@ -84,10 +87,12 @@ final readonly class DownloadStorageRepository
             return 0;
         }
 
+        $callerOwnerTypeProcessAttempt = CallerOwnerType::ProcessAttempt->value;
+
         return LedgerRow::one("SELECT count(DISTINCT a.physical_attempt_id) AS sends
             FROM {$attemptsTable} a
             JOIN {$operationsTable} o ON o.id=a.operation_id AND o.tenant_key=a.tenant_key
-            WHERE a.tenant_key=? AND ((o.owner_type='process_attempt' AND o.owner_id=? AND o.owner_generation=?) OR o.parent_attempt_id=?)",
+            WHERE a.tenant_key=? AND ((o.owner_type='{$callerOwnerTypeProcessAttempt}' AND o.owner_id=? AND o.owner_generation=?) OR o.parent_attempt_id=?)",
             [TenantKey::SYSTEM, $lease->attemptId->value, $lease->generation, $lease->attemptId->value])?->int('sends') ?? 0;
     }
 

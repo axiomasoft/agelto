@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement;
 
 use App\Enums\Cleanup\CleanupHandlerKey;
+use App\Enums\Cleanup\CleanupHandlerStatus;
 use App\Services\Cleanup\CleanupPipeline;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -36,6 +37,6 @@ final class DocumentRepresentationGcCommand extends Command
         $stats = $nonEstimates ? "bytes={$result->bytes} evicted={$result->deleted}" : "archived={$result->archived}";
         $this->line(($apply ? 'apply' : 'dry-run')." eligible={$result->eligible} {$stats} failed={$result->failed}");
 
-        return $result->status() === 'success' ? self::SUCCESS : self::FAILURE;
+        return $result->handlerStatus() === CleanupHandlerStatus::Success ? self::SUCCESS : self::FAILURE;
     }
 }

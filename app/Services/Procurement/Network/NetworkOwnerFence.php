@@ -16,7 +16,10 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Network\DemandPurpose;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
+use App\Enums\Procurement\Network\OutboundOperationState;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Repositories\Procurement\Network\OwnerFenceRepository;
@@ -73,11 +76,11 @@ final readonly class NetworkOwnerFence
                 return new TransportBlocked(NetworkBlockedReason::ConfigurationHold);
             }
             $work = $prefix->work;
-            if ($work->string('state') !== 'running' || $work->int('generation') !== $owner->generation
+            if ($work->string('state') !== WorkState::Running->value || $work->int('generation') !== $owner->generation
                 || $work->nullableString('owner_token') !== $owner->token->value || $work->bool('lease_expired')
                 || $snapshot->inputHash->hex !== $owner->inputHash->hex || $snapshot->inputRevision !== $owner->inputRevision
                 || $snapshot->handler->stage !== $owner->stage || ! $prefix->intentActive
-                || ! $this->authority->exactMembership($snapshot, $prefix, 'running')
+                || ! $this->authority->exactMembership($snapshot, $prefix, AdmissionGroupState::Running->value)
                 || $prefix->group?->nullableString('attempt_id') !== $owner->attemptId->value
                 || $this->subjects->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
                 return new TransportBlocked(NetworkBlockedReason::OwnerLost);
@@ -118,13 +121,13 @@ final readonly class NetworkOwnerFence
             }
         }
         $operation = $this->records->lockOperation($owner);
-        if ($operation === null || $controls === [] || ! $operation->bool('live') || $operation->string('state') !== 'open'
+        if ($operation === null || $controls === [] || ! $operation->bool('live') || $operation->string('state') !== OutboundOperationState::Open->value
             || $operation->int('generation') !== $owner->generation || $operation->string('owner_token') !== $owner->ownerToken->value
             || $operation->string('kind') !== $owner->kind->value || $operation->nullableString('parent_attempt_id') !== $parentId) {
             return new TransportBlocked(NetworkBlockedReason::OwnerLost);
         }
         foreach ($controls as $control) {
-            if ($control->string('desired_mode') !== 'enabled') {
+            if ($control->string('desired_mode') !== ControlMode::Enabled->value) {
                 return new TransportBlocked(NetworkBlockedReason::Paused);
             }
         }

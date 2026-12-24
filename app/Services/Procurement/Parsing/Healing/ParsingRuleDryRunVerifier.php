@@ -10,6 +10,7 @@ use App\Dto\Procurement\Parsing\Rules\StageParsingRules;
 use App\Dto\Procurement\Parsing\Validation\DryRunSampleReport;
 use App\Dto\Procurement\Parsing\Validation\DryRunVerificationReport;
 use App\Enums\Procurement\Parsing\ParsingFormat;
+use App\Enums\Procurement\Platform\CardTab;
 use App\Services\Procurement\Platform\Contracts\DocumentListExtractor;
 use App\Services\Procurement\Platform\Contracts\DomExtractor;
 use App\Services\Procurement\Platform\Contracts\EventTableExtractor;
@@ -374,8 +375,8 @@ final class ParsingRuleDryRunVerifier
             $extracted = $this->jsonExtractor->extractDetail($decoded, $ruleSet->jsonDetail);
             $nonEmptyFields = array_filter($extracted['fields'], static fn (mixed $v): bool => $v !== null && $v !== '');
             $extractedCount = match ($part) {
-                'documents' => count($extracted['documents']),
-                'event-journal', 'events' => count($extracted['events']),
+                CardTab::Documents->value => count($extracted['documents']),
+                CardTab::EventJournal->value, 'events' => count($extracted['events']),
                 default => count($nonEmptyFields) + count($extracted['documents']) + count($extracted['events']),
             };
 
@@ -400,15 +401,15 @@ final class ParsingRuleDryRunVerifier
         $xpath = $this->domExtractor->loadHtml($sample['body']);
         $extractedCount = 0;
 
-        if ($part === 'documents') {
+        if ($part === CardTab::Documents->value) {
             if ($ruleSet->documents !== null) {
                 $extractedCount = count($this->documentListExtractor->extract($xpath, $ruleSet->documents));
             }
-        } elseif ($part === 'event-journal' || $part === 'events') {
+        } elseif ($part === CardTab::EventJournal->value || $part === 'events') {
             if ($ruleSet->eventJournal !== null) {
                 $extractedCount = count($this->eventTableExtractor->extract($xpath, $ruleSet->eventJournal));
             }
-        } elseif ($part === 'common-info' || $part === 'dom') {
+        } elseif ($part === CardTab::CommonInfo->value || $part === 'dom') {
             if ($ruleSet->dom !== null) {
                 $extractedCount = count($this->domExtractor->extractKeyValuePairs($xpath, $ruleSet->dom));
             }

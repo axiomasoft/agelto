@@ -17,6 +17,7 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
@@ -165,7 +166,7 @@ final readonly class DirectBatchProcessWake
             return true;
         }
 
-        if ($state === WorkState::Blocked->value && $reasonCode === 'provider_result_unknown') {
+        if ($state === WorkState::Blocked->value && $reasonCode === BlockedReason::ProviderResultUnknown->value) {
             return $this->work->scheduleProviderRecovery($workId);
         }
 

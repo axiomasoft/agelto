@@ -9,6 +9,8 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
+use Proxyma\Domain\Health\CircuitState;
+use Proxyma\Domain\Health\HealthScope;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\PackageSchema;
 
@@ -23,47 +25,47 @@ final readonly class OutboundAttemptRepository
         }
 
         $deadlines = [];
-        $targetDeadline = DB::table($tables['target_health'])
+        $targetDeadline = DB::table($tables[HealthScope::Target->value])
             ->where('tenant_key', TenantKey::SYSTEM)
             ->where('target_id', $targetId)
-            ->whereRaw("((state = 'open' AND open_until > clock_timestamp()) OR (state = 'half_open' AND probe_until > clock_timestamp()))")
-            ->selectRaw("MIN(CASE WHEN state = 'open' THEN open_until ELSE probe_until END) AS retry_at")
+            ->whereRaw("((state = '".CircuitState::Open->value."' AND open_until > clock_timestamp()) OR (state = '".CircuitState::HalfOpen->value."' AND probe_until > clock_timestamp()))")
+            ->selectRaw("MIN(CASE WHEN state = '".CircuitState::Open->value."' THEN open_until ELSE probe_until END) AS retry_at")
             ->value('retry_at');
         if (is_string($targetDeadline)) {
             $deadlines[] = new \DateTimeImmutable($targetDeadline);
         }
 
-        $routeTargetDeadline = DB::table($tables['route_target_health'])
+        $routeTargetDeadline = DB::table($tables[HealthScope::RouteTarget->value])
             ->where('tenant_key', TenantKey::SYSTEM)
             ->where('target_id', $targetId)
-            ->whereRaw("((state = 'open' AND open_until > clock_timestamp()) OR (state = 'half_open' AND probe_until > clock_timestamp()))")
-            ->selectRaw("MIN(CASE WHEN state = 'open' THEN open_until ELSE probe_until END) AS retry_at")
+            ->whereRaw("((state = '".CircuitState::Open->value."' AND open_until > clock_timestamp()) OR (state = '".CircuitState::HalfOpen->value."' AND probe_until > clock_timestamp()))")
+            ->selectRaw("MIN(CASE WHEN state = '".CircuitState::Open->value."' THEN open_until ELSE probe_until END) AS retry_at")
             ->value('retry_at');
         if (is_string($routeTargetDeadline)) {
             $deadlines[] = new \DateTimeImmutable($routeTargetDeadline);
         }
 
-        $routeDeadline = DB::table($tables['route_health'].' as rh')
-            ->join($tables['route_target_health'].' as rth', static function (JoinClause $join): void {
+        $routeDeadline = DB::table($tables[HealthScope::Route->value].' as rh')
+            ->join($tables[HealthScope::RouteTarget->value].' as rth', static function (JoinClause $join): void {
                 $join->on('rth.route_id', '=', 'rh.route_id')->on('rth.tenant_key', '=', 'rh.tenant_key');
             })
             ->where('rh.tenant_key', TenantKey::SYSTEM)
             ->where('rth.target_id', $targetId)
-            ->whereRaw("((rh.state = 'open' AND rh.open_until > clock_timestamp()) OR (rh.state = 'half_open' AND rh.probe_until > clock_timestamp()))")
-            ->selectRaw("MIN(CASE WHEN rh.state = 'open' THEN rh.open_until ELSE rh.probe_until END) AS retry_at")
+            ->whereRaw("((rh.state = '".CircuitState::Open->value."' AND rh.open_until > clock_timestamp()) OR (rh.state = '".CircuitState::HalfOpen->value."' AND rh.probe_until > clock_timestamp()))")
+            ->selectRaw("MIN(CASE WHEN rh.state = '".CircuitState::Open->value."' THEN rh.open_until ELSE rh.probe_until END) AS retry_at")
             ->value('retry_at');
         if (is_string($routeDeadline)) {
             $deadlines[] = new \DateTimeImmutable($routeDeadline);
         }
 
-        $profileDeadline = DB::table($tables['profile_health'].' as ph')
+        $profileDeadline = DB::table($tables[HealthScope::Profile->value].' as ph')
             ->join($tables['operations'].' as o', static function (JoinClause $join): void {
                 $join->on('o.profile_id', '=', 'ph.profile_id')->on('o.tenant_key', '=', 'ph.tenant_key');
             })
             ->where('o.tenant_key', TenantKey::SYSTEM)
             ->where('o.id', $plan->physicalRequestId->value)
-            ->whereRaw("((ph.state = 'open' AND ph.open_until > clock_timestamp()) OR (ph.state = 'half_open' AND ph.probe_until > clock_timestamp()))")
-            ->selectRaw("MIN(CASE WHEN ph.state = 'open' THEN ph.open_until ELSE ph.probe_until END) AS retry_at")
+            ->whereRaw("((ph.state = '".CircuitState::Open->value."' AND ph.open_until > clock_timestamp()) OR (ph.state = '".CircuitState::HalfOpen->value."' AND ph.probe_until > clock_timestamp()))")
+            ->selectRaw("MIN(CASE WHEN ph.state = '".CircuitState::Open->value."' THEN ph.open_until ELSE ph.probe_until END) AS retry_at")
             ->value('retry_at');
         if (is_string($profileDeadline)) {
             $deadlines[] = new \DateTimeImmutable($profileDeadline);

@@ -9,6 +9,8 @@ use App\Models\Ops\Event;
 use App\Models\Ops\Incident;
 use App\Models\Ops\Recipient;
 use App\Services\Ops\Data\Channel;
+use App\Services\Ops\Data\DeliveryState;
+use App\Services\Ops\Data\IncidentEventType;
 use App\Services\Ops\Data\Mode;
 use App\Services\Ops\Data\Policy;
 use Illuminate\Database\Query\Builder;
@@ -33,17 +35,17 @@ final class PlanOpsDeliveries
         if (! $policy->telegramEnabled) {
             $targets->where('channel', '!=', Channel::Telegram->value);
         }
-        if ($event->event_type === 'resolved') {
+        if ($event->event_type === IncidentEventType::Resolved->value) {
             $previous = Delivery::query()->whereIn('event_id', Event::query()
-                ->select('id')->where('incident_id', $incident->id)->whereIn('event_type', ['opened', 'escalated']));
-            (clone $previous)->whereIn('state', ['pending', 'retry_wait'])->update([
-                'state' => 'cancelled',
+                ->select('id')->where('incident_id', $incident->id)->whereIn('event_type', [IncidentEventType::Opened->value, IncidentEventType::Escalated->value]));
+            (clone $previous)->whereIn('state', [DeliveryState::Pending->value, DeliveryState::RetryWait->value])->update([
+                'state' => DeliveryState::Cancelled->value,
                 'receipt' => DB::raw(<<<'SQL'
                     coalesce(receipt, '{}'::jsonb) || '{"outcome":"suppressed","reason":"already_resolved"}'::jsonb
                     SQL),
             ]);
             // An in-flight alert may still be accepted. The sender waits for it and rechecks the receipt.
-            $targets->whereIn('id', $previous->select('recipient_id')->whereIn('state', ['accepted', 'sending']));
+            $targets->whereIn('id', $previous->select('recipient_id')->whereIn('state', [DeliveryState::Accepted->value, DeliveryState::Sending->value]));
         }
 
         if ($policy->mode !== Mode::Live) {

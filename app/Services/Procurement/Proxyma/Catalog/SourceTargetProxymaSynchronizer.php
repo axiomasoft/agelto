@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Proxyma\Catalog;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Proxy\SourceTargetRepository;
 use App\Repositories\Procurement\Proxy\TransactionalCatalogRepository;
@@ -241,11 +242,11 @@ final readonly class SourceTargetProxymaSynchronizer
         }
 
         $desired = [];
-        $isLocalProvider = $source->string('capability') === 'provider'
+        $isLocalProvider = $source->string('capability') === SourceCapability::Provider->value
             && ProxymaBudgetGuard::isLocalHost($origin->host);
         $egressPolicy = $policy['egress_origin_budget'] ?? $policy['route_origin_budget']
             ?? ($isLocalProvider ? ($policy['origin_budget'] ?? null) : null)
-            ?? ($source->string('capability') === 'provider' ? config('outbound.egress_origin_budget') : null);
+            ?? ($source->string('capability') === SourceCapability::Provider->value ? config('outbound.egress_origin_budget') : null);
         $originBudget = self::constraintFromArray($origin->budgetScopeKey(), $policy['origin_budget'] ?? null);
         if ($originBudget !== null) {
             $desired[$originBudget->scopeKey] = $originBudget;

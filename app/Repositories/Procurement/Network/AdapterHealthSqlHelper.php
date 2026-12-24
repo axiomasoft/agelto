@@ -15,12 +15,21 @@ use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\BrowseHub\TaskKind;
+use App\Enums\Procurement\Network\AdapterHealthState;
+use App\Enums\Procurement\Network\AdapterObservationKind;
 use App\Enums\Procurement\Network\AdapterValidationOwnerKind;
+use App\Enums\Procurement\Network\AdapterVerdict;
+use App\Enums\Procurement\Network\CallerOwnerType;
 use App\Enums\Procurement\Network\DemandPurpose;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
+use App\Enums\Procurement\Network\OutboundOperationState;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Repositories\Procurement\BrowseHub\TaskStatusSql;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Proxyma\Caller\CallerSendFacts;
 use BrowseHub\Database\SchemaTables;
+use BrowseHub\Domain\Enums\TaskStatus;
 use ControLlm\Application\Schema\CanonicalJson;
 use Illuminate\Support\Facades\DB;
 
@@ -43,7 +52,7 @@ final readonly class AdapterHealthSqlHelper
     {
         return $token === null ? null : LedgerRow::one(
             "SELECT id FROM prc_outbound_operations
-             WHERE adapter_health_id = ? AND adapter_health_epoch = ? AND owner_token = ? AND state = 'open'
+             WHERE adapter_health_id = ? AND adapter_health_epoch = ? AND owner_token = ? AND state = '".OutboundOperationState::Open->value."'
                  AND lease_until > clock_timestamp() AND deadline_at > clock_timestamp() LIMIT 1",
             [$healthId, $epoch, $token],
         );
@@ -51,16 +60,21 @@ final readonly class AdapterHealthSqlHelper
 
     public static function countAcceptedObservations(string $projectionKey): int
     {
+        $verdictHandlerFault = AdapterVerdict::HandlerFault->value;
+        $verdictContractFailure = AdapterVerdict::ContractFailure->value;
+        $validationObservation = AdapterObservationKind::AdapterValidation->value;
+        $validationObservationReset = AdapterObservationKind::AdapterValidationReset->value;
+        $verdictAccepted = AdapterVerdict::Accepted->value;
         $accepted = LedgerRow::one(
             "SELECT count(*)::bigint AS n
              FROM prc_observations o JOIN prc_observation_applications a ON a.observation_id = o.observation_id
-             WHERE a.projection_key = ? AND NOT o.stale AND o.kind = 'adapter_validation'
-                 AND o.details->>'verdict' = 'accepted'
+             WHERE a.projection_key = ? AND NOT o.stale AND o.kind = '{$validationObservation}'
+                 AND o.details->>'verdict' = '{$verdictAccepted}'
                  AND (o.details->>'applied_state_version')::bigint > COALESCE((
                      SELECT max((r.details->>'applied_state_version')::bigint)
                      FROM prc_observations r JOIN prc_observation_applications ra ON ra.observation_id = r.observation_id
-                     WHERE ra.projection_key = ? AND NOT r.stale AND (r.kind = 'adapter_validation_reset'
-                         OR (r.kind = 'adapter_validation' AND r.details->>'verdict' IN ('contract_failure', 'handler_fault')))
+                     WHERE ra.projection_key = ? AND NOT r.stale AND (r.kind = '{$validationObservationReset}'
+                         OR (r.kind = '{$validationObservation}' AND r.details->>'verdict' IN ('{$verdictContractFailure}', '{$verdictHandlerFault}')))
                  ), 0)",
             [$projectionKey, $projectionKey],
         );
@@ -72,7 +86,7 @@ final readonly class AdapterHealthSqlHelper
     {
         $active = LedgerRow::one(
             "SELECT count(*)::bigint AS n FROM prc_outbound_operations
-             WHERE adapter_health_id = ? AND adapter_health_epoch = ? AND id <> ? AND state = 'open'
+             WHERE adapter_health_id = ? AND adapter_health_epoch = ? AND id <> ? AND state = '".OutboundOperationState::Open->value."'
                  AND lease_until > clock_timestamp() AND deadline_at > clock_timestamp()",
             [$healthId, $epoch, $excludeOwnerId],
         );
@@ -80,7 +94,7 @@ final readonly class AdapterHealthSqlHelper
             "SELECT count(*)::bigint AS n FROM prc_process_attempts a
              JOIN prc_process_work w ON w.id = a.work_id AND w.generation = a.generation
              WHERE a.adapter_health_id = ? AND a.adapter_health_epoch = ? AND a.id <> ?
-                 AND a.finished_at IS NULL AND w.state = 'running' AND w.lease_until > clock_timestamp()",
+                 AND a.finished_at IS NULL AND w.state = '".WorkState::Running->value."' AND w.lease_until > clock_timestamp()",
             [$healthId, $epoch, $excludeOwnerId],
         );
 
@@ -101,7 +115,7 @@ final readonly class AdapterHealthSqlHelper
             )
             : DB::update(
                 "UPDATE prc_outbound_operations SET adapter_health_id = ?, adapter_health_epoch = ?
-                 WHERE id = ? AND generation = ? AND owner_token = ? AND state = 'open'
+                 WHERE id = ? AND generation = ? AND owner_token = ? AND state = '".OutboundOperationState::Open->value."'
                      AND lease_until > clock_timestamp() AND deadline_at > clock_timestamp()",
                 [$healthId, $epoch, $context->lease()->id->value, $context->lease()->generation, $context->lease()->ownerToken->value],
             );
@@ -147,8 +161,8 @@ final readonly class AdapterHealthSqlHelper
         return $current === null || $owner instanceof TransportBlocked
             || ! $owner->ownsValidation($claim)
             || $owner->adapterHealthId?->value !== $claim->healthId->value || $owner->adapterHealthEpoch !== $claim->epoch
-            || $row->int('health_epoch') !== $claim->epoch || $row->string('state') === 'held'
-            || (! $claim->canary && in_array($row->string('state'), ['validating', 'suspect'], true))
+            || $row->int('health_epoch') !== $claim->epoch || $row->string('state') === AdapterHealthState::Held->value
+            || (! $claim->canary && in_array($row->string('state'), [AdapterHealthState::Validating->value, AdapterHealthState::Suspect->value], true))
             || ($claim->canary && (! $context instanceof OutboundExecutionContext || $row->nullableString('probe_token') !== $context->lease()->ownerToken->value
                 || new \DateTimeImmutable($row->string('probe_until')) <= $now));
     }
@@ -162,7 +176,7 @@ final readonly class AdapterHealthSqlHelper
         if ($requests === []) {
             throw new \LogicException('Full validation requires real physical response provenance.');
         }
-        $ownerType = $claim->ownerKind === AdapterValidationOwnerKind::WorkAttempt ? 'process_attempt' : 'outbound_operation';
+        $ownerType = $claim->ownerKind === AdapterValidationOwnerKind::WorkAttempt ? CallerOwnerType::ProcessAttempt->value : CallerOwnerType::OutboundOperation->value;
         foreach ($requests as $id) {
             if (! CallerSendFacts::completed($id->value, $ownerType, $claim->ownerId->value, $context->lease()->generation)
                 && ! self::completedDesktopListingTask($id->value, $ownerType, $claim->ownerId->value)) {
@@ -174,17 +188,21 @@ final readonly class AdapterHealthSqlHelper
     private static function completedDesktopListingTask(string $taskId, string $ownerType, string $ownerId): bool
     {
         $tasksTable = SchemaTables::table('tasks');
-        $completedClause = "((t.status IN ('uploaded', 'consumed') AND (l.uploaded_blob_id IS NOT NULL OR t.artifact_ref IS NOT NULL) AND t.artifact_sha256 IS NOT NULL AND t.artifact_size_bytes > 0)
-            OR (t.status = 'failed' AND t.transport_tier IS NOT NULL AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')))";
+        $taskFailed = TaskStatus::Failed->value;
+        $taskConsumed = TaskStatus::Consumed->value;
+        $taskUploaded = TaskStatus::Uploaded->value;
+        $taskStatusObsoleteErrors = TaskStatusSql::OBSOLETE_ERRORS;
+        $completedClause = "((t.status IN ('{$taskUploaded}', '{$taskConsumed}') AND (l.uploaded_blob_id IS NOT NULL OR t.artifact_ref IS NOT NULL) AND t.artifact_sha256 IS NOT NULL AND t.artifact_size_bytes > 0)
+            OR (t.status = '{$taskFailed}' AND t.transport_tier IS NOT NULL AND COALESCE(t.error_code, '') NOT IN ({$taskStatusObsoleteErrors})))";
 
-        if ($ownerType === 'process_attempt') {
+        if ($ownerType === CallerOwnerType::ProcessAttempt->value) {
             return LedgerRow::one(
                 "SELECT 1 AS ok
                  FROM {$tasksTable} t
                  JOIN prc_browsehub_task_links l ON l.task_id = t.id
                  JOIN prc_process_attempts a ON a.work_id = l.work_id
                  WHERE t.id = ?
-                   AND l.task_kind IN ('listing_csv', 'detail_part')
+                   AND l.task_kind IN ('".TaskKind::ListingCsv->value."', '".TaskKind::DetailPart->value."')
                    AND {$completedClause}
                    AND t.created_at <= COALESCE(a.finished_at, clock_timestamp())
                    AND a.id = ?",
@@ -192,7 +210,7 @@ final readonly class AdapterHealthSqlHelper
             ) !== null;
         }
 
-        if ($ownerType === 'outbound_operation') {
+        if ($ownerType === CallerOwnerType::OutboundOperation->value) {
             return LedgerRow::one(
                 "SELECT 1 AS ok
                  FROM {$tasksTable} t
@@ -200,7 +218,7 @@ final readonly class AdapterHealthSqlHelper
                  JOIN prc_process_attempts a ON a.work_id = l.work_id
                  JOIN prc_outbound_operations o ON o.parent_attempt_id = a.id
                  WHERE t.id = ?
-                   AND l.task_kind IN ('listing_csv', 'detail_part')
+                   AND l.task_kind IN ('".TaskKind::ListingCsv->value."', '".TaskKind::DetailPart->value."')
                    AND {$completedClause}
                    AND t.created_at <= COALESCE(a.finished_at, clock_timestamp())
                    AND o.id = ?",
@@ -243,7 +261,7 @@ final readonly class AdapterHealthSqlHelper
         $inserted = DB::insert(
             "INSERT INTO prc_observations (observation_id, request_id, kind, reason_code, input_hash,
                 generation, epochs, epochs_schema_version, stale, details, details_schema_version, occurred_at)
-             VALUES (?, ?, 'adapter_validation', ?, decode(?, 'hex'), ?, ?::jsonb, 1, ?, ?::jsonb, 1, ?)
+             VALUES (?, ?, '".AdapterObservationKind::AdapterValidation->value."', ?, decode(?, 'hex'), ?, ?::jsonb, 1, ?, ?::jsonb, 1, ?)
              ON CONFLICT (observation_id) DO NOTHING",
             [$claim->ownerId->value, $requests[$lastKey]->value,
                 $inspection->checkCode, $input->hex, $context->lease()->generation, json_encode([$key => $claim->epoch], JSON_THROW_ON_ERROR),
@@ -264,16 +282,19 @@ final readonly class AdapterHealthSqlHelper
 
     public static function countContractFailureInputs(string $key, ?string $signatureHex, int $windowSeconds): int
     {
+        $validationObservationReset = AdapterObservationKind::AdapterValidationReset->value;
+        $verdictContractFailure = AdapterVerdict::ContractFailure->value;
+        $validationObservation = AdapterObservationKind::AdapterValidation->value;
         $evidence = LedgerRow::one(
             "SELECT count(DISTINCT o.input_hash)::bigint AS n
              FROM prc_observations o JOIN prc_observation_applications a ON a.observation_id = o.observation_id
-             WHERE a.projection_key = ? AND NOT o.stale AND o.kind = 'adapter_validation'
-                 AND o.details->>'verdict' = 'contract_failure' AND o.details->>'signature_hash' = ?
+             WHERE a.projection_key = ? AND NOT o.stale AND o.kind = '{$validationObservation}'
+                 AND o.details->>'verdict' = '{$verdictContractFailure}' AND o.details->>'signature_hash' = ?
                  AND o.occurred_at >= clock_timestamp() - make_interval(secs => ?)
                  AND (o.details->>'applied_state_version')::bigint > COALESCE((
                      SELECT max((r.details->>'applied_state_version')::bigint) FROM prc_observations r
                      JOIN prc_observation_applications ra ON ra.observation_id = r.observation_id
-                     WHERE ra.projection_key = ? AND NOT r.stale AND r.kind = 'adapter_validation_reset'), 0)",
+                     WHERE ra.projection_key = ? AND NOT r.stale AND r.kind = '{$validationObservationReset}'), 0)",
             [$key, $signatureHex, $windowSeconds, $key],
         );
 
@@ -292,11 +313,13 @@ final readonly class AdapterHealthSqlHelper
         bool $held,
         \DateTimeImmutable $now,
     ): int {
+        $workRunning = WorkState::Running->value;
+        $operationOpen = OutboundOperationState::Open->value;
         $ownerSql = $context instanceof ExecutionContext
-            ? "SELECT 1 FROM prc_process_work WHERE id = ? AND generation = ? AND owner_token = ? AND state = 'running' AND lease_until > clock_timestamp()"
-            : "SELECT 1 FROM prc_outbound_operations o WHERE o.id = ? AND o.generation = ? AND o.owner_token = ? AND o.state = 'open' AND o.lease_until > clock_timestamp() AND o.deadline_at > clock_timestamp()
+            ? "SELECT 1 FROM prc_process_work WHERE id = ? AND generation = ? AND owner_token = ? AND state = '".WorkState::Running->value."' AND lease_until > clock_timestamp()"
+            : "SELECT 1 FROM prc_outbound_operations o WHERE o.id = ? AND o.generation = ? AND o.owner_token = ? AND o.state = '{$operationOpen}' AND o.lease_until > clock_timestamp() AND o.deadline_at > clock_timestamp()
                 AND (o.parent_attempt_id IS NULL OR EXISTS (SELECT 1 FROM prc_process_attempts a JOIN prc_process_work w ON w.id=a.work_id AND w.generation=a.generation
-                    WHERE a.id=o.parent_attempt_id AND a.finished_at IS NULL AND w.state='running' AND w.lease_until > clock_timestamp()))";
+                    WHERE a.id=o.parent_attempt_id AND a.finished_at IS NULL AND w.state='{$workRunning}' AND w.lease_until > clock_timestamp()))";
         $ownerParameters = $context instanceof ExecutionContext
             ? [$context->lease()->workId->value->value, $context->lease()->generation, $context->lease()->token->value]
             : [$context->lease()->id->value, $context->lease()->generation, $context->lease()->ownerToken->value];
@@ -323,7 +346,7 @@ final readonly class AdapterHealthSqlHelper
             "SELECT observation_id FROM prc_observations o
              JOIN prc_observation_applications a USING (observation_id)
              WHERE o.observation_id = ? AND a.projection_key = ? AND NOT o.stale
-                 AND o.kind = 'adapter_validation' AND o.details->>'verdict' = ?
+                 AND o.kind = '".AdapterObservationKind::AdapterValidation->value."' AND o.details->>'verdict' = ?
                  AND o.details->'contract' = ?::jsonb AND o.input_hash = decode(?, 'hex')
                  AND o.epochs->>? = ? AND o.details->'request_ids' = ?::jsonb AND o.details->>'owner_kind' = ?",
             [$receipt->observationId->value, 'prc_adapter_health:'.$receipt->healthId->value, $receipt->verdict->value,
@@ -344,14 +367,15 @@ final readonly class AdapterHealthSqlHelper
         $id = ProcessUuid::random();
         $key = 'prc_adapter_health:'.$healthId;
         DB::update(
-            "UPDATE prc_adapter_health SET state = 'validating', health_epoch = ?, state_version = ?,
+            "UPDATE prc_adapter_health SET state = '".AdapterHealthState::Validating->value."', health_epoch = ?, state_version = ?,
                 reason_code = NULL, probe_token = NULL, probe_until = NULL, open_until = NULL, stable_since = NULL WHERE id = ?",
             [$epoch, $version, $healthId],
         );
+        $validationObservationReset = AdapterObservationKind::AdapterValidationReset->value;
         DB::insert(
             "INSERT INTO prc_observations (observation_id, kind, reason_code, input_hash, generation,
                 epochs, epochs_schema_version, stale, details, details_schema_version, occurred_at)
-             VALUES (?, 'adapter_validation_reset', 'operator_reset', decode(?, 'hex'), 0, ?::jsonb, 1, false, ?::jsonb, 1, clock_timestamp())",
+             VALUES (?, '{$validationObservationReset}', 'operator_reset', decode(?, 'hex'), 0, ?::jsonb, 1, false, ?::jsonb, 1, clock_timestamp())",
             [$id->value, $contract->fingerprint()->hex, json_encode([$key => $epoch], JSON_THROW_ON_ERROR),
                 json_encode(['schema_version' => 1, 'contract' => $contract->toArray(), 'applied_state_version' => $version,
                     'actor_id' => $actorId, 'reason' => $reason], JSON_THROW_ON_ERROR)],
@@ -401,7 +425,7 @@ final readonly class AdapterHealthSqlHelper
         if ($row === null || $row->int('health_epoch') !== $claim->epoch) {
             return $denied();
         }
-        if ($row->string('state') === 'held') {
+        if ($row->string('state') === AdapterHealthState::Held->value) {
             return new TransportBlocked(NetworkBlockedReason::AdapterHeld);
         }
         if ($claim->canary) {
@@ -409,7 +433,7 @@ final readonly class AdapterHealthSqlHelper
                 || $row->nullableString('probe_token') !== $owner->probeToken || ! $row->bool('probe_live')) {
                 return $denied();
             }
-        } elseif (in_array($row->string('state'), ['validating', 'suspect'], true) || $row->nullableString('probe_token') !== null) {
+        } elseif (in_array($row->string('state'), [AdapterHealthState::Validating->value, AdapterHealthState::Suspect->value], true) || $row->nullableString('probe_token') !== null) {
             return $denied();
         }
 

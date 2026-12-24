@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Repositories\Procurement\Ai\Execution\AnalysisInputRepository;
 use App\Services\Procurement\Extraction\Orchestration\ReferenceBundle;
 use Illuminate\Support\Facades\Storage;
@@ -41,11 +42,11 @@ final class PreparedReference
             return null;
         }
         $kind = $row->nullableString('kind');
-        if ($kind === 'structured_xml') {
+        if ($kind === RepresentationKind::StructuredXml->value) {
             return self::compactStructuredXmlReference($content);
         }
 
-        if ($kind === 'text' && $startPage !== null && $endPage !== null) {
+        if ($kind === RepresentationKind::Text->value && $startPage !== null && $endPage !== null) {
             return ReferenceBundle::sliceOcrTextByPageRange($content, $startPage, $endPage);
         }
 

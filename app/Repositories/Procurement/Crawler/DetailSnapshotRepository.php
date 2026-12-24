@@ -16,6 +16,7 @@ use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Dto\Procurement\Process\Inputs\DetailInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Platform\SnapshotConsistency;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
@@ -51,7 +52,7 @@ final readonly class DetailSnapshotRepository
         $predecessor = LedgerRow::one(
             "SELECT work_identity->'input'->>'intent_id' AS base_intent
              FROM prc_process_work
-             WHERE stage = 'detail'
+             WHERE stage = '".StageCode::Detail->value."'
                AND intent_id = ?
                AND (input_payload->>'procurement_id')::bigint = ?
                AND work_identity->'manual_retry'->>'intent_id' = ?

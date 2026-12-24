@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Process\Diagnostics;
 
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Support\Telemetry\TraceId;
 use BrowseHub\Database\SchemaTables;
@@ -149,7 +150,7 @@ final readonly class WorkChainReadRepository
         $fallbackRunIds = [];
 
         $directRows = LedgerRow::all(
-            "SELECT id, origin_run_id, (stage = 'detail') AS is_detail
+            "SELECT id, origin_run_id, (stage = '".StageCode::Detail->value."') AS is_detail
              FROM prc_process_work
              WHERE procurement_id = ?",
             [$procurementId],
@@ -242,7 +243,7 @@ final readonly class WorkChainReadRepository
                  FROM prc_process_work w
                  LEFT JOIN prc_crawl_blocks cb ON cb.id = w.crawl_block_id
                  LEFT JOIN prc_crawl_runs cr ON cr.id = cb.crawl_run_id
-                 WHERE w.stage = 'listing'
+                 WHERE w.stage = '".StageCode::Listing->value."'
                    AND (w.origin_run_id = ANY(?::uuid[]) OR cr.process_run_id = ANY(?::uuid[]))",
                 [$pgRunArray, $pgRunArray],
             );

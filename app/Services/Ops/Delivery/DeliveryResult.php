@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Ops\Delivery;
 
+use App\Services\Ops\Data\DeliveryOutcomeKey;
 use App\Services\Ops\Data\DeliveryState;
 
 final readonly class DeliveryResult
@@ -32,8 +33,8 @@ final readonly class DeliveryResult
     public function outcome(): string
     {
         return match ($this->state) {
-            DeliveryState::Accepted => 'sent',
-            DeliveryState::Cancelled => 'suppressed',
+            DeliveryState::Accepted => DeliveryOutcomeKey::Sent->value,
+            DeliveryState::Cancelled => DeliveryOutcomeKey::Suppressed->value,
             default => $this->state->value,
         };
     }

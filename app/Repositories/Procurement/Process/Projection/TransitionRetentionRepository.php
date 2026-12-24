@@ -5,7 +5,12 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Process\Projection;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Process\Core\AccountingRole;
+use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
+use App\Enums\Procurement\Process\Governance\IncidentState;
+use App\Enums\Procurement\Process\Projection\TransitionEntityKind;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use App\Repositories\Storage\PartitionRepository;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -17,7 +22,7 @@ use RuntimeException;
  */
 final readonly class TransitionRetentionRepository
 {
-    private const string TERMINAL_WORK = "('succeeded','failed_item','cancelled','superseded')";
+    private const string TERMINAL_WORK = '('.WorkStateSql::TERMINAL.')';
 
     private const int EXPORT_CHUNK_SIZE = 1000;
 
@@ -51,17 +56,24 @@ final readonly class TransitionRetentionRepository
         $terminalWork = self::TERMINAL_WORK;
         $after = $cursor === null ? '' : 'AND (t.occurred_at, t.event_id) > (?::timestamptz, ?::uuid)';
         $bindings = $cursor === null ? [] : [$cursor['time'], $cursor['id']];
+        $discoveryCollecting = DiscoveryOutcome::Collecting->value;
+        $entityRun = TransitionEntityKind::Run->value;
+        $entityWork = TransitionEntityKind::Work->value;
+        $entityControl = TransitionEntityKind::Control->value;
+        $entityIncident = TransitionEntityKind::Incident->value;
+        $resolved = IncidentState::Resolved->value;
+        $required = AccountingRole::Required->value;
         $rows = LedgerRow::all(
             "SELECT t.event_id, t.occurred_at::text AS occurred_at FROM prc_process_transitions t
              WHERE t.occurred_at < ?::timestamptz
                AND (t.actor_kind <> 'operator' OR t.occurred_at < ?::timestamptz)
                AND (
-                 (t.entity_kind = 'work' AND EXISTS (SELECT 1 FROM prc_process_work w WHERE w.id = t.work_id AND w.state IN {$terminalWork}))
-                 OR (t.entity_kind = 'incident' AND EXISTS (SELECT 1 FROM prc_process_incidents i WHERE i.id = t.incident_id AND i.state = 'resolved'))
-                 OR (t.entity_kind = 'control')
-                 OR (t.entity_kind = 'run' AND EXISTS (SELECT 1 FROM prc_process_runs r WHERE r.id = t.run_id AND r.discovery_outcome <> 'collecting')
+                 (t.entity_kind = '{$entityWork}' AND EXISTS (SELECT 1 FROM prc_process_work w WHERE w.id = t.work_id AND w.state IN {$terminalWork}))
+                 OR (t.entity_kind = '{$entityIncident}' AND EXISTS (SELECT 1 FROM prc_process_incidents i WHERE i.id = t.incident_id AND i.state = '{$resolved}'))
+                 OR (t.entity_kind = '{$entityControl}')
+                 OR (t.entity_kind = '{$entityRun}' AND EXISTS (SELECT 1 FROM prc_process_runs r WHERE r.id = t.run_id AND r.discovery_outcome <> '{$discoveryCollecting}')
                    AND NOT EXISTS (SELECT 1 FROM prc_process_run_work rw JOIN prc_process_work w ON w.id = rw.work_id
-                                   WHERE rw.run_id = t.run_id AND rw.accounting_role = 'required' AND w.state NOT IN {$terminalWork}))
+                                   WHERE rw.run_id = t.run_id AND rw.accounting_role = '{$required}' AND w.state NOT IN {$terminalWork}))
                )
              {$after}
              ORDER BY t.occurred_at, t.event_id

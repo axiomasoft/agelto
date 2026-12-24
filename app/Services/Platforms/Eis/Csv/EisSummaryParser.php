@@ -90,7 +90,7 @@ final readonly class EisSummaryParser
         $currency = is_string($rawCurrency) ? trim($rawCurrency) : null;
 
         return new ProcurementSummary(
-            new SourceIdentity(new PlatformCode(EisDefinition::CODE), new SourceIdentifierType('registry:44fz'), new SourceIdentifierValue($number)),
+            new SourceIdentity(new PlatformCode(EisDefinition::CODE), new SourceIdentifierType(EisDefinition::REGISTRY_44), new SourceIdentifierValue($number)),
             trim((string) ($mappedItem['title'] ?? $row['Наименование закупки'] ?? '')),
             trim((string) ($mappedItem['sourceStage'] ?? $row['Этап закупки'] ?? '')),
             $published,

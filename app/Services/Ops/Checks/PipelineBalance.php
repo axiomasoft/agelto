@@ -8,6 +8,7 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Ops\PipelineReadRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Document\Storage\DocumentBackpressure;
+use App\Services\Ops\Data\CheckCode;
 use App\Services\Ops\Data\CheckResult;
 use App\Services\Ops\Data\Severity;
 use App\Services\Ops\Data\Status;
@@ -45,17 +46,17 @@ final readonly class PipelineBalance
             foreach (self::COUNTERS as $name) {
                 $m[$name] = $row->nullableInt($name) ?? 0;
             }
-            if ($row->bool('source_active') && ($stage === 'listing' || $stage === 'detail')) {
+            if ($row->bool('source_active') && ($stage === StageCode::Listing->value || $stage === StageCode::Detail->value)) {
                 $m['profiles'] = $output->int('profiles');
-                $key = $stage === 'listing' ? 'procurements' : 'links';
+                $key = $stage === StageCode::Listing->value ? 'procurements' : 'links';
                 $m[$key] = $output->int($key);
             }
-            if ($stage === 'download' && $row->bool('source_active') && $output->bool('automatic')) {
+            if ($stage === StageCode::Download->value && $row->bool('source_active') && $output->bool('automatic')) {
                 $m['pending_download'] = $output->int('pending_download');
                 $m['links_m30'] = $output->int('links');
                 $m['source_limit'] = $this->downloads->initialDemandLimit();
                 $occupied = array_count_values(DocumentWorkRepository::initialSourceStages($m['source_limit']));
-                foreach (['download', 'prepare', 'screening'] as $owner) {
+                foreach ([StageCode::Download->value, StageCode::Prepare->value, StageCode::Screening->value] as $owner) {
                     $m['slots_'.$owner] = $occupied[$owner] ?? 0;
                 }
             }
@@ -64,18 +65,18 @@ final readonly class PipelineBalance
             $results[] = self::stage($at, $stage, $m, $row->nullableString('versions'), $expected, $row->nullableString('blocked_reason'));
         }
 
-        if (isset($stages['publication'], $stages['extraction'])) {
+        if (isset($stages[StageCode::Publication->value], $stages[StageCode::Extraction->value])) {
             $metrics = [];
             foreach (['estimates_m30', 'estimates_h1', 'estimates_h24', 'procurements_h24'] as $name) {
                 $metrics[$name] = $output->int($name);
             }
-            $expectedOutput = ($stages['extraction']->nullableInt('m30') ?? 0) > 0 || ($stages['publication']->nullableInt('m30') ?? 0) > 0
-                || ($stages['extraction']->nullableInt('oldest_active_s') ?? 0) >= 1800 || ($stages['publication']->nullableInt('oldest_active_s') ?? 0) >= 1800;
+            $expectedOutput = ($stages[StageCode::Extraction->value]->nullableInt('m30') ?? 0) > 0 || ($stages[StageCode::Publication->value]->nullableInt('m30') ?? 0) > 0
+                || ($stages[StageCode::Extraction->value]->nullableInt('oldest_active_s') ?? 0) >= 1800 || ($stages[StageCode::Publication->value]->nullableInt('oldest_active_s') ?? 0) >= 1800;
             $results[] = self::result($at, 'estimates', $metrics,
                 $expectedOutput && $metrics['estimates_m30'] === 0 ? ['no_estimates_30m'] : []);
         }
-        if (isset($stages['download']) || isset($stages['prepare'])) {
-            $results[] = $this->storage($at, isset($stages['download']), isset($stages['prepare']), $output->bool('automatic'));
+        if (isset($stages[StageCode::Download->value]) || isset($stages[StageCode::Prepare->value])) {
+            $results[] = $this->storage($at, isset($stages[StageCode::Download->value]), isset($stages[StageCode::Prepare->value]), $output->bool('automatic'));
         }
 
         return $results;
@@ -121,7 +122,7 @@ final readonly class PipelineBalance
             $issues[] = 'no_live_profiles';
         }
         if ($m['m30'] > 0 && ($m['procurements'] ?? $m['links'] ?? 1) === 0) {
-            $issues[] = $stage === 'listing' ? 'no_new_procurements' : 'no_document_links';
+            $issues[] = $stage === StageCode::Listing->value ? 'no_new_procurements' : 'no_document_links';
         }
         if (($m['pending_download'] ?? 0) > 0 && $m['links_m30'] > 0 && $m['m30'] === 0) {
             $issues[] = match (true) {
@@ -178,7 +179,7 @@ final readonly class PipelineBalance
      */
     private static function result(CarbonImmutable $at, string $scope, array $metrics, array $issues, ?string $stage = null): CheckResult
     {
-        return new CheckResult('T14', 'balance:'.$scope, $at,
+        return new CheckResult(CheckCode::T14->value, 'balance:'.$scope, $at,
             $issues === [] ? Status::Ok : Status::Breach, $issues === [] ? null : Severity::Warning,
             $metrics, $issues === [] ? null : implode(',', $issues), $at->subMinutes(30), $stage);
     }

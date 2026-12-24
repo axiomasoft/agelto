@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement;
 
-use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Repositories\Procurement\Process\Diagnostics\PipelineDiagnosticsRepository;
 use Illuminate\Console\Attributes\Description;
@@ -77,11 +77,11 @@ final class PipelineStatus extends Command
         $rows = $this->diagnostics->stageTotals();
 
         $groups = [
-            'download' => 'Download',
-            'prepare' => 'Prepare',
-            AnalysisStep::Screening->value => 'Screening',
-            AnalysisStep::Extraction->value => 'Extraction',
-            'publication' => 'Publication',
+            StageCode::Download->value => 'Download',
+            StageCode::Prepare->value => 'Prepare',
+            StageCode::Screening->value => 'Screening',
+            StageCode::Extraction->value => 'Extraction',
+            StageCode::Publication->value => 'Publication',
         ];
 
         $statuses = [];

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Enums\Llm\OperationDenialCode;
 use App\Settings\LlmRoutingSettings;
 use ControLlm\Errors\OperationDenied;
 use Illuminate\Database\QueryException;
@@ -36,7 +37,7 @@ final readonly class AgeltoAgentHubConnection
         $connections = config('llm.agenthub.connections', []);
         $settings = is_array($connections) ? ($connections[$id] ?? null) : null;
         if (config('llm.agenthub.enabled') !== true || ! is_array($settings)) {
-            throw new OperationDenied('provider_configuration_hold');
+            throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
         }
 
         $key = $settings['credential_key'] ?? null;
@@ -47,7 +48,7 @@ final readonly class AgeltoAgentHubConnection
             || preg_match('/[\r\n\x00]/', $token)
             || ! is_string($origin)
             || ! is_string($account) || $account === '') {
-            throw new OperationDenied('provider_configuration_hold');
+            throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
         }
 
         $canonical = rtrim($origin, '/');
@@ -55,7 +56,7 @@ final readonly class AgeltoAgentHubConnection
         if (! is_array($parts) || ! is_string($parts['host'] ?? null) || preg_match('/[\x00-\x20\x7f]/', $canonical)
             || ! in_array($parts['scheme'] ?? null, ['http', 'https'], true)
             || array_diff_key($parts, array_flip(['scheme', 'host', 'port'])) !== []) {
-            throw new OperationDenied('provider_configuration_hold');
+            throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
         }
 
         $scheme = strtolower($parts['scheme']);
@@ -142,7 +143,7 @@ final readonly class AgeltoAgentHubConnection
     private static function positiveInteger(mixed $value): int
     {
         if (! is_int($value) && ! is_numeric($value)) {
-            throw new OperationDenied('provider_configuration_hold');
+            throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
         }
 
         return max(1, (int) $value);

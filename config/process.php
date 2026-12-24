@@ -1,8 +1,10 @@
 <?php
 
 declare(strict_types=1);
+use App\Enums\Procurement\Process\Core\LaneKey;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Delivery\ProcessQueue;
+use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Repositories\Procurement\Ai\Execution\ExtractionQueueGroup;
 
 /*
@@ -50,16 +52,16 @@ return [
     // W = max_outstanding (admitted+running), C = max_running; W20 → low10/refill≤10, W10 → low5/refill≤5.
     // Parent и child limits действуют одновременно (analysis — общий parent screening/extraction).
     'lanes' => [
-        'acquisition' => ['parent' => null, 'max_outstanding' => 20, 'max_running' => 4, 'low_watermark' => 10, 'refill_max' => 10],
-        'acquisition.listing' => ['parent' => 'acquisition', 'max_outstanding' => 10, 'max_running' => 2, 'low_watermark' => 5, 'refill_max' => 5],
-        'acquisition.detail' => ['parent' => 'acquisition', 'max_outstanding' => 20, 'max_running' => 4, 'low_watermark' => 10, 'refill_max' => 10],
-        'acquisition.status_refresh' => ['parent' => 'acquisition', 'max_outstanding' => 10, 'max_running' => 2, 'low_watermark' => 5, 'refill_max' => 5],
-        'download' => ['parent' => null, 'max_outstanding' => 20, 'max_running' => 4, 'low_watermark' => 10, 'refill_max' => 10],
-        'prepare' => ['parent' => null, 'max_outstanding' => 10, 'max_running' => 2, 'low_watermark' => 5, 'refill_max' => 5],
-        'analysis' => ['parent' => null, 'max_outstanding' => 20, 'max_running' => 10, 'low_watermark' => 10, 'refill_max' => 10],
-        'analysis.screening' => ['parent' => 'analysis', 'max_outstanding' => 20, 'max_running' => 10, 'low_watermark' => 10, 'refill_max' => 10],
-        'analysis.extraction' => ['parent' => 'analysis', 'max_outstanding' => 20, 'max_running' => 10, 'low_watermark' => 10, 'refill_max' => 10],
-        'publication' => ['parent' => null, 'max_outstanding' => 10, 'max_running' => 2, 'low_watermark' => 5, 'refill_max' => 5],
+        LaneKey::Acquisition->value => ['parent' => null, 'max_outstanding' => 20, 'max_running' => 4, 'low_watermark' => 10, 'refill_max' => 10],
+        LaneKey::AcquisitionListing->value => ['parent' => LaneKey::Acquisition->value, 'max_outstanding' => 10, 'max_running' => 2, 'low_watermark' => 5, 'refill_max' => 5],
+        LaneKey::AcquisitionDetail->value => ['parent' => LaneKey::Acquisition->value, 'max_outstanding' => 20, 'max_running' => 4, 'low_watermark' => 10, 'refill_max' => 10],
+        LaneKey::AcquisitionStatusRefresh->value => ['parent' => LaneKey::Acquisition->value, 'max_outstanding' => 10, 'max_running' => 2, 'low_watermark' => 5, 'refill_max' => 5],
+        LaneKey::Download->value => ['parent' => null, 'max_outstanding' => 20, 'max_running' => 4, 'low_watermark' => 10, 'refill_max' => 10],
+        LaneKey::Prepare->value => ['parent' => null, 'max_outstanding' => 10, 'max_running' => 2, 'low_watermark' => 5, 'refill_max' => 5],
+        LaneKey::Analysis->value => ['parent' => null, 'max_outstanding' => 20, 'max_running' => 10, 'low_watermark' => 10, 'refill_max' => 10],
+        LaneKey::AnalysisScreening->value => ['parent' => LaneKey::Analysis->value, 'max_outstanding' => 20, 'max_running' => 10, 'low_watermark' => 10, 'refill_max' => 10],
+        LaneKey::AnalysisExtraction->value => ['parent' => LaneKey::Analysis->value, 'max_outstanding' => 20, 'max_running' => 10, 'low_watermark' => 10, 'refill_max' => 10],
+        LaneKey::Publication->value => ['parent' => null, 'max_outstanding' => 10, 'max_running' => 2, 'low_watermark' => 5, 'refill_max' => 5],
     ],
 
     // Admission: age900 — порог aged work (по immutable created_at); candidate_limit —
@@ -75,14 +77,14 @@ return [
     // исполнения и DB lease claimed attempt в секундах.
     // StageQueueMap берёт те же bounds для job/Horizon timeout и retry_after.
     'stages' => [
-        'listing' => ['claim_visibility' => 300, 'slice' => 240, 'lease' => 420],
-        'detail' => ['claim_visibility' => 120, 'slice' => 90, 'lease' => 240],
-        'status_refresh' => ['claim_visibility' => 120, 'slice' => 90, 'lease' => 240],
-        'download' => ['claim_visibility' => 300, 'slice' => 340, 'lease' => 480],
-        'prepare' => ['claim_visibility' => 300, 'slice' => 240, 'lease' => 420],
-        'screening' => ['claim_visibility' => 300, 'slice' => 270, 'lease' => 540],
-        'extraction' => ['claim_visibility' => 300, 'slice' => 270, 'lease' => 540],
-        'publication' => ['claim_visibility' => 120, 'slice' => 90, 'lease' => 240],
+        StageCode::Listing->value => ['claim_visibility' => 300, 'slice' => 240, 'lease' => 420],
+        StageCode::Detail->value => ['claim_visibility' => 120, 'slice' => 90, 'lease' => 240],
+        StageCode::StatusRefresh->value => ['claim_visibility' => 120, 'slice' => 90, 'lease' => 240],
+        StageCode::Download->value => ['claim_visibility' => 300, 'slice' => 340, 'lease' => 480],
+        StageCode::Prepare->value => ['claim_visibility' => 300, 'slice' => 240, 'lease' => 420],
+        StageCode::Screening->value => ['claim_visibility' => 300, 'slice' => 270, 'lease' => 540],
+        StageCode::Extraction->value => ['claim_visibility' => 300, 'slice' => 270, 'lease' => 540],
+        StageCode::Publication->value => ['claim_visibility' => 120, 'slice' => 90, 'lease' => 240],
     ],
 
     // StageQueueMap: connection, queue и job timeout каждой stage. Horizon timeout и
@@ -113,11 +115,11 @@ return [
         'memory_limit_mb' => 256,
         'error_backoff_min_seconds' => 1,
         'error_backoff_max_seconds' => 30,
-        'relay' => ['batch' => 100, 'claim_seconds' => 30, 'idle_min_ms' => 250, 'idle_max_ms' => 500],
-        'reconcile' => ['tick_seconds' => 5, 'jitter_percent' => 20],
-        'feed' => ['tick_seconds' => 2, 'jitter_percent' => 20, 'poll_ms' => 500, 'wake_batch' => 100, 'claim_seconds' => 30],
+        DaemonKind::Relay->value => ['batch' => 100, 'claim_seconds' => 30, 'idle_min_ms' => 250, 'idle_max_ms' => 500],
+        DaemonKind::Reconcile->value => ['tick_seconds' => 5, 'jitter_percent' => 20],
+        DaemonKind::Feed->value => ['tick_seconds' => 2, 'jitter_percent' => 20, 'poll_ms' => 500, 'wake_batch' => 100, 'claim_seconds' => 30],
         // Projector claim-ит только kind projection; tick 1 s, batch ограничивает claim.
-        'project' => ['tick_seconds' => 1, 'batch' => 100, 'claim_seconds' => 30],
+        DaemonKind::Project->value => ['tick_seconds' => 1, 'batch' => 100, 'claim_seconds' => 30],
     ],
 
     // Projection: bounded maintenance rebuild — не SLA для большого архива.
@@ -152,8 +154,8 @@ return [
         'slots' => (int) env('PROCESS_PROXY_SLOTS', 16),
         'aging_seconds' => (int) env('PROCESS_PROXY_AGING_SECONDS', 15),
         'weights' => [
-            'screening' => 3, 'extraction' => 3, 'download' => 3,
-            'detail' => 2, 'status_refresh' => 2, 'listing' => 1,
+            StageCode::Screening->value => 3, StageCode::Extraction->value => 3, StageCode::Download->value => 3,
+            StageCode::Detail->value => 2, StageCode::StatusRefresh->value => 2, StageCode::Listing->value => 1,
         ],
     ],
     'max_consecutive_deferrals' => (int) env('PROCESS_MAX_CONSECUTIVE_DEFERRALS', 12),

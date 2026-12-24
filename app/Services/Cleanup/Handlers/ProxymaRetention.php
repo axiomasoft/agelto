@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Cleanup\Handlers;
 
+use App\Enums\Cleanup\CleanupReason;
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\CleanupHandler;
 use App\Services\Cleanup\CleanupResult;
@@ -25,7 +26,7 @@ final readonly class ProxymaRetention implements CleanupHandler
     public function run(CleanupContext $context): CleanupResult
     {
         if (app()->isDownForMaintenance()) {
-            return new CleanupResult(reason: 'maintenance');
+            return CleanupResult::skippedFor(CleanupReason::Maintenance);
         }
 
         if ($context->dryRun) {
@@ -34,7 +35,7 @@ final readonly class ProxymaRetention implements CleanupHandler
                 // Тот же системный ресурс, который проверяет RetentionPruner::prune.
                 $this->access->authorize($tenant, ProxymaMaintenanceContext::PRUNE, new Uuid('00000000-0000-0000-0000-000000000001'));
 
-                return new CleanupResult(reason: 'preview_unavailable');
+                return CleanupResult::skippedFor(CleanupReason::PreviewUnavailable);
             });
         }
 

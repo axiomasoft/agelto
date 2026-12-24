@@ -23,10 +23,13 @@ use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Network\AdapterHealthState;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
+use App\Enums\Procurement\Network\OutboundCallerCode;
 use App\Enums\Procurement\Network\OutboundOperationKind;
+use App\Enums\Procurement\Network\RequestProfileCode;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
@@ -77,7 +80,7 @@ final readonly class StandaloneOutboundClient implements StandaloneOutbound
             if ($health === null || $target === null) {
                 throw new OutboundUnavailable(new TransportBlocked(NetworkBlockedReason::ConfigurationHold));
             }
-            if ($health->string('state') === 'held') {
+            if ($health->string('state') === AdapterHealthState::Held->value) {
                 throw new OutboundUnavailable(new TransportBlocked(NetworkBlockedReason::AdapterHeld));
             }
             $definition = json_decode($target->string('endpoint_policy'), true, flags: JSON_THROW_ON_ERROR);
@@ -91,7 +94,7 @@ final readonly class StandaloneOutboundClient implements StandaloneOutbound
                 $profile, $call->trafficClass, IdempotencyClass::ReadOnly);
             $selection = CallerSendFacts::needsProbe($call->routes, $plan->targetId->value)
                 ? new TransportDeferred(NetworkDeferralReason::TargetCooldown, new RetryAt(new \DateTimeImmutable('+1 second'))) : null;
-            $kind = $health->string('state') !== 'healthy' || $selection instanceof TransportDeferred
+            $kind = $health->string('state') !== AdapterHealthState::Healthy->value || $selection instanceof TransportDeferred
                 ? OutboundOperationKind::Probe : OutboundOperationKind::Diagnostic;
 
             return $this->runner->run($call->callerCode, $call->platformId, $call->controls, $call->deadlineSeconds,
@@ -151,7 +154,7 @@ final readonly class StandaloneOutboundClient implements StandaloneOutbound
         ?OutboundExecutionContext $context = null,
     ): TransportOutcome {
         if ($context === null && $trafficClass !== TrafficClass::Diagnostic
-            && ! ($trafficClass === TrafficClass::ReferenceSync && $callerCode === 'reference.sync' && $providerKey === null)) {
+            && ! ($trafficClass === TrafficClass::ReferenceSync && $callerCode === OutboundCallerCode::ReferenceSync->value && $providerKey === null)) {
             return new TransportBlocked(NetworkBlockedReason::OwnerLost);
         }
         if ($probeOnly && ($idempotency !== IdempotencyClass::ReadOnly || ! in_array($method, ['GET', 'HEAD'], true))) {
@@ -242,7 +245,7 @@ final readonly class StandaloneOutboundClient implements StandaloneOutbound
         if (! is_array($definition) || ! isset($definition['profiles']) || ! is_array($definition['profiles'])) {
             throw new OutboundUnavailable(new TransportBlocked(NetworkBlockedReason::ConfigurationHold));
         }
-        $profiles = array_values(array_filter($definition['profiles'], static fn (mixed $profile): bool => ! is_array($profile) || ($profile['code'] ?? null) !== 'network.probe'));
+        $profiles = array_values(array_filter($definition['profiles'], static fn (mixed $profile): bool => ! is_array($profile) || ($profile['code'] ?? null) !== RequestProfileCode::NetworkProbe->value));
         if (count($profiles) !== 1 || ! is_array($profiles[0]) || ! is_string($profiles[0]['code'] ?? null)) {
             throw new OutboundUnavailable(new TransportBlocked(NetworkBlockedReason::ConfigurationHold));
         }

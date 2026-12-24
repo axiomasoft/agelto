@@ -9,6 +9,7 @@ use App\Dto\Procurement\Platform\Capabilities\UnsupportedCapability;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\EndpointDefinition;
 use App\Dto\Procurement\Platform\Definition\PlatformDefinition;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
 use App\Services\Procurement\Network\Contracts\DiagnosticCheck;
@@ -49,8 +50,8 @@ final class PlatformBootValidator
         // These interfaces become available with their owning adapters. Unsupported declarations
         // do not pretend that a later capability has been implemented or validated.
         $contracts = [
-            'listing' => 'App\\Services\\Procurement\\Platform\\Contracts\\ListingSource',
-            'detail' => 'App\\Services\\Procurement\\Platform\\Contracts\\DetailSource',
+            SourceCapability::Listing->value => 'App\\Services\\Procurement\\Platform\\Contracts\\ListingSource',
+            SourceCapability::Detail->value => 'App\\Services\\Procurement\\Platform\\Contracts\\DetailSource',
             'status' => 'App\\Services\\Procurement\\Platform\\Contracts\\StatusSource',
             'documents' => 'App\\Services\\Procurement\\Platform\\Contracts\\DocumentAccessResolver',
             'partitioning' => 'App\\Services\\Procurement\\Platform\\Contracts\\ListingPartitioner',
@@ -66,8 +67,8 @@ final class PlatformBootValidator
                 // An endpoint shared by capabilities must fit every calling stage, not just
                 // its target's primary capability. Partitioning itself performs no requests.
                 $stage = match ($field) {
-                    'listing' => StageCode::Listing,
-                    'detail' => StageCode::Detail,
+                    SourceCapability::Listing->value => StageCode::Listing,
+                    SourceCapability::Detail->value => StageCode::Detail,
                     'status' => StageCode::StatusRefresh,
                     'documents' => StageCode::Download,
                     default => null,

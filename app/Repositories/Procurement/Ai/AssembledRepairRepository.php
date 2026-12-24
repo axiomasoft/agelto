@@ -10,6 +10,10 @@ use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
+use App\Dto\Procurement\Process\Provider\ProviderCallOutcome;
+use App\Enums\Procurement\Ai\Execution\PublicationStatus;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
@@ -17,6 +21,7 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Domain\Enums\ReceiptOutcome;
 
 /** A run has one immutable proposal. Only the guarded finalizer can create its successor. */
 final readonly class AssembledRepairRepository
@@ -30,7 +35,7 @@ final readonly class AssembledRepairRepository
         $row = LedgerRow::one(
             "SELECT w.input_payload::text AS payload FROM prc_process_work w
              LEFT JOIN prc_analysis_windows aw ON aw.id=w.analysis_window_id
-             WHERE w.stage='extraction' AND w.state='succeeded' AND w.input_payload->>'repair_key' IS NULL
+             WHERE w.stage='".StageCode::Extraction->value."' AND w.state='".WorkState::Succeeded->value."' AND w.input_payload->>'repair_key' IS NULL
              AND ((w.analysis_run_id=? AND 'slice:' || (w.input_payload->>'slice_index') = ?)
                OR (aw.run_id=? AND 'window:' || aw.id::text = ?))
              ORDER BY w.id LIMIT 1",
@@ -89,12 +94,16 @@ final readonly class AssembledRepairRepository
     public function assertUnsent(DocumentExtractionInput|ExtractionWindowInput $input): void
     {
         $this->payload($input);
+        $nonbillableCacheMiss = ReceiptOutcome::NonbillableCacheMiss->value;
+        $nonbillableRetry = ReceiptOutcome::NonbillableRetry->value;
+        $callNotSent = ProviderCallOutcome::NOT_SENT;
+        $receiptOutcomeUnknown = ReceiptOutcome::Unknown->value;
         if (LedgerRow::one(
             "SELECT 1 FROM prc_process_work w
              JOIN prc_analysis_llm_requests l ON l.work_id=w.id
              LEFT JOIN llm_provider_calls c ON c.physical_call_id=l.physical_call_id
              WHERE l.analysis_run_id=? AND w.input_payload->>'repair_key'=?
-               AND (COALESCE(c.outcome, 'unknown') NOT IN ('not_sent', 'known_retryable_nonbillable', 'known_nonbillable_cache_miss')
+               AND (COALESCE(c.outcome, '{$receiptOutcomeUnknown}') NOT IN ('{$callNotSent}', '{$nonbillableRetry}', '{$nonbillableCacheMiss}')
                     OR COALESCE(c.cost_actual, 0) > 0)
              LIMIT 1",
             [$input->analysisRunId->value, $input->repairKey?->hex],
@@ -114,7 +123,7 @@ final readonly class AssembledRepairRepository
 
         return LedgerRow::one(
             "SELECT 1 FROM prc_process_work w LEFT JOIN prc_analysis_windows aw ON aw.id=w.analysis_window_id
-             WHERE w.stage='extraction' AND w.state='succeeded' AND COALESCE(w.analysis_run_id,aw.run_id)=?
+             WHERE w.stage='".StageCode::Extraction->value."' AND w.state='".WorkState::Succeeded->value."' AND COALESCE(w.analysis_run_id,aw.run_id)=?
                AND w.input_payload->>'repair_key'=?",
             [$input->analysisRunId->value, $input->repairKey->hex],
         ) !== null;
@@ -134,7 +143,7 @@ final readonly class AssembledRepairRepository
             "SELECT s.payload::text AS payload FROM prc_analysis_run_states s
              JOIN prc_analysis_runs r ON r.id=s.analysis_run_id
              WHERE s.analysis_run_id=? AND s.namespace=? AND s.state_key='' AND s.locked
-               AND r.publication_status='unpublished' AND r.recipe_hash=decode(?, 'hex')",
+               AND r.publication_status='".PublicationStatus::Unpublished->value."' AND r.recipe_hash=decode(?, 'hex')",
             [$input->analysisRunId->value, self::PLAN, $input->recipeHash->hex],
         ) ?? throw new PublicationBlocked(BlockedReason::ChunkConflict);
         $plan = CanonicalJson::decodeAssocObject($row->string('payload'));

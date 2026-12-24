@@ -6,11 +6,16 @@ namespace App\Repositories\Procurement\Proxy;
 
 use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Enums\Llm\ProviderReceiptState;
+use App\Enums\Llm\ProviderRequestState;
+use App\Enums\Procurement\Network\CallerOwnerType;
+use App\Enums\Procurement\Network\OutboundCallerCode;
 use App\Models\Procurement\Proxyma\TargetLink;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use ControLlm\Database\SchemaTables;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Proxyma\Domain\Execution\DemandState;
 use Proxyma\Domain\Execution\OperationCorrelation;
 use Proxyma\Domain\Execution\OwnerRef;
 use Proxyma\Domain\Execution\Uuid;
@@ -42,7 +47,7 @@ final readonly class CallerOwnershipRepository
         return DB::table($tables['operations'].' as o')->join($tables['attempts'].' as a', 'a.operation_id', '=', 'o.id')
             ->where('o.tenant_key', TenantKey::SYSTEM)->where('a.tenant_key', TenantKey::SYSTEM)
             ->where('o.id', $physical->value)->where('a.physical_attempt_id', $physical->value)
-            ->where('o.owner_type', 'process_attempt')->where('o.owner_id', $lease->attemptId->value)
+            ->where('o.owner_type', CallerOwnerType::ProcessAttempt->value)->where('o.owner_id', $lease->attemptId->value)
             ->where('o.owner_token', $lease->token->value)->where('o.owner_generation', $lease->generation)->exists();
     }
 
@@ -58,7 +63,7 @@ final readonly class CallerOwnershipRepository
             ->where('o.owner_token', $owner->token())->where('o.owner_generation', $owner->generation)
             ->where('d.operation_id', $operation->operationId->value)
             ->where('d.physical_attempt_id', $operation->operationId->value)
-            ->whereIn('d.state', ['active', 'admitted'])
+            ->whereIn('d.state', [DemandState::Active->value, DemandState::Admitted->value])
             ->whereNotExists(static function (Builder $query) use ($tables): void {
                 $query->selectRaw('1')->from($tables['permits'].' as p')->whereColumn('p.demand_id', 'd.id');
             })
@@ -105,8 +110,8 @@ final readonly class CallerOwnershipRepository
             ->join(SchemaTables::table('provider_requests').' as q', 'q.logical_request_id', '=', 'c.logical_request_id')
             ->where('c.physical_call_id', $physicalId)
             ->whereNotNull('c.send_claimed_at')
-            ->where('c.receipt_state', 'pending')
-            ->where('q.state', 'sending')
+            ->where('c.receipt_state', ProviderReceiptState::Pending->value)
+            ->where('q.state', ProviderRequestState::Sending->value)
             ->exists();
     }
 
@@ -144,7 +149,7 @@ final readonly class CallerOwnershipRepository
 
     public static function readiness(string $operationId): bool
     {
-        return LedgerRow::one("SELECT id FROM prc_outbound_operations WHERE id=? AND caller_code='platform.readiness'", [$operationId]) !== null;
+        return LedgerRow::one("SELECT id FROM prc_outbound_operations WHERE id=? AND caller_code='".OutboundCallerCode::PlatformReadiness->value."'", [$operationId]) !== null;
     }
 
     public static function operationWork(string $operationId): ?string

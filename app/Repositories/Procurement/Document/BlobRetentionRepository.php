@@ -15,11 +15,23 @@ use App\Dto\Procurement\Process\Inputs\DownloadInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Cleanup\CleanupHandlerKey;
+use App\Enums\Procurement\Ai\AnalysisRunRole;
+use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\RetentionMode;
+use App\Enums\Procurement\Document\StorageReservationStatus;
+use App\Enums\Procurement\Network\SourceCapability;
+use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
+use App\Enums\Procurement\Process\Core\RunKind;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Enums\Procurement\ProcurementEventType;
 use App\Repositories\Cleanup\CleanupPolicyRepository;
 use App\Repositories\Procurement\Document\Storage\RetentionStorageSnapshot;
 use App\Repositories\Procurement\Document\Storage\VerifiedPublication;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use App\Services\Procurement\Document\CatalogDocumentAccess;
 use App\Services\Procurement\Document\Retention\BlobRetentionPolicy;
 use App\Services\Procurement\Document\Retention\RetentionPlatforms;
@@ -180,7 +192,7 @@ final readonly class BlobRetentionRepository
         $filter = $id === null ? '' : ' AND b.id=?';
         $rows = LedgerRow::all("SELECT b.*, encode(b.content_hash,'hex') AS hash
             FROM prc_document_blobs b
-            JOIN prc_storage_reservations s ON s.id=b.id AND s.status='transferred'
+            JOIN prc_storage_reservations s ON s.id=b.id AND s.status='".StorageReservationStatus::Transferred->value."'
                 AND s.domain_id=b.storage_domain_id AND s.disk=b.disk AND s.object_key=b.object_key
             WHERE b.deletion_marked_at IS NOT NULL AND b.evicted_at IS NULL
               AND b.object_key='documents/uploads/'||b.id||'/object'
@@ -232,9 +244,10 @@ final readonly class BlobRetentionRepository
     private function targets(int $platformId, bool $lock = false): array
     {
         $targets = [];
+        $sourceCapabilityDownload = SourceCapability::Download->value;
         foreach (LedgerRow::all("SELECT id,canonical_origin,endpoint_policy,endpoint_policy_schema_version,endpoint_policy->>'origin' AS origin
             FROM prc_source_targets WHERE platform_id=? AND provider_key IS NULL
-              AND capability='download' AND retired_at IS NULL ORDER BY id".($lock ? ' FOR SHARE' : ''), [$platformId]) as $target) {
+              AND capability='{$sourceCapabilityDownload}' AND retired_at IS NULL ORDER BY id".($lock ? ' FOR SHARE' : ''), [$platformId]) as $target) {
             $targets[$target->string('canonical_origin')][] = $target;
         }
 
@@ -253,11 +266,11 @@ final readonly class BlobRetentionRepository
         $closed = $closedAt === null ? null : CarbonImmutable::parse($closedAt);
         $now = CarbonImmutable::parse($row->string('as_of'));
         $status = $row->string('document_status');
-        if ($status === 'expanded' && ! $this->evicted->archiveReleased($row->int('version_id'), $policy)) {
+        if ($status === DocumentStatus::Expanded->value && ! $this->evicted->archiveReleased($row->int('version_id'), $policy)) {
             return null;
         }
         $screenings = $row->nullableString('screenings');
-        $classification = $status === 'prepared' && $screenings !== null
+        $classification = $status === DocumentStatus::Prepared->value && $screenings !== null
             ? $policy->classification($row->string('names'), $screenings)
             : null;
         $finished = $row->nullableString('processed_at');
@@ -317,7 +330,7 @@ final readonly class BlobRetentionRepository
 
         return new BlobRetentionCandidate(ArtifactRepository::reference($row), $row->int('deletion_generation'),
             $row->int('procurement_id'), $row->int('document_id'), $row->int('version_id'), $row->nullableString('run_id'),
-            $status !== 'prepared' ? null : new BlobReference(new ProcessUuid($row->string('repr_id')), new ProcessUuid($row->string('repr_domain')),
+            $status !== DocumentStatus::Prepared->value ? null : new BlobReference(new ProcessUuid($row->string('repr_id')), new ProcessUuid($row->string('repr_domain')),
                 new ContentHash($row->string('repr_hash')), $row->string('repr_disk'), $row->string('repr_key'), $row->int('repr_size')),
             hash('sha256', json_encode([$status, $classification?->value, $finished, $procurementStatus, $closedAt, $row->string('binding'), $row->string('names'), $screenings], JSON_THROW_ON_ERROR)),
             $row->int('source_document_id'), $row->int('source_version_id'), $archive,
@@ -345,15 +358,33 @@ final readonly class BlobRetentionRepository
         $noAnalysisReferences = ArtifactGcRepository::NO_ANALYSIS_REFERENCES_SQL;
         $screenings = EvictedDocumentRepository::SCREENINGS_SQL;
         $storageRevision = RetentionStorageSnapshot::REVISION_SQL;
-        $closure = $policy->mode !== RetentionMode::AfterProcessing ? <<<'SQL'
+        $procurementEventTypeStatusChanged = ProcurementEventType::StatusChanged->value;
+        $closure = $policy->mode !== RetentionMode::AfterProcessing ? <<<SQL
             CASE WHEN p.status IN ('completed','cancelled') THEN (SELECT CASE WHEN e.new_value=p.status THEN e.occurred_at END
-             FROM prc_events e WHERE e.procurement_id=p.id AND e.field='status' AND e.event_type='status_changed'
+             FROM prc_events e WHERE e.procurement_id=p.id AND e.field='status' AND e.event_type='{$procurementEventTypeStatusChanged}'
              ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1) END
             SQL : 'NULL::timestamptz';
 
         $finished = $policy->mode === RetentionMode::AfterAnalysis || ($policy->ttlHours ?? 0) > 0
             ? '(SELECT max(x.finished_at) FROM prc_ai_analyses x WHERE x.analysis_run_id=a.id)'
             : 'NULL::timestamptz';
+
+        $workFailedItem = WorkState::FailedItem->value;
+        $workSucceeded = WorkState::Succeeded->value;
+        $discoveryCollecting = DiscoveryOutcome::Collecting->value;
+        $stageScreening = StageCode::Screening->value;
+        $stagePrepare = StageCode::Prepare->value;
+        $subjectDocumentVersions = SubjectKind::DocumentVersion->value;
+        $stageDownload = StageCode::Download->value;
+        $subjectDocuments = SubjectKind::Document->value;
+        $intentTerminal = IntentState::Terminal->value;
+        $documentExpanded = DocumentStatus::Expanded->value;
+        $discoveryComplete = DiscoveryOutcome::Complete->value;
+        $runKindManual = RunKind::Manual->value;
+        $reservationTransferred = StorageReservationStatus::Transferred->value;
+        $roleDefault = AnalysisRunRole::Default->value;
+        $documentPrepared = DocumentStatus::Prepared->value;
+        $workStateTerminal = WorkStateSql::TERMINAL;
 
         return <<<SQL
             SELECT d.status AS document_status, COALESCE({$published},false) AS verified_publication, CASE WHEN d.status='expanded' THEN d.updated_at ELSE {$finished} END AS processed_at,
@@ -387,17 +418,17 @@ final readonly class BlobRetentionRepository
             JOIN prc_document_blobs sb ON sb.id=sv.blob_id AND sb.content_hash=sv.content_hash AND sb.size_bytes=sv.size_bytes
                 AND sb.disk=sv.disk AND sb.object_key=sv.storage_path AND sb.verified_at IS NOT NULL
                 AND sb.deletion_marked_at IS NULL AND sb.evicted_at IS NULL
-            JOIN prc_storage_reservations ss ON ss.id=sb.id AND ss.status='transferred'
+            JOIN prc_storage_reservations ss ON ss.id=sb.id AND ss.status='{$reservationTransferred}'
                 AND ss.disk=sb.disk AND ss.object_key=sb.object_key AND ss.domain_id=sb.storage_domain_id AND ss.repair_attempt_id IS NULL
-            JOIN prc_operation_intents prior ON prior.subject_kind='prc_documents' AND prior.subject_id=src.id::text
-                AND prior.stage='download' AND prior.state='terminal' AND prior.cycle_seq=src.acquisition_cycle_seq
+            JOIN prc_operation_intents prior ON prior.subject_kind='{$subjectDocuments}' AND prior.subject_id=src.id::text
+                AND prior.stage='{$stageDownload}' AND prior.state='{$intentTerminal}' AND prior.cycle_seq=src.acquisition_cycle_seq
                 AND prior.expected_head_generation IN (src.head_generation-1,src.head_generation)
             JOIN prc_platforms pl ON pl.id=d.platform_id AND pl.code IN (SELECT jsonb_array_elements_text(?::jsonb))
             JOIN prc_procurements p ON p.id=d.procurement_id AND p.platform_id=d.platform_id
             JOIN prc_procurement_documents pd ON pd.document_id=d.id AND pd.procurement_id=p.id AND pd.removed_at IS NULL
             JOIN prc_document_versions v ON v.id=d.current_version_id AND v.document_id=d.id
             LEFT JOIN prc_document_version_runtime_states proof ON proof.document_version_id=v.id AND proof.namespace='document_ir_receipt'
-            LEFT JOIN prc_analysis_runs a ON d.status='prepared' AND a.id=v.current_analysis_run_id AND a.document_version_id=v.id AND a.run_role='default'
+            LEFT JOIN prc_analysis_runs a ON d.status='{$documentPrepared}' AND a.id=v.current_analysis_run_id AND a.document_version_id=v.id AND a.run_role='{$roleDefault}'
                 AND a.expected_document_head_generation=d.head_generation AND a.expected_analysis_generation=v.analysis_generation
             LEFT JOIN prc_document_representations rep ON rep.id=a.representation_id AND rep.document_version_id=v.id
                 AND rep.content_hash=a.representation_hash AND rep.range_key='complete'
@@ -410,19 +441,19 @@ final readonly class BlobRetentionRepository
             LEFT JOIN prc_storage_reservations rs ON rs.id=rb.id
             JOIN prc_document_blobs b ON b.id=v.blob_id AND b.content_hash=v.content_hash AND b.size_bytes=v.size_bytes
                 AND b.disk=v.disk AND b.object_key=v.storage_path
-            JOIN prc_storage_reservations s ON s.id=b.id AND s.status='transferred' AND s.domain_id=b.storage_domain_id
+            JOIN prc_storage_reservations s ON s.id=b.id AND s.status='{$reservationTransferred}' AND s.domain_id=b.storage_domain_id
                 AND s.disk=b.disk AND s.object_key=b.object_key AND s.repair_attempt_id IS NULL
             WHERE b.deletion_marked_at IS NULL AND b.evicted_at IS NULL AND b.object_key='documents/uploads/'||b.id||'/object'
               AND ((NOT {$strict} AND proof.id IS NULL AND rep.meta->'ir_required' IS DISTINCT FROM 'true'::jsonb) OR ({$strict} AND d.status='expanded' AND proof.id IS NULL) OR ({$strict} AND d.status='prepared' AND v.content_hash=rep.content_hash AND {$proof}
                    AND proof.payload->>'prepared'=encode(rep.content_hash,'hex')))
-              AND (rs.id IS NULL OR (rs.status='transferred' AND rs.repair_attempt_id IS NULL
+              AND (rs.id IS NULL OR (rs.status='{$reservationTransferred}' AND rs.repair_attempt_id IS NULL
                   AND rs.disk=rb.disk AND rs.object_key=rb.object_key AND rs.domain_id=rb.storage_domain_id))
               AND (
                   (d.status='prepared' AND rb.id IS NOT NULL AND ((a.screening_disposition IN ('ignore','retain','review')
                       AND a.publication_status<>'published') OR {$published})
                       AND lower(v.extension) NOT IN ('zip','rar','7z')
                       AND lower(COALESCE(d.extension,'')) NOT IN ('zip','rar','7z'))
-                  OR (d.status='expanded'
+                  OR (d.status='{$documentExpanded}'
                       AND EXISTS (SELECT FROM prc_document_versions cv JOIN prc_documents child ON child.id=cv.document_id
                           WHERE cv.parent_version_id=v.id AND child.parent_document_id=d.id
                             AND child.current_version_id=cv.id AND child.removed_at IS NULL)
@@ -435,34 +466,34 @@ final readonly class BlobRetentionRepository
               AND d.deduplicated_by_document_id IS NULL
               AND ((d.parent_document_id IS NULL AND v.parent_version_id IS NULL AND d.archive_depth=0)
                   OR (d.parent_document_id=src.id AND v.parent_version_id=sv.id AND v.normalized_entry_path IS NOT NULL
-                      AND d.archive_depth=1 AND src.archive_depth=0 AND src.status='expanded'
+                      AND d.archive_depth=1 AND src.archive_depth=0 AND src.status='{$documentExpanded}'
                       AND lower(sv.extension) IN ('zip','rar','7z') AND b.id<>sb.id
                       AND EXISTS (SELECT FROM prc_procurement_documents m WHERE m.document_id=src.id AND m.procurement_id=p.id AND m.removed_at IS NULL)
-                      AND NOT EXISTS (SELECT FROM prc_process_work w WHERE w.stage='prepare' AND w.document_version_id=sv.id
-                          AND w.state='failed_item' AND NOT EXISTS (SELECT FROM prc_process_work retry
+                      AND NOT EXISTS (SELECT FROM prc_process_work w WHERE w.stage='{$stagePrepare}' AND w.document_version_id=sv.id
+                          AND w.state='{$workFailedItem}' AND NOT EXISTS (SELECT FROM prc_process_work retry
                               WHERE retry.work_identity->'manual_retry'->>'retry_of_work_id'=w.id::text))
-                      AND NOT EXISTS (SELECT FROM prc_operation_intents i WHERE i.subject_kind='prc_document_versions'
-                          AND i.subject_id=sv.id::text AND i.stage='prepare' AND i.state<>'terminal')))
+                      AND NOT EXISTS (SELECT FROM prc_operation_intents i WHERE i.subject_kind='{$subjectDocumentVersions}'
+                          AND i.subject_id=sv.id::text AND i.stage='{$stagePrepare}' AND i.state<>'{$intentTerminal}')))
               -- Скалярный подзапрос удерживает проверки ссылок у текущей версии.
               AND (SELECT ({$published} OR NOT EXISTS (SELECT FROM prc_estimates e WHERE e.document_version_id=v.id))
                   AND {$noAnalysisReferences}
-                  AND NOT EXISTS (SELECT FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
-                      AND i.subject_id=src.id::text AND i.stage='download' AND i.id<>prior.id AND i.cycle_seq>=prior.cycle_seq)
+                  AND NOT EXISTS (SELECT FROM prc_operation_intents i WHERE i.subject_kind='{$subjectDocuments}'
+                      AND i.subject_id=src.id::text AND i.stage='{$stageDownload}' AND i.id<>prior.id AND i.cycle_seq>=prior.cycle_seq)
                   AND NOT EXISTS (SELECT FROM prc_process_work w WHERE w.intent_id=prior.id AND
-                      (w.stage<>'download' OR w.document_id IS DISTINCT FROM src.id OR w.state<>'succeeded'
+                      (w.stage<>'{$stageDownload}' OR w.document_id IS DISTINCT FROM src.id OR w.state<>'{$workSucceeded}'
                        OR w.input_revision<>prior.expected_head_generation))
                   AND NOT EXISTS (SELECT FROM prc_process_work w JOIN prc_process_runs origin ON origin.id=w.origin_run_id
                       WHERE w.intent_id=prior.id AND origin.configuration_snapshot->>'restore_request_id' IS NOT NULL
                       AND NOT EXISTS (SELECT FROM prc_process_runs request
                           WHERE request.id::text=origin.configuration_snapshot->>'restore_request_id'
-                            AND request.kind='manual' AND request.requested_by IS NOT NULL
+                            AND request.kind='{$runKindManual}' AND request.requested_by IS NOT NULL
                             AND request.trigger_key LIKE 'document-analysis:' || src.id::text || ':%'
                             AND request.configuration_snapshot->>'document_id'=src.id::text
                             AND request.configuration_snapshot->>'restore_version_id'=sv.id::text
                             AND origin.configuration_snapshot->>'restore_deletion_generation'=sb.deletion_generation::text
-                            AND request.discovery_outcome='complete' AND request.cancel_requested_at IS NULL))
-                  AND NOT EXISTS (SELECT FROM prc_operation_intents i WHERE i.subject_kind='prc_document_versions'
-                      AND i.subject_id=v.id::text AND i.stage='screening' AND i.expected_head_generation<>d.head_generation)
+                            AND request.discovery_outcome='{$discoveryComplete}' AND request.cancel_requested_at IS NULL))
+                  AND NOT EXISTS (SELECT FROM prc_operation_intents i WHERE i.subject_kind='{$subjectDocumentVersions}'
+                      AND i.subject_id=v.id::text AND i.stage='{$stageScreening}' AND i.expected_head_generation<>d.head_generation)
                   AND NOT EXISTS (SELECT FROM prc_documents child WHERE child.deduplicated_by_document_id=d.id)
                   AND NOT EXISTS (
                       SELECT FROM prc_document_version_runtime_states mv
@@ -474,12 +505,12 @@ final readonly class BlobRetentionRepository
                               AND cb.evicted_at IS NULL
                         )
                   )
-                  AND (d.status='expanded' OR NOT EXISTS (SELECT FROM prc_documents child WHERE child.parent_document_id=d.id))
+                  AND (d.status='{$documentExpanded}' OR NOT EXISTS (SELECT FROM prc_documents child WHERE child.parent_document_id=d.id))
                   AND NOT EXISTS (SELECT FROM prc_procurement_documents other WHERE other.document_id IN (d.id,src.id) AND other.procurement_id<>p.id)
                   AND NOT EXISTS (SELECT FROM prc_document_versions other WHERE other.document_id=d.id AND other.id<>v.id)
                   AND NOT EXISTS (SELECT FROM prc_document_versions other WHERE other.content_hash=v.content_hash AND other.id<>v.id)
                   AND NOT EXISTS (SELECT FROM prc_document_versions other WHERE other.blob_id=b.id AND other.id<>v.id)
-                  AND (d.status='expanded' OR NOT EXISTS (SELECT FROM prc_document_versions child WHERE child.parent_version_id=v.id))
+                  AND (d.status='{$documentExpanded}' OR NOT EXISTS (SELECT FROM prc_document_versions child WHERE child.parent_version_id=v.id))
                   AND NOT EXISTS (SELECT FROM prc_document_representations r WHERE r.blob_id=b.id
                       AND (NOT {$jointRelease} OR r.id IS DISTINCT FROM rep.id OR r.document_version_id<>v.id))
                   AND NOT EXISTS (SELECT FROM prc_ai_fixtures f WHERE f.document_id=d.id OR f.sha256=encode(b.content_hash,'hex'))
@@ -492,19 +523,19 @@ final readonly class BlobRetentionRepository
                   AND NOT EXISTS (SELECT FROM prc_document_representations r WHERE r.document_version_id=v.id AND (
                       r.meta->>'reused_from_representation_id' IS NOT NULL OR EXISTS (
                           SELECT FROM prc_document_representations reused WHERE reused.meta->>'reused_from_representation_id'=r.id::text)))
-                  AND NOT EXISTS (SELECT FROM prc_operation_intents i WHERE i.state<>'terminal' AND (
-                      (i.subject_kind='prc_documents' AND i.subject_id IN (d.id::text,src.id::text) AND i.stage='download')
-                      OR (i.subject_kind='prc_document_versions' AND i.subject_id=v.id::text AND i.stage IN ('prepare','screening'))))
+                  AND NOT EXISTS (SELECT FROM prc_operation_intents i WHERE i.state<>'{$intentTerminal}' AND (
+                      (i.subject_kind='{$subjectDocuments}' AND i.subject_id IN (d.id::text,src.id::text) AND i.stage='{$stageDownload}')
+                      OR (i.subject_kind='{$subjectDocumentVersions}' AND i.subject_id=v.id::text AND i.stage IN ('{$stagePrepare}','{$stageScreening}'))))
                   AND NOT EXISTS (SELECT FROM prc_process_runs r WHERE r.trigger_key LIKE 'document-analysis:%'
-                      AND r.discovery_outcome='collecting' AND (split_part(r.trigger_key,':',2) IN (d.id::text,src.id::text)
+                      AND r.discovery_outcome='{$discoveryCollecting}' AND (split_part(r.trigger_key,':',2) IN (d.id::text,src.id::text)
                           OR r.configuration_snapshot->>'document_id' IN (d.id::text,src.id::text)))
-                  AND NOT EXISTS (SELECT FROM prc_process_work w WHERE w.state NOT IN ('succeeded','failed_item','cancelled','superseded')
+                  AND NOT EXISTS (SELECT FROM prc_process_work w WHERE w.state NOT IN ({$workStateTerminal})
                       AND (w.document_id IN (d.id,src.id) OR w.document_version_id IN (v.id,sv.id) OR w.analysis_run_id=a.id OR w.id=s.work_id))
                   AND NOT EXISTS (SELECT FROM prc_process_work w JOIN prc_analysis_runs r ON r.id=w.analysis_run_id
-                      WHERE r.document_version_id=v.id AND w.state NOT IN ('succeeded','failed_item','cancelled','superseded'))
+                      WHERE r.document_version_id=v.id AND w.state NOT IN ({$workStateTerminal}))
                   AND NOT EXISTS (SELECT FROM prc_process_work w JOIN prc_analysis_windows win ON win.id=w.analysis_window_id
                       JOIN prc_analysis_runs r ON r.id=win.run_id WHERE r.document_version_id=v.id
-                      AND w.state NOT IN ('succeeded','failed_item','cancelled','superseded'))
+                      AND w.state NOT IN ({$workStateTerminal}))
                   AND NOT EXISTS (SELECT FROM prc_browsehub_task_links l WHERE l.document_id IN (d.id,src.id) AND l.is_active)
                   AND NOT EXISTS (SELECT FROM prc_outbound_operations o WHERE o.id=s.operation_id AND o.state='open')
                   AND {$noBrowseHubReferences}

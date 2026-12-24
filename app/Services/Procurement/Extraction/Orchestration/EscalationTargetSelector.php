@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
@@ -78,7 +79,7 @@ final readonly class EscalationTargetSelector
                 pageCount: max(1, $pageCount),
                 expectedPrefixReuses: 1,
                 isScanned: false,
-                spendScopeKey: 'doc_ver:'.$documentVersionId,
+                spendScopeKey: DocumentSpendScope::forVersion($documentVersionId)->value,
             );
             $resolved = $resolver->resolveForCandidatePolicy($request, $policy);
             if (! $resolved instanceof ResolvedExecutionTarget) {

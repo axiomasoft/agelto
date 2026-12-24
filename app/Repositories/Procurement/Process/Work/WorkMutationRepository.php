@@ -15,9 +15,12 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Governance\ManualRetryKind;
+use App\Enums\Procurement\Process\Outcomes\AttemptTerminalKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Enums\Procurement\Process\Outcomes\WorkMutationStatus;
@@ -85,9 +88,12 @@ final readonly class WorkMutationRepository
         $resetDetail = $snapshot->input instanceof DetailInput
             ? 'checkpoint = NULL, checkpoint_schema_version = NULL, checkpoint_seq = checkpoint_seq + 1,'
             : '';
-        $changed = DB::update("UPDATE prc_process_work SET state = 'ready', reason_code = NULL,
+        $blockedPolicyReview = BlockedReason::PolicyReview->value;
+        $workBlocked = WorkState::Blocked->value;
+        $workReady = WorkState::Ready->value;
+        $changed = DB::update("UPDATE prc_process_work SET state = '{$workReady}', reason_code = NULL,
             {$resetDetail} transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-            WHERE id = ? AND transition_seq = ? AND state = 'blocked' AND reason_code = 'policy_review'",
+            WHERE id = ? AND transition_seq = ? AND state = '{$workBlocked}' AND reason_code = '{$blockedPolicyReview}'",
             [$snapshot->workId->value->value, $expectedTransitionSeq]);
         if ($changed !== 1) {
             throw new \LogicException('Locked work changed during operator review.');
@@ -217,22 +223,28 @@ final readonly class WorkMutationRepository
         // пока settlement (например, BilledError) не потребил активную связку.
         $plan = $this->works->lockedCheckpoint($work)?->providerRecoveryPlan;
         $keepPlan = $plan instanceof ProviderRecoveryPlan && ! $clearPinnedPlan;
+        $workBlocked = WorkState::Blocked->value;
+        $workRunning = WorkState::Running->value;
+        $workAdmitted = WorkState::Admitted->value;
+        $workDeferred = WorkState::Deferred->value;
+        $workReady = WorkState::Ready->value;
+        $workCancelled = WorkState::Cancelled->value;
         $row = LedgerRow::one(
             "UPDATE prc_process_work
-             SET state = 'cancelled', reason_code = 'cancelled', generation = generation + 1, owner_token = NULL, lease_until = NULL,
+             SET state = '{$workCancelled}', reason_code = '{$workCancelled}', generation = generation + 1, owner_token = NULL, lease_until = NULL,
                  dispatch_claim_until = NULL, due_at = NULL, provider_recovery_due_at = NULL,
                  quarantine_tier = NULL, quarantined_at = NULL,
                  checkpoint = CASE WHEN ?::boolean THEN checkpoint ELSE NULL END,
                  checkpoint_schema_version = CASE WHEN ?::boolean THEN checkpoint_schema_version ELSE NULL END,
                  checkpoint_seq = CASE WHEN ?::boolean OR checkpoint IS NULL THEN checkpoint_seq ELSE checkpoint_seq + 1 END,
                  transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-             WHERE id = ? AND generation = ? AND state IN ('ready', 'deferred', 'admitted', 'running', 'blocked')
+             WHERE id = ? AND generation = ? AND state IN ('{$workReady}', '{$workDeferred}', '{$workAdmitted}', '{$workRunning}', '{$workBlocked}')
              RETURNING generation, transition_seq",
             [$keepPlan, $keepPlan, $keepPlan, $snapshot->workId->value->value, $generation],
         ) ?? throw new \LogicException('Cancel fence did not match the locked work.');
         if ($state === WorkState::Running) {
             $closed = DB::update(
-                "UPDATE prc_process_attempts SET finished_at = clock_timestamp(), terminal_kind = 'cancelled'
+                "UPDATE prc_process_attempts SET finished_at = clock_timestamp(), terminal_kind = '".AttemptTerminalKind::Cancelled->value."'
                  WHERE work_id = ? AND generation = ? AND finished_at IS NULL",
                 [$snapshot->workId->value->value, $generation],
             );
@@ -291,12 +303,14 @@ final readonly class WorkMutationRepository
         if ($expectedTransitionSeq !== null && $run->int('transition_seq') !== $expectedTransitionSeq) {
             return WorkMutationResult::refused(WorkMutationStatus::VersionConflict);
         }
+        $discoveryCollecting = DiscoveryOutcome::Collecting->value;
+        $discoveryIncomplete = DiscoveryOutcome::Incomplete->value;
         $row = LedgerRow::one(
             "UPDATE prc_process_runs
              SET cancel_requested_at = clock_timestamp(),
-                 discovery_outcome = CASE WHEN discovery_outcome = 'collecting' THEN 'incomplete' ELSE discovery_outcome END,
+                 discovery_outcome = CASE WHEN discovery_outcome = '{$discoveryCollecting}' THEN '{$discoveryIncomplete}' ELSE discovery_outcome END,
                  discovery_closed_at = COALESCE(discovery_closed_at, clock_timestamp()),
-                 discovery_reason_code = CASE WHEN discovery_outcome = 'collecting' THEN 'cancelled' ELSE discovery_reason_code END,
+                 discovery_reason_code = CASE WHEN discovery_outcome = '{$discoveryCollecting}' THEN 'cancelled' ELSE discovery_reason_code END,
                  transition_seq = transition_seq + 1
              WHERE id = ? AND cancel_requested_at IS NULL
              RETURNING discovery_outcome, transition_seq",
@@ -442,7 +456,7 @@ final readonly class WorkMutationRepository
             [$oldIntentId],
         );
         if ($oldIntentId !== null) {
-            DB::update("UPDATE prc_operation_intents SET state = 'terminal' WHERE id = ? AND state = 'active'", [$oldIntentId]);
+            DB::update("UPDATE prc_operation_intents SET state = '".IntentState::Terminal->value."' WHERE id = ? AND state = '".IntentState::Active->value."'", [$oldIntentId]);
         }
         // Without an existing intent, the entire unchanged typed input is the conservative policy identity.
         $semantic = new ContentHash($oldIntent?->string('semantic') ?? $snapshot->inputHash->hex);
@@ -483,17 +497,20 @@ final readonly class WorkMutationRepository
     ): WorkId {
         $failedItem = $kind === ManualRetryKind::FailedItem;
         $generation = $work->int('generation');
+        $blockedHandlerFaultLimit = BlockedReason::HandlerFaultLimit->value;
+        $workBlocked = WorkState::Blocked->value;
+        $workSuperseded = WorkState::Superseded->value;
         $row = $failedItem ? LedgerRow::one(
             "UPDATE prc_process_work SET transition_seq=transition_seq+1, updated_at=clock_timestamp(), quarantine_tier=NULL, quarantined_at=NULL
-             WHERE id=? AND generation=? AND state='failed_item' RETURNING generation,transition_seq",
+             WHERE id=? AND generation=? AND state='".WorkState::FailedItem->value."' RETURNING generation,transition_seq",
             [$snapshot->workId->value->value, $generation],
         ) : LedgerRow::one(
             "UPDATE prc_process_work
-             SET state = 'superseded', reason_code = 'manual_retry', generation = generation + 1, owner_token = NULL, lease_until = NULL,
+             SET state = '{$workSuperseded}', reason_code = 'manual_retry', generation = generation + 1, owner_token = NULL, lease_until = NULL,
                  dispatch_claim_until = NULL, due_at = NULL, provider_recovery_due_at = NULL,
                  quarantine_tier = NULL, quarantined_at = NULL,
                  checkpoint = NULL, checkpoint_schema_version = NULL, transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-             WHERE id = ? AND generation = ? AND state = 'blocked' AND (reason_code = 'handler_fault_limit' OR quarantine_tier IS NOT NULL)
+             WHERE id = ? AND generation = ? AND state = '{$workBlocked}' AND (reason_code = '{$blockedHandlerFaultLimit}' OR quarantine_tier IS NOT NULL)
              RETURNING generation, transition_seq",
             [$snapshot->workId->value->value, $generation],
         );

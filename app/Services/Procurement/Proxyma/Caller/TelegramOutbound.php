@@ -12,9 +12,12 @@ use App\Dto\Procurement\Network\Http\TransferBudget;
 use App\Dto\Procurement\Network\Outcome\TransportOutcome;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network as E;
+use App\Enums\Procurement\Network\OutboundCallerCode;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Repositories\Procurement\Proxy\CallerOwnershipRepository;
 use App\Services\Procurement\Network\StandaloneOutboundRunner;
 use App\Services\Procurement\Network\UrlPolicy;
@@ -41,7 +44,7 @@ final readonly class TelegramOutbound
         }
         $profile = RequestProfile::fromArray($profiles[0]);
         $routes = app(ProfileResolver::class)->profile();
-        $result = app(StandaloneOutboundRunner::class)->run('notification.telegram', null, ['system', 'monitoring', 'provider:telegram'], 60,
+        $result = app(StandaloneOutboundRunner::class)->run(OutboundCallerCode::NotificationTelegram->value, null, [ScopeKind::System->value, ControlScopeKey::MONITORING, ControlScopeKey::provider(ProviderKey::TELEGRAM)->value], 60,
             ContentHash::of(json_encode($profile->toArray(), JSON_THROW_ON_ERROR)),
             function ($context) use ($sourceId, $profile, $url, $payload, $routes): TransportOutcome {
                 $plan = new OutboundRequestPlan(ProcessUuid::random(), new ProcessUuid($sourceId), 'POST', $url,

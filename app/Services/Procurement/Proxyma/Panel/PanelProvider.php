@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Proxyma\Panel;
 
+use App\Enums\Procurement\Proxy\ProxyPanel;
+use App\Enums\Procurement\Proxy\ProxySlot;
+use App\Enums\Procurement\Proxy\ProxySubjectType;
 use App\Services\Procurement\Proxyma\Caller\AdapterSendGuard;
 use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
 use Proxyma\Application\Extensions\DefinitionRegistry;
@@ -22,10 +25,17 @@ final readonly class PanelProvider implements ExtensionProvider
     public function register(DefinitionRegistry $registry): void
     {
         $registry->registerSubjectResolver(new SubjectResolverDefinition('agelto.subjects', $this->bindings,
-            ['crawler', 'procurement', 'registry', 'platform', 'provider', 'system']));
-        foreach (['acquisition' => ['listing', 'detail', 'status_refresh', 'diagnostic', 'direct_health'], 'document' => ['download'], 'reference' => ['reference'], 'provider' => ['llm'], 'notification' => ['notification']] as $panel => $slots) {
-            $registry->registerPanel(new PanelDefinition('agelto.'.$panel, 'agelto.subjects',
-                array_map(static fn (string $slot): PanelSlot => new PanelSlot($slot,
+            array_column(ProxySubjectType::cases(), 'value')));
+        $panels = [
+            ProxyPanel::Acquisition->value => [ProxySlot::Listing, ProxySlot::Detail, ProxySlot::StatusRefresh, ProxySlot::Diagnostic, ProxySlot::DirectHealth],
+            ProxyPanel::Document->value => [ProxySlot::Download],
+            ProxyPanel::Reference->value => [ProxySlot::Reference],
+            ProxyPanel::Provider->value => [ProxySlot::Llm],
+            ProxyPanel::Notification->value => [ProxySlot::Notification],
+        ];
+        foreach ($panels as $panel => $slots) {
+            $registry->registerPanel(new PanelDefinition($panel, 'agelto.subjects',
+                array_map(static fn (ProxySlot $slot): PanelSlot => new PanelSlot($slot->value,
                     ['timeout.connect_ms', 'timeout.read_ms', 'timeout.total_ms', 'retry.max_attempts',
                         'retry.delays_ms', 'http.max_redirects', 'route.allow_direct', 'routes.denied', 'destinations.allowed', 'route.strategy']), $slots)));
         }

@@ -18,14 +18,14 @@ final class SchemaSupportedStages
 {
     /** @var array<string, array{column: string, subject: SubjectKind, alternate_subject?: SubjectKind}> */
     private const array OWNERS = [
-        'listing' => ['column' => 'crawl_block_id', 'subject' => SubjectKind::CrawlBlock],
-        'detail' => ['column' => 'procurement_id', 'subject' => SubjectKind::Procurement],
-        'status_refresh' => ['column' => 'procurement_id', 'subject' => SubjectKind::Procurement],
-        'download' => ['column' => 'document_id', 'subject' => SubjectKind::Document],
-        'prepare' => ['column' => 'document_version_id', 'subject' => SubjectKind::DocumentVersion],
-        'screening' => ['column' => 'document_version_id', 'subject' => SubjectKind::DocumentVersion],
-        'extraction' => ['column' => 'analysis_window_id', 'subject' => SubjectKind::AnalysisWindow, 'alternate_subject' => SubjectKind::AnalysisRun],
-        'publication' => ['column' => 'analysis_run_id', 'subject' => SubjectKind::AnalysisRun],
+        StageCode::Listing->value => ['column' => 'crawl_block_id', 'subject' => SubjectKind::CrawlBlock],
+        StageCode::Detail->value => ['column' => 'procurement_id', 'subject' => SubjectKind::Procurement],
+        StageCode::StatusRefresh->value => ['column' => 'procurement_id', 'subject' => SubjectKind::Procurement],
+        StageCode::Download->value => ['column' => 'document_id', 'subject' => SubjectKind::Document],
+        StageCode::Prepare->value => ['column' => 'document_version_id', 'subject' => SubjectKind::DocumentVersion],
+        StageCode::Screening->value => ['column' => 'document_version_id', 'subject' => SubjectKind::DocumentVersion],
+        StageCode::Extraction->value => ['column' => 'analysis_window_id', 'subject' => SubjectKind::AnalysisWindow, 'alternate_subject' => SubjectKind::AnalysisRun],
+        StageCode::Publication->value => ['column' => 'analysis_run_id', 'subject' => SubjectKind::AnalysisRun],
     ];
 
     /** Все concrete owner columns work: ровно одна непустая на строку. */

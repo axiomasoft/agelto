@@ -8,6 +8,12 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Dto\Procurement\Process\Provider\ProviderCallOutcome;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Llm\UnknownOutcomeReason;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptEvent;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptOutcome;
+use App\Enums\Procurement\Ai\Execution\EscalatedPurpose;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Telemetry\LogChannel;
@@ -119,7 +125,7 @@ final readonly class AgentHubAsyncGeneration
         $context = $this->mapping->effectiveContext($run, $workId, $scope);
         $id = $context->options['connection_id'] ?? null;
         if (! is_string($id)) {
-            throw new OperationDenied('provider_configuration_hold');
+            throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
         }
         $this->connections->for($context);
 
@@ -168,19 +174,19 @@ final readonly class AgentHubAsyncGeneration
                 run: $run,
                 execution: $execution,
                 llmContext: $llmContext,
-                outcome: 'blocked',
+                outcome: AnalysisAttemptOutcome::Blocked->value,
                 purpose: $purpose,
                 physicalCallId: $link->physicalCallId,
-                errorCode: 'provider_receipt_identity_drift',
+                errorCode: OperationDenialCode::ProviderReceiptIdentityDrift->value,
                 errorSummary: 'Provider call identity drift detected during resume',
                 finishedAt: gmdate('c'),
                 failoverHop: $hop,
-                event: 'attempt_failed',
+                event: AnalysisAttemptEvent::AttemptFailed->value,
             );
 
-            throw new OperationDenied('provider_receipt_identity_drift');
+            throw new OperationDenied(OperationDenialCode::ProviderReceiptIdentityDrift->value);
         }
-        if (! $call->claimed || in_array($call->outcome, ['not_sent', 'known_retryable_nonbillable'], true)) {
+        if (! $call->claimed || (ProviderCallOutcome::parse($call->outcome)?->permitsAsyncRetry() === true)) {
             $this->retries->pinKnownRetry($execution, $call, $run, $llmContext, $purpose, $hop);
 
             return null;
@@ -190,7 +196,7 @@ final readonly class AgentHubAsyncGeneration
             try {
                 $receipt = $this->polling->poll($execution, $this->connection($run, $lease->workId, $scope), $call, $run, $purpose, $hop, $scope);
             } catch (OperationDenied $denied) {
-                if ($denied->getMessage() === 'provider_result_unknown') {
+                if ($denied->getMessage() === OperationDenialCode::ProviderResultUnknown->value) {
                     $this->coordinator->markAgentHubUnknown($execution->lease(), $call);
                 }
                 throw $denied;
@@ -215,9 +221,9 @@ final readonly class AgentHubAsyncGeneration
                 purpose: $purpose,
                 physicalCallId: $call->authorization->physicalCallId,
                 meta: $receiptMeta,
-                outcome: 'completed',
+                outcome: AnalysisAttemptOutcome::Completed->value,
                 failoverHop: $hop,
-                event: 'attempt_completed',
+                event: AnalysisAttemptEvent::AttemptCompleted->value,
             );
 
             return $receipt;
@@ -225,8 +231,8 @@ final readonly class AgentHubAsyncGeneration
 
         if ($receipt->assessment->outcome === ReceiptOutcome::Unknown) {
             $subReason = str_contains(strtolower($receipt->assessment->policyEvidence), 'result')
-                ? 'result_unavailable'
-                : 'receipt_unavailable';
+                ? UnknownOutcomeReason::ResultUnavailable->value
+                : UnknownOutcomeReason::ReceiptUnavailable->value;
             $this->state->recordRecoveryState($call->authorization->physicalCallId, unknownReason: $subReason);
             LogChannel::Process->warning('process.agenthub_unknown_classified', [
                 'physical_call_id' => $call->authorization->physicalCallId,
@@ -241,14 +247,14 @@ final readonly class AgentHubAsyncGeneration
                 purpose: $purpose,
                 physicalCallId: $call->authorization->physicalCallId,
                 meta: $receiptMeta,
-                outcome: 'unknown',
+                outcome: AnalysisAttemptOutcome::Unknown->value,
                 errorCode: $subReason,
                 errorSummary: $receiptMeta['error_summary'] ?? 'Verified AgentHub receipt outcome is unknown ('.$subReason.')',
                 failoverHop: $hop,
-                event: 'attempt_failed',
+                event: AnalysisAttemptEvent::AttemptFailed->value,
             );
 
-            throw new OperationDenied('provider_result_unknown');
+            throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
         }
 
         if (in_array($receipt->assessment->outcome, [ReceiptOutcome::BilledError, ReceiptOutcome::NonbillableRetry], true)) {
@@ -261,13 +267,13 @@ final readonly class AgentHubAsyncGeneration
                 linkageAlreadyConsumed: ! $isNonbillableRetry,
                 purpose: $purpose,
                 hop: $hop,
-                retryEvent: 'retry_scheduled',
-                blockedEvent: 'attempt_failed',
+                retryEvent: AnalysisAttemptEvent::RetryScheduled->value,
+                blockedEvent: AnalysisAttemptEvent::AttemptFailed->value,
                 scope: $scope,
             );
         }
 
-        throw new OperationDenied('provider_error_review');
+        throw new OperationDenied(OperationDenialCode::ProviderErrorReview->value);
     }
 
     public function assertAccountEligible(PinnedLlmContext $context): void
@@ -281,7 +287,7 @@ final readonly class AgentHubAsyncGeneration
     {
         // Полная книга или agelto_reference.txt дали бы доступ к чужим позициям.
         // В сообщении уже есть целевой текст, вложить можно только срез для vision.
-        $input = $plan->generation ?? throw new OperationDenied('missing_agenthub_generation');
+        $input = $plan->generation ?? throw new OperationDenied(OperationDenialCode::MissingAgentHubGeneration->value);
         $file = null;
         $attachments = [];
         if ($pdf !== null) {
@@ -307,7 +313,7 @@ final readonly class AgentHubAsyncGeneration
         $lease = $execution->lease();
         $this->events->journal()->clearAttemptFailureFlag($run->id->value, $lease->attemptId->value);
         $purpose = $wire->operation->identity->taskPurpose ?? $wire->operation->identity->purpose->value;
-        $effectiveScope = $scope ?? ($purpose === 'screening:second_opinion' || $purpose === 'extraction:second_opinion' ? $purpose : null);
+        $effectiveScope = $scope ?? ($purpose === EscalatedPurpose::ScreeningSecondOpinion->value || $purpose === EscalatedPurpose::ExtractionSecondOpinion->value ? $purpose : null);
         $llmContext = $this->mapping->effectiveContext($run, $lease->workId, $effectiveScope);
         $hop = $this->mapping->failoverState($lease->workId, $effectiveScope)['hop_count'] ?? 0;
 
@@ -330,7 +336,7 @@ final readonly class AgentHubAsyncGeneration
                 execution: $execution,
             );
         } catch (AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
-            if ($failure instanceof OperationDenied && $failure->getMessage() === 'physical_attempt_budget_exhausted') {
+            if ($failure instanceof OperationDenied && $failure->getMessage() === OperationDenialCode::PhysicalAttemptBudgetExhausted->value) {
                 $capacityCode = $this->retries->recoverExhaustedCapacityBudget(
                     execution: $execution,
                     logicalKeyHex: $wire->operation->identity->logicalKey,
@@ -354,7 +360,7 @@ final readonly class AgentHubAsyncGeneration
                 errorCode: $desc['error_code'],
                 errorSummary: $desc['error_summary'],
                 failoverHop: $hop,
-                event: 'attempt_denied',
+                event: AnalysisAttemptEvent::AttemptDenied->value,
             );
 
             throw $failure;
@@ -365,12 +371,12 @@ final readonly class AgentHubAsyncGeneration
             run: $run,
             execution: $execution,
             llmContext: $llmContext,
-            outcome: 'started',
+            outcome: AnalysisAttemptOutcome::Started->value,
             purpose: $purpose,
             physicalCallId: $operation->physicalCallId,
             startedAt: $startedAt,
             failoverHop: $hop,
-            event: 'attempt_started',
+            event: AnalysisAttemptEvent::AttemptStarted->value,
         );
 
         $response = $this->client->submitJob($operation, $wire, $gate);
@@ -388,10 +394,10 @@ final readonly class AgentHubAsyncGeneration
                 errorCode: $desc['error_code'],
                 errorSummary: $desc['error_summary'],
                 failoverHop: $hop,
-                event: 'submit_send_denied',
+                event: AnalysisAttemptEvent::SubmitSendDenied->value,
             );
             $call = $this->requests->get($operation->physicalCallId);
-            if ($call->outcome === 'not_sent') {
+            if ($call->outcome === ProviderCallOutcome::NOT_SENT) {
                 $this->retries->pinKnownRetry($execution, $call, $run, $llmContext, $purpose, $hop);
             }
             throw new AnalysisSendDenied($response);
@@ -414,8 +420,8 @@ final readonly class AgentHubAsyncGeneration
                 httpStatus: $response->status,
                 rawBody: $body,
                 hop: $hop,
-                retryEvent: 'submit_rejected',
-                blockedEvent: 'submit_rejected',
+                retryEvent: AnalysisAttemptEvent::SubmitRejected->value,
+                blockedEvent: AnalysisAttemptEvent::SubmitRejected->value,
                 scope: $effectiveScope,
             );
         }
@@ -438,7 +444,7 @@ final readonly class AgentHubAsyncGeneration
             run: $run,
             execution: $execution,
             llmContext: $llmContext,
-            outcome: $ack !== null ? 'queued' : 'waiting_remote_job',
+            outcome: $ack !== null ? AnalysisAttemptOutcome::Queued->value : AnalysisAttemptOutcome::WaitingRemoteJob->value,
             purpose: $purpose,
             physicalCallId: $operation->physicalCallId,
             remoteJobId: $ack?->jobId,
@@ -446,7 +452,7 @@ final readonly class AgentHubAsyncGeneration
             errorCode: $error,
             errorSummary: $error !== null ? 'Submit observed '.$error.' (http='.($response->status !== null ? (string) $response->status : 'null').')' : null,
             failoverHop: $hop,
-            event: 'remote_submitted',
+            event: AnalysisAttemptEvent::RemoteSubmitted->value,
         );
         $this->polling->deferPending($operation->physicalCallId);
     }

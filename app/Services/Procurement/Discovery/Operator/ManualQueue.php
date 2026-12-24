@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Discovery\Operator;
 
+use App\Enums\Procurement\Discovery\CallOutcome;
+use App\Enums\Procurement\Discovery\JobState;
+use App\Enums\Procurement\Discovery\RunStatus;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Models\User;
 use App\Services\Procurement\Discovery\Execution\Admission;
 use App\Services\Procurement\Discovery\Execution\Runner;
@@ -12,6 +16,7 @@ use App\Services\Procurement\Discovery\Sampling\Catalog;
 use App\Services\Procurement\Discovery\Sampling\NoveltySampler;
 use App\Services\Procurement\Discovery\Sampling\Profile;
 use App\Services\Procurement\Discovery\Text;
+use App\Services\Procurement\Discovery\Validation\Outcome;
 use App\Support\Database\SqlRow;
 use DomainException;
 use Illuminate\Database\Query\Builder;
@@ -39,11 +44,13 @@ final readonly class ManualQueue
         if (! hash_equals($row->string('hash'), $hash)) {
             throw new DomainException('version_changed');
         }
-        $representation = SqlRow::one(<<<'SQL'
+        $kindTextGrid = RepresentationKind::TextGrid->value;
+        $kindText = RepresentationKind::Text->value;
+        $representation = SqlRow::one(<<<SQL
             SELECT r.id, (r.range_key='complete' AND r.coverage_manifest->'complete'='true'::jsonb
                 AND r.coverage_manifest->'missing'='[]'::jsonb) IS TRUE AS complete
             FROM prc_document_representations r JOIN prc_document_blobs b ON b.id=r.blob_id
-            WHERE r.document_version_id=? AND r.kind IN ('text','text_grid') AND b.deletion_marked_at IS NULL
+            WHERE r.document_version_id=? AND r.kind IN ('{$kindText}','{$kindTextGrid}') AND b.deletion_marked_at IS NULL
             AND b.disk=r.disk AND b.object_key=r.storage_path AND b.size_bytes=r.size_bytes AND b.content_hash=r.content_hash
             ORDER BY complete DESC,r.id DESC LIMIT 1
             SQL, [$version]) ?? throw new DomainException('source_unavailable');
@@ -72,7 +79,7 @@ final readonly class ManualQueue
             }
             $existing = SqlRow::one("SELECT j.run_id FROM discovery.jobs j JOIN discovery.analyses a ON a.job_id=j.id
                 WHERE j.document_version_id=? AND j.content_hash=? AND a.superseded_at IS NULL AND a.review_state<>'disputed'
-                AND a.coverage->'complete'='true'::jsonb AND a.clean_result->>'outcome'='found'
+                AND a.coverage->'complete'='true'::jsonb AND a.clean_result->>'outcome'='".Outcome::Found->value."'
                 AND a.source_snapshot->>'contract'=? AND a.source_snapshot->>'representation_hash'=? AND j.policy_revision=?
                 AND a.source_snapshot->'procurements'=?::jsonb", [$pick['version'], $pick['hash'], $contract, $fragment['hash'], $policy->int('revision'), Text::json($pick['procurements'])]);
             if ($existing) {
@@ -81,7 +88,7 @@ final readonly class ManualQueue
             $this->admission->storage(Runner::RESERVE_BYTES);
             $run = (string) Str::uuid();
             DB::table('discovery.runs')->insert([
-                'id' => $run, 'command_id' => $command, 'mode' => 'manual', 'actor_id' => $actor, 'recipe_hash' => $recipe, 'status' => 'planned',
+                'id' => $run, 'command_id' => $command, 'mode' => 'manual', 'actor_id' => $actor, 'recipe_hash' => $recipe, 'status' => RunStatus::Planned->value,
                 'selection' => Text::json(['picks' => [$pick], 'reason' => $reason, 'contract' => $contract, 'representation_hash' => $fragment['hash']]),
                 'limits' => Text::json(['representatives' => 1, 'calls' => 1] + Runner::LIMITS),
                 'progress' => Text::json(['cursor' => 0, 'calls' => 0, 'bytes' => 0, 'types' => [], 'documents' => [], 'skipped' => []]),
@@ -89,7 +96,7 @@ final readonly class ManualQueue
             $inserted = DB::table('discovery.jobs')->insertOrIgnore([
                 'run_id' => $run, 'document_version_id' => $pick['version'], 'content_hash' => $pick['hash'], 'size_bytes' => $pick['bytes'],
                 'scope' => Text::json(['document' => $pick['document'], 'procurements' => $pick['procurements']]), 'selection_reason' => 'manual',
-                'state' => 'queued', 'rank' => 1, 'checkpoint' => '{}', 'policy_revision' => $policy->int('revision'),
+                'state' => JobState::Queued->value, 'rank' => 1, 'checkpoint' => '{}', 'policy_revision' => $policy->int('revision'),
             ]);
             if (! $inserted) {
                 throw new DomainException('busy');
@@ -117,7 +124,7 @@ final readonly class ManualQueue
         }
         $blocked = DB::scalar("SELECT EXISTS(SELECT FROM discovery.analyses a JOIN discovery.blacklist b ON b.code=a.clean_result->>'excluded_code'
             WHERE b.kind='type' AND a.document_version_id=? AND a.superseded_at IS NULL AND a.review_state='verified'
-            AND a.coverage->'complete'='true'::jsonb AND a.clean_result->>'outcome'='excluded')", [$pick['version']]);
+            AND a.coverage->'complete'='true'::jsonb AND a.clean_result->>'outcome'='".Outcome::Excluded->value."')", [$pick['version']]);
 
         return $blocked ? 'excluded' : null;
     }
@@ -129,8 +136,10 @@ final readonly class ManualQueue
         if (! app()->runningInConsole() || $limit < 1 || $limit > 20) {
             throw new DomainException('invalid_drain');
         }
-        $runs = SqlRow::all("SELECT id,actor_id FROM discovery.runs WHERE mode='manual' AND status IN ('planned','running')
-            ORDER BY (status='running') DESC,created_at,id LIMIT ?", [$limit]);
+        $runRunning = RunStatus::Running->value;
+        $runPlanned = RunStatus::Planned->value;
+        $runs = SqlRow::all("SELECT id,actor_id FROM discovery.runs WHERE mode='manual' AND status IN ('{$runPlanned}','{$runRunning}')
+            ORDER BY (status='{$runRunning}') DESC,created_at,id LIMIT ?", [$limit]);
         $reports = [];
         $previous = Auth::user();
         foreach ($runs as $run) {
@@ -164,13 +173,13 @@ final readonly class ManualQueue
         return DB::transaction(function () use ($id, $reason): bool {
             DB::table('discovery.policy')->where('id', 1)->lockForUpdate()->firstOrFail();
             DB::table('discovery.runs')->where('id', $id)->lockForUpdate()->firstOrFail();
-            if (DB::table('discovery.calls')->whereIn('outcome', ['reserved', 'submitted', 'unknown'])->exists()
-                || DB::table('discovery.jobs')->where('run_id', $id)->where('state', 'queued')
-                    ->update(['state' => 'failed', 'reason' => $reason]) !== 1) {
+            if (DB::table('discovery.calls')->whereIn('outcome', [CallOutcome::Reserved->value, CallOutcome::Submitted->value, CallOutcome::Unknown->value])->exists()
+                || DB::table('discovery.jobs')->where('run_id', $id)->where('state', JobState::Queued->value)
+                    ->update(['state' => JobState::Failed->value, 'reason' => $reason]) !== 1) {
                 return false;
             }
             DB::table('discovery.runs')->where('id', $id)->update([
-                'status' => 'failed', 'stop_reason' => $reason, 'finished_at' => DB::raw('clock_timestamp()'),
+                'status' => RunStatus::Failed->value, 'stop_reason' => $reason, 'finished_at' => DB::raw('clock_timestamp()'),
             ]);
 
             return true;

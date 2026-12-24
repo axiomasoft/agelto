@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Estimate;
 
+use App\Enums\Procurement\Ai\Execution\PublicationStatus;
 use App\Models\Procurement\Estimate\Estimate;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
@@ -51,6 +52,6 @@ final readonly class EstimateComparisonRepository
 
     public function bothPublished(Estimate $estimate, string $left, string $right): bool
     {
-        return $estimate->candidateRuns()->whereIn('id', [$left, $right])->where('publication_status', 'published')->count() === 2;
+        return $estimate->candidateRuns()->whereIn('id', [$left, $right])->where('publication_status', PublicationStatus::Published->value)->count() === 2;
     }
 }

@@ -15,6 +15,7 @@ use App\Dto\Procurement\Process\Inputs\DownloadInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Repositories\Procurement\Document\DocumentAccessReadRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
@@ -69,7 +70,7 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
         }
         $origin = $url->origin->value();
         $target = $targets === null
-            ? $this->catalog->targetForCall($row->int('platform_id'), null, 'download', $origin)
+            ? $this->catalog->targetForCall($row->int('platform_id'), null, SourceCapability::Download->value, $origin)
             : (count($targets[$origin] ?? []) === 1 ? $targets[$origin][0] : null);
         if ($target === null) {
             return new FetchBlocked(NetworkBlockedReason::ConfigurationHold);

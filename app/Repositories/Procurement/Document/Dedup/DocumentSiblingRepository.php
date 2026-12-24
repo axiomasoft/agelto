@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Document\Dedup;
 
 use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use Illuminate\Support\Facades\DB;
 
@@ -60,13 +61,16 @@ final readonly class DocumentSiblingRepository
 
     public function canonicalRepresentation(int $boundCanonVersionId): ?LedgerRow
     {
+        $kindStructuredXml = RepresentationKind::StructuredXml->value;
+        $kindTextGrid = RepresentationKind::TextGrid->value;
+
         return LedgerRow::one(
             "SELECT r.kind, r.coverage_manifest::text AS coverage_manifest, r.meta::text AS meta_json
              FROM prc_document_representations r
              WHERE r.document_version_id = ? AND r.range_key = 'complete'
-               AND r.kind IN ('structured_xml', 'text_grid')
+               AND r.kind IN ('{$kindStructuredXml}', '{$kindTextGrid}')
                AND r.coverage_manifest_schema_version = 1
-             ORDER BY CASE r.kind WHEN 'structured_xml' THEN 1 ELSE 2 END, r.id DESC
+             ORDER BY CASE r.kind WHEN '{$kindStructuredXml}' THEN 1 ELSE 2 END, r.id DESC
              LIMIT 1",
             [$boundCanonVersionId],
         );
@@ -91,6 +95,11 @@ final readonly class DocumentSiblingRepository
     /** @return list<LedgerRow> */
     public function preparedCandidates(int $procurementId, bool $lock = false): array
     {
+        $documentPrepared = DocumentStatus::Prepared->value;
+        $kindTextGrid = RepresentationKind::TextGrid->value;
+        $kindStructuredXml = RepresentationKind::StructuredXml->value;
+        $kindText = RepresentationKind::Text->value;
+
         return LedgerRow::all(
             "SELECT d.id, d.parent_document_id, d.title, d.extension, d.current_version_id,
                     v.current_analysis_run_id, d.head_generation, d.deduplicated_by_document_id,
@@ -104,9 +113,9 @@ final readonly class DocumentSiblingRepository
                  SELECT s.id FROM prc_document_representations s
                  WHERE s.document_version_id = v.id
                    AND s.range_key = 'complete'
-                   AND s.kind IN ('structured_xml', 'text_grid', 'text')
+                   AND s.kind IN ('{$kindStructuredXml}', '{$kindTextGrid}', '{$kindText}')
                    AND s.coverage_manifest_schema_version = 1
-                 ORDER BY CASE s.kind WHEN 'structured_xml' THEN 1 WHEN 'text_grid' THEN 2 ELSE 3 END, s.id DESC
+                 ORDER BY CASE s.kind WHEN '{$kindStructuredXml}' THEN 1 WHEN '{$kindTextGrid}' THEN 2 ELSE 3 END, s.id DESC
                  LIMIT 1
              )
              JOIN prc_document_blobs b ON b.id=r.blob_id AND b.deletion_marked_at IS NULL
@@ -114,7 +123,7 @@ final readonly class DocumentSiblingRepository
                AND b.disk=r.disk AND b.object_key=r.storage_path
              WHERE d.procurement_id = ?
                AND d.removed_at IS NULL
-               AND d.status = 'prepared'
+               AND d.status = '{$documentPrepared}'
                AND NOT EXISTS (
                    SELECT 1 FROM prc_procurement_documents pd
                    WHERE pd.procurement_id = ? AND pd.document_id = d.id AND pd.removed_at IS NOT NULL
@@ -144,11 +153,11 @@ final readonly class DocumentSiblingRepository
     {
         return DB::update(
             "UPDATE prc_documents
-             SET status = 'deduplicated_sibling',
+             SET status = '".DocumentStatus::DeduplicatedSibling->value."',
                  deduplicated_by_document_id = ?,
                  deduplication_reason = ?,
                  updated_at = clock_timestamp()
-             WHERE id = ? AND status = 'prepared' AND current_version_id = ? AND deduplicated_by_document_id IS NULL",
+             WHERE id = ? AND status = '".DocumentStatus::Prepared->value."' AND current_version_id = ? AND deduplicated_by_document_id IS NULL",
             [$canonicalId, $reason, $docId, $versionId],
         );
     }

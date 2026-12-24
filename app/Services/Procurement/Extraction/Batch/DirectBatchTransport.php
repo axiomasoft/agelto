@@ -17,11 +17,18 @@ use App\Dto\Procurement\Network\Outcome\TransportOutcome;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Procurement\Ai\Batch\DirectBatchProvider;
 use App\Enums\Procurement\Network\IdempotencyClass;
+use App\Enums\Procurement\Network\OutboundCallerCode;
 use App\Enums\Procurement\Network\OutboundOperationKind;
+use App\Enums\Procurement\Network\RequestProfileCode;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Repositories\Procurement\Network\OutboundOperationRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
@@ -45,7 +52,7 @@ use Throwable;
  */
 final readonly class DirectBatchTransport
 {
-    private const string PROFILE_CODE = 'provider.batch';
+    private const string PROFILE_CODE = RequestProfileCode::ProviderBatch->value;
 
     public function __construct(
         private CallerOutbound $outbound,
@@ -64,14 +71,14 @@ final readonly class DirectBatchTransport
         TransactionGuard::forbidActive('DirectBatch HTTP');
 
         $provider = $wire->operation->context->provider;
-        if (! in_array($provider, ['openai', 'gemini'], true)) {
+        if (! in_array($provider, [DirectBatchProvider::OpenAi->value, DirectBatchProvider::Gemini->value], true)) {
             throw new InvalidArgumentException("DirectBatchTransport does not support provider: {$provider}.");
         }
 
         match ($callerCode) {
-            'llm.direct_batch.upload' => self::assertUploadWire($provider, $wire),
-            'llm.direct_batch.poll' => self::assertGetWire($wire),
-            'llm.direct_batch.download' => self::assertDownloadWire($provider, $wire),
+            OutboundCallerCode::LlmDirectBatchUpload->value => self::assertUploadWire($provider, $wire),
+            OutboundCallerCode::LlmDirectBatchPoll->value => self::assertGetWire($wire),
+            OutboundCallerCode::LlmDirectBatchDownload->value => self::assertDownloadWire($provider, $wire),
             default => throw new InvalidArgumentException("Unsupported DirectBatch wire caller code: {$callerCode}."),
         };
 
@@ -121,7 +128,7 @@ final readonly class DirectBatchTransport
         }
 
         return $this->executeRequest(
-            provider: 'openai',
+            provider: DirectBatchProvider::OpenAi->value,
             canonicalOrigin: $canonicalOrigin,
             method: 'GET',
             url: $url,
@@ -130,7 +137,7 @@ final readonly class DirectBatchTransport
                 'Accept' => 'application/json',
             ],
             body: null,
-            callerCode: 'llm.direct_batch.reconcile',
+            callerCode: OutboundCallerCode::LlmDirectBatchReconcile->value,
         );
     }
 
@@ -165,7 +172,7 @@ final readonly class DirectBatchTransport
         }
 
         return $this->executeRequest(
-            provider: 'gemini',
+            provider: DirectBatchProvider::Gemini->value,
             canonicalOrigin: $canonicalOrigin,
             method: 'GET',
             url: $url,
@@ -174,7 +181,7 @@ final readonly class DirectBatchTransport
                 'Accept' => 'application/json',
             ],
             body: null,
-            callerCode: 'llm.direct_batch.reconcile',
+            callerCode: OutboundCallerCode::LlmDirectBatchReconcile->value,
         );
     }
 
@@ -188,8 +195,8 @@ final readonly class DirectBatchTransport
         ?string $body,
         string $callerCode,
     ): Response {
-        $target = $this->targets->targetForCall(null, $provider, 'provider', $canonicalOrigin->value())
-            ?? throw new OperationDenied('provider_target_missing');
+        $target = $this->targets->targetForCall(null, $provider, SourceCapability::Provider->value, $canonicalOrigin->value())
+            ?? throw new OperationDenied(OperationDenialCode::ProviderTargetMissing->value);
 
         $profile = $this->batchProfile($target->string('endpoint_policy'));
         $bodyHash = $body === null ? null : new ContentHash(hash('sha256', $body));
@@ -217,7 +224,7 @@ final readonly class DirectBatchTransport
             platformId: null,
             callerCode: $callerCode,
             policyHash: ContentHash::of(json_encode($profile->toArray(), JSON_THROW_ON_ERROR)),
-            controlScopeKeys: ['system', 'provider:'.$provider],
+            controlScopeKeys: [ScopeKind::System->value, ControlScopeKey::provider($provider)->value],
             leaseSeconds: $deadline,
             deadlineSeconds: $deadline,
             probeToken: $probe ? $token : null,
@@ -263,7 +270,7 @@ final readonly class DirectBatchTransport
             }
         }
 
-        throw new OperationDenied('provider_configuration_hold');
+        throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
     }
 
     private function toHttpResponse(TransportOutcome $result): Response
@@ -280,7 +287,7 @@ final readonly class DirectBatchTransport
             throw new OutboundUnavailable($result);
         }
 
-        throw new OperationDenied('provider_unavailable');
+        throw new OperationDenied(OperationDenialCode::ProviderUnavailable->value);
     }
 
     private static function assertApiKey(#[SensitiveParameter] string $apiKey): void
@@ -292,14 +299,14 @@ final readonly class DirectBatchTransport
 
     private static function assertUploadWire(string $provider, ProviderWireRequest $wire): void
     {
-        if ($provider !== 'openai' || $wire->method !== 'POST' || $wire->body === '') {
+        if ($provider !== DirectBatchProvider::OpenAi->value || $wire->method !== 'POST' || $wire->body === '') {
             throw new InvalidArgumentException('DirectBatch upload requires an OpenAI POST wire with non-empty body.');
         }
     }
 
     private static function assertDownloadWire(string $provider, ProviderWireRequest $wire): void
     {
-        if ($provider !== 'openai') {
+        if ($provider !== DirectBatchProvider::OpenAi->value) {
             throw new InvalidArgumentException('DirectBatch download is only supported for OpenAI.');
         }
         self::assertGetWire($wire);

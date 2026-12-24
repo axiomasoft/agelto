@@ -7,6 +7,8 @@ namespace App\Repositories\Procurement\Crawler;
 use App\Dto\Procurement\Acquisition\Listing\ListingCoverage;
 use App\Dto\Procurement\Acquisition\Listing\ListingTask;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Enums\Procurement\Crawler\ListingProofOutcome;
+use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 
 /** Rebuildable watermark projection from durable immutable assignments and fenced receipts. No second execution owner. */
@@ -14,15 +16,21 @@ final readonly class ListingCoverageRepository
 {
     public function read(ContentHash $streamKey): ListingCoverage
     {
+        $proofComplete = ListingProofOutcome::Complete->value;
+        $proofObserved = ListingProofOutcome::Observed->value;
+        $proofPage = ListingProofOutcome::Page->value;
+        $proofPass = ListingProofOutcome::Pass->value;
+        $proofSplit = ListingProofOutcome::Split->value;
+        $proofIncomplete = ListingProofOutcome::Incomplete->value;
         $rows = LedgerRow::all("SELECT crawl_run_id, partition_payload->>'windowStart' AS start,
                 partition_payload->>'windowEnd' AS finish,
                 bool_and(terminal_proof IS NOT NULL) AND
-                bool_or(terminal_proof->>'outcome'='complete') AND
-                NOT bool_or(COALESCE(terminal_proof->>'outcome' IN ('observed','incomplete'),true)) AS complete,
+                bool_or(terminal_proof->>'outcome'='{$proofComplete}') AND
+                NOT bool_or(COALESCE(terminal_proof->>'outcome' IN ('{$proofObserved}','{$proofIncomplete}'),true)) AS complete,
                 COALESCE(
                     bool_and(terminal_proof IS NOT NULL) AND
-                    bool_and(terminal_proof->>'outcome' IN ('observed','complete','split','pass','page')) AND
-                    bool_or(terminal_proof->>'outcome' IN ('observed','complete')),
+                    bool_and(terminal_proof->>'outcome' IN ('{$proofObserved}','{$proofComplete}','{$proofSplit}','{$proofPass}','{$proofPage}')) AND
+                    bool_or(terminal_proof->>'outcome' IN ('{$proofObserved}','{$proofComplete}')),
                     false
                 ) AS observed,
                 min(id::text) FILTER (WHERE parent_block_id IS NULL) AS root_id
@@ -109,7 +117,7 @@ final readonly class ListingCoverageRepository
             $active = LedgerRow::one("SELECT EXISTS(SELECT 1 FROM prc_crawl_blocks b
                 JOIN prc_crawl_runs c ON c.id=b.crawl_run_id JOIN prc_process_runs r ON r.id=c.process_run_id
                 WHERE b.partition_payload->>'streamKey'=? AND b.partition_payload->>'windowStart'<=?
-                  AND b.partition_payload->>'windowEnd'>=? AND r.discovery_outcome='collecting'
+                  AND b.partition_payload->>'windowEnd'>=? AND r.discovery_outcome='".DiscoveryOutcome::Collecting->value."'
                   AND r.cancel_requested_at IS NULL) AS active", [$streamKey->hex, $task->windowEnd, $task->windowStart]);
             if ($active?->bool('active')) {
                 continue;

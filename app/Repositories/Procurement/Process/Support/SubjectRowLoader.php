@@ -26,6 +26,7 @@ use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\AnalysisRunRole;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\AuthorityGap;
@@ -267,7 +268,7 @@ final readonly class SubjectRowLoader
         }
         $counts = [];
         foreach (LedgerRow::all(
-            "SELECT lane_id, count(*) AS outstanding, count(*) FILTER (WHERE state = 'running') AS running
+            "SELECT lane_id, count(*) AS outstanding, count(*) FILTER (WHERE state = '".AdmissionGroupState::Running->value."') AS running
              FROM prc_process_reservations WHERE lane_id IN ({$in}) GROUP BY lane_id",
             $laneIds,
         ) as $count) {
@@ -507,7 +508,7 @@ final readonly class SubjectRowLoader
     {
         $group = LedgerRow::one(
             "SELECT id, dispatch_generation, version, encode(required_lane_set_hash, 'hex') AS lane_set_hash, attempt_id
-             FROM prc_admission_groups WHERE work_id = ? AND state <> 'released'",
+             FROM prc_admission_groups WHERE work_id = ? AND state <> '".AdmissionGroupState::Released->value."'",
             [$workId->value->value],
         );
         if ($group === null) {

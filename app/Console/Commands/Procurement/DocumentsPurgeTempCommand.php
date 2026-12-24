@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement;
 
 use App\Enums\Cleanup\CleanupHandlerKey;
+use App\Enums\Cleanup\CleanupHandlerStatus;
 use App\Repositories\Cleanup\CleanupPolicyRepository;
 use App\Services\Cleanup\CleanupPipeline;
 use App\Support\Files\PipelineTemporaryFile;
@@ -22,7 +23,7 @@ final class DocumentsPurgeTempCommand extends Command
         $override = $this->option('seconds');
         if (! is_string($override) || trim($override) === '') {
             $result = $pipeline->run([$key], dryRun: false)[$key->value];
-            if ($result->status() !== 'success') {
+            if ($result->handlerStatus() !== CleanupHandlerStatus::Success) {
                 return self::FAILURE;
             }
             $removed = $result->deleted;

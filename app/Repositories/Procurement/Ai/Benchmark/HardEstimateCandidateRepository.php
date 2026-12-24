@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai\Benchmark;
 
+use App\Enums\Procurement\Ai\AiDocumentType;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 
@@ -62,7 +63,7 @@ final readonly class HardEstimateCandidateRepository
                AND lower(coalesce(d.extension, '')) NOT IN ('zip', 'rar', '7z', 'sig', 'p7s', 'json', 'html', 'txt', 'xml', 'onetoc2', 'bak')
                AND (
                    e.id IS NOT NULL
-                   OR ar.screening_result->>'document_type' = 'estimate'
+                   OR ar.screening_result->>'document_type' = '".AiDocumentType::Estimate->value."'
                    OR lower(coalesce(d.extension, '')) IN ('gsfx', 'gge')
                    OR coalesce(d.title, '') ~* '(смет|лср|вор|кс-?[23]|кац|дефект|расч[её]т|объектн|сводн|ссрсс|ведомость объ)'
                    OR coalesce(v.filename, '') ~* '(смет|лср|вор|кс-?[23]|кац|дефект|расч[её]т|объектн|сводн|ссрсс|ведомость объ)'

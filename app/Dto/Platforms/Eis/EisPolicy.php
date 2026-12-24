@@ -8,7 +8,11 @@ use App\Dto\Procurement\Platform\Definition\EndpointCatalog;
 use App\Dto\Procurement\Platform\Definition\EndpointDefinition;
 use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
+use App\Enums\Platforms\Eis\DetailSourceMode;
+use App\Enums\Platforms\Eis\EndpointKey;
+use App\Enums\Platforms\Eis\ListingSourceMode;
 use App\Enums\Procurement\Platform\SourceTransport;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
 use DateTimeZone;
 use Illuminate\Contracts\Config\Repository;
@@ -138,7 +142,7 @@ final readonly class EisPolicy
         }
         $this->sourceTimezone = new DateTimeZone($timezone);
         $endpoints = $root['endpoints'];
-        $this->keys($endpoints, ['listing', 'card', 'document', 'diagnostic'], 'platforms.eis.endpoints');
+        $this->keys($endpoints, [EndpointKey::Listing->value, EndpointKey::Card->value, EndpointKey::Document->value, EndpointKey::Diagnostic->value], 'platforms.eis.endpoints');
         $catalog = [];
         foreach ($endpoints as $code => $data) {
             $path = 'platforms.eis.endpoints.'.$code;
@@ -166,7 +170,7 @@ final readonly class EisPolicy
             $this->egressOriginBudget = null;
         }
         $stageProfiles = $root['stage_route_profiles'] ?? [];
-        if (! is_array($stageProfiles) || array_diff(array_keys($stageProfiles), ['listing', 'detail', 'status_refresh', 'download']) !== []) {
+        if (! is_array($stageProfiles) || array_diff(array_keys($stageProfiles), [StageCode::Listing->value, StageCode::Detail->value, StageCode::StatusRefresh->value, StageCode::Download->value]) !== []) {
             throw new InvalidPlatformDefinition('platforms.eis.stage_route_profiles: expected map of listing/detail/status_refresh/download.');
         }
         $resolvedProfiles = [];
@@ -191,7 +195,7 @@ final readonly class EisPolicy
         $this->keys($desktop, [], 'platforms.eis.listing_desktop', ['route_profile', 'poll_defer_seconds', 'max_attempts', 'allow_direct']);
         $desktopRouteProfile = $desktop['route_profile'] ?? null;
         if ($desktopRouteProfile === null || $desktopRouteProfile === '') {
-            $desktopRouteProfile = $this->stageRouteProfiles['listing'] ?? 'eis-listing';
+            $desktopRouteProfile = $this->stageRouteProfiles[StageCode::Listing->value] ?? 'eis-listing';
         }
         if (! is_string($desktopRouteProfile) || preg_match('/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/D', $desktopRouteProfile) !== 1) {
             throw new InvalidPlatformDefinition('platforms.eis.listing_desktop.route_profile: expected valid route profile key.');
@@ -232,14 +236,14 @@ final readonly class EisPolicy
             $detailRouteProfile = $desktop['route_profile'] ?? null;
         }
         if ($detailRouteProfile === null || $detailRouteProfile === '') {
-            $detailRouteProfile = $this->stageRouteProfiles['detail'] ?? 'eis-detail';
+            $detailRouteProfile = $this->stageRouteProfiles[StageCode::Detail->value] ?? 'eis-detail';
         }
         if (! is_string($detailRouteProfile) || preg_match('/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/D', $detailRouteProfile) !== 1) {
             throw new InvalidPlatformDefinition('platforms.eis.detail_desktop.route_profile: expected valid route profile key.');
         }
         $this->detailDesktopRouteProfile = $detailRouteProfile;
-        $statusRoute = $this->stageRouteProfiles['status_refresh'] ?? null;
-        $this->statusDesktopRouteProfile = $statusRoute !== null && $statusRoute !== ($this->stageRouteProfiles['detail'] ?? null)
+        $statusRoute = $this->stageRouteProfiles[StageCode::StatusRefresh->value] ?? null;
+        $this->statusDesktopRouteProfile = $statusRoute !== null && $statusRoute !== ($this->stageRouteProfiles[StageCode::Detail->value] ?? null)
             ? $statusRoute
             : $detailRouteProfile;
 
@@ -261,14 +265,14 @@ final readonly class EisPolicy
         }
         $this->detailDesktopAllowDirect = $detailAllowDirect;
 
-        $listingSourceMode = $root['listing_source_mode'] ?? 'csv';
-        if (! is_string($listingSourceMode) || ! in_array($listingSourceMode, ['csv', 'rss'], true)) {
+        $listingSourceMode = $root['listing_source_mode'] ?? ListingSourceMode::Csv->value;
+        if (! is_string($listingSourceMode) || ListingSourceMode::tryFrom($listingSourceMode) === null) {
             throw new InvalidPlatformDefinition('platforms.eis.listing_source_mode: expected csv or rss.');
         }
         $this->listingSourceMode = $listingSourceMode;
 
-        $detailSourceMode = $root['detail_source_mode'] ?? 'html';
-        if (! is_string($detailSourceMode) || ! in_array($detailSourceMode, ['html', 'xml_with_html_fallback', 'xml'], true)) {
+        $detailSourceMode = $root['detail_source_mode'] ?? DetailSourceMode::Html->value;
+        if (! is_string($detailSourceMode) || DetailSourceMode::tryFrom($detailSourceMode) === null) {
             throw new InvalidPlatformDefinition('platforms.eis.detail_source_mode: expected html, xml_with_html_fallback or xml.');
         }
         $this->detailSourceMode = $detailSourceMode;

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Enums\Llm\BillingMode;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Procurement\Ai\Execution\EscalatedPurpose;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Execution\ProviderWireRequest;
@@ -33,7 +36,7 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
     #[Override]
     public function compileGeneration(ProviderOperationPlan $plan, string $origin): ProviderWireRequest
     {
-        $input = $plan->generation ?? throw new OperationDenied('missing_agenthub_generation');
+        $input = $plan->generation ?? throw new OperationDenied(OperationDenialCode::MissingAgentHubGeneration->value);
 
         return $this->compile($plan, $origin, $input->system->content, $input->user, (object) $input->schema->definition);
     }
@@ -86,7 +89,7 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
         $isTechSpecProposal = $plan->generation !== null
             && $plan->identity->taskPurpose === TaskPurpose::ExtractTechSpecProposal->value;
         $preparation = $plan->generation !== null && in_array($plan->identity->taskPurpose,
-            ['screening', 'screening:second_opinion', 'column_mapper', 'discovery'], true);
+            [TaskPurpose::Screening->value, EscalatedPurpose::ScreeningSecondOpinion->value, TaskPurpose::ColumnMapper->value, TaskPurpose::Discovery->value], true);
         if ($isTechSpecProposal) {
             $schemaName = 'agelto_tech_spec_proposal_v2';
         } elseif ($preparation || ($isSlice && $plan->generation !== null)) {
@@ -118,7 +121,7 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
             } elseif (($context->options['agenthub_validator'] ?? null) === 'agelto_estimate_v3') {
                 if ($preparation || $isTechSpecProposal) {
                     $validatorConfig = null;
-                } elseif ($plan->identity->taskPurpose === 'repair') {
+                } elseif ($plan->identity->taskPurpose === TaskPurpose::Repair->value) {
                     $validatorConfig['validation_mode'] = 'repair';
                 } elseif ($isSlice) {
                     $validatorConfig['validation_mode'] = 'slice';
@@ -156,7 +159,7 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
             ...($preset !== null ? ['preset' => $preset] : []),
             ...($passThrough ? ['pass_through' => true] : []),
             ...$v11Fields,
-            ...(($context->options['billing_mode'] ?? null) === 'metered_api' ? ['max_cost_usd' => bcadd($plan->pricing->upperBound, '0', 6)] : []),
+            ...(($context->options['billing_mode'] ?? null) === BillingMode::MeteredApi->value ? ['max_cost_usd' => bcadd($plan->pricing->upperBound, '0', 6)] : []),
         ];
         $body = CanonicalJson::encode($payload);
 
@@ -258,10 +261,14 @@ final readonly class AgentHubWireCodec implements ProviderWireCodec
         }
 
         return match ($plan->identity->taskPurpose) {
-            'screening', 'screening:second_opinion' => 0,
+            TaskPurpose::Screening->value, EscalatedPurpose::ScreeningSecondOpinion->value => 0,
             TaskPurpose::ExtractTechSpecProposal->value => 25,
-            'column_mapper' => 50,
-            'attached_full', 'extraction:second_opinion', 'repair', 'rows', 'discovery' => 100,
+            TaskPurpose::ColumnMapper->value => 50,
+            TaskPurpose::AttachedFull->value,
+            EscalatedPurpose::ExtractionSecondOpinion->value,
+            TaskPurpose::Repair->value,
+            TaskPurpose::Rows->value,
+            TaskPurpose::Discovery->value => 100,
             null => $attachments !== [] ? 100 : 0,
             default => 0,
         };

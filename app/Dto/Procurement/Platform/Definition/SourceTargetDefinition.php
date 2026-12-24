@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Dto\Procurement\Platform\Definition;
 
 use App\Dto\Procurement\Network\AdapterValidation\AdapterContractRef;
+use App\Enums\Procurement\Network\RequestProfileCode;
 
 /**
  * Logical source target площадки: key + capability + canonical origin +
@@ -51,7 +52,7 @@ final readonly class SourceTargetDefinition
         }
         ksort($byCode, SORT_STRING);
         $this->profiles = $byCode;
-        if ($probeUrl !== null && (! $origin->equals(CanonicalOrigin::fromUrl($probeUrl)) || ! isset($byCode['network.probe']))) {
+        if ($probeUrl !== null && (! $origin->equals(CanonicalOrigin::fromUrl($probeUrl)) || ! isset($byCode[RequestProfileCode::NetworkProbe->value]))) {
             throw new \InvalidArgumentException('A safe probe needs an exact declared origin and bounded probe profile.');
         }
     }

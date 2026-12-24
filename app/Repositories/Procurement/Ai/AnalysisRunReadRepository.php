@@ -4,10 +4,21 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
+use App\Enums\Llm\AgentHubErrorCode;
+use App\Enums\Llm\BillingMode;
+use App\Enums\Llm\BudgetReservationState;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Procurement\Ai\AnalysisRunRole;
+use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Enums\Procurement\Ai\Execution\PublicationStatus;
+use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Document\Document;
 use App\Repositories\Procurement\Ai\Execution\WorkFailureSql;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -19,7 +30,7 @@ use Illuminate\Support\Facades\DB;
 /** Current execution and financial facts are derived; this reader cannot advance a run. */
 final readonly class AnalysisRunReadRepository
 {
-    private const string WORK_LINK = "(prc_analysis_runs.run_role='default' AND w.stage='screening' AND w.document_version_id=prc_analysis_runs.document_version_id
+    private const string WORK_LINK = "(prc_analysis_runs.run_role='".AnalysisRunRole::Default->value."' AND w.stage='".StageCode::Screening->value."' AND w.document_version_id=prc_analysis_runs.document_version_id
         AND w.input_revision=prc_analysis_runs.expected_analysis_generation
         AND w.input_payload->>'screening_recipe_hash'=encode(prc_analysis_runs.recipe_hash,'hex')
         AND w.input_payload->>'representation_hash'=encode(prc_analysis_runs.representation_hash,'hex'))
@@ -34,7 +45,7 @@ final readonly class AnalysisRunReadRepository
 
     public function failedWorkSubquery(): QueryBuilder
     {
-        return DB::table('prc_process_work as w')->whereIn('w.state', ['failed_item', 'blocked'])
+        return DB::table('prc_process_work as w')->whereIn('w.state', [WorkState::FailedItem->value, WorkState::Blocked->value])
             ->whereRaw('('.self::WORK_LINK.')')->selectRaw('1')->limit(1);
     }
 
@@ -51,10 +62,10 @@ final readonly class AnalysisRunReadRepository
 
         $work = DB::table('prc_process_work as w')
             ->whereRaw('('.self::WORK_LINK.')')
-            ->whereIn('w.state', ['failed_item', 'blocked']);
+            ->whereIn('w.state', [WorkState::FailedItem->value, WorkState::Blocked->value]);
 
         $failedSub = WorkFailureSql::joinEvidence($work)
-            ->orderByRaw("CASE w.state WHEN 'blocked' THEN 0 ELSE 1 END")
+            ->orderByRaw("CASE w.state WHEN '".WorkState::Blocked->value."' THEN 0 ELSE 1 END")
             ->orderByDesc('w.updated_at')
             ->orderByDesc('w.id')
             ->limit(1)
@@ -69,12 +80,12 @@ final readonly class AnalysisRunReadRepository
 
         $needsReviewSql = "(
             (
-                prc_analysis_runs.screening_disposition = 'review'
+                prc_analysis_runs.screening_disposition = '".ScreeningDisposition::Review->value."'
                 AND NOT EXISTS (
                     SELECT 1
                     FROM prc_ai_analyses a_rev
                     WHERE a_rev.analysis_run_id = prc_analysis_runs.id
-                      AND a_rev.step = 'screening'
+                      AND a_rev.step = '".AnalysisStep::Screening->value."'
                       AND a_rev.superseded_at IS NULL
                       AND a_rev.review_status <> 'unreviewed'
                 )
@@ -141,12 +152,12 @@ final readonly class AnalysisRunReadRepository
                 ->whereColumn('dv.id', 'prc_documents.current_version_id')
                 ->whereRaw("(
                     (
-                        r.screening_disposition = 'review'
+                        r.screening_disposition = '".ScreeningDisposition::Review->value."'
                         AND NOT EXISTS (
                             SELECT 1
                             FROM prc_ai_analyses a_rev
                             WHERE a_rev.analysis_run_id = r.id
-                              AND a_rev.step = 'screening'
+                              AND a_rev.step = '".AnalysisStep::Screening->value."'
                               AND a_rev.superseded_at IS NULL
                               AND a_rev.review_status <> 'unreviewed'
                         )
@@ -187,7 +198,7 @@ final readonly class AnalysisRunReadRepository
     public function filterDocumentsProblematic(Builder $query): Builder
     {
         return $query->where(function (Builder $outer): void {
-            $outer->where('prc_documents.status', 'unprocessable')
+            $outer->where('prc_documents.status', DocumentStatus::Unprocessable->value)
                 ->orWhere(static function (Builder $errQuery): void {
                     $errQuery->whereNotNull('prc_documents.last_error')
                         ->where('prc_documents.last_error', '<>', '');
@@ -201,7 +212,7 @@ final readonly class AnalysisRunReadRepository
                                 ->whereRaw('('.self::WORK_LINK.')');
                         })
                         ->whereColumn('dv.id', 'prc_documents.current_version_id')
-                        ->whereIn('w.state', ['blocked', 'failed_item']);
+                        ->whereIn('w.state', [WorkState::Blocked->value, WorkState::FailedItem->value]);
                 });
         });
     }
@@ -228,7 +239,7 @@ final readonly class AnalysisRunReadRepository
                         ->whereRaw('('.self::WORK_LINK.')');
                 })
                 ->whereColumn('dv.id', 'prc_documents.current_version_id')
-                ->whereIn('w.state', ['blocked', 'failed_item']);
+                ->whereIn('w.state', [WorkState::Blocked->value, WorkState::FailedItem->value]);
 
             self::applyWorkReasonFilter($sub, $normalized);
         });
@@ -246,30 +257,30 @@ final readonly class AnalysisRunReadRepository
             return;
         }
 
-        if ($normalized === 'failed_item') {
-            $query->where("{$alias}.state", 'failed_item');
+        if ($normalized === WorkState::FailedItem->value) {
+            $query->where("{$alias}.state", WorkState::FailedItem->value);
 
             return;
         }
 
-        if ($normalized === 'ingest_invalid_input') {
+        if ($normalized === AgentHubErrorCode::IngestInvalidInput->value) {
             $invalidCalls = DB::table('llm_provider_calls')
                 ->select('physical_call_id')
-                ->where('failure_code', 'ingest_invalid_input')
+                ->where('failure_code', AgentHubErrorCode::IngestInvalidInput->value)
                 ->unionAll(DB::table('llm_async_operations as op')
                     ->select('op.physical_call_id')
-                    ->where('op.last_error_code', 'ingest_invalid_input')
-                    ->orWhereRaw(WorkFailureSql::RECEIPT_ERROR_EXPR." = 'ingest_invalid_input'"));
+                    ->where('op.last_error_code', AgentHubErrorCode::IngestInvalidInput->value)
+                    ->orWhereRaw(WorkFailureSql::RECEIPT_ERROR_EXPR." = '".AgentHubErrorCode::IngestInvalidInput->value."'"));
 
             $invalidWork = DB::table('prc_analysis_llm_requests')
                 ->select('work_id')
                 ->whereIn('physical_call_id', $invalidCalls);
 
             $query->where(static function (Builder|QueryBuilder $nested) use ($alias, $invalidWork): void {
-                $nested->where("{$alias}.last_error_code", 'ingest_invalid_input')
+                $nested->where("{$alias}.last_error_code", AgentHubErrorCode::IngestInvalidInput->value)
                     ->orWhereIn("{$alias}.id", DB::table('prc_process_attempts')
                         ->select('work_id')
-                        ->where('error_code', 'ingest_invalid_input'))
+                        ->where('error_code', AgentHubErrorCode::IngestInvalidInput->value))
                     ->orWhereIn("{$alias}.id", $invalidWork);
             });
 
@@ -285,16 +296,26 @@ final readonly class AnalysisRunReadRepository
      */
     public function decorate(Builder $query): Builder
     {
+        $workRunning = WorkState::Running->value;
+        $workDeferred = WorkState::Deferred->value;
+        $workBlocked = WorkState::Blocked->value;
+        $workSuperseded = WorkState::Superseded->value;
+        $workCancelled = WorkState::Cancelled->value;
+        $workFailedItem = WorkState::FailedItem->value;
+        $workAdmitted = WorkState::Admitted->value;
+        $workReady = WorkState::Ready->value;
+        $workStateOutstanding = WorkStateSql::OUTSTANDING;
         $work = DB::table('prc_process_work as w')->whereRaw('('.self::WORK_LINK.')')
             ->selectRaw("min(w.created_at) AS started_at,max(w.updated_at) AS last_updated_at,
-                count(*) FILTER (WHERE w.state IN ('ready','admitted','running','deferred','blocked')) AS active_count,
-                count(*) FILTER (WHERE w.state IN ('ready','admitted','running','deferred')) AS in_flight_count,
-                bool_or(w.state='failed_item') AS failed,bool_or(w.state='cancelled') AS cancelled,
-                bool_or(w.state='superseded') AS superseded,bool_or(w.state='blocked') AS blocked,
-                bool_or(w.state='deferred') AS deferred,bool_or(w.state='running') AS running,
+                count(*) FILTER (WHERE w.state IN ({$workStateOutstanding})) AS active_count,
+                count(*) FILTER (WHERE w.state IN ('{$workReady}','{$workAdmitted}','{$workRunning}','{$workDeferred}')) AS in_flight_count,
+                bool_or(w.state='{$workFailedItem}') AS failed,bool_or(w.state='{$workCancelled}') AS cancelled,
+                bool_or(w.state='{$workSuperseded}') AS superseded,bool_or(w.state='{$workBlocked}') AS blocked,
+                bool_or(w.state='{$workDeferred}') AS deferred,bool_or(w.state='{$workRunning}') AS running,
                 string_agg(DISTINCT w.reason_code,', ' ORDER BY w.reason_code) AS reasons");
         $billingModeExpr = "COALESCE(q.context_json->>'billing_mode', q.context_json->'options'->>'billing_mode', a.billing_mode)";
-        $meteredFilter = "COALESCE({$billingModeExpr}, '') <> 'subscription_quota'";
+        $meteredFilter = "COALESCE({$billingModeExpr}, '') <> '".BillingMode::SubscriptionQuota->value."'";
+        $budgetReserved = BudgetReservationState::Reserved->value;
         $usage = DB::table('prc_analysis_llm_requests as m')
             ->join('llm_provider_calls as c', 'c.physical_call_id', '=', 'm.physical_call_id')
             ->join('llm_provider_requests as q', 'q.logical_request_id', '=', 'c.logical_request_id')
@@ -317,7 +338,7 @@ final readonly class AnalysisRunReadRepository
                 CASE WHEN count(DISTINCT p.currency) FILTER (WHERE {$meteredFilter})=1
                     THEN min(p.currency) FILTER (WHERE {$meteredFilter}) END AS cost_currency,
                 CASE WHEN count(DISTINCT p.currency) FILTER (WHERE {$meteredFilter})>1 THEN NULL ELSE
-                    ceil(coalesce(sum(b.upper_bound) FILTER (WHERE b.state='reserved' AND {$meteredFilter}),0)*1000000)::bigint END AS reserved_micros,
+                    ceil(coalesce(sum(b.upper_bound) FILTER (WHERE b.state='{$budgetReserved}' AND {$meteredFilter}),0)*1000000)::bigint END AS reserved_micros,
                 CASE WHEN count(*) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown')=0 THEN NULL
                     ELSE sum((c.usage->>'uncached_input')::bigint) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown') END AS prompt_tokens,
                 CASE WHEN count(*) FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown')=0 THEN NULL
@@ -331,6 +352,21 @@ final readonly class AnalysisRunReadRepository
                         FILTER (WHERE c.usage IS NOT NULL AND c.usage_status<>'unknown') END AS total_tokens");
 
         $recipeJson = 'd.recipe_json';
+        $subscription = BillingMode::SubscriptionQuota->value;
+
+        $workReady = WorkState::Ready->value;
+        $workSucceeded = WorkState::Succeeded->value;
+        $workRunning = WorkState::Running->value;
+        $workDeferred = WorkState::Deferred->value;
+        $workBlocked = WorkState::Blocked->value;
+        $workSuperseded = WorkState::Superseded->value;
+        $workCancelled = WorkState::Cancelled->value;
+        $workFailedItem = WorkState::FailedItem->value;
+        $roleCandidate = AnalysisRunRole::Candidate->value;
+        $dispositionReview = ScreeningDisposition::Review->value;
+        $dispositionRetain = ScreeningDisposition::Retain->value;
+        $dispositionIgnore = ScreeningDisposition::Ignore->value;
+        $publishedStatus = PublicationStatus::Published->value;
 
         return $query
             ->leftJoin('prc_analysis_recipes as d', 'd.recipe_hash', '=', 'prc_analysis_runs.recipe_hash')
@@ -338,15 +374,15 @@ final readonly class AnalysisRunReadRepository
             ->select('prc_analysis_runs.*', 'execution.started_at', 'execution.reasons', 'usage.calls', 'usage.unknown_calls',
                 'usage.cost_micros', 'usage.cost_currency', 'usage.reserved_micros', 'usage.prompt_tokens', 'usage.cached_tokens', 'usage.completion_tokens', 'usage.thinking_tokens', 'usage.total_tokens')
             ->selectRaw("CASE WHEN coalesce(usage.calls, 0) > 0 THEN coalesce(usage.all_calls_subscription, false)
-                ELSE (coalesce({$recipeJson}#>>'{llm,billing_mode}', {$recipeJson}#>>'{llm,options,billing_mode}') = 'subscription_quota'
-                    OR ({$recipeJson}#>>'{llm,provider}' = ? AND coalesce({$recipeJson}#>>'{llm,billing_mode}', {$recipeJson}#>>'{llm,options,billing_mode}', 'subscription_quota') = 'subscription_quota'))
+                ELSE (coalesce({$recipeJson}#>>'{llm,billing_mode}', {$recipeJson}#>>'{llm,options,billing_mode}') = '{$subscription}'
+                    OR ({$recipeJson}#>>'{llm,provider}' = ? AND coalesce({$recipeJson}#>>'{llm,billing_mode}', {$recipeJson}#>>'{llm,options,billing_mode}', '{$subscription}') = '{$subscription}'))
                 END AS is_subscription", [BuiltinProvider::AgentHub->value])
-            ->selectRaw("CASE WHEN prc_analysis_runs.publication_status='published' OR prc_analysis_runs.screening_disposition IN ('ignore','retain','review') THEN 'succeeded'
+            ->selectRaw("CASE WHEN prc_analysis_runs.publication_status='{$publishedStatus}' OR prc_analysis_runs.screening_disposition IN ('{$dispositionIgnore}','{$dispositionRetain}','{$dispositionReview}') THEN '{$workSucceeded}'
                 WHEN NOT EXISTS (SELECT 1 FROM prc_document_versions v JOIN prc_documents d ON d.id=v.document_id
-                    WHERE v.id=prc_analysis_runs.document_version_id AND (prc_analysis_runs.run_role='candidate' OR v.current_analysis_run_id=prc_analysis_runs.id) AND d.current_version_id=v.id AND d.head_generation=prc_analysis_runs.expected_document_head_generation) THEN 'superseded'
-                WHEN execution.failed THEN 'failed_item' WHEN execution.cancelled THEN 'cancelled' WHEN execution.superseded THEN 'superseded'
-                WHEN execution.blocked THEN 'blocked' WHEN execution.deferred THEN 'deferred' WHEN execution.running THEN 'running'
-                WHEN execution.active_count=0 AND execution.started_at IS NOT NULL THEN 'succeeded' ELSE 'ready' END AS execution_state")
+                    WHERE v.id=prc_analysis_runs.document_version_id AND (prc_analysis_runs.run_role='{$roleCandidate}' OR v.current_analysis_run_id=prc_analysis_runs.id) AND d.current_version_id=v.id AND d.head_generation=prc_analysis_runs.expected_document_head_generation) THEN '{$workSuperseded}'
+                WHEN execution.failed THEN '{$workFailedItem}' WHEN execution.cancelled THEN '{$workCancelled}' WHEN execution.superseded THEN '{$workSuperseded}'
+                WHEN execution.blocked THEN '{$workBlocked}' WHEN execution.deferred THEN '{$workDeferred}' WHEN execution.running THEN '{$workRunning}'
+                WHEN execution.active_count=0 AND execution.started_at IS NOT NULL THEN '{$workSucceeded}' ELSE '{$workReady}' END AS execution_state")
             ->selectRaw('EXISTS (SELECT 1 FROM prc_document_versions v WHERE v.id=prc_analysis_runs.document_version_id AND v.published_analysis_run_id=prc_analysis_runs.id) AS is_primary')
             ->selectRaw('CASE WHEN execution.active_count=0 THEN execution.last_updated_at END AS finished_at');
     }
@@ -383,18 +419,18 @@ final readonly class AnalysisRunReadRepository
             ->whereExists(static fn (QueryBuilder $query) => $query->selectRaw('1')->from('prc_document_versions as v')
                 ->join('prc_documents as d', 'd.current_version_id', '=', 'v.id')->whereColumn('v.id', 'prc_analysis_runs.document_version_id')
                 ->whereColumn('d.head_generation', 'prc_analysis_runs.expected_document_head_generation')
-                ->whereRaw("(prc_analysis_runs.run_role='candidate' OR v.current_analysis_run_id=prc_analysis_runs.id)"));
+                ->whereRaw("(prc_analysis_runs.run_role='".AnalysisRunRole::Candidate->value."' OR v.current_analysis_run_id=prc_analysis_runs.id)"));
     }
 
     public function activeDefault(int $versionId): ?AnalysisRun
     {
-        return $this->active()->where('document_version_id', $versionId)->where('run_role', 'default')->first();
+        return $this->active()->where('document_version_id', $versionId)->where('run_role', AnalysisRunRole::Default->value)->first();
     }
 
     /** @return Builder<AnalysisRun> */
     public function activeCandidates(int $versionId): Builder
     {
-        return $this->active(includeBlocked: false)->where('document_version_id', $versionId)->where('run_role', 'candidate');
+        return $this->active(includeBlocked: false)->where('document_version_id', $versionId)->where('run_role', AnalysisRunRole::Candidate->value);
     }
 
     public function findActive(int $versionId): ?AnalysisRun
@@ -413,7 +449,7 @@ final readonly class AnalysisRunReadRepository
             ->whereExists(fn (QueryBuilder $q) => $q->selectRaw('1')->from('prc_process_work as w')
                 ->whereColumn('w.document_version_id', 'prc_analysis_runs.document_version_id')
                 ->whereColumn('w.input_revision', 'prc_analysis_runs.expected_analysis_generation')
-                ->where('w.stage', 'screening')->whereIn('w.state', ['ready', 'admitted', 'running', 'deferred'])
+                ->where('w.stage', StageCode::Screening->value)->whereIn('w.state', [WorkState::Ready->value, WorkState::Admitted->value, WorkState::Running->value, WorkState::Deferred->value])
                 ->whereRaw("w.updated_at<clock_timestamp()-(? * interval '1 minute')", [$minutes]))->count();
     }
 

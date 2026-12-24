@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai\Requests;
 
+use App\Dto\Procurement\Ai\Execution\InteractionScope;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Ai\Execution\RuntimeNamespace;
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
@@ -13,9 +15,9 @@ use ControLlm\Domain\Enums\OperationPurpose;
 
 final readonly class GeminiInteractionRepository
 {
-    private const string INTERACTION_ID_GROUP = 'llm_run_gemini_interaction';
+    private const string INTERACTION_ID_GROUP = RuntimeNamespace::LlmRunGeminiInteraction->value;
 
-    private const string FILE_POLL_GROUP = 'llm_gemini_file_poll';
+    private const string FILE_POLL_GROUP = RuntimeNamespace::LlmGeminiFilePoll->value;
 
     private const int MAX_FILE_POLLS = 10;
 
@@ -35,7 +37,7 @@ final readonly class GeminiInteractionRepository
         bool $documentBearing = true,
         ?int $usedTokens = null,
     ): void {
-        if ($physicalCallId === '' || $interactionId === '' || ! $documentBearing || $scope === 'screening') {
+        if ($physicalCallId === '' || $interactionId === '' || ! $documentBearing || $scope === InteractionScope::screening()->value) {
             return;
         }
 
@@ -123,11 +125,11 @@ final readonly class GeminiInteractionRepository
         ?string $catalogAccountId = null,
         ?int $usedTokens = null,
     ): void {
-        if ($interactionId === '' || ! $documentBearing || $scopeOverride === 'screening') {
+        if ($interactionId === '' || ! $documentBearing || $scopeOverride === InteractionScope::screening()->value) {
             return;
         }
 
-        $scope = $scopeOverride ?? ($workId !== null ? 'work:'.$workId->value->value : ($account !== null || $model !== null ? 'discovery' : null));
+        $scope = $scopeOverride ?? ($workId !== null ? InteractionScope::work($workId)->value : ($account !== null || $model !== null ? InteractionScope::discovery()->value : null));
         $name = $this->interactionKey($runId, $account, $model, $scope, $catalogAccountId);
         $now = now();
         $this->runStates->putRunState(
@@ -189,7 +191,7 @@ final readonly class GeminiInteractionRepository
         if ($workId !== null) {
             $workScoped = $this->readScopedInteractionId(
                 $runId,
-                $this->interactionKey($runId, $account, $model, 'work:'.$workId->value->value, $catalogAccountId),
+                $this->interactionKey($runId, $account, $model, InteractionScope::work($workId)->value, $catalogAccountId),
                 $account,
                 $model,
                 $catalogAccountId,
@@ -279,10 +281,10 @@ final readonly class GeminiInteractionRepository
             return $runId->value;
         }
         if ($catalogAccountId !== null && $catalogAccountId !== '') {
-            return $runId->value.':'.sha1((string) $account."\0".$catalogAccountId."\0".(string) $model."\0".($scope ?? 'discovery'));
+            return $runId->value.':'.sha1((string) $account."\0".$catalogAccountId."\0".(string) $model."\0".($scope ?? InteractionScope::discovery()->value));
         }
 
-        return $runId->value.':'.sha1((string) $account."\0".(string) $model."\0".($scope ?? 'discovery'));
+        return $runId->value.':'.sha1((string) $account."\0".(string) $model."\0".($scope ?? InteractionScope::discovery()->value));
     }
 
     public function filePollOrdinal(ProcessUuid $runId, WorkId $workId, string $fileKeyHash): int

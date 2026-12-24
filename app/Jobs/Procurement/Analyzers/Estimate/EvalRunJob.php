@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Jobs\Procurement\Analyzers\Estimate;
 
+use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Enums\Procurement\Ai\Evaluation\EvalCiStatus;
+use App\Enums\Procurement\Ai\Evaluation\EvalSplit;
 use App\Repositories\Procurement\Ai\EvalRunReadRepository;
 use App\Repositories\Procurement\Ai\EvalRunStoreRepository;
 use App\Services\Procurement\Analyzers\Estimate\Eval\GoldenEvalGateService;
@@ -27,8 +30,8 @@ final class EvalRunJob implements ShouldQueue
     use SerializesModels;
 
     public function __construct(
-        public readonly string $task = 'extraction',
-        public readonly string $split = 'all',
+        public readonly string $task = AnalysisStep::Extraction->value,
+        public readonly string $split = EvalSplit::All->value,
         public readonly ?string $datasetVersion = null,
         public readonly ?int $limit = null,
         public readonly ?int $promptId = null,
@@ -88,7 +91,7 @@ final class EvalRunJob implements ShouldQueue
 
         DB::transaction(function () use ($exception): void {
             $run = app(EvalRunReadRepository::class)->lockRun($this->runId);
-            if ($run === null || $run->finished_at !== null || ! in_array($run->ci_status, ['queued', 'running'], true)) {
+            if ($run === null || $run->finished_at !== null || ! in_array($run->ci_status, [EvalCiStatus::Queued->value, EvalCiStatus::Running->value], true)) {
                 return;
             }
 
@@ -105,7 +108,7 @@ final class EvalRunJob implements ShouldQueue
             ];
 
             app(EvalRunStoreRepository::class)->finish($run, [
-                'ci_status' => 'fail',
+                'ci_status' => EvalCiStatus::Fail->value,
                 'finished_at' => now(),
                 'metrics' => $metrics,
             ]);

@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Daemons;
 
 use App\Dto\Procurement\Process\Execution\ClaimedOutboxMessage;
+use App\Dto\Procurement\Process\Execution\OutboxQuarantineCode;
 use App\Dto\Procurement\Process\Governance\DaemonTick;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Core\OutboxKind;
+use App\Enums\Procurement\Process\Delivery\OutboxFailure;
+use App\Enums\Procurement\Process\Governance\DaemonErrorCode;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
@@ -23,7 +26,7 @@ final readonly class OutboxDelivery
 
     private const int MAX_APPLY_ATTEMPTS = 5;
 
-    public const string PROJECTION_APPLY_FAILED = 'projection_apply_failed';
+    public const string PROJECTION_APPLY_FAILED = OutboxFailure::ProjectionApplyFailed->value;
 
     public function __construct(
         private OutboxRepository $outbox,
@@ -49,15 +52,15 @@ final readonly class OutboxDelivery
     public function envelopeError(ClaimedOutboxMessage $message): ?string
     {
         return match (true) {
-            $message->payload->json === null => 'payload_too_large',
-            $message->payload->schemaVersion !== 1 => 'schema_unsupported',
+            $message->payload->json === null => OutboxQuarantineCode::PAYLOAD_TOO_LARGE,
+            $message->payload->schemaVersion !== 1 => OutboxQuarantineCode::SCHEMA_UNSUPPORTED,
             default => null,
         };
     }
 
     public function completed(OutboxKind $kind, int $processed): DaemonTick
     {
-        return new DaemonTick($processed, $this->outbox->hasQuarantined($kind) ? 'outbox_quarantined' : null);
+        return new DaemonTick($processed, $this->outbox->hasQuarantined($kind) ? DaemonErrorCode::OutboxQuarantined->value : null);
     }
 
     /**
@@ -82,7 +85,7 @@ final readonly class OutboxDelivery
     public function reject(ClaimedOutboxMessage $message, string $reason, ?ProcessUuid $eventId = null): void
     {
         $projection = $message->kind === OutboxKind::Projection;
-        $code = OutboxRepository::QUARANTINE_PREFIX.($projection ? 'projection_' : '').$reason;
+        $code = OutboxQuarantineCode::forMessage($reason, $projection)->value;
         $delay = $projection ? $this->projection->quarantineRetrySeconds : self::WAKE_RETRY_SECONDS;
         $fingerprint = ContentHash::of('outbox-quarantine:v1:'.$message->kind->value.':'.($projection ? $reason : $code));
         $ids = [
@@ -92,7 +95,7 @@ final readonly class OutboxDelivery
         ];
 
         $held = $this->transaction->run(function () use ($message, $code, $reason, $eventId, $delay, $fingerprint, $projection, $ids): bool {
-            $applyFailure = $projection && $reason === 'apply_failed';
+            $applyFailure = $projection && $reason === OutboxQuarantineCode::APPLY_FAILED;
             if ($applyFailure && ! $this->recordProjectionFailure($message)) {
                 return false;
             }

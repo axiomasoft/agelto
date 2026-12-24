@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Batch\Processing;
 
+use App\Dto\Procurement\Ai\Batch\DirectBatchError;
 use App\Dto\Procurement\Ai\Batch\DirectBatchRecord;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Procurement\Ai\Batch\DirectBatchDenial;
 use App\Enums\Procurement\Ai\Batch\DirectBatchState;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
@@ -37,7 +40,7 @@ final readonly class BatchUpload
             return $this->transactions->run(function () use ($batch): DirectBatchRecord {
                 $locked = $this->batches->lockBatch($batch->id);
                 if ($locked === null || $locked->revision !== $batch->revision) {
-                    throw new OperationDenied('direct_batch_revision_conflict');
+                    throw new OperationDenied(OperationDenialCode::DirectBatchRevisionConflict->value);
                 }
 
                 return $this->batches->saveUploadedFileLocked(
@@ -50,7 +53,7 @@ final readonly class BatchUpload
 
         $items = $this->batches->itemsForBatch($batch->id);
         if ($items === [] || count($items) !== $batch->itemCount) {
-            $this->failures->cancelBatchBeforeSubmit($batch, 'direct_batch_item_count_mismatch');
+            $this->failures->cancelBatchBeforeSubmit($batch, DirectBatchDenial::ItemCountMismatch->value);
 
             return null;
         }
@@ -58,7 +61,7 @@ final readonly class BatchUpload
         $validationRows = $this->batches->findItemValidationRowsForBatch($batch->id);
         foreach ($items as $item) {
             if (! $this->preparation->isValidationRowActive($item, $validationRows[$item->physicalCallId] ?? null)) {
-                $this->failures->cancelBatchBeforeSubmit($batch, 'direct_batch_item_not_waiting');
+                $this->failures->cancelBatchBeforeSubmit($batch, DirectBatchDenial::ItemNotWaiting->value);
 
                 return null;
             }
@@ -70,13 +73,13 @@ final readonly class BatchUpload
         } catch (DaemonStopRequested $stop) {
             throw $stop;
         } catch (Throwable) {
-            $this->failures->cancelBatchBeforeSubmit($batch, 'direct_batch_wire_invalid');
+            $this->failures->cancelBatchBeforeSubmit($batch, DirectBatchDenial::WireInvalid->value);
 
             return null;
         }
 
         if ($batch->manifestHash !== null && $directBatch->hash !== $batch->manifestHash) {
-            $this->failures->cancelBatchBeforeSubmit($batch, 'direct_batch_manifest_drift');
+            $this->failures->cancelBatchBeforeSubmit($batch, DirectBatchDenial::ManifestDrift->value);
 
             return null;
         }
@@ -90,11 +93,11 @@ final readonly class BatchUpload
             $apiKey = $connection->credential();
         } catch (OperationDenied $denied) {
             if ($this->timing->isPastDeadline($batch->providerDeadlineAt)) {
-                $this->failures->cancelBatchBeforeSubmit($batch, 'upload_'.$denied->getMessage());
+                $this->failures->cancelBatchBeforeSubmit($batch, DirectBatchError::upload($denied->getMessage())->value);
 
                 return null;
             }
-            $this->failures->reschedulePreClaimBackoff($batch, null, 'upload_'.$denied->getMessage());
+            $this->failures->reschedulePreClaimBackoff($batch, null, DirectBatchError::upload($denied->getMessage())->value);
 
             return null;
         }
@@ -103,7 +106,7 @@ final readonly class BatchUpload
             $batch = $this->transactions->run(function () use ($batch): DirectBatchRecord {
                 $locked = $this->batches->lockBatch($batch->id);
                 if ($locked === null || $locked->revision !== $batch->revision) {
-                    throw new OperationDenied('direct_batch_revision_conflict');
+                    throw new OperationDenied(OperationDenialCode::DirectBatchRevisionConflict->value);
                 }
 
                 return $this->batches->markUploadingLocked($batch->id, $locked->revision);
@@ -117,7 +120,7 @@ final readonly class BatchUpload
 
             return null;
         } catch (OperationDenied $denied) {
-            $this->handleUploadFailure($batch, null, 'upload_'.$denied->getMessage());
+            $this->handleUploadFailure($batch, null, DirectBatchError::upload($denied->getMessage())->value);
 
             return null;
         }
@@ -125,11 +128,11 @@ final readonly class BatchUpload
         $status = $response->status();
         if (! $response->successful()) {
             if (in_array($status, [400, 404, 422], true)) {
-                $this->failures->cancelBatchBeforeSubmit($batch, 'upload_rejected_http_'.$status, $status);
+                $this->failures->cancelBatchBeforeSubmit($batch, DirectBatchError::upload('rejected_http_'.$status)->value, $status);
 
                 return null;
             }
-            $this->handleUploadFailure($batch, $status, 'upload_http_'.$status);
+            $this->handleUploadFailure($batch, $status, DirectBatchError::upload('http_'.$status)->value);
 
             return null;
         }
@@ -152,7 +155,7 @@ final readonly class BatchUpload
         return $this->transactions->run(function () use ($batch, $fileId, $status): DirectBatchRecord {
             $locked = $this->batches->lockBatch($batch->id);
             if ($locked === null || $locked->revision !== $batch->revision) {
-                throw new OperationDenied('direct_batch_revision_conflict');
+                throw new OperationDenied(OperationDenialCode::DirectBatchRevisionConflict->value);
             }
 
             return $this->batches->saveUploadedFileLocked($batch->id, $fileId, $locked->revision, $status);

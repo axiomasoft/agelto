@@ -32,6 +32,9 @@ use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptEvent;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptOutcome;
 use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
@@ -216,11 +219,11 @@ final readonly class EstimateExtractionHandler implements StageHandler
                 );
             }
             if ($failure instanceof OperationDenied && ! $isRepair
-                && in_array($failure->getMessage(), ['context_length_exceeded', 'inline_pdf_memory_limit'], true)) {
-                $split = ExtractionWindowSplitter::split($window, $progress, inlinePdf: $failure->getMessage() === 'inline_pdf_memory_limit');
+                && in_array($failure->getMessage(), [OperationDenialCode::ContextLengthExceeded->value, OperationDenialCode::InlinePdfMemoryLimit->value], true)) {
+                $split = ExtractionWindowSplitter::split($window, $progress, inlinePdf: $failure->getMessage() === OperationDenialCode::InlinePdfMemoryLimit->value);
                 if ($split instanceof BlockedReason) {
                     FailureClassifier::record(
-                        $failure->getMessage() === 'inline_pdf_memory_limit'
+                        $failure->getMessage() === OperationDenialCode::InlinePdfMemoryLimit->value
                             ? LlmFailure::InlinePdfMemoryLimit
                             : LlmFailure::ContextLengthExceeded
                     );
@@ -232,7 +235,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
                         purpose: $purpose->value,
                         failure: $failure,
                         llmContext: $this->safeEffectiveContext($window->run, $lease->workId, $purpose),
-                        overrideOutcome: 'blocked',
+                        overrideOutcome: AnalysisAttemptOutcome::Blocked->value,
                         overrideCode: $split->value,
                     );
 
@@ -263,7 +266,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
                     analysisRunId: $window->run->id->value,
                     workId: $lease->workId->value->value,
                     attemptId: $lease->attemptId->value,
-                    outcome: 'blocked',
+                    outcome: AnalysisAttemptOutcome::Blocked->value,
                     stage: $lease->stage->value,
                     purpose: $purpose->value,
                     model: $llmContext?->model,
@@ -272,7 +275,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
                     finishedAt: gmdate('c'),
                     errorCode: BlockedReason::InvalidRecipeConfiguration->value,
                     errorSummary: 'Window extraction recipe configuration invalid',
-                    event: 'stage_blocked',
+                    event: AnalysisAttemptEvent::StageBlocked->value,
                 );
             }
 
@@ -378,7 +381,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
                 analysisRunId: $window->run->id->value,
                 workId: $lease->workId->value->value,
                 attemptId: $lease->attemptId->value,
-                outcome: 'blocked',
+                outcome: AnalysisAttemptOutcome::Blocked->value,
                 stage: $lease->stage->value,
                 purpose: $purpose->value,
                 physicalCallId: $receipt->call->authorization->physicalCallId,
@@ -388,7 +391,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
                 finishedAt: gmdate('c'),
                 errorCode: $blocked->value,
                 errorSummary: 'Extraction response rejected: disposition='.$result->disposition->value.', errors='.count($result->errors),
-                event: 'validation_blocked',
+                event: AnalysisAttemptEvent::ValidationBlocked->value,
             );
         }
         if ($chunk !== null) {
@@ -573,7 +576,7 @@ final readonly class EstimateExtractionHandler implements StageHandler
             finishedAt: gmdate('c'),
             errorCode: $overrideCode ?? $desc['error_code'],
             errorSummary: $desc['error_summary'],
-            event: 'stage_failure',
+            event: AnalysisAttemptEvent::StageFailure->value,
         );
     }
 }

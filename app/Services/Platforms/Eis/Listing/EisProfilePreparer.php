@@ -12,6 +12,7 @@ use App\Dto\Procurement\Acquisition\Listing\ListingTask;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
+use App\Enums\Platforms\Eis\ListingSourceMode;
 use App\Enums\Procurement\Crawler\ListingSortField;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Models\Procurement\Crawler\Crawler;
@@ -120,7 +121,7 @@ final readonly class EisProfilePreparer implements CoverageAwareProfilePreparer
 
     public function canVerifyCoverage(): bool
     {
-        return $this->policy->listingSourceMode !== 'rss';
+        return $this->policy->listingSourceMode !== ListingSourceMode::Rss->value;
     }
 
     public function recoveryPlan(ListingTask $task): ListingPlan

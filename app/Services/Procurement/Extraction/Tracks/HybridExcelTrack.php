@@ -20,6 +20,7 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\RepresentationKind;
@@ -269,17 +270,17 @@ final readonly class HybridExcelTrack
         } catch (AnalysisSendDenied $denied) {
             return $this->sendPolicy->outcome($denied, $progress);
         } catch (OperationDenied $denied) {
-            if ($denied->getMessage() === 'column_mapper_route_missing') {
+            if ($denied->getMessage() === OperationDenialCode::ColumnMapperRouteMissing->value) {
                 $telemetry = [
                     'analysis_run_id' => $run->id->value,
                     'document_version_id' => $run->documentVersionId,
-                    'reason' => 'column_mapper_route_missing',
-                    'triggers' => ['column_mapper_route_missing'],
+                    'reason' => OperationDenialCode::ColumnMapperRouteMissing->value,
+                    'triggers' => [OperationDenialCode::ColumnMapperRouteMissing->value],
                     'target_track' => ComplexityGuard::TRACK_2B_EXCEL_LLM,
                 ];
                 ProcessLog::deliveryWarning('column_mapper_route_missing', $telemetry);
 
-                return MapperProgress::escalate($progress, 'column_mapper_route_missing', $telemetry);
+                return MapperProgress::escalate($progress, OperationDenialCode::ColumnMapperRouteMissing->value, $telemetry);
             }
 
             return $this->sendPolicy->deniedOutcome($denied, $progress, 'column_mapper');

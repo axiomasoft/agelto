@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Daemons;
 
 use App\Dto\Procurement\Process\Governance\DaemonTick;
+use App\Enums\Procurement\Process\Governance\DaemonErrorCode;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Services\Procurement\Process\Contracts\HeartbeatReconcileCategory;
@@ -75,8 +76,8 @@ final class ReconcileDaemon implements ProcessDaemon
                 if ($boundary->mustAbort($failure)) {
                     throw $failure;
                 }
-                ProcessLog::daemonError('reconcile', 'reconcile_category_failed', $failure, ['category' => $category->name()]);
-                $error = 'reconcile_category_failed';
+                ProcessLog::daemonError(DaemonKind::Reconcile->value, DaemonErrorCode::ReconcileCategoryFailed->value, $failure, ['category' => $category->name()]);
+                $error = DaemonErrorCode::ReconcileCategoryFailed->value;
             }
             $boundary->assertClean();
         }

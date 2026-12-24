@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Diagnostics;
 
+use App\Enums\Llm\AgentHubErrorCode;
+use App\Enums\Llm\AsyncPollError;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptEvent;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptOutcome;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\Telemetry\TelemetrySanitizer;
 use Carbon\CarbonImmutable;
@@ -238,7 +243,7 @@ final class AnalysisAttemptJournal
                 @touch($absPath, $nowUtc->getTimestamp());
             }
 
-            if (! in_array($outcome, ['started', 'queued', 'waiting_remote_job', 'completed', 'succeeded'], true)) {
+            if (! in_array($outcome, [AnalysisAttemptOutcome::Started->value, AnalysisAttemptOutcome::Queued->value, AnalysisAttemptOutcome::WaitingRemoteJob->value, AnalysisAttemptOutcome::Completed->value, AnalysisAttemptOutcome::Succeeded->value], true)) {
                 self::$recordedAttemptFailures[$runId][$attemptId] = true;
             }
         } finally {
@@ -254,25 +259,58 @@ final class AnalysisAttemptJournal
 
     public static function defaultNextAction(string $outcome, ?string $errorCode): ?string
     {
-        if (in_array($outcome, ['started', 'queued', 'completed', 'succeeded'], true) && $errorCode === null) {
+        if (in_array($outcome, [AnalysisAttemptOutcome::Started->value, AnalysisAttemptOutcome::Queued->value, AnalysisAttemptOutcome::Completed->value, AnalysisAttemptOutcome::Succeeded->value], true) && $errorCode === null) {
             return null;
         }
 
         $normalized = strtolower(trim($errorCode ?? ''));
 
         return match ($normalized) {
-            'timeout', 'gateway_timeout', 'print_timeout' => 'Проверить статус задачи в AgentHub и при необходимости увеличить AGENTHUB_MAX_WAIT_SECONDS или уменьшить размер окна/слайса',
-            'provider_result_unknown', 'recovery_ttl_expired', 'result_unavailable' => 'Проверить remote_job_id в AgentHub и очистить зависший unknown-резерв: php artisan llm:reservations:reconcile --dry-run',
-            'provider_error', 'provider_error_review', 'provider_unavailable', 'remote_poll_unavailable', 'metadata_unavailable', 'terminal_receipt_unavailable' => 'Проверить логи AgentHub и доступность провайдера/аккаунта; сверить URL через php artisan llm:agenthub:sync-url --check',
-            'ingest_invalid_input', 'agenthub_upload_input_rejected', 'validation_failed', 'invalid_request' => 'Проверить формат/целостность исходного файла и лимит AGENTHUB_MAX_UPLOAD_BYTES (AgentHub/модель отклонили вход)',
-            'rate_limit', 'rate_limit_exceeded', 'too_many_requests', 'quota_exhausted', 'concurrent_job_limit', 'capacity_wait', 'pool_busy', 'route_unavailable', 'no_eligible_route', 'node_unavailable' => 'Проверить бюджеты Proxyma (php artisan ops:budget audit) и квоты AgentHub (php artisan llm:agenthub:sync)',
-            'handler_hold' => 'Проверить prc_process_handler_holds и инциденты (php artisan process:diagnose), устранить причину и снять hold через process:control',
-            'paused' => 'Проверить паузу в prc_control_scopes; возобновить через php artisan process:control resume ...',
-            'billing_group_balance_exhausted', 'account_balance_exhausted', 'account_spend_limit_exceeded', 'provider_budget' => 'Проверить баланс и лимиты аккаунта/группы биллинга (llm_accounts / pxm_budgets); пополнить баланс или переключить маршрут',
-            'ai_response_invalid', 'ungrounded_response', 'model_refusal', 'model_response_incomplete', 'semantic_review_required', 'unsupported_provider_outcome' => 'Проверить summary.log, приложенный reference-пакет и ответ модели; при необходимости повторить через process:control',
-            'llm_all_routes_exhausted', 'no_route', 'max_failover_hops_reached', 'account_disabled', 'account_unavailable_remote', 'account_unavailable', 'target_disabled', 'target_unavailable_remote' => 'Проверить активные цели, флаги locally_enabled/is_available_remote и cooldown в llm_accounts / llm_execution_targets (php artisan llm:agenthub:sync)',
-            'invalid_recipe_configuration', 'unsupported_parameter', 'agenthub_upload_access_denied' => 'Проверить pinned recipe, параметры model/effort и права доступа к AgentHub',
-            default => in_array($outcome, ['failed', 'blocked', 'unknown'], true)
+            AgentHubErrorCode::Timeout->value,
+            AgentHubErrorCode::GatewayTimeout->value,
+            AgentHubErrorCode::PrintTimeout->value => 'Проверить статус задачи в AgentHub и при необходимости увеличить AGENTHUB_MAX_WAIT_SECONDS или уменьшить размер окна/слайса',
+            OperationDenialCode::ProviderResultUnknown->value,
+            AsyncPollError::RecoveryTtlExpired->value,
+            AsyncPollError::ResultUnavailable->value => 'Проверить remote_job_id в AgentHub и очистить зависший unknown-резерв: php artisan llm:reservations:reconcile --dry-run',
+            AgentHubErrorCode::ProviderError->value,
+            OperationDenialCode::ProviderErrorReview->value,
+            OperationDenialCode::ProviderUnavailable->value,
+            AsyncPollError::RemotePollUnavailable->value,
+            AsyncPollError::MetadataUnavailable->value,
+            AsyncPollError::TerminalReceiptUnavailable->value => 'Проверить логи AgentHub и доступность провайдера/аккаунта; сверить URL через php artisan llm:agenthub:sync-url --check',
+            AgentHubErrorCode::IngestInvalidInput->value,
+            OperationDenialCode::AgentHubUploadInputRejected->value,
+            AgentHubErrorCode::ValidationFailed->value,
+            AgentHubErrorCode::InvalidRequest->value => 'Проверить формат/целостность исходного файла и лимит AGENTHUB_MAX_UPLOAD_BYTES (AgentHub/модель отклонили вход)',
+            OperationDenialCode::RateLimit->value,
+            AgentHubErrorCode::RateLimitExceeded->value,
+            AgentHubErrorCode::TooManyRequests->value,
+            AgentHubErrorCode::QuotaExhausted->value,
+            OperationDenialCode::ConcurrentJobLimit->value,
+            OperationDenialCode::CapacityWait->value,
+            OperationDenialCode::PoolBusy->value,
+            OperationDenialCode::RouteUnavailable->value,
+            OperationDenialCode::NoEligibleRoute->value,
+            OperationDenialCode::NodeUnavailable->value => 'Проверить бюджеты Proxyma (php artisan ops:budget audit) и квоты AgentHub (php artisan llm:agenthub:sync)',
+            OperationDenialCode::HandlerHold->value => 'Проверить prc_process_handler_holds и инциденты (php artisan process:diagnose), устранить причину и снять hold через process:control',
+            OperationDenialCode::Paused->value => 'Проверить паузу в prc_control_scopes; возобновить через php artisan process:control resume ...',
+            OperationDenialCode::BillingGroupBalanceExhausted->value,
+            OperationDenialCode::AccountBalanceExhausted->value,
+            OperationDenialCode::AccountSpendLimitExceeded->value,
+            OperationDenialCode::ProviderBudget->value => 'Проверить баланс и лимиты аккаунта/группы биллинга (llm_accounts / pxm_budgets); пополнить баланс или переключить маршрут',
+            OperationDenialCode::AiResponseInvalid->value, 'ungrounded_response', 'model_refusal', 'model_response_incomplete', 'semantic_review_required', 'unsupported_provider_outcome' => 'Проверить summary.log, приложенный reference-пакет и ответ модели; при необходимости повторить через process:control',
+            OperationDenialCode::LlmAllRoutesExhausted->value,
+            OperationDenialCode::NoRoute->value,
+            OperationDenialCode::MaxFailoverHopsReached->value,
+            OperationDenialCode::AccountDisabled->value,
+            OperationDenialCode::AccountUnavailableRemote->value,
+            OperationDenialCode::AccountUnavailable->value,
+            OperationDenialCode::TargetDisabled->value,
+            OperationDenialCode::TargetUnavailableRemote->value => 'Проверить активные цели, флаги locally_enabled/is_available_remote и cooldown в llm_accounts / llm_execution_targets (php artisan llm:agenthub:sync)',
+            OperationDenialCode::InvalidRecipeConfiguration->value,
+            AgentHubErrorCode::UnsupportedParameter->value,
+            OperationDenialCode::AgentHubUploadAccessDenied->value => 'Проверить pinned recipe, параметры model/effort и права доступа к AgentHub',
+            default => in_array($outcome, [AnalysisAttemptOutcome::Failed->value, AnalysisAttemptOutcome::Blocked->value, AnalysisAttemptOutcome::Unknown->value], true)
                 ? 'Изучить journal.jsonl/summary.log и цепочку через php artisan process:diagnose --work-id=<work_id>'
                 : null,
         };
@@ -473,8 +511,10 @@ final class AnalysisAttemptJournal
     private function resolveRunStateStatus(string $outcome): string
     {
         return match ($outcome) {
-            'failed', 'blocked', 'unknown' => 'failed_retained',
-            'succeeded', 'completed' => 'completed',
+            AnalysisAttemptOutcome::Failed->value,
+            AnalysisAttemptOutcome::Blocked->value,
+            AnalysisAttemptOutcome::Unknown->value => 'failed_retained',
+            AnalysisAttemptOutcome::Succeeded->value, AnalysisAttemptOutcome::Completed->value => 'completed',
             default => 'active',
         };
     }
@@ -482,11 +522,11 @@ final class AnalysisAttemptJournal
     private static function inferEvent(string $outcome): string
     {
         return match ($outcome) {
-            'started' => 'attempt_started',
-            'queued', 'waiting_remote_job' => 'remote_submitted',
-            'completed', 'succeeded' => 'attempt_completed',
-            'failover_retry' => 'failover_scheduled',
-            default => 'attempt_failed',
+            AnalysisAttemptOutcome::Started->value => AnalysisAttemptEvent::AttemptStarted->value,
+            AnalysisAttemptOutcome::Queued->value, AnalysisAttemptOutcome::WaitingRemoteJob->value => AnalysisAttemptEvent::RemoteSubmitted->value,
+            AnalysisAttemptOutcome::Completed->value, AnalysisAttemptOutcome::Succeeded->value => AnalysisAttemptEvent::AttemptCompleted->value,
+            AnalysisAttemptOutcome::FailoverRetry->value => AnalysisAttemptEvent::FailoverScheduled->value,
+            default => AnalysisAttemptEvent::AttemptFailed->value,
         };
     }
 

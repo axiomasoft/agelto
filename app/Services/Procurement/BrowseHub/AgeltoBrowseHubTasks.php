@@ -6,6 +6,7 @@ namespace App\Services\Procurement\BrowseHub;
 
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\BrowseHub\TaskKind;
 use App\Repositories\Procurement\BrowseHub\BrowseHubTaskReadRepository;
 use App\Repositories\Procurement\BrowseHub\BrowseHubTaskRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -25,11 +26,11 @@ use BrowseHub\Infrastructure\Repositories\TaskRepository;
  */
 final readonly class AgeltoBrowseHubTasks
 {
-    public const string KIND_DOCUMENT = 'document';
+    public const string KIND_DOCUMENT = TaskKind::Document->value;
 
-    public const string KIND_LISTING_CSV = 'listing_csv';
+    public const string KIND_LISTING_CSV = TaskKind::ListingCsv->value;
 
-    public const string KIND_DETAIL_PART = 'detail_part';
+    public const string KIND_DETAIL_PART = TaskKind::DetailPart->value;
 
     public function __construct(
         private ProcessTransaction $transactions,
@@ -291,7 +292,7 @@ final readonly class AgeltoBrowseHubTasks
                 $link = $this->queries->linkForTask($activeTaskId);
                 if (! $existingTask instanceof Task || $link === null
                     || $link->string('task_kind') !== $taskKind || $link->nullableInt('document_id') !== $documentId
-                    || $existingTask->consumer_ref !== $workId->value || $existingTask->consumer_key !== 'agelto:'.$taskKind
+                    || $existingTask->consumer_ref !== $workId->value || $existingTask->consumer_key !== TaskKind::consumerKeyFor($taskKind)
                     || ($documentId === null && (($existingTask->context_payload['reading_key'] ?? null) !== $readingKey
                         || ($readingKey === null && $existingTask->target_url !== $sourceUrl)))) {
                     throw new \LogicException('Active BrowseHub task belongs to another reading.');
@@ -324,7 +325,7 @@ final readonly class AgeltoBrowseHubTasks
             }
 
             $result = $this->queue->enqueue(new EnqueueTaskRequest(
-                consumerKey: 'agelto:'.$taskKind,
+                consumerKey: TaskKind::consumerKeyFor($taskKind),
                 consumerRef: $workId->value,
                 idempotencyKey: $workId->value,
                 operationKind: $operationKind,

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Projection;
 
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Enums\Procurement\Process\Projection\TransitionEntityKind;
 use App\Services\Procurement\Process\Contracts\ProjectionReducer;
 
 /**
@@ -16,7 +17,7 @@ use App\Services\Procurement\Process\Contracts\ProjectionReducer;
 final readonly class ProjectionRegistry
 {
     /** @var list<string> entity_kind из CHECK prc_process_transitions */
-    private const array KINDS = ['work', 'run', 'control', 'incident'];
+    private const array KINDS = [TransitionEntityKind::Work->value, TransitionEntityKind::Run->value, TransitionEntityKind::Control->value, TransitionEntityKind::Incident->value];
 
     /** @var array<string, ProjectionReducer> */
     private array $reducers;

@@ -8,7 +8,11 @@ use App\Dto\Procurement\Health\PlatformCertificateStatus;
 use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
+use App\Enums\Procurement\Network\OutboundCallerCode;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Repositories\Procurement\Health\PlatformHealthReadRepository;
 use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
@@ -234,14 +238,14 @@ final readonly class PlatformCertificateCheck
                 $outbound = $this->outbound ?? app(StandaloneOutbound::class);
                 $profiles = $this->profiles ?? app(ProfileResolver::class);
                 $response = $outbound->request(
-                    callerCode: 'platform.certificate_crl',
+                    callerCode: OutboundCallerCode::PlatformCertificateCrl->value,
                     platformId: $ownerPlatformId,
                     providerKey: $ownerProviderKey,
-                    capability: 'diagnostic',
+                    capability: SourceCapability::Diagnostic->value,
                     url: new SafeUrl($candidateUrl),
                     trafficClass: TrafficClass::Diagnostic,
                     routePolicy: $profiles->profile(),
-                    controls: ['system', 'monitoring'],
+                    controls: [ScopeKind::System->value, ControlScopeKey::MONITORING],
                     deadlineSeconds: 60,
                 );
                 if ($response->successful() && $response->body() !== '') {

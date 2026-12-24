@@ -22,6 +22,5 @@
 
 - [Проверка Cleanup после выкладки](p1-tool-cleanup-unconfirmed-root-cause.md) — повторный обход вложений и проверка новых отказов.
 - [Discovery документов](plans/document-discovery-classifier-plan.md) — продолжение после MVP.
-- [Типизация строковых значений](p2-typed-enums-spec.md) — дополнительные предложения требуют сверки с текущим кодом.
 - [Ops-супервизор и уведомления](p2-production-ops-supervisor-and-notifications.md) — дальнейшая проработка после v1.
 - [Wave 2](wave2/README.md) — незавершённые проверки нагрузки и восстановления.

@@ -6,6 +6,8 @@ namespace App\Repositories\Procurement\Proxy;
 
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Proxyma\Domain\Health\CircuitState;
+use Proxyma\Domain\Health\HealthScope;
 use Proxyma\Infrastructure\Database\PackageSchema;
 
 final readonly class ProxyDiagnosticsRepository
@@ -40,9 +42,9 @@ final readonly class ProxyDiagnosticsRepository
     /** @return Collection<int, \stdClass> */
     public function unhealthyRoutes(): Collection
     {
-        return DB::table(PackageSchema::table('route_health'))
+        return DB::table(PackageSchema::table(HealthScope::Route->value))
             ->where('tenant_key', 'system')
-            ->whereIn('state', ['open', 'half_open'])
+            ->whereIn('state', [CircuitState::Open->value, CircuitState::HalfOpen->value])
             ->orderBy('route_id')
             ->limit(50)
             ->get(['route_id', 'state', 'reason_code', 'open_until']);

@@ -9,10 +9,19 @@ use App\Dto\Procurement\Document\Storage\RestoreAuthorization;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\StoragePhase;
+use App\Enums\Procurement\Document\StorageReservationStatus;
+use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
+use App\Enums\Procurement\Process\Core\RunKind;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Document\ManualRestoreSuperseded;
+use App\Repositories\Procurement\Document\Storage\StorageReservationSql;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -28,28 +37,34 @@ final readonly class ArtifactRepairRepository
         $owner = LedgerRow::one("SELECT w.stage,o.configuration_snapshot->>'restore_request_id' AS request_id,
                 o.configuration_snapshot->>'restore_deletion_generation' AS deletion_generation
             FROM prc_process_work w JOIN prc_process_runs o ON o.id=w.origin_run_id
-            WHERE w.id=? AND ((w.stage='download' AND o.configuration_snapshot->>'restore_request_id' IS NOT NULL)
-                OR (w.stage='prepare' AND o.trigger_key LIKE 'archive-member-restore:%'))",
+            WHERE w.id=? AND ((w.stage='".StageCode::Download->value."' AND o.configuration_snapshot->>'restore_request_id' IS NOT NULL)
+                OR (w.stage='".StageCode::Prepare->value."' AND o.trigger_key LIKE 'archive-member-restore:%'))",
             [$workId->value]);
         if ($owner === null) {
             return null;
         }
-        if ($owner->string('stage') === 'prepare') {
+        if ($owner->string('stage') === StageCode::Prepare->value) {
             return self::archiveAuthorization($workId, $generation, $lock);
         }
+        $discoveryCollecting = DiscoveryOutcome::Collecting->value;
+        $runKindManual = RunKind::Manual->value;
+        $workRunning = WorkState::Running->value;
+        $stageDownload = StageCode::Download->value;
+        $intentActive = IntentState::Active->value;
+        $workStateOutstanding = WorkStateSql::OUTSTANDING;
         $row = LedgerRow::one("SELECT b.*, encode(b.content_hash, 'hex') AS hash, w.generation AS work_generation
             FROM prc_process_work w
-            JOIN prc_operation_intents i ON i.id=w.intent_id AND i.state='active'
+            JOIN prc_operation_intents i ON i.id=w.intent_id AND i.state='{$intentActive}'
             JOIN prc_documents d ON d.id=w.document_id AND d.head_generation=w.input_revision
             JOIN prc_document_versions v ON v.id=d.current_version_id AND v.document_id=d.id
             JOIN prc_document_blobs b ON b.id=v.blob_id
             JOIN prc_process_runs r ON r.id=?
-            WHERE w.id=? AND w.stage='download' AND d.removed_at IS NULL
-              AND w.state IN ('ready','admitted','running','deferred','blocked')
-              AND (w.state<>'running' OR w.lease_until>clock_timestamp())
+            WHERE w.id=? AND w.stage='{$stageDownload}' AND d.removed_at IS NULL
+              AND w.state IN ({$workStateOutstanding})
+              AND (w.state<>'{$workRunning}' OR w.lease_until>clock_timestamp())
               AND b.deletion_generation=? AND (b.deletion_marked_at IS NULL OR b.evicted_at IS NOT NULL)
-              AND r.kind='manual' AND r.trigger_key LIKE 'document-analysis:' || d.id::text || ':%'
-              AND r.requested_by IS NOT NULL AND r.discovery_outcome='collecting' AND r.cancel_requested_at IS NULL
+              AND r.kind='{$runKindManual}' AND r.trigger_key LIKE 'document-analysis:' || d.id::text || ':%'
+              AND r.requested_by IS NOT NULL AND r.discovery_outcome='{$discoveryCollecting}' AND r.cancel_requested_at IS NULL
               AND r.configuration_snapshot->>'document_id'=d.id::text
               AND r.configuration_snapshot->>'restore_version_id'=v.id::text
               AND (r.configuration_snapshot->>'previous_analysis_run_id' IS NULL
@@ -65,6 +80,12 @@ final readonly class ArtifactRepairRepository
 
     private static function archiveAuthorization(ProcessUuid $workId, ?int $generation, bool $lock): RestoreAuthorization
     {
+        $discoveryCollecting = DiscoveryOutcome::Collecting->value;
+        $runKindManual = RunKind::Manual->value;
+        $documentExpanded = DocumentStatus::Expanded->value;
+        $workRunning = WorkState::Running->value;
+        $stagePrepare = StageCode::Prepare->value;
+        $workStateOutstanding = WorkStateSql::OUTSTANDING;
         $row = LedgerRow::one("SELECT b.*, encode(b.content_hash,'hex') AS hash, w.generation AS work_generation, v.normalized_entry_path
             FROM prc_process_work w JOIN prc_process_runs o ON o.id=w.origin_run_id
             JOIN prc_process_runs r ON r.id=CASE WHEN o.trigger_key LIKE 'archive-member-restore:%' THEN substring(o.trigger_key FROM length('archive-member-restore:')+1)::uuid END
@@ -74,15 +95,15 @@ final readonly class ArtifactRepairRepository
             JOIN prc_document_versions v ON v.parent_version_id=pv.id AND v.id=(r.configuration_snapshot->>'restore_version_id')::bigint
             JOIN prc_documents d ON d.current_version_id=v.id AND d.id=v.document_id AND d.parent_document_id=p.id
             JOIN prc_document_blobs b ON b.id=v.blob_id
-            WHERE w.id=? AND w.stage='prepare' AND o.kind='manual' AND o.requested_by=r.requested_by
+            WHERE w.id=? AND w.stage='{$stagePrepare}' AND o.kind='{$runKindManual}' AND o.requested_by=r.requested_by
               AND o.trigger_key='archive-member-restore:' || r.id::text AND o.cancel_requested_at IS NULL
-              AND w.state IN ('ready','admitted','running','deferred','blocked')
-              AND (w.state<>'running' OR w.lease_until>clock_timestamp())
-              AND p.status='expanded' AND p.removed_at IS NULL AND d.removed_at IS NULL
+              AND w.state IN ({$workStateOutstanding})
+              AND (w.state<>'{$workRunning}' OR w.lease_until>clock_timestamp())
+              AND p.status='{$documentExpanded}' AND p.removed_at IS NULL AND d.removed_at IS NULL
               AND pb.verified_at IS NOT NULL AND pb.deletion_marked_at IS NULL AND pb.evicted_at IS NULL
               AND v.normalized_entry_path IS NOT NULL AND (b.deletion_marked_at IS NULL OR b.evicted_at IS NOT NULL)
-              AND r.kind='manual' AND r.trigger_key LIKE 'document-analysis:' || d.id::text || ':%'
-              AND r.discovery_outcome='collecting' AND r.cancel_requested_at IS NULL
+              AND r.kind='{$runKindManual}' AND r.trigger_key LIKE 'document-analysis:' || d.id::text || ':%'
+              AND r.discovery_outcome='{$discoveryCollecting}' AND r.cancel_requested_at IS NULL
               AND r.configuration_snapshot->>'document_id'=d.id::text
               AND r.configuration_snapshot->>'archive_deletion_generation'=b.deletion_generation::text
               AND r.configuration_snapshot->>'previous_analysis_run_id' IS NOT DISTINCT FROM v.current_analysis_run_id::text"
@@ -123,7 +144,7 @@ final readonly class ArtifactRepairRepository
     {
         return LedgerRow::one(
             "SELECT repair_attempt_id, repair_claimed_at, repair_deletion_generation FROM prc_storage_reservations
-                WHERE id=? AND domain_id=? AND disk=? AND object_key=? AND status='writing'",
+                WHERE id=? AND domain_id=? AND disk=? AND object_key=? AND status='".StorageReservationStatus::Writing->value."'",
             [$blob->id->value, $blob->domainId->value, $blob->disk, $blob->objectKey],
         );
     }
@@ -135,7 +156,7 @@ final readonly class ArtifactRepairRepository
             "SELECT b.*, encode(b.content_hash, 'hex') AS hash
              FROM prc_document_blobs b
              JOIN prc_storage_reservations s ON s.id = b.id
-             WHERE s.status = 'writing' AND (b.deletion_marked_at IS NULL
+             WHERE s.status = '".StorageReservationStatus::Writing->value."' AND (b.deletion_marked_at IS NULL
                 OR (b.evicted_at IS NOT NULL AND s.repair_deletion_generation=b.deletion_generation))
                AND (?::uuid IS NULL OR b.id>?::uuid)
              ORDER BY b.id LIMIT ?",
@@ -181,16 +202,17 @@ final readonly class ArtifactRepairRepository
             } elseif ((($takeoverStopped && $source === null && $reservation->nullableString('repair_attempt_id') === null)
                     || ($stoppedClaim !== null && $source !== null && $reservation->nullableString('repair_claimed_at') === $stoppedClaim))
                 && $reservation->nullableInt('repair_deletion_generation') === $generation
-                && $this->matchesReservation($reservation, $row, $blob, 'writing')) {
+                && $this->matchesReservation($reservation, $row, $blob, StorageReservationStatus::Writing->value)) {
                 $takingOver = true;
-            } elseif (! $this->matchesReservation($reservation, $row, $blob, 'transferred')) {
+            } elseif (! $this->matchesReservation($reservation, $row, $blob, StorageReservationStatus::Transferred->value)) {
                 throw new ArtifactUnavailable('Canonical repair requires an unclaimed durable reservation.');
             }
             if (! $takingOver) {
                 $chargeBytes = $reservation !== null ? $reservation->int('byte_upper_bound') : max(1, $blob->sizeBytes);
                 $domain = LedgerRow::one('SELECT * FROM prc_storage_domains WHERE id=?', [$blob->domainId->value]);
+                $accountedStatuses = StorageReservationSql::ACCOUNTED;
                 $reserved = LedgerRow::one("SELECT COALESCE(SUM(byte_upper_bound),0)::bigint AS bytes FROM prc_storage_reservations
-                    WHERE domain_id=? AND status IN ('reserved','writing','staged','cleaning')", [$blob->domainId->value])?->int('bytes') ?? 0;
+                    WHERE domain_id=? AND status IN ({$accountedStatuses})", [$blob->domainId->value])?->int('bytes') ?? 0;
                 if ($domain === null || $chargeBytes > $domain->int('capacity_bytes') - $domain->int('accounted_durable_bytes') - $reserved) {
                     throw new ArtifactUnavailable('Canonical repair storage capacity unavailable.');
                 }
@@ -202,16 +224,18 @@ final readonly class ArtifactRepairRepository
                 } elseif (LedgerRow::one("SELECT 1 FROM prc_process_attempts a
                     JOIN prc_process_work w ON w.id=a.work_id WHERE a.id=? AND w.id=? AND a.generation=?
                     AND a.finished_at IS NULL AND w.generation=a.generation AND w.owner_token=?
-                    AND w.state='running' AND w.lease_until > clock_timestamp() FOR SHARE OF w",
+                    AND w.state='".WorkState::Running->value."' AND w.lease_until > clock_timestamp() FOR SHARE OF w",
                     [$source->attemptId?->value, $source->workId?->value, $source->generation, $source->ownerToken->value]) === null) {
                     throw new ArtifactUnavailable('Canonical repair requires a live writer lease.');
                 }
             }
 
             if ($reservation === null) {
+                $storagePhasePrepare = StoragePhase::Prepare->value;
+
                 return LedgerRow::one(
                     "INSERT INTO prc_storage_reservations(id,domain_id,work_id,attempt_id,operation_id,upload_intent_id,owner_token,generation,byte_upper_bound,phase,status,repair_attempt_id,repair_claimed_at,repair_deletion_generation,disk,object_key,created_at)
-                     VALUES (?,?,NULL,NULL,NULL,?,?,1,?,'prepare','writing',?,clock_timestamp(),?,?,?,clock_timestamp())
+                     VALUES (?,?,NULL,NULL,NULL,?,?,1,?,'{$storagePhasePrepare}','".StorageReservationStatus::Writing->value."',?,clock_timestamp(),?,?,?,clock_timestamp())
                      RETURNING repair_claimed_at::text AS claim",
                     [
                         $blob->id->value,
@@ -228,7 +252,7 @@ final readonly class ArtifactRepairRepository
             }
 
             return LedgerRow::one("UPDATE prc_storage_reservations
-                SET status='writing', repair_attempt_id=?, repair_claimed_at=clock_timestamp(), repair_deletion_generation=?,
+                SET status='".StorageReservationStatus::Writing->value."', repair_attempt_id=?, repair_claimed_at=clock_timestamp(), repair_deletion_generation=?,
                     repair_restore_work_id=?, repair_restore_generation=?
                 WHERE id=? RETURNING repair_claimed_at::text AS claim",
                 [$source?->attemptId?->value, $generation, $generation === null ? null : $restore?->workId->value,
@@ -242,7 +266,7 @@ final readonly class ArtifactRepairRepository
             $this->capacity->lockDomains([$blob->domainId]);
             $reservation = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=? FOR UPDATE', [$blob->id->value]);
             $row = LedgerRow::one("SELECT *,encode(content_hash,'hex') AS hash FROM prc_document_blobs WHERE id=? FOR UPDATE", [$blob->id->value]);
-            if ($row === null || $reservation === null || ! $this->matchesReservation($reservation, $row, $blob, 'writing')
+            if ($row === null || $reservation === null || ! $this->matchesReservation($reservation, $row, $blob, StorageReservationStatus::Writing->value)
                 || ($claim === null && $reservation->nullableString('repair_attempt_id') !== null)
                 || ($claim !== null && $reservation->nullableString('repair_claimed_at') !== $claim)) {
                 return false;
@@ -265,7 +289,7 @@ final readonly class ArtifactRepairRepository
                 DB::update('UPDATE prc_storage_domains SET accounted_durable_bytes=accounted_durable_bytes+? WHERE id=?',
                     [$blob->sizeBytes, $blob->domainId->value]);
             }
-            DB::update("UPDATE prc_storage_reservations SET status='transferred', repair_attempt_id=NULL,
+            DB::update("UPDATE prc_storage_reservations SET status='".StorageReservationStatus::Transferred->value."', repair_attempt_id=NULL,
                 repair_claimed_at=NULL, repair_deletion_generation=NULL, repair_restore_work_id=NULL, repair_restore_generation=NULL WHERE id=?", [$blob->id->value]);
 
             return true;
@@ -302,7 +326,7 @@ final readonly class ArtifactRepairRepository
         if (LedgerRow::one(
             sql: "SELECT 1 FROM prc_process_attempts a JOIN prc_process_work w ON w.id = a.work_id
                 WHERE a.id = ? AND w.id = ? AND a.generation = ? AND a.finished_at IS NULL
-                AND w.generation = a.generation AND w.owner_token = ? AND w.state = 'running'
+                AND w.generation = a.generation AND w.owner_token = ? AND w.state = '".WorkState::Running->value."'
                 AND w.lease_until > clock_timestamp()",
             bindings: [$writer->attemptId?->value, $writer->workId?->value, $writer->generation, $writer->ownerToken->value],
         ) === null) {

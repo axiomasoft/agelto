@@ -32,6 +32,9 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Platforms\Eis\EisXmlParseFailure;
+use App\Enums\Platforms\Eis\EndpointKey;
+use App\Enums\Platforms\Eis\ListingSourceMode;
+use App\Enums\Procurement\BrowseHub\ExpectedFormat;
 use App\Enums\Procurement\Document\DesktopTaskError;
 use App\Enums\Procurement\Errors\FailureNode;
 use App\Enums\Procurement\Errors\FailureRecovery;
@@ -44,6 +47,7 @@ use App\Enums\Procurement\Platform\FailureScope;
 use App\Enums\Procurement\Platform\SourceTransport;
 use App\Enums\Procurement\Platform\TerminalProof;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Crawler\OutboundRequestDeadlineExceeded;
 use App\Exceptions\Procurement\Crawler\SourceResponseLimitExceeded;
 use App\Services\Platforms\Eis\Card\CardDomHelper;
@@ -104,8 +108,8 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
                 : []),
             ...array_diff_key(EisDefaultParsingRules::LISTING_QUERY_FLAGS, ['fz44' => true, 'sortDirection' => true]),
         ];
-        $endpoint = $this->policy->endpoints->get('listing');
-        $isRss = $this->policy->listingSourceMode === 'rss';
+        $endpoint = $this->policy->endpoints->get(EndpointKey::Listing->value);
+        $isRss = $this->policy->listingSourceMode === ListingSourceMode::Rss->value;
         $targetUrl = $isRss
             ? 'https://zakupki.gov.ru/epz/order/extendedsearch/rss'
             : $endpoint->url;
@@ -135,12 +139,12 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
 
         if ($useDesktop) {
             $cursor = $this->cursor($request);
-            $isRss = $this->policy->listingSourceMode === 'rss';
-            $format = $isRss ? 'rss' : 'csv';
+            $isRss = $this->policy->listingSourceMode === ListingSourceMode::Rss->value;
+            $format = $isRss ? ExpectedFormat::Rss->value : ExpectedFormat::Csv->value;
             $ext = $isRss ? 'xml' : 'csv';
             $readingKey = hash('sha256', json_encode([
                 'v' => 1,
-                'stage' => 'listing',
+                'stage' => StageCode::Listing->value,
                 'kind' => $request->kind->value,
                 'format' => $format,
                 'cursor' => $request->cursor->payloadHash->hex,
@@ -159,7 +163,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
                 expectedFormat: $format,
                 readingKey: $readingKey,
                 readingContext: [
-                    'stage' => 'listing',
+                    'stage' => StageCode::Listing->value,
                     'format' => $format,
                     'day' => $cursor->day,
                     'first_row' => $cursor->firstRow,
@@ -200,7 +204,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
                 new RetryAt($context->dbNow()->value->add(new \DateInterval('PT'.$this->policy->varnishEmptyRetrySeconds.'S'))),
             );
         }
-        $expectedContentRegex = $this->policy->listingSourceMode === 'rss'
+        $expectedContentRegex = $this->policy->listingSourceMode === ListingSourceMode::Rss->value
             ? EisDefaultParsingRules::RSS_CONTENT_TYPE_REGEX
             : EisDefaultParsingRules::LISTING_CONTENT_TYPE_REGEX;
         $isCsvContent = preg_match($expectedContentRegex, $response->header('content-type') ?? '') === 1;
@@ -252,12 +256,12 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
         $invalid = static fn (AssessmentReason $reason, int $rows = 0, ?FailureScope $failureScope = null): ListingPage => new ListingPage(
             new ProcurementSummaries([]), $rows, new ResponseAssessment(Completeness::Partial, $reason, $hash, failureScope: $failureScope), TerminalProof::None, null);
         $rules = $this->rules ?? EisDefaultParsingRules::listing();
-        if ($this->policy->listingSourceMode === 'rss') {
+        if ($this->policy->listingSourceMode === ListingSourceMode::Rss->value) {
             if ($response->status !== 200 || $body === ''
                 || preg_match(EisDefaultParsingRules::RSS_CONTENT_TYPE_REGEX, $response->header('content-type') ?? '') !== 1) {
                 return $invalid(AssessmentReason::InvalidResponse);
             }
-            if (strlen($body) > $this->policy->endpoints->get('listing')->profile->maxTextBytes) {
+            if (strlen($body) > $this->policy->endpoints->get(EndpointKey::Listing->value)->profile->maxTextBytes) {
                 return $invalid(AssessmentReason::Overflow);
             }
             $rssResult = (new EisRssListingParser)->parseDetailed($body);
@@ -326,7 +330,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
         if ($response->status !== 200 || ! preg_match(EisDefaultParsingRules::LISTING_CONTENT_TYPE_REGEX, $response->header('content-type') ?? '') || $body === '') {
             return $invalid(AssessmentReason::InvalidResponse);
         }
-        if (strlen($body) > $this->policy->endpoints->get('listing')->profile->maxTextBytes) {
+        if (strlen($body) > $this->policy->endpoints->get(EndpointKey::Listing->value)->profile->maxTextBytes) {
             return $invalid(AssessmentReason::Overflow);
         }
         $count = 0;

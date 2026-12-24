@@ -11,6 +11,7 @@ use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Parsing\Extraction\DriftSignal;
 use App\Dto\Procurement\Parsing\Primitives\SelectorChain;
 use App\Dto\Procurement\Parsing\Rules\DetailRuleSetDto;
+use App\Enums\Platforms\Eis\EndpointKey;
 use App\Enums\Procurement\DetailSnapshotStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Services\Platforms\Eis\EisDefaultParsingRules;
@@ -338,7 +339,7 @@ final readonly class DocumentsParser
             return $href;
         }
 
-        $base = (new SafeUrl($this->policy->endpoints->get('card')->url))->origin->value();
+        $base = (new SafeUrl($this->policy->endpoints->get(EndpointKey::Card->value)->url))->origin->value();
 
         return $base.'/'.ltrim($href, '/');
     }

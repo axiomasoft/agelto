@@ -37,7 +37,7 @@ final readonly class CheckResult implements JsonSerializable
 
     public function confirmations(Policy $policy): int
     {
-        if ($this->rule === 'T07' || ($this->rule === 'T04' && $this->stage !== null) || $this->rule === 'T02') {
+        if ($this->rule === CheckCode::T07->value || ($this->rule === CheckCode::T04->value && $this->stage !== null) || $this->rule === CheckCode::T02->value) {
             return 2;
         }
 

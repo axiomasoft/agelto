@@ -13,9 +13,12 @@ use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Network\RequestProfileCode;
 use App\Enums\Procurement\Network\ResponseKind;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Repositories\Procurement\Network\SourceCatalogReadRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
@@ -81,9 +84,9 @@ final readonly class SourceCatalogSync
     public function syncProvider(ProviderTargetDefinitions $catalog): CatalogSyncReport
     {
         $this->ensureBaseTopology([
-            new ScopeDefinition(ScopeKind::System, 'system', null),
-            new ScopeDefinition(ScopeKind::Stage, 'monitoring', 'system'),
-            new ScopeDefinition(ScopeKind::Provider, 'provider:'.$catalog->providerKey->value, 'system'),
+            ControlScopeKey::root(ScopeKind::System)->definition(),
+            ControlScopeKey::monitoring()->definition(),
+            ControlScopeKey::provider($catalog->providerKey->value)->definition(),
         ]);
         [$eventId, $projectionId] = [ProcessUuid::random(), ProcessUuid::random()];
 
@@ -109,8 +112,8 @@ final readonly class SourceCatalogSync
         $catalogs = $this->registry->providers();
         if (is_string(config('services.telegram.bot_token')) && config('services.telegram.bot_token') !== '') {
             $catalogs[ProviderKey::TELEGRAM] = new ProviderTargetDefinitions(new ProviderKey(ProviderKey::TELEGRAM), [
-                new SourceTargetDefinition('provider:telegram:notification', 'notification', CanonicalOrigin::fromUrl('https://api.telegram.org'), [
-                    new RequestProfile('notification.telegram', 5, 10, 10, 65_536, 196_608, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
+                new SourceTargetDefinition('provider:telegram:notification', SourceCapability::Notification->value, CanonicalOrigin::fromUrl('https://api.telegram.org'), [
+                    new RequestProfile(RequestProfileCode::NotificationTelegram->value, 5, 10, 10, 65_536, 196_608, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
                 ]),
             ]);
         }
@@ -159,13 +162,13 @@ final readonly class SourceCatalogSync
             $origin = CanonicalOrigin::fromUrl($url);
             $requestProfiles = [
                 $analysis,
-                new RequestProfile('provider.response', 5, 15, 90, 8_388_608, 25_165_824, 0, 3, 2, [200, 600], ResponseKind::Text, 'UTF-8', 1),
-                new RequestProfile('network.probe', 5, 10, 20, 2_097_152, 6_291_456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
+                new RequestProfile(RequestProfileCode::ProviderResponse->value, 5, 15, 90, 8_388_608, 25_165_824, 0, 3, 2, [200, 600], ResponseKind::Text, 'UTF-8', 1),
+                new RequestProfile(RequestProfileCode::NetworkProbe->value, 5, 10, 20, 2_097_152, 6_291_456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
             ];
             if (in_array($provider, [ProviderKey::OPENAI, ProviderKey::GEMINI], true)) {
-                $requestProfiles[] = new RequestProfile('provider.batch', 10, 120, 180, 52_428_800, 52_428_800, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1);
+                $requestProfiles[] = new RequestProfile(RequestProfileCode::ProviderBatch->value, 10, 120, 180, 52_428_800, 52_428_800, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1);
             }
-            $targets[] = new SourceTargetDefinition('provider:'.$provider.':'.substr($origin->hash()->hex, 0, 16), 'provider', $origin, $requestProfiles, probeUrl: $url.'/');
+            $targets[] = new SourceTargetDefinition('provider:'.$provider.':'.substr($origin->hash()->hex, 0, 16), SourceCapability::Provider->value, $origin, $requestProfiles, probeUrl: $url.'/');
         }
 
         return new ProviderTargetDefinitions(new ProviderKey($provider), $targets);
@@ -193,12 +196,12 @@ final readonly class SourceCatalogSync
     public static function platformScopes(string $platformCode): array
     {
         return [
-            new ScopeDefinition(ScopeKind::System, ScopeKind::System->value, null),
-            new ScopeDefinition(ScopeKind::Stage, 'monitoring', ScopeKind::System->value),
-            new ScopeDefinition(ScopeKind::Acquisition, ScopeKind::Acquisition->value, ScopeKind::System->value),
-            new ScopeDefinition(ScopeKind::Documents, ScopeKind::Documents->value, ScopeKind::System->value),
-            new ScopeDefinition(ScopeKind::Platform, ScopeKind::Acquisition->value.':platform:'.$platformCode, ScopeKind::Acquisition->value),
-            new ScopeDefinition(ScopeKind::Platform, ScopeKind::Documents->value.':platform:'.$platformCode, ScopeKind::Documents->value),
+            ControlScopeKey::root(ScopeKind::System)->definition(),
+            ControlScopeKey::monitoring()->definition(),
+            ControlScopeKey::root(ScopeKind::Acquisition)->definition(),
+            ControlScopeKey::root(ScopeKind::Documents)->definition(),
+            ControlScopeKey::platform(ScopeKind::Acquisition, $platformCode)->definition(),
+            ControlScopeKey::platform(ScopeKind::Documents, $platformCode)->definition(),
         ];
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Procurement\Ai;
 
+use App\Enums\Llm\BillingMode;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Support\Numbers\EstimateBcMath;
 use Carbon\CarbonImmutable;
@@ -151,7 +152,7 @@ final class CostReportCommand extends Command
 
     private static function isSubscriptionRow(LlmSpendRow|UsageRow $row): bool
     {
-        return $row->billingMode === 'subscription_quota';
+        return $row->billingMode === BillingMode::SubscriptionQuota->value;
     }
 
     private function formatAmount(int $micros): string

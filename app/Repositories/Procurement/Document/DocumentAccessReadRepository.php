@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Document;
 
 use App\Dto\Procurement\Process\Inputs\DownloadInput;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 
 final readonly class DocumentAccessReadRepository
@@ -67,10 +70,14 @@ final readonly class DocumentAccessReadRepository
                 AND (d.current_version_id IS NOT NULL OR '.self::INITIAL_GRANT_SQL.'))';
         }
 
+        $subjectDocuments = SubjectKind::Document->value;
+        $intentActive = IntentState::Active->value;
+        $stageDownload = StageCode::Download->value;
+
         return "EXISTS (SELECT 1 FROM prc_documents d
-            JOIN prc_operation_intents i ON i.id=w.intent_id AND i.stage='download' AND i.state='active'
+            JOIN prc_operation_intents i ON i.id=w.intent_id AND i.stage='{$stageDownload}' AND i.state='{$intentActive}'
             WHERE d.id=w.document_id AND d.removed_at IS NULL AND d.platform_id=w.platform_id
-              AND i.subject_kind='prc_documents' AND i.subject_id=d.id::text
+              AND i.subject_kind='{$subjectDocuments}' AND i.subject_id=d.id::text
               AND d.head_generation=w.input_revision
               AND ".self::LIVE_REFERENCE_SQL.' AND '.$availability.' AND ('.$permission.'))';
     }
@@ -94,6 +101,8 @@ final readonly class DocumentAccessReadRepository
 
     public function descriptor(DownloadInput $input): ?LedgerRow
     {
+        $subjectDocuments = SubjectKind::Document->value;
+
         return LedgerRow::one("SELECT d.title,d.platform_id,d.access_descriptor::text AS descriptor,d.access_schema_version,d.access_descriptor_version,
             p.detail_url AS procurement_detail_url,
             p.source_identity_value AS procurement_identity_value,
@@ -104,7 +113,7 @@ final readonly class DocumentAccessReadRepository
             LEFT JOIN prc_procurements p ON p.id=d.procurement_id
             LEFT JOIN prc_platforms pl ON pl.id=d.platform_id
             JOIN prc_operation_intents i ON i.id=?
-            WHERE d.id=? AND i.subject_kind='prc_documents' AND i.subject_id=d.id::text AND i.stage='download'",
+            WHERE d.id=? AND i.subject_kind='{$subjectDocuments}' AND i.subject_id=d.id::text AND i.stage='".StageCode::Download->value."'",
             [$input->acquisitionIntentId->value, $input->documentId]);
     }
 

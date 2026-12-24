@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Screening;
 
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\ComplexityGuardResult;
 use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\AnalysisTrack;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\EstimatedPositionsBucket;
 use App\Enums\Procurement\Ai\EstimateSubtype;
@@ -33,17 +35,17 @@ use Spatie\LaravelSettings\Exceptions\MissingSettings;
  */
 final readonly class ComplexityGuard
 {
-    public const string TRACK_1_NATIVE = 'track_1_native';
+    public const string TRACK_1_NATIVE = AnalysisTrack::Track1Native->value;
 
-    public const string TRACK_2A_HYBRID_EXCEL = 'track_2a_hybrid_excel';
+    public const string TRACK_2A_HYBRID_EXCEL = AnalysisTrack::Track2aHybridExcel->value;
 
-    public const string TRACK_2A_SMETA_RU_STRUCTURED = 'track_2a_smeta_ru_structured';
+    public const string TRACK_2A_SMETA_RU_STRUCTURED = AnalysisTrack::Track2aSmetaRuStructured->value;
 
-    public const string TRACK_2B_EXCEL_LLM = 'track_2b_excel_llm';
+    public const string TRACK_2B_EXCEL_LLM = AnalysisTrack::Track2bExcelLlm->value;
 
-    public const string TRACK_3_LLM = 'track_3_llm';
+    public const string TRACK_3_LLM = AnalysisTrack::Track3Llm->value;
 
-    public const string TRACK_NON_ESTIMATE = 'non_estimate';
+    public const string TRACK_NON_ESTIMATE = AnalysisTrack::NonEstimate->value;
 
     private const array TIER_RANK = [
         ComplexityTier::Low->value => 1,
@@ -223,7 +225,7 @@ final readonly class ComplexityGuard
             expectedPrefixReuses: max(1, $expectedPrefixReuses),
             preferredMode: $textWindows ? AnalysisInputMode::WindowedStructured->value : null,
             isScanned: $textWindows || $guard->requiresRawPdfVision || $metrics->ocrPageRatio >= 0.50,
-            spendScopeKey: 'doc_ver:'.$documentVersionId,
+            spendScopeKey: DocumentSpendScope::forVersion($documentVersionId)->value,
         );
     }
 

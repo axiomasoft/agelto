@@ -6,6 +6,8 @@ namespace App\Services\Procurement\Extraction\Provider\Async;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptOutcome;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubReceiptPolicy;
@@ -46,7 +48,7 @@ final readonly class AgentHubRetries
                     run: $run,
                     execution: $execution,
                     llmContext: $llmContext,
-                    outcome: 'blocked',
+                    outcome: AnalysisAttemptOutcome::Blocked->value,
                     purpose: $purpose,
                     physicalCallId: $call->authorization->physicalCallId,
                     remoteJobId: $remoteJobId,
@@ -126,14 +128,14 @@ final readonly class AgentHubRetries
                     purpose: $purpose,
                     physicalCallId: $call->authorization->physicalCallId,
                     meta: $receiptMeta,
-                    outcome: 'blocked',
+                    outcome: AnalysisAttemptOutcome::Blocked->value,
                     errorCode: $receiptMeta['error_code'] ?? 'physical_attempt_budget_exhausted',
                     errorSummary: $receiptMeta['error_summary'] ?? 'AgentHub nonbillable retry budget exhausted',
                     failoverHop: $hop,
                     event: $blockedEvent,
                 );
 
-                throw new OperationDenied('physical_attempt_budget_exhausted');
+                throw new OperationDenied(OperationDenialCode::PhysicalAttemptBudgetExhausted->value);
             }
 
             $denialCode = $capacityDeferralCode ?? 'provider_unavailable';
@@ -154,7 +156,7 @@ final readonly class AgentHubRetries
                 purpose: $purpose,
                 physicalCallId: $call->authorization->physicalCallId,
                 meta: $receiptMeta,
-                outcome: 'deferred',
+                outcome: AnalysisAttemptOutcome::Deferred->value,
                 errorCode: $receiptMeta['error_code'] ?? ($capacityDeferralCode ?? ($httpStatus !== null ? 'provider_unavailable' : 'nonbillable_retry')),
                 errorSummary: $receiptMeta['error_summary'] ?? ($httpStatus !== null
                     ? 'AgentHub submit rejected transiently (http='.$httpStatus.')'
@@ -181,7 +183,7 @@ final readonly class AgentHubRetries
             purpose: $purpose,
             physicalCallId: $call->authorization->physicalCallId,
             meta: $receiptMeta,
-            outcome: 'blocked',
+            outcome: AnalysisAttemptOutcome::Blocked->value,
             errorCode: $receiptMeta['error_code'] ?? $reason,
             errorSummary: $receiptMeta['error_summary'] ?? ($httpStatus !== null
                 ? 'AgentHub submit rejected (http='.$httpStatus.')'

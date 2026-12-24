@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
+use App\Enums\Procurement\Ai\Evaluation\EvalCiStatus;
 use App\Models\Procurement\Ai\EvalResult;
 use App\Models\Procurement\Ai\EvalRun;
 use Illuminate\Support\Facades\DB;
@@ -34,7 +35,7 @@ final readonly class EvalRunStoreRepository
         return DB::transaction(function () use ($runId, $reason): bool {
             $run = EvalRun::query()
                 ->whereKey($runId)
-                ->where('ci_status', 'queued')
+                ->where('ci_status', EvalCiStatus::Queued->value)
                 ->whereNull('finished_at')
                 ->lockForUpdate()
                 ->first();
@@ -56,7 +57,7 @@ final readonly class EvalRunStoreRepository
             ];
 
             $run->update([
-                'ci_status' => 'fail',
+                'ci_status' => EvalCiStatus::Fail->value,
                 'finished_at' => now(),
                 'metrics' => $metrics,
             ]);

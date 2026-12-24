@@ -37,6 +37,10 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Organization\ProcurementPartyRole;
+use App\Enums\Platforms\Eis\DetailSourceMode;
+use App\Enums\Platforms\Eis\EndpointKey;
+use App\Enums\Procurement\BrowseHub\ExpectedFormat;
+use App\Enums\Procurement\BrowseHub\TaskKind;
 use App\Enums\Procurement\Document\DesktopTaskError;
 use App\Enums\Procurement\Errors\FailureNode;
 use App\Enums\Procurement\Errors\FailureRecovery;
@@ -44,9 +48,11 @@ use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Enums\Procurement\Platform\AssessmentReason;
+use App\Enums\Procurement\Platform\CardTab;
 use App\Enums\Procurement\Platform\Completeness;
 use App\Enums\Procurement\Platform\FailureScope;
 use App\Enums\Procurement\Platform\SourceTransport;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Enums\Procurement\ProtocolType;
 use App\Services\Platforms\Eis\Card\CardDomHelper;
@@ -73,7 +79,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
 
     public function refresh(DetailRequest $request, ExecutionContext|OutboundExecutionContext $context): DetailFetchResult
     {
-        return $this->fetchPart(new DetailRequest($request->registry, $request->identity, $request->locator, statusOnly: true), 'common-info', $context);
+        return $this->fetchPart(new DetailRequest($request->registry, $request->identity, $request->locator, statusOnly: true), CardTab::CommonInfo->value, $context);
     }
 
     /** @return array<string,OutboundRequestPlan|null> */
@@ -92,7 +98,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
     {
         $locator = $request->locator;
         if ($request->registry !== 'fz44' || $request->identity->platform->value !== EisDefinition::CODE
-            || $request->identity->type->value !== 'registry:44fz' || $locator?->schemaVersion !== 1
+            || $request->identity->type->value !== EisDefinition::REGISTRY_44 || $locator?->schemaVersion !== 1
             || ! in_array($locator->codecId, ['eis.card', 'eis.procedure'], true)) {
             throw new \InvalidArgumentException('EIS detail identity/locator mismatch.');
         }
@@ -108,7 +114,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                 assessment: new ResponseAssessment(Completeness::Unavailable, AssessmentReason::SchemaMismatch,
                     ContentHash::of($evidence), failureScope: FailureScope::Item), inputEvidence: $evidence);
         }
-        $endpoint = $this->policy->endpoints->get('card');
+        $endpoint = $this->policy->endpoints->get(EndpointKey::Card->value);
         $plans = [];
         foreach ($this->routes->procedures[$procedure] as $tab => $url) {
             if ($url === null) {
@@ -159,7 +165,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
 
     public function parts(DetailRequest $request): array
     {
-        return ['common-info', 'documents', 'event-journal', 'supplier-results'];
+        return [CardTab::CommonInfo->value, CardTab::Documents->value, CardTab::EventJournal->value, CardTab::SupplierResults->value];
     }
 
     public function fetchPart(DetailRequest $request, string $part, ExecutionContext|OutboundExecutionContext $context): DetailFetchResult
@@ -171,14 +177,14 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         if (! array_key_exists($part, $plans)) {
             throw new \InvalidArgumentException('Unknown EIS part.');
         }
-        if (in_array($part, ['common-info', 'documents'], true)
-            && in_array($this->policy->detailSourceMode, ['xml', 'xml_with_html_fallback'], true)) {
-            $resumeHtmlFallback = $this->policy->detailSourceMode === 'xml_with_html_fallback'
+        if (in_array($part, [CardTab::CommonInfo->value, CardTab::Documents->value], true)
+            && in_array($this->policy->detailSourceMode, [DetailSourceMode::Xml->value, DetailSourceMode::XmlWithHtmlFallback->value], true)) {
+            $resumeHtmlFallback = $this->policy->detailSourceMode === DetailSourceMode::XmlWithHtmlFallback->value
                 && $this->policy->detailTransport === SourceTransport::DesktopBrowser->value
                 && $context instanceof ExecutionContext
                 && $this->desktopTransport !== null
                 && $plans[$part] !== null
-                && $this->desktopTransport->hasActiveTaskForUrl($context, 'detail_part', $plans[$part]->url->reveal());
+                && $this->desktopTransport->hasActiveTaskForUrl($context, TaskKind::DetailPart->value, $plans[$part]->url->reveal());
 
             if (! $resumeHtmlFallback) {
                 $xmlOutcome = $this->tryFetchPartFromXml($request, $part, $context);
@@ -208,8 +214,8 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         }
         $s = $outcome->snapshot;
         $names = match ($part) {
-            'common-info' => ['attributes', 'parties'], 'documents' => ['documents'],
-            'event-journal' => ['events'], 'supplier-results' => ['results'],
+            CardTab::CommonInfo->value => ['attributes', 'parties'], CardTab::Documents->value => ['documents'],
+            CardTab::EventJournal->value => ['events'], CardTab::SupplierResults->value => ['results'],
             default => throw new \InvalidArgumentException('Unknown EIS part.'),
         };
 
@@ -233,8 +239,8 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
 
         if ($useDesktop) {
             $isXml = $tab === 'view-xml';
-            $ext = $isXml ? 'xml' : 'html';
-            $stage = $request->statusOnly ? 'status_refresh' : 'detail';
+            $ext = $isXml ? ExpectedFormat::Xml->value : ExpectedFormat::Html->value;
+            $stage = $request->statusOnly ? StageCode::StatusRefresh->value : StageCode::Detail->value;
             $readingKey = hash('sha256', json_encode([
                 'v' => 1,
                 'stage' => $stage,
@@ -253,7 +259,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                 allowDirect: $this->policy->detailDesktopAllowDirect,
                 pollDeferSeconds: $this->policy->detailDesktopPollDeferSeconds,
                 maxAttempts: $this->policy->detailDesktopMaxAttempts,
-                taskKind: 'detail_part',
+                taskKind: TaskKind::DetailPart->value,
                 allowHtml: ! $isXml,
                 expectedFormat: $ext,
                 readingKey: $readingKey,
@@ -261,7 +267,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                     'stage' => $stage,
                     'part' => $tab,
                     'representation' => $ext,
-                    'purpose' => $request->statusOnly ? 'status_refresh' : 'detail',
+                    'purpose' => $request->statusOnly ? StageCode::StatusRefresh->value : StageCode::Detail->value,
                 ],
             );
         } else {
@@ -370,8 +376,8 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         $title = $stage = '';
         foreach ($plans as $tab => $plan) {
             $section = match ($tab) {
-                'common-info' => 'attributes', 'documents' => 'documents',
-                'event-journal' => 'events', 'supplier-results' => 'results',
+                CardTab::CommonInfo->value => 'attributes', CardTab::Documents->value => 'documents',
+                CardTab::EventJournal->value => 'events', CardTab::SupplierResults->value => 'results',
                 default => throw new \LogicException('Unknown EIS tab.'),
             };
             $response = $responses[$tab] ?? null;
@@ -389,7 +395,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             }
             $rules = $this->rules ?? EisDefaultParsingRules::detail();
             if ($response === null || $response->status !== 200 || $body === ''
-                || strlen($body) > $this->policy->endpoints->get('card')->profile->maxTextBytes
+                || strlen($body) > $this->policy->endpoints->get(EndpointKey::Card->value)->profile->maxTextBytes
                 || ! preg_match(EisDefaultParsingRules::DETAIL_CONTENT_TYPE_REGEX, $response->header('content-type') ?? '')) {
                 CardDomHelper::logWarning('Вкладка карточки ЕИС вернула недоступный HTTP-ответ', [
                     'reg_number' => $request->identity->value->value,
@@ -430,9 +436,9 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             $partiesComplete = false;
             try {
                 [$complete, $count, $partHash] = match ($tab) {
-                    'common-info' => $this->parseCommonInfoTab($dom, $fetchedAt, $common, $parties, $title, $stage, $parts, $partiesComplete),
-                    'documents' => [...$this->parseDocumentsTab($dom, $request, $documents), $partHash],
-                    'event-journal' => [...$this->parseEventJournalTab($dom, $events), $partHash],
+                    CardTab::CommonInfo->value => $this->parseCommonInfoTab($dom, $fetchedAt, $common, $parties, $title, $stage, $parts, $partiesComplete),
+                    CardTab::Documents->value => [...$this->parseDocumentsTab($dom, $request, $documents), $partHash],
+                    CardTab::EventJournal->value => [...$this->parseEventJournalTab($dom, $events), $partHash],
                     default => [...$this->parseSupplierResultsTab($dom, $results), $partHash],
                 };
             } catch (\InvalidArgumentException|\UnexpectedValueException $failure) {
@@ -444,14 +450,14 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                     'line' => $failure->getLine(),
                     'error_message' => $failure->getMessage(),
                 ]);
-                $scope = $tab === 'documents' && $failure instanceof \InvalidArgumentException
+                $scope = $tab === CardTab::Documents->value && $failure instanceof \InvalidArgumentException
                     ? FailureScope::Item
                     : FailureScope::Adapter;
 
                 return new FetchItemRejected(ItemFailureReason::ContractRejected,
                     new ResponseAssessment(Completeness::Unavailable, AssessmentReason::SchemaMismatch, $hash, failureScope: $scope));
             }
-            if (! $complete || ($tab === 'common-info' && ! $partiesComplete)) {
+            if (! $complete || ($tab === CardTab::CommonInfo->value && ! $partiesComplete)) {
                 CardDomHelper::logWarning('Вкладка карточки ЕИС разобрана частично (partial)', [
                     'reg_number' => $request->identity->value->value,
                     'tab' => $tab,
@@ -594,7 +600,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         string $part,
         ExecutionContext|OutboundExecutionContext $context,
     ): ?DetailFetchResult {
-        $endpoint = $this->policy->endpoints->get('card');
+        $endpoint = $this->policy->endpoints->get(EndpointKey::Card->value);
         $xmlUrl = new SafeUrl(
             'https://zakupki.gov.ru/epz/order/notice/printForm/viewXml.html?regNumber='
             .rawurlencode($request->identity->value->value)
@@ -631,9 +637,9 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                 'reason' => $code,
                 'recovery' => $parsed?->recovery()->value ?? ($isRetryableHttpStatus ? FailureRecovery::Retry->value : 'fallback'),
                 'alert_signal' => $parsed?->recovery() === FailureRecovery::Escalate ? 'eis_xml_unexpected_schema' : null,
-                'html_fallback' => $this->policy->detailSourceMode !== 'xml',
+                'html_fallback' => $this->policy->detailSourceMode !== DetailSourceMode::Xml->value,
             ]);
-            if ($this->policy->detailSourceMode === 'xml' && $isRetryable) {
+            if ($this->policy->detailSourceMode === DetailSourceMode::Xml->value && $isRetryable) {
                 $retry = new FetchDeferred(
                     reason: NetworkDeferralReason::DependencyUnavailable,
                     retryAt: new RetryAt($context->dbNow()->value->add(new \DateInterval('PT'.EisDefaultParsingRules::WAF_RETRY_DELAY_SECONDS.'S'))),
@@ -650,7 +656,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             );
             $this->settleDesktopTasks($desktopTaskId !== null ? [$desktopTaskId] : [], $outcome);
 
-            return $this->policy->detailSourceMode === 'xml' ? $outcome : null;
+            return $this->policy->detailSourceMode === DetailSourceMode::Xml->value ? $outcome : null;
         }
 
         // A status observation requires only the verified identity, title and stage.
@@ -659,7 +665,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             : $parsed['complete'];
         $needsHtml = ! $attributesComplete || (! $request->statusOnly
             && (! $parsed['partiesComplete'] || ! $parsed['itemsComplete'] || ! $parsed['financingComplete']));
-        if ($part === 'common-info' && $needsHtml && $this->policy->detailSourceMode === 'xml_with_html_fallback') {
+        if ($part === CardTab::CommonInfo->value && $needsHtml && $this->policy->detailSourceMode === DetailSourceMode::XmlWithHtmlFallback->value) {
             if ($desktopTaskId !== null && $this->desktopTransport !== null) {
                 $this->desktopTransport->consume($desktopTaskId);
             }
@@ -667,7 +673,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             return null;
         }
 
-        if ($part === 'documents' && ! $parsed['documentsComplete'] && $this->policy->detailSourceMode === 'xml_with_html_fallback') {
+        if ($part === CardTab::Documents->value && ! $parsed['documentsComplete'] && $this->policy->detailSourceMode === DetailSourceMode::XmlWithHtmlFallback->value) {
             if ($desktopTaskId !== null && $this->desktopTransport !== null) {
                 $this->desktopTransport->consume($desktopTaskId);
             }
@@ -677,7 +683,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
 
         $fetchedAt = new \DateTimeImmutable;
         $hash = ContentHash::of($body);
-        if ($part === 'common-info') {
+        if ($part === CardTab::CommonInfo->value) {
             // A responsible organization alone cannot replace a previously observed customer.
             $rolesComplete = $parsed['partiesComplete']
                 && array_any($parsed['parties'], static fn (PartyData $party): bool => $party->role === ProcurementPartyRole::Customer)

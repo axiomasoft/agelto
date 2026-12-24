@@ -11,7 +11,9 @@ use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\StoragePhase;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
@@ -111,10 +113,10 @@ final readonly class OutputStorageRepository
 
     private function guard(AuthoritySnapshot $snapshot, LockedPrefix|PrefixFailure $prefix, ExecutionLease $lease, bool $live): void
     {
-        if (! $prefix instanceof LockedPrefix || ! $prefix->intentActive || $prefix->work->string('state') !== 'running'
+        if (! $prefix instanceof LockedPrefix || ! $prefix->intentActive || $prefix->work->string('state') !== WorkState::Running->value
             || ($live && $prefix->work->bool('lease_expired')) || $prefix->work->int('generation') !== $lease->generation
             || $prefix->work->nullableString('owner_token') !== $lease->token->value
-            || ! $this->authority->exactMembership($snapshot, $prefix, 'running')
+            || ! $this->authority->exactMembership($snapshot, $prefix, AdmissionGroupState::Running->value)
             || $prefix->group?->nullableString('attempt_id') !== $lease->attemptId->value
             || $this->subjects->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
             throw new LeaseLost('Output storage owner/input changed.');

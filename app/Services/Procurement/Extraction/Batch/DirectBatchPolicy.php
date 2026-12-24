@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Batch;
 
 use App\Dto\Procurement\Ai\Batch\DirectBatchCompatibilityKey;
+use App\Enums\Llm\BillingMode;
+use App\Enums\Llm\ProviderApiSurface;
+use App\Enums\Procurement\Ai\Batch\DirectBatchProvider;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use ControLlm\Application\Execution\ProviderWireRequest;
 use ControLlm\Application\Providers\DirectBatch;
@@ -65,7 +68,7 @@ final readonly class DirectBatchPolicy
         // A partial override must opt in even if the global configuration enables sending.
         $this->enabled = (($configOverride ?? $config)['enabled'] ?? false) === true;
         $config = array_replace($config, $configOverride ?? []);
-        $purposes = array_key_exists('allowed_purposes', $config) ? $config['allowed_purposes'] : ['screening', 'discovery', 'rows'];
+        $purposes = array_key_exists('allowed_purposes', $config) ? $config['allowed_purposes'] : [TaskPurpose::Screening->value, TaskPurpose::Discovery->value, TaskPurpose::Rows->value];
         $this->allowedPurposes = is_array($purposes)
             ? array_values(array_filter($purposes, static fn (mixed $item): bool => is_string($item) && $item !== ''))
             : [];
@@ -101,7 +104,7 @@ final readonly class DirectBatchPolicy
 
     public function providerDeadlineSeconds(string $provider): int
     {
-        return $provider === 'openai' ? $this->openAiDeadlineSeconds : $this->geminiDeadlineSeconds;
+        return $provider === DirectBatchProvider::OpenAi->value ? $this->openAiDeadlineSeconds : $this->geminiDeadlineSeconds;
     }
 
     public function deferSeconds(): int
@@ -150,17 +153,17 @@ final readonly class DirectBatchPolicy
             return 'unsupported_purpose';
         }
 
-        if (! in_array($context->provider, ['openai', 'gemini'], true)) {
+        if (! in_array($context->provider, [DirectBatchProvider::OpenAi->value, DirectBatchProvider::Gemini->value], true)) {
             return 'unsupported_provider';
         }
 
-        if ($context->billingMode === 'subscription_quota'
-            || ($context->options['billing_mode'] ?? null) === 'subscription_quota') {
+        if ($context->billingMode === BillingMode::SubscriptionQuota->value
+            || ($context->options['billing_mode'] ?? null) === BillingMode::SubscriptionQuota->value) {
             return 'subscription_quota_excluded';
         }
 
-        if ($context->provider === 'gemini') {
-            if (($context->options['api_surface'] ?? null) === 'interactions'
+        if ($context->provider === DirectBatchProvider::Gemini->value) {
+            if (($context->options['api_surface'] ?? null) === ProviderApiSurface::Interactions->value
                 || str_ends_with($wire->endpoint, '/interactions')) {
                 return 'gemini_interactions_excluded';
             }
@@ -187,7 +190,7 @@ final readonly class DirectBatchPolicy
             return 'tier_multiplier_required';
         }
 
-        $maxBytes = $context->provider === 'openai' ? $this->maxOpenAiBytes : $this->maxGeminiBytes;
+        $maxBytes = $context->provider === DirectBatchProvider::OpenAi->value ? $this->maxOpenAiBytes : $this->maxGeminiBytes;
         if (strlen($wire->body) > $maxBytes) {
             return 'wire_bytes_exceeded';
         }

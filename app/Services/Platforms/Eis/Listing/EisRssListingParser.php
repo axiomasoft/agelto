@@ -135,7 +135,7 @@ final readonly class EisRssListingParser
             $summaries[] = new ProcurementSummary(
                 identity: new SourceIdentity(
                     new PlatformCode(EisDefinition::CODE),
-                    new SourceIdentifierType('registry:44fz'),
+                    new SourceIdentifierType(EisDefinition::REGISTRY_44),
                     new SourceIdentifierValue($regNumber),
                 ),
                 title: $objectTitle,

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Cleanup;
 
+use App\Enums\Cleanup\CleanupRetentionMode;
 use Illuminate\Support\Facades\Validator;
 
 final readonly class CleanupPolicy
@@ -21,7 +22,7 @@ final readonly class CleanupPolicy
     {
         $data = Validator::make($values, [
             'enabled' => ['required', 'boolean'],
-            'retention_mode' => ['required', 'string', 'in:immediate,ttl,disabled'],
+            'retention_mode' => ['required', 'string', 'in:'.implode(',', array_column(CleanupRetentionMode::cases(), 'value'))],
             'ttl_hours' => ['required', 'integer', 'between:0,876000'],
             'interval_minutes' => ['required', 'integer', 'between:1,43200'],
             'batch_limit' => ['required', 'integer', 'between:1,5000'],
@@ -49,11 +50,11 @@ final readonly class CleanupPolicy
 
     public function active(): bool
     {
-        return $this->enabled && $this->retention_mode !== 'disabled';
+        return $this->enabled && $this->retention_mode !== CleanupRetentionMode::Disabled->value;
     }
 
     public function hours(): int
     {
-        return $this->retention_mode === 'immediate' ? 0 : $this->ttl_hours;
+        return $this->retention_mode === CleanupRetentionMode::Immediate->value ? 0 : $this->ttl_hours;
     }
 }

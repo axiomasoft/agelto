@@ -11,8 +11,11 @@ use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Llm\ProviderReceiptState;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Ai\Requests\AnalysisRepairRepository;
 use App\Repositories\Procurement\Ai\Requests\AnalysisRoutingStateRepository;
 use App\Repositories\Procurement\Ai\Requests\AnalysisRunDecisionRepository;
@@ -26,7 +29,9 @@ use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Enums\AsyncOperationStatus;
 use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Domain\Enums\ReceiptOutcome;
 use Illuminate\Support\Facades\DB;
 
 /** Explicit active linkage, never ORDER BY latest call. Historical physical rows remain immutable. */
@@ -34,10 +39,10 @@ final class AnalysisRequestRepository
 {
     private const string BUDGET_FRACTION = AnalysisRepairRepository::BUDGET_FRACTION;
 
-    private const string WORK_LINK = "((r.run_role='default' AND w.stage='screening' AND w.document_version_id=r.document_version_id)
+    private const string WORK_LINK = "((r.run_role='".AnalysisRunRole::Default->value."' AND w.stage='".StageCode::Screening->value."' AND w.document_version_id=r.document_version_id)
         OR w.analysis_run_id=r.id OR w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=r.id))";
 
-    private const string CURRENT_RUN = "(r.run_role='candidate' OR (v.current_analysis_run_id=r.id AND v.analysis_generation=r.expected_analysis_generation))";
+    private const string CURRENT_RUN = "(r.run_role='".AnalysisRunRole::Candidate->value."' OR (v.current_analysis_run_id=r.id AND v.analysis_generation=r.expected_analysis_generation))";
 
     private readonly GenerationCapacityRepository $capacity;
 
@@ -477,7 +482,7 @@ final class AnalysisRequestRepository
                AND c.recipe_hash = decode(?, 'hex')
                AND c.purpose = 'generate'
                AND c.input_hash = decode(?, 'hex')
-               AND c.outcome = 'success'
+               AND c.outcome = '".ReceiptOutcome::Success->value."'
              LIMIT 1",
             [$runId->value, $recipeHash->hex, $inputHash->hex],
         ) !== null;
@@ -485,6 +490,10 @@ final class AnalysisRequestRepository
 
     public function completedCallIdForRemoteJob(ProcessUuid $runId, WorkId $workId, string $remoteJobId): ?string
     {
+        $receiptOutcomeSuccess = ReceiptOutcome::Success->value;
+        $receiptStateVerified = ProviderReceiptState::Verified->value;
+        $asyncCompleted = AsyncOperationStatus::Completed->value;
+
         return LedgerRow::one(
             "SELECT l.physical_call_id::text AS physical_call_id
              FROM prc_analysis_llm_requests l
@@ -493,9 +502,9 @@ final class AnalysisRequestRepository
              WHERE l.analysis_run_id = ?
                AND l.work_id = ?
                AND a.remote_job_id = ?
-               AND a.remote_status = 'completed'
-               AND c.receipt_state = 'verified'
-               AND c.outcome = 'success'
+               AND a.remote_status = '{$asyncCompleted}'
+               AND c.receipt_state = '{$receiptStateVerified}'
+               AND c.outcome = '{$receiptOutcomeSuccess}'
              ORDER BY a.created_at DESC, c.ordinal DESC
              LIMIT 1",
             [$runId->value, $workId->value->value, $remoteJobId],

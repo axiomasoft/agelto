@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai\Requests;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\Execution\RuntimeNamespace;
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -13,9 +14,9 @@ use Illuminate\Support\Facades\DB;
 
 final readonly class AnalysisRepairRepository
 {
-    private const string RUN_REPAIR_STATE_GROUP = 'llm_run_repair_state';
+    private const string RUN_REPAIR_STATE_GROUP = RuntimeNamespace::LlmRunRepairState->value;
 
-    private const string DOC_REPAIR_STATE_GROUP = 'llm_doc_repair_state';
+    private const string DOC_REPAIR_STATE_GROUP = RuntimeNamespace::LlmDocRepairState->value;
 
     public const string BUDGET_FRACTION = '0.35';
 

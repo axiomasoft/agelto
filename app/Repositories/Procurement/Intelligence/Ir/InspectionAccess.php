@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Intelligence\Ir;
 
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Guards\Admin\Permissions\Procurement\DocumentPermission;
 use App\Models\Procurement\Document\Document;
 use App\Models\User;
@@ -52,7 +55,7 @@ final class InspectionAccess
         if (! is_string($platform)) {
             throw new RuntimeException('Missing workbook platform.');
         }
-        $keys = ['system', 'documents', 'documents:stage:extraction', 'documents:platform:'.$platform];
+        $keys = [ScopeKind::System->value, ScopeKind::Documents->value, ControlScopeKey::stage(StageCode::Extraction)->value, ControlScopeKey::platform(ScopeKind::Documents, $platform)->value];
         foreach (DB::table('prc_control_scopes')->whereIn('scope_key', $keys)->orderBy('scope_key')->sharedLock()->get(['desired_mode']) as $scope) {
             if ($scope->desired_mode !== 'enabled') {
                 return true;

@@ -78,22 +78,22 @@ final readonly class EstimateAnalyzer implements SupportsAnalysisPipeline, Suppo
         $schemas = new JsonSchemaGenerator;
         $discovery = new TaskSnapshot(
             TaskPurpose::Discovery,
-            $prompt('extraction:discovery'),
+            $prompt(EstimatePromptStep::ExtractionDiscovery->value),
             new CanonicalSchema($schemas->generate(PageDiscoveryOutput::class, canonical: true)),
         );
         $rows = new TaskSnapshot(
             TaskPurpose::Rows,
-            $prompt('extraction:rows'),
+            $prompt(EstimatePromptStep::ExtractionRows->value),
             new CanonicalSchema($schemas->generate(PageExtractionOutputV2::class, canonical: true)),
         );
         $columnMapper = new TaskSnapshot(
             TaskPurpose::ColumnMapper,
-            $prompt('extraction:column_mapper'),
+            $prompt(EstimatePromptStep::ExtractionColumnMapper->value),
             new CanonicalSchema($schemas->generate(ColumnMapperOutput::class, canonical: true)),
         );
         $repair = new TaskSnapshot(
             TaskPurpose::Repair,
-            $prompt('extraction:repair'),
+            $prompt(EstimatePromptStep::ExtractionRepair->value),
             new CanonicalSchema($schemas->generate(PageExtractionOutputV2::class, canonical: true)),
         );
 

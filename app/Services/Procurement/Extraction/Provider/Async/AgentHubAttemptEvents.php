@@ -6,6 +6,8 @@ namespace App\Services\Procurement\Extraction\Provider\Async;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptEvent;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptOutcome;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgentHubWireCodec;
 use App\Services\Procurement\Process\Diagnostics\AnalysisAttemptJournal;
@@ -274,7 +276,7 @@ final readonly class AgentHubAttemptEvents
             analysisRunId: $link->analysisRunId->value,
             workId: $link->workId->value->value,
             attemptId: $link->attemptId->value,
-            outcome: 'unknown',
+            outcome: AnalysisAttemptOutcome::Unknown->value,
             purpose: self::callPurpose($call),
             physicalCallId: $physical,
             remoteJobId: $remoteJobId,
@@ -284,7 +286,7 @@ final readonly class AgentHubAttemptEvents
             finishedAt: gmdate('c'),
             errorCode: 'recovery_ttl_expired',
             errorSummary: 'AgentHub financial recovery TTL expired',
-            event: 'recovery_ttl_expired',
+            event: AnalysisAttemptEvent::RecoveryTtlExpired->value,
         );
     }
 
@@ -310,7 +312,7 @@ final readonly class AgentHubAttemptEvents
             physicalCallId: $call->authorization->physicalCallId,
             meta: $meta,
             outcome: $outcome,
-            event: 'recovery_receipt_captured',
+            event: AnalysisAttemptEvent::RecoveryReceiptCaptured->value,
         );
     }
 

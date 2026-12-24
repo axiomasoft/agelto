@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
+use App\Enums\Procurement\Ai\AnalysisRunRole;
+use App\Enums\Procurement\Ai\Execution\PublicationStatus;
+use App\Enums\Procurement\Ai\Execution\RuntimeNamespace;
+use App\Enums\Procurement\Process\Core\WorkState;
 use Carbon\CarbonInterface;
 use ControLlm\Database\SchemaTables;
 use Illuminate\Support\Facades\DB;
@@ -258,21 +262,24 @@ final readonly class PipelineRunStateRepository
         }
         $unresolved = self::UNRESOLVED_REQUESTS;
         $active = self::ACTIVE_WORK;
+        $roleDefault = AnalysisRunRole::Default->value;
+        $publishedStatus = PublicationStatus::Published->value;
         $published = <<<SQL
             JOIN prc_documents d ON d.id=v.document_id AND d.retention_pinned_at IS NULL
-            WHERE a.publication_status='published' AND a.run_role='default'
+            WHERE a.publication_status='{$publishedStatus}' AND a.run_role='{$roleDefault}'
               AND NOT EXISTS ({$unresolved} AND m.analysis_run_id=a.id)
               AND NOT EXISTS ({$active})
             SQL;
+        $namespaceRunRepairState = RuntimeNamespace::LlmRunRepairState->value;
         $sources = [
             'prc_analysis_run_states' => "JOIN prc_analysis_runs a ON a.id=s.analysis_run_id
                 JOIN prc_document_versions v ON v.id=a.document_version_id
-                {$published} AND NOT s.locked AND s.namespace NOT IN ('llm_run_repair_state','llm_run_second_opinion')",
+                {$published} AND NOT s.locked AND s.namespace NOT IN ('{$namespaceRunRepairState}','".RuntimeNamespace::LlmRunSecondOpinion->value."')",
             'prc_document_version_runtime_states' => "JOIN prc_document_versions v ON v.id=s.document_version_id
                 JOIN prc_analysis_runs a ON a.id=v.published_analysis_run_id AND a.id=v.current_analysis_run_id AND a.document_version_id=v.id
-                {$published} AND s.namespace='llm_doc_routing_inputs'",
+                {$published} AND s.namespace='".RuntimeNamespace::LlmDocRoutingInputs->value."'",
             'prc_work_runtime_states' => "JOIN prc_process_work w ON w.id=s.work_id
-                WHERE w.state='succeeded' AND w.owner_token IS NULL AND w.provider_recovery_due_at IS NULL
+                WHERE w.state='".WorkState::Succeeded->value."' AND w.owner_token IS NULL AND w.provider_recovery_due_at IS NULL
                 AND NOT EXISTS ({$unresolved} AND m.work_id=w.id)
                 AND NOT EXISTS (SELECT FROM prc_process_attempts t WHERE t.work_id=w.id AND t.finished_at IS NULL)
                 AND NOT EXISTS (SELECT FROM prc_documents d WHERE d.retention_pinned_at IS NOT NULL

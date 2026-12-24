@@ -8,6 +8,7 @@ use App\Models\Ops\Event;
 use App\Models\Ops\Incident;
 use App\Models\User;
 use App\Services\Ops\Data\CheckResult;
+use App\Services\Ops\Data\IncidentEventType;
 use App\Services\Ops\Data\Mode;
 use App\Services\Ops\Data\OperatorAction;
 use App\Services\Ops\Data\Policy;
@@ -58,7 +59,7 @@ final readonly class IncidentLifecycle
             $event = Event::query()->forceCreate([
                 'incident_id' => $incident->id,
                 'incident_version' => $incident->version,
-                'event_type' => $action === OperatorAction::Ack ? 'acknowledged' : 'resolved',
+                'event_type' => $action === OperatorAction::Ack ? IncidentEventType::Acknowledged->value : IncidentEventType::Resolved->value,
                 'occurred_at' => $now,
                 'snapshot' => [
                     'source' => 'operator', 'actor_id' => $actor->id, 'reason' => SecretRedactor::text($reason),
@@ -127,7 +128,7 @@ final readonly class IncidentLifecycle
                 'observation' => $result->jsonSerialize(),
             ],
         ]);
-        if ($policy->mode === Mode::Live && in_array($transition, ['opened', 'escalated', 'resolved'], true)) {
+        if ($policy->mode === Mode::Live && in_array($transition, [IncidentEventType::Opened->value, IncidentEventType::Escalated->value, IncidentEventType::Resolved->value], true)) {
             $this->deliveries->plan($event, $incident, $policy);
         }
     }
@@ -144,12 +145,12 @@ final readonly class IncidentLifecycle
             if ($incident->state === State::Pending) {
                 $incident->severity = $result->severity;
                 if ($incident->breaches < $result->confirmations($policy)) {
-                    return $incident->exists ? null : 'pending';
+                    return $incident->exists ? null : IncidentEventType::Pending->value;
                 }
                 $incident->state = State::Open;
                 $incident->opened_at = $result->asOf;
 
-                return 'opened';
+                return IncidentEventType::Opened->value;
             }
 
             $resumed = $incident->state === State::Recovering;
@@ -158,10 +159,10 @@ final readonly class IncidentLifecycle
                 $incident->severity = Severity::Critical;
                 $incident->acknowledged_at = null;
 
-                return 'escalated';
+                return IncidentEventType::Escalated->value;
             }
 
-            return $resumed ? 'relapsed' : null;
+            return $resumed ? IncidentEventType::Relapsed->value : null;
         }
 
         $incident->breaches = 0;
@@ -170,7 +171,7 @@ final readonly class IncidentLifecycle
             if ($incident->state === State::Recovering) {
                 $incident->state = State::Open;
 
-                return 'interrupted';
+                return IncidentEventType::Interrupted->value;
             }
 
             return null;
@@ -182,12 +183,12 @@ final readonly class IncidentLifecycle
             $incident->state = State::Resolved;
             $incident->resolved_at = $result->asOf;
 
-            return $pending ? 'discarded' : 'resolved';
+            return $pending ? IncidentEventType::Discarded->value : IncidentEventType::Resolved->value;
         }
         if ($incident->state === State::Open) {
             $incident->state = State::Recovering;
 
-            return 'recovering';
+            return IncidentEventType::Recovering->value;
         }
 
         return null;

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Batch\Processing;
 
+use App\Dto\Procurement\Ai\Batch\DirectBatchError;
 use App\Dto\Procurement\Ai\Batch\DirectBatchRecord;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\Batch\DirectBatchState;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
@@ -67,14 +69,14 @@ final readonly class BatchResultRetrieval
 
             return null;
         } catch (OperationDenied $denied) {
-            $this->handlePollingFailure($batch, null, 'poll_'.$denied->getMessage());
+            $this->handlePollingFailure($batch, null, DirectBatchError::poll($denied->getMessage())->value);
 
             return null;
         }
 
         $status = $response->status();
         if (! $response->successful()) {
-            $this->handlePollingFailure($batch, $status, 'poll_http_'.$status);
+            $this->handlePollingFailure($batch, $status, DirectBatchError::poll('http_'.$status)->value);
 
             return null;
         }
@@ -104,7 +106,7 @@ final readonly class BatchResultRetrieval
             return $this->transactions->run(function () use ($batch, $artifact, $remoteJobId, $inspect, $nextPollAt, $status): DirectBatchRecord {
                 $locked = $this->batches->lockBatch($batch->id);
                 if ($locked === null || $locked->revision !== $batch->revision) {
-                    throw new OperationDenied('direct_batch_revision_conflict');
+                    throw new OperationDenied(OperationDenialCode::DirectBatchRevisionConflict->value);
                 }
                 $afterMeta = $this->batches->saveArtifactMetadataLocked(
                     batchId: $batch->id,
@@ -142,7 +144,7 @@ final readonly class BatchResultRetrieval
         return $this->transactions->run(function () use ($batch, $artifact, $inspect, $outputFileId, $errorFileId, $now, $status): DirectBatchRecord {
             $locked = $this->batches->lockBatch($batch->id);
             if ($locked === null || $locked->revision !== $batch->revision) {
-                throw new OperationDenied('direct_batch_revision_conflict');
+                throw new OperationDenied(OperationDenialCode::DirectBatchRevisionConflict->value);
             }
             $afterMeta = $this->batches->saveArtifactMetadataLocked(
                 batchId: $batch->id,
@@ -204,7 +206,7 @@ final readonly class BatchResultRetrieval
             return $this->transactions->run(function () use ($batch): DirectBatchRecord {
                 $locked = $this->batches->lockBatch($batch->id);
                 if ($locked === null || $locked->revision !== $batch->revision) {
-                    throw new OperationDenied('direct_batch_revision_conflict');
+                    throw new OperationDenied(OperationDenialCode::DirectBatchRevisionConflict->value);
                 }
 
                 return $this->batches->markSettlingLocked($batch->id, $locked->revision, $locked->remoteStatus);
@@ -219,7 +221,7 @@ final readonly class BatchResultRetrieval
         try {
             $apiKey = $this->connections->for($firstWire->operation->context)->credential();
         } catch (OperationDenied $denied) {
-            $this->handleDownloadFailure($batch, null, 'download_'.$denied->getMessage());
+            $this->handleDownloadFailure($batch, null, DirectBatchError::download($denied->getMessage())->value);
 
             return null;
         }
@@ -267,14 +269,14 @@ final readonly class BatchResultRetrieval
 
                 return null;
             } catch (OperationDenied $denied) {
-                $this->handleDownloadFailure($current, null, 'download_'.$denied->getMessage());
+                $this->handleDownloadFailure($current, null, DirectBatchError::download($denied->getMessage())->value);
 
                 return null;
             }
 
             $status = $response->status();
             if (! $response->successful()) {
-                $this->handleDownloadFailure($current, $status, 'download_http_'.$status);
+                $this->handleDownloadFailure($current, $status, DirectBatchError::download('http_'.$status)->value);
 
                 return null;
             }
@@ -286,7 +288,7 @@ final readonly class BatchResultRetrieval
             $current = $this->transactions->run(function () use ($current, $kind, $artifact): DirectBatchRecord {
                 $locked = $this->batches->lockBatch($current->id);
                 if ($locked === null || $locked->revision !== $current->revision) {
-                    throw new OperationDenied('direct_batch_revision_conflict');
+                    throw new OperationDenied(OperationDenialCode::DirectBatchRevisionConflict->value);
                 }
 
                 return $this->batches->saveArtifactMetadataLocked(
@@ -309,7 +311,7 @@ final readonly class BatchResultRetrieval
         return $this->transactions->run(function () use ($current): DirectBatchRecord {
             $locked = $this->batches->lockBatch($current->id);
             if ($locked === null || $locked->revision !== $current->revision) {
-                throw new OperationDenied('direct_batch_revision_conflict');
+                throw new OperationDenied(OperationDenialCode::DirectBatchRevisionConflict->value);
             }
 
             return $this->batches->markSettlingLocked($current->id, $locked->revision, $locked->remoteStatus);

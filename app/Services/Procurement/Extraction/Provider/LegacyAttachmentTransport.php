@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Provider;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\Execution\EscalatedPurpose;
+use App\Enums\Procurement\Ai\Execution\UploadEscalationMode;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Errors\FailureNode;
 use App\Enums\Procurement\Prepare\DocKitFailure;
@@ -72,7 +76,7 @@ final readonly class LegacyAttachmentTransport
     {
         TransactionGuard::forbidActive('Attached document object I/O');
         if ($blob->int('size_bytes') > $hub->maxUploadBytes) {
-            throw new OperationDenied('agenthub_upload_input_rejected');
+            throw new OperationDenied(OperationDenialCode::AgentHubUploadInputRejected->value);
         }
         try {
             $stream = Storage::disk($blob->string('disk'))->readStream($blob->string('object_key'));
@@ -97,7 +101,7 @@ final readonly class LegacyAttachmentTransport
 
             throw $this->temporaryUploadFailure($execution);
         } catch (OperationDenied $denied) {
-            if ($denied->getMessage() === 'agenthub_upload_integrity_mismatch') {
+            if ($denied->getMessage() === OperationDenialCode::AgentHubUploadIntegrityMismatch->value) {
                 ProcessLog::deliveryWarning('attached_blob_integrity_mismatch', [
                     'disk' => $blob->string('disk'),
                     'expected_bytes' => $blob->int('size_bytes'),
@@ -105,7 +109,7 @@ final readonly class LegacyAttachmentTransport
 
                 throw new DependencyUnavailable(Dependency::Storage, previous: $denied);
             }
-            if ($denied->getMessage() !== 'provider_unavailable') {
+            if ($denied->getMessage() !== OperationDenialCode::ProviderUnavailable->value) {
                 throw $denied;
             }
 
@@ -129,13 +133,13 @@ final readonly class LegacyAttachmentTransport
         $slicePath = null;
         try {
             $this->streamSourcePdfToTempFile($blob, $tmpSource, $execution);
-            $sliceStart = $input->sliceStartPage ?? throw new OperationDenied('agenthub_upload_input_rejected');
-            $sliceEnd = $input->sliceEndPage ?? throw new OperationDenied('agenthub_upload_input_rejected');
+            $sliceStart = $input->sliceStartPage ?? throw new OperationDenied(OperationDenialCode::AgentHubUploadInputRejected->value);
+            $sliceEnd = $input->sliceEndPage ?? throw new OperationDenied(OperationDenialCode::AgentHubUploadInputRejected->value);
             $slicer = $this->pdfSlicer ?? new PdfPageSlicer;
             $deadlineAt = microtime(true) + max(1.0, $execution->remainingSlice()->milliseconds / 1000.0);
             $pages = $slicer->pageCount($tmpSource, $deadlineAt, $execution);
             if ($sliceStart < 1 || $sliceEnd < $sliceStart || $sliceEnd > $pages || $sliceEnd - $sliceStart + 1 > 120) {
-                throw new OperationDenied('agenthub_upload_input_rejected');
+                throw new OperationDenied(OperationDenialCode::AgentHubUploadInputRejected->value);
             }
             // Для старой квитанции важен хеш исходных байтов. Не переписываем
             // через qpdf документ, если закреплённый диапазон совпадает с файлом.
@@ -146,7 +150,7 @@ final readonly class LegacyAttachmentTransport
             $sliceBytes = filesize($slicePath);
             $sliceHashHex = hash_file('sha256', $slicePath);
             if (! is_int($sliceBytes) || $sliceBytes < 1 || ! is_string($sliceHashHex) || $sliceBytes > $hub->maxUploadBytes) {
-                throw new OperationDenied('agenthub_upload_input_rejected');
+                throw new OperationDenied(OperationDenialCode::AgentHubUploadInputRejected->value);
             }
             $stream = fopen($slicePath, 'rb');
             if (! is_resource($stream)) {
@@ -167,10 +171,10 @@ final readonly class LegacyAttachmentTransport
 
                 throw $this->temporaryUploadFailure($execution);
             } catch (OperationDenied $denied) {
-                if ($denied->getMessage() === 'agenthub_upload_integrity_mismatch') {
+                if ($denied->getMessage() === OperationDenialCode::AgentHubUploadIntegrityMismatch->value) {
                     throw new DependencyUnavailable(Dependency::Storage, previous: $denied);
                 }
-                if ($denied->getMessage() !== 'provider_unavailable') {
+                if ($denied->getMessage() !== OperationDenialCode::ProviderUnavailable->value) {
                     throw $denied;
                 }
 
@@ -219,7 +223,7 @@ final readonly class LegacyAttachmentTransport
                 if ($firstChunk) {
                     $firstChunk = false;
                     if ($requirePdfHeader && ! str_starts_with($chunk, '%PDF-')) {
-                        throw new OperationDenied('agenthub_upload_input_rejected');
+                        throw new OperationDenied(OperationDenialCode::AgentHubUploadInputRejected->value);
                     }
                 }
                 hash_update($hashCtx, $chunk);
@@ -242,7 +246,7 @@ final readonly class LegacyAttachmentTransport
         $previous = $this->transitions->countWorkDeferrals($execution->lease()->workId, DeferralReason::ProviderUploadUnavailable);
 
         return new OperationDenied($previous + 1 >= self::MAX_UPLOAD_ATTEMPTS
-            ? 'agenthub_upload_attempts_exhausted' : 'provider_upload_unavailable');
+            ? OperationDenialCode::AgentHubUploadAttemptsExhausted->value : OperationDenialCode::ProviderUploadUnavailable->value);
     }
 
     /**
@@ -273,10 +277,10 @@ final readonly class LegacyAttachmentTransport
         $effectiveUser = $user;
         $taskPurpose = null;
         $targetIdentity = null;
-        if ($progress instanceof AttachedDocumentUpload && $progress->escalationMode === 'second_opinion') {
+        if ($progress instanceof AttachedDocumentUpload && $progress->escalationMode === UploadEscalationMode::SecondOpinion->value) {
             $effectiveSystem = $this->composeSecondOpinionSystem($system);
             $effectiveUser = $this->composeSecondOpinionUser($user, $progress->pendingRepairPayload ?? []);
-            $taskPurpose = 'extraction:second_opinion';
+            $taskPurpose = EscalatedPurpose::ExtractionSecondOpinion->value;
             $targetIdentity = 'second_opinion';
         } elseif ($progress instanceof AttachedDocumentUpload && $progress->pendingRepairPayload !== null) {
             $effectiveSystem = $this->composeRepairSystem($system);
@@ -325,7 +329,7 @@ final readonly class LegacyAttachmentTransport
             context: $llmContext,
             pricing: $connection->pricing,
             consumerCorrelationId: $lease->workId->value->value,
-            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+            spendScopeKey: DocumentSpendScope::forVersion($run->documentVersionId)->value,
         );
         $wire = $this->codec->compile(
             $plan, $connection->origin, $effectiveSystem, $effectiveUser, $schema->object(), $fileId, $extraAttachments,

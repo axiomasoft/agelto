@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Cleanup\Handlers;
 
 use App\Enums\Cleanup\CleanupHandlerKey;
+use App\Enums\Cleanup\CleanupReason;
 use App\Repositories\Procurement\Document\EvictedDocumentRepository;
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\CleanupFailureReport;
@@ -22,7 +23,7 @@ final readonly class NonEstimateRepresentations implements CleanupHandler
     {
         $apply = ! $context->dryRun;
         if ($apply && (! Config::boolean('documents.retention.enabled') || ! Config::boolean('documents.retention.representations_enabled'))) {
-            return new CleanupResult(reason: 'storage_disabled');
+            return CleanupResult::skippedFor(CleanupReason::StorageDisabled);
         }
         $limit = min(100, $context->limit);
         $cursor = RetentionCursor::evictedRepresentations();

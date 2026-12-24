@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Repositories\Ops;
 
 use App\Enums\Cleanup\CleanupHandlerKey;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Support\Database\SqlRow;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Config;
@@ -23,14 +25,17 @@ final class PipelineReadRepository
 
     public function output(CarbonImmutable $at): SqlRow
     {
-        return SqlRow::one(<<<'SQL'
+        $intentPending = IntentState::Pending->value;
+        $stageDownload = StageCode::Download->value;
+
+        return SqlRow::one(<<<SQL
             WITH observation AS (SELECT ?::timestamptz AS at)
             SELECT (SELECT count(*) FROM prc_procurements WHERE created_at>=at-interval '30 min' AND created_at<at) procurements,
                    (SELECT count(*) FROM prc_procurement_documents WHERE observed_at>=at-interval '30 min' AND observed_at<at AND removed_at IS NULL) links,
                    (SELECT count(*) FROM bh_profile_bindings b JOIN bh_workstations w ON w.id=b.workstation_id
                     WHERE w.enabled AND w.last_seen_at>=at-interval '5 min' AND b.apply_status='applied'
                       AND b.namespace=? AND b.applied_generation=b.desired_generation) profiles,
-                   (SELECT count(*) FROM prc_operation_intents WHERE stage='download' AND state='pending') pending_download,
+                   (SELECT count(*) FROM prc_operation_intents WHERE stage='{$stageDownload}' AND state='{$intentPending}') pending_download,
                    EXISTS (SELECT FROM prc_settings WHERE "group"='pipeline_concurrency'
                           AND name='auto_analysis_enabled' AND payload::text='true') automatic,
                    count(*) FILTER (WHERE e.created_at>=at-interval '30 min') estimates_m30,

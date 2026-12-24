@@ -9,6 +9,7 @@ use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\DocumentRevision;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
+use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Intelligence\Storage\SubjectKindCode;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Exceptions\Procurement\Document\DocumentHeadChanged;
@@ -142,13 +143,16 @@ final readonly class DocumentVersionRepository
         }
 
         // Invalidate version-bound sibling suppressions that pointed to the previous head of this document.
+        $documentDeduplicatedSibling = DocumentStatus::DeduplicatedSibling->value;
+        $documentDiscovered = DocumentStatus::Discovered->value;
+        $documentPrepared = DocumentStatus::Prepared->value;
         DB::update(
             "UPDATE prc_documents
-             SET status = CASE WHEN current_version_id IS NOT NULL THEN 'prepared' ELSE 'discovered' END,
+             SET status = CASE WHEN current_version_id IS NOT NULL THEN '{$documentPrepared}' ELSE '{$documentDiscovered}' END,
                  deduplicated_by_document_id = NULL,
                  deduplication_reason = NULL,
                  updated_at = clock_timestamp()
-             WHERE deduplicated_by_document_id = ? AND status = 'deduplicated_sibling'",
+             WHERE deduplicated_by_document_id = ? AND status = '{$documentDeduplicatedSibling}'",
             [$head->documentId],
         );
 

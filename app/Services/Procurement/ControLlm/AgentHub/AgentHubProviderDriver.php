@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Enums\Llm\BillingMode;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Configuration\ControLlmOptions;
 use ControLlm\Configuration\WireOptions;
@@ -91,7 +93,7 @@ final readonly class AgentHubProviderDriver implements ExternalProviderDriver
     public function buildPricingSnapshot(LlmAccount $account, array $pricingData, string $serviceTier): PricingSnapshot
     {
         return match ($account->billing_mode) {
-            'subscription_quota' => new PricingSnapshot(
+            BillingMode::SubscriptionQuota->value => new PricingSnapshot(
                 currency: 'USD',
                 version: 'agenthub/1',
                 purpose: OperationPurpose::Generate,
@@ -109,7 +111,7 @@ final readonly class AgentHubProviderDriver implements ExternalProviderDriver
                 boundEvidence: 'agenthub:subscription_quota:strict',
                 validUntil: '9999-12-31T00:00:00Z',
             ),
-            'metered_api' => AgentHubPricing::metered($pricingData),
+            BillingMode::MeteredApi->value => AgentHubPricing::metered($pricingData),
             default => throw new InvalidArgumentException('Unsupported AgentHub billing mode.'),
         };
     }
@@ -143,7 +145,7 @@ final readonly class AgentHubProviderDriver implements ExternalProviderDriver
             'failover_policy' => 'none',
             'input_mode' => $resolved->inputMode,
         ];
-        if ($resolved->inputMode === 'attached_document_dialogue') {
+        if ($resolved->inputMode === AnalysisInputMode::AttachedDocumentDialogue->value) {
             $options += AgentHubDocumentOptions::pin($resolved->target, $connectionId, $this->agentHubOptions->defaultPreset);
         } else {
             $server = $resolved->target->capabilities_override['agenthub_server'] ?? null;
@@ -157,7 +159,7 @@ final readonly class AgentHubProviderDriver implements ExternalProviderDriver
         if ($hubOrigin !== '') {
             $options['origin'] = $hubOrigin;
         }
-        if ($resolved->account->billing_mode === 'metered_api') {
+        if ($resolved->account->billing_mode === BillingMode::MeteredApi->value) {
             $options['agenthub_pricing'] = CanonicalJson::encode($resolved->target->effectivePricing());
         }
 

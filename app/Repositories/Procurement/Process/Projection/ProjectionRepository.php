@@ -10,7 +10,11 @@ use App\Dto\Procurement\Process\Projection\MetricTotalRow;
 use App\Dto\Procurement\Process\Projection\ProjectedEvent;
 use App\Dto\Procurement\Process\Projection\ProjectionState;
 use App\Dto\Procurement\Process\Projection\ProjectionTotals;
+use App\Enums\Procurement\Process\Core\OutboxKind;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Outcomes\ClaimStatus;
 use App\Enums\Procurement\Process\Projection\ProjectionMode;
+use App\Enums\Procurement\Process\Projection\TransitionEntityKind;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Support\Database\PostgresBulkInserter;
@@ -37,7 +41,7 @@ final readonly class ProjectionRepository
     {
         DB::insert(
             "INSERT INTO prc_process_projection_states (projector_key, mode, active_generation, catalog_hash)
-             VALUES (?, 'active', 1, decode(?, 'hex')) ON CONFLICT (projector_key) DO NOTHING",
+             VALUES (?, '".ProjectionMode::Active->value."', 1, decode(?, 'hex')) ON CONFLICT (projector_key) DO NOTHING",
             [$projectorKey, $catalogHash->hex],
         );
     }
@@ -328,8 +332,8 @@ final readonly class ProjectionRepository
 
         return DB::affectingStatement(
             "UPDATE prc_process_projection_states
-             SET mode = 'maintenance', maintenance_token = ?, maintenance_started_at = clock_timestamp()
-             WHERE projector_key = ? AND mode = 'active'",
+             SET mode = '".ProjectionMode::Maintenance->value."', maintenance_token = ?, maintenance_started_at = clock_timestamp()
+             WHERE projector_key = ? AND mode = '".ProjectionMode::Active->value."'",
             [$token->value, $projectorKey],
         ) === 1;
     }
@@ -341,7 +345,7 @@ final readonly class ProjectionRepository
 
         return DB::affectingStatement(
             "UPDATE prc_process_projection_states
-             SET mode = 'active', maintenance_token = NULL, maintenance_started_at = NULL
+             SET mode = '".ProjectionMode::Active->value."', maintenance_token = NULL, maintenance_started_at = NULL
              WHERE projector_key = ? AND maintenance_token = ?",
             [$projectorKey, $token->value],
         ) === 1;
@@ -354,7 +358,7 @@ final readonly class ProjectionRepository
 
         return DB::affectingStatement(
             "UPDATE prc_process_projection_states
-             SET active_generation = ?, mode = 'active', maintenance_token = NULL, maintenance_started_at = NULL,
+             SET active_generation = ?, mode = '".ProjectionMode::Active->value."', maintenance_token = NULL, maintenance_started_at = NULL,
                  rebuilt_at = clock_timestamp()
              WHERE projector_key = ? AND maintenance_token = ? AND active_generation = ?",
             [$next, $projectorKey, $token->value, $previous],
@@ -403,13 +407,17 @@ final readonly class ProjectionRepository
     {
         CallerTransaction::require('Projection history eligibility');
         $events = [];
-        foreach (LedgerRow::all(sql: <<<'SQL'
+        $outboxKindProjection = OutboxKind::Projection->value;
+        $claimStatusCapacityWait = ClaimStatus::CapacityWait->value;
+        $workAdmitted = WorkState::Admitted->value;
+        $entityWork = TransitionEntityKind::Work->value;
+        foreach (LedgerRow::all(sql: <<<SQL
             SELECT t.event_id::text AS event_id, r.projector_key, o.message_id IS NOT NULL AS fanout_pending,
-                   NOT (t.entity_kind = 'work' AND t.previous_state = 'admitted' AND t.new_state = 'admitted' AND t.reason_code = 'capacity_wait') AS projection_required
+                   NOT (t.entity_kind = '{$entityWork}' AND t.previous_state = '{$workAdmitted}' AND t.new_state = '{$workAdmitted}' AND t.reason_code = '{$claimStatusCapacityWait}') AS projection_required
             FROM prc_process_transitions t
             LEFT JOIN prc_process_projection_receipts r ON r.event_occurred_at = t.occurred_at AND r.event_id = t.event_id
             LEFT JOIN prc_process_outbox o ON o.dedup_key = 'project:' || t.event_id::text
-                 AND o.kind = 'projection' AND o.published_at IS NULL
+                 AND o.kind = '{$outboxKindProjection}' AND o.published_at IS NULL
             WHERE t.event_id = ANY(?::uuid[])
             SQL, bindings: [self::uuidArray($eventIds)]) as $row) {
             $id = $row->string('event_id');

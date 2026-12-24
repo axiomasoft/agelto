@@ -9,6 +9,7 @@ use App\Models\Procurement\Proxyma\TargetLink;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Domain\Execution\Uuid;
+use Proxyma\Domain\Health\HealthScope;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\PackageSchema;
 
@@ -76,7 +77,7 @@ final readonly class SourceTargetRepository
 
     public function missingHealth(Uuid $targetId): bool
     {
-        return ! DB::table(PackageSchema::table('target_health'))
+        return ! DB::table(PackageSchema::table(HealthScope::Target->value))
             ->where('tenant_key', TenantKey::SYSTEM)
             ->where('target_id', $targetId->value)
             ->exists();
@@ -85,7 +86,7 @@ final readonly class SourceTargetRepository
     /** @param list<string> $activeRouteIds */
     public function healthPairCount(Uuid $targetId, array $activeRouteIds): int
     {
-        return DB::table(PackageSchema::table('route_target_health'))
+        return DB::table(PackageSchema::table(HealthScope::RouteTarget->value))
             ->where('tenant_key', TenantKey::SYSTEM)
             ->where('target_id', $targetId->value)
             ->whereIn('route_id', $activeRouteIds)

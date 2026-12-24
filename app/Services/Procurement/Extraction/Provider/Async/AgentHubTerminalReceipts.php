@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider\Async;
 
+use App\Enums\Llm\OperationDenialCode;
 use ControLlm\Application\Execution\ReceiptStore;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\Requests\ProviderCall;
@@ -40,7 +41,7 @@ final readonly class AgentHubTerminalReceipts
             || ($receipt['requested_model'] ?? null) !== $call->context->model
             || self::normalizedEffort($receipt['requested_effort'] ?? null) !== self::normalizedEffort($call->context->thinking['effort'] ?? null)
             || ($receipt['failover_policy'] ?? 'none') !== 'none') {
-            throw new OperationDenied('provider_result_unknown');
+            throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
         }
     }
 

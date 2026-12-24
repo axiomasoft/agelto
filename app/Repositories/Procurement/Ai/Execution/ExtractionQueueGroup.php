@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimatePromptPack;
 use App\Enums\Procurement\Ai\EstimateSubtype;
+use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Delivery\ProcessQueue;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -41,7 +42,7 @@ final class ExtractionQueueGroup implements WorkQueueGroup
                 r.screening_result->>'estimate_subtype' AS subtype
             FROM prc_process_work w LEFT JOIN prc_analysis_windows a ON a.id=w.analysis_window_id
             JOIN prc_analysis_runs r ON r.id=coalesce(w.analysis_run_id, a.run_id)
-            WHERE w.id=? AND w.stage='extraction' AND r.screening_disposition='extract'", [$id->value->value]);
+            WHERE w.id=? AND w.stage='".StageCode::Extraction->value."' AND r.screening_disposition='".ScreeningDisposition::Extract->value."'", [$id->value->value]);
         $documentType = $row?->nullableString('document_type');
         if ($documentType === AiDocumentType::TechSpec->value) {
             return self::TECH_SPEC_QUEUE;

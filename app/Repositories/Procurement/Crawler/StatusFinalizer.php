@@ -12,6 +12,10 @@ use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -46,7 +50,7 @@ final readonly class StatusFinalizer implements StageResultRepository
         }
         $intent = $this->refreshes->intent($input);
         $activeIntentId = LedgerRow::one(
-            "SELECT intent_id FROM prc_process_work WHERE procurement_id=? AND stage='status_refresh' AND state='running' AND intent_id IS NOT NULL ORDER BY updated_at DESC, id DESC LIMIT 1",
+            "SELECT intent_id FROM prc_process_work WHERE procurement_id=? AND stage='".StageCode::StatusRefresh->value."' AND state='".WorkState::Running->value."' AND intent_id IS NOT NULL ORDER BY updated_at DESC, id DESC LIMIT 1",
             [$input->procurementId],
         )?->string('intent_id') ?? $intent->value;
         $row = LedgerRow::one('SELECT expected_head_generation FROM prc_operation_intents WHERE id=?', [$activeIntentId]) ?? throw new \LogicException('Missing status intent.');
@@ -66,8 +70,11 @@ final readonly class StatusFinalizer implements StageResultRepository
                 processRunId: AcquisitionProvenance::runFor($input), observedAt: Carbon::instance($result->observedAt));
             $this->unknown->record($p);
             if ($p->head_generation !== $oldHead) {
-                DB::update("UPDATE prc_operation_intents SET next_due_at=clock_timestamp() WHERE subject_kind='prc_procurements'
-                    AND subject_id=? AND stage='detail' AND state='terminal'", [(string) $p->id]);
+                $intentTerminal = IntentState::Terminal->value;
+                $stageDetail = StageCode::Detail->value;
+                $subjectProcurements = SubjectKind::Procurement->value;
+                DB::update("UPDATE prc_operation_intents SET next_due_at=clock_timestamp() WHERE subject_kind='{$subjectProcurements}'
+                    AND subject_id=? AND stage='{$stageDetail}' AND state='{$intentTerminal}'", [(string) $p->id]);
             }
         }
         // A conflicting head is history-only and requests a new reconciliation cycle.
@@ -75,13 +82,13 @@ final readonly class StatusFinalizer implements StageResultRepository
         DB::update("UPDATE prc_procurements SET next_status_due_at=clock_timestamp()+(? * interval '1 second') WHERE id=?", [$seconds, $p->id]);
         DB::update('UPDATE prc_status_refreshes SET source_version=?,observed_at=?,next_due_at=(SELECT next_status_due_at FROM prc_procurements WHERE id=?) WHERE id=?',
             [$result->snapshot->sourceRevision, $result->observedAt->format('Y-m-d H:i:s.uP'), $p->id, $intent->value]);
-        if (DB::update("UPDATE prc_operation_intents SET state='terminal' WHERE id=? AND state='active'", [$activeIntentId]) !== 1) {
+        if (DB::update("UPDATE prc_operation_intents SET state='".IntentState::Terminal->value."' WHERE id=? AND state='".IntentState::Active->value."'", [$activeIntentId]) !== 1) {
             throw new \LogicException('Status intent fence failed.');
         }
         if ($result->desktopTaskId !== null) {
             app(AgeltoBrowseHubTasks::class)->markDetailTaskConsumedForProcurementLocked(
                 $input->procurementId,
-                'status_refresh',
+                StageCode::StatusRefresh->value,
                 $result->desktopTaskId,
             );
         }

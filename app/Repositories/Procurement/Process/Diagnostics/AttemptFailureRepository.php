@@ -13,6 +13,7 @@ use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Outcomes\AttemptTerminalKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
@@ -39,7 +40,7 @@ final class AttemptFailureRepository
 
         return DB::table('prc_process_attempts')
             ->where('work_id', $workId)
-            ->where('terminal_kind', 'deferred')
+            ->where('terminal_kind', AttemptTerminalKind::Deferred->value)
             ->where('error_code', DeferralReason::ConverterUnavailable->value)
             ->where('failure_context->tool', $tool)
             ->count();

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Batch;
 
 use App\Dto\Procurement\Ai\Batch\DirectBatchRecord;
+use App\Enums\Procurement\Ai\Batch\DirectBatchProvider;
 use App\Enums\Procurement\Ai\Batch\DirectBatchState;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Repositories\Procurement\Ai\Batch\DirectBatchRepository;
@@ -213,7 +214,7 @@ final readonly class DirectBatchProcessor implements ReconcileCategory
             DaemonStopRequested::checkpoint($heartbeat);
         }
 
-        if ($current->state === DirectBatchState::Sealed && $current->provider === 'openai') {
+        if ($current->state === DirectBatchState::Sealed && $current->provider === DirectBatchProvider::OpenAi->value) {
             $current = $this->upload->handleOpenAiUpload($current);
             if ($current === null || $current->state->isTerminal() || $current->state !== DirectBatchState::Uploaded) {
                 return 1;
@@ -229,7 +230,7 @@ final readonly class DirectBatchProcessor implements ReconcileCategory
             DaemonStopRequested::checkpoint($heartbeat);
         }
 
-        if (($current->state === DirectBatchState::Sealed && $current->provider === 'gemini')
+        if (($current->state === DirectBatchState::Sealed && $current->provider === DirectBatchProvider::Gemini->value)
             || $current->state === DirectBatchState::Uploaded) {
             $this->submission->handleSubmit($current, $heartbeat);
 

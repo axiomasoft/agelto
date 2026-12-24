@@ -6,7 +6,9 @@ namespace App\Services\Procurement\Discovery\Operator;
 
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
+use App\Services\Procurement\Discovery\Taxonomy\Novelty;
 use App\Services\Procurement\Discovery\Text;
+use App\Services\Procurement\Discovery\Validation\Outcome;
 use App\Support\Database\SqlRow;
 use DomainException;
 use Illuminate\Support\Facades\DB;
@@ -45,7 +47,7 @@ final readonly class Decision
             $analysis = SqlRow::one("SELECT review_revision,review_state,clean_result->>'outcome' AS outcome FROM discovery.analyses
                 WHERE id=? AND superseded_at IS NULL FOR UPDATE", [$this->analysis]) ?? throw new DomainException('stale_analysis');
             if ($this->term === null) {
-                if ($analysis->int('review_revision') !== $this->revision || $analysis->string('outcome') !== 'excluded'
+                if ($analysis->int('review_revision') !== $this->revision || $analysis->string('outcome') !== Outcome::Excluded->value
                     || ! in_array($this->action, ['verified', 'disputed'], true)) {
                     throw new DomainException('invalid_review');
                 }
@@ -54,7 +56,7 @@ final readonly class Decision
                 DB::update('UPDATE discovery.analyses SET review_state=?,review_revision=review_revision+1,updated_at=clock_timestamp() WHERE id=?', [$this->action, $this->analysis]);
             } else {
                 $term = SqlRow::one("SELECT t.revision,t.status,d.new_state FROM discovery.terms t
-                    JOIN discovery.mentions m ON m.term_id=t.id AND m.analysis_id=? AND m.novelty<>'probable_alias'
+                    JOIN discovery.mentions m ON m.term_id=t.id AND m.analysis_id=? AND m.novelty<>'".Novelty::ProbableAlias->value."'
                     LEFT JOIN discovery.decisions d ON d.term_id=t.id AND d.revision=t.revision
                     WHERE t.id=? AND t.kind='type' AND t.merged_into_id IS NULL FOR UPDATE OF t", [$this->analysis, $this->term]);
                 if (! $term || $term->int('revision') !== $this->revision) {

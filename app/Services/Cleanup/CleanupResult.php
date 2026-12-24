@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Cleanup;
 
+use App\Enums\Cleanup\CleanupHandlerStatus;
+use App\Enums\Cleanup\CleanupReason;
+
 final readonly class CleanupResult
 {
     public function __construct(
@@ -24,6 +27,20 @@ final readonly class CleanupResult
 
     public function status(): string
     {
-        return $this->failed > 0 ? 'failed' : ($this->reason === null ? 'success' : 'skipped');
+        return $this->handlerStatus()->value;
+    }
+
+    public function handlerStatus(): CleanupHandlerStatus
+    {
+        return match (true) {
+            $this->failed > 0 => CleanupHandlerStatus::Failed,
+            $this->reason !== null => CleanupHandlerStatus::Skipped,
+            default => CleanupHandlerStatus::Success,
+        };
+    }
+
+    public static function skippedFor(CleanupReason $reason): self
+    {
+        return new self(reason: $reason->value);
     }
 }

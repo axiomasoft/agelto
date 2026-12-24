@@ -7,9 +7,15 @@ namespace App\Repositories\Procurement\Ai\Batch;
 use App\Dto\Procurement\Ai\Batch\DirectBatchCompatibilityKey;
 use App\Dto\Procurement\Ai\Batch\DirectBatchItemRecord;
 use App\Dto\Procurement\Ai\Batch\DirectBatchRecord;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Procurement\Ai\Batch\DirectBatchDenial;
 use App\Enums\Procurement\Ai\Batch\DirectBatchItemConsumerState;
 use App\Enums\Procurement\Ai\Batch\DirectBatchItemFinancialState;
+use App\Enums\Procurement\Ai\Batch\DirectBatchProvider;
 use App\Enums\Procurement\Ai\Batch\DirectBatchState;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Support\Database\SqlRow;
@@ -48,7 +54,7 @@ final readonly class DirectBatchRepository
             "SELECT *
              FROM prc_direct_batches
              WHERE compatibility_key = ?
-               AND state = 'collecting'
+               AND state = '".DirectBatchState::Collecting->value."'
              FOR UPDATE",
             [$key->hash],
         );
@@ -65,7 +71,7 @@ final readonly class DirectBatchRepository
             "SELECT *
              FROM prc_direct_batches
              WHERE compatibility_key = ?
-               AND state = 'collecting'
+               AND state = '".DirectBatchState::Collecting->value."'
              FOR UPDATE",
             [$key->hash],
         );
@@ -74,7 +80,7 @@ final readonly class DirectBatchRepository
         }
 
         if ($this->countActiveBatchesForAccount($key->provider, $key->accountId) >= $maxActiveBatchesPerAccount) {
-            throw new OperationDenied('direct_batch_account_limit_reached');
+            throw new OperationDenied(OperationDenialCode::DirectBatchAccountLimitReached->value);
         }
 
         $inserted = SqlRow::one(
@@ -113,7 +119,7 @@ final readonly class DirectBatchRepository
                 ?,
                 ?::jsonb,
                 ?,
-                'collecting',
+                '".DirectBatchState::Collecting->value."',
                 1,
                 0,
                 0,
@@ -126,7 +132,7 @@ final readonly class DirectBatchRepository
                 n.t,
                 n.t
             FROM (SELECT clock_timestamp() AS t) n
-            ON CONFLICT (compatibility_key) WHERE state = 'collecting'
+            ON CONFLICT (compatibility_key) WHERE state = '".DirectBatchState::Collecting->value."'
             DO NOTHING
             RETURNING *",
             [
@@ -154,7 +160,7 @@ final readonly class DirectBatchRepository
             "SELECT *
              FROM prc_direct_batches
              WHERE compatibility_key = ?
-               AND state = 'collecting'
+               AND state = '".DirectBatchState::Collecting->value."'
              FOR UPDATE",
             [$key->hash],
         );
@@ -219,10 +225,10 @@ final readonly class DirectBatchRepository
             throw new LogicException("DirectBatch not found: {$batchId}.");
         }
         if ($batchRow->string('state') !== DirectBatchState::Collecting->value) {
-            throw new OperationDenied('direct_batch_not_collecting');
+            throw new OperationDenied(DirectBatchDenial::NotCollecting->value);
         }
         if ($batchRow->int('item_count') >= 1000) {
-            throw new OperationDenied('direct_batch_item_limit_reached');
+            throw new OperationDenied(DirectBatchDenial::ItemLimitReached->value);
         }
 
         $itemRow = SqlRow::one(
@@ -308,7 +314,7 @@ final readonly class DirectBatchRepository
                  total_wire_bytes = total_wire_bytes + ?,
                  updated_at = clock_timestamp()
              WHERE id = ?::uuid
-               AND state = 'collecting'
+               AND state = '".DirectBatchState::Collecting->value."'
                AND item_count < 1000",
             [$wireBytes, $batchId],
         );
@@ -321,12 +327,13 @@ final readonly class DirectBatchRepository
 
     public function countActiveBatchesForAccount(string $provider, string $accountId): int
     {
+        $directBatchStateTerminal = DirectBatchStateSql::TERMINAL;
         $row = LedgerRow::one(
             "SELECT COUNT(*) AS cnt
              FROM prc_direct_batches
              WHERE provider = ?
                AND account_id = ?
-               AND state NOT IN ('completed', 'failed', 'expired', 'cancelled_before_submit', 'ambiguous_unknown')",
+               AND state NOT IN ({$directBatchStateTerminal})",
             [$provider, $accountId],
         );
 
@@ -339,19 +346,24 @@ final readonly class DirectBatchRepository
             throw new InvalidArgumentException('DirectBatch seal thresholds are invalid.');
         }
 
+        $directBatchProviderGemini = DirectBatchProvider::Gemini->value;
+        $directBatchProviderOpenAi = DirectBatchProvider::OpenAi->value;
+        $batchCollecting = DirectBatchState::Collecting->value;
+        $batchSealed = DirectBatchState::Sealed->value;
+
         return DB::affectingStatement(
             "UPDATE prc_direct_batches
-             SET state = 'sealed',
+             SET state = '{$batchSealed}',
                  sealed_at = COALESCE(sealed_at, clock_timestamp()),
                  next_poll_at = clock_timestamp(),
                  revision = revision + 1,
                  updated_at = clock_timestamp()
-             WHERE state = 'collecting'
+             WHERE state = '{$batchCollecting}'
                AND item_count > 0
                AND (
                    item_count >= ?
-                   OR (provider = 'openai' AND total_wire_bytes >= ?)
-                   OR (provider = 'gemini' AND total_wire_bytes >= ?)
+                   OR (provider = '{$directBatchProviderOpenAi}' AND total_wire_bytes >= ?)
+                   OR (provider = '{$directBatchProviderGemini}' AND total_wire_bytes >= ?)
                    OR created_at + make_interval(secs => ?::integer) <= clock_timestamp()
                )",
             [$maxItems, $maxOpenAiBytes, $maxGeminiBytes, $collectWindowSeconds],
@@ -365,12 +377,20 @@ final readonly class DirectBatchRepository
             throw new InvalidArgumentException('DirectBatch actionable limit must be positive.');
         }
 
+        $batchSubmitting = DirectBatchState::Submitting->value;
+        $batchUploading = DirectBatchState::Uploading->value;
+        $batchSettling = DirectBatchState::Settling->value;
+        $batchDownloading = DirectBatchState::Downloading->value;
+        $batchPolling = DirectBatchState::Polling->value;
+        $batchSubmitReconciling = DirectBatchState::SubmitReconciling->value;
+        $batchUploaded = DirectBatchState::Uploaded->value;
+        $batchSealed = DirectBatchState::Sealed->value;
         $rows = LedgerRow::all(
             "SELECT id
              FROM prc_direct_batches
-             WHERE state IN ('sealed', 'uploading', 'uploaded', 'submitting', 'submit_reconciling', 'polling', 'downloading', 'settling')
+             WHERE state IN ('{$batchSealed}', '{$batchUploading}', '{$batchUploaded}', '{$batchSubmitting}', '{$batchSubmitReconciling}', '{$batchPolling}', '{$batchDownloading}', '{$batchSettling}')
                AND (processor_lease_until IS NULL OR processor_lease_until <= clock_timestamp())
-               AND (state IN ('uploading', 'submitting') OR next_poll_at <= clock_timestamp())
+               AND (state IN ('{$batchUploading}', '{$batchSubmitting}') OR next_poll_at <= clock_timestamp())
              ORDER BY next_poll_at ASC, created_at ASC, id ASC
              LIMIT ?",
             [$limit],
@@ -387,6 +407,7 @@ final readonly class DirectBatchRepository
             throw new InvalidArgumentException('DirectBatch processor lease must be positive.');
         }
 
+        $directBatchStateTerminal = DirectBatchStateSql::TERMINAL;
         $row = SqlRow::one(
             "UPDATE prc_direct_batches
              SET processor_token = ?::uuid,
@@ -394,7 +415,7 @@ final readonly class DirectBatchRepository
                  revision = revision + 1,
                  updated_at = clock_timestamp()
              WHERE id = ?::uuid
-               AND state NOT IN ('completed', 'failed', 'expired', 'cancelled_before_submit', 'ambiguous_unknown')
+               AND state NOT IN ({$directBatchStateTerminal})
                AND (processor_lease_until IS NULL OR processor_lease_until <= clock_timestamp())
              RETURNING *",
             [$processorToken, $leaseSeconds, $batchId],
@@ -509,7 +530,7 @@ final readonly class DirectBatchRepository
             'SELECT '.self::ITEM_SELECT_COLUMNS."
              FROM prc_direct_batch_items
              WHERE work_id = ?::uuid
-               AND consumer_state IN ('waiting', 'woken')
+               AND consumer_state IN ('".DirectBatchItemConsumerState::Waiting->value."', '".DirectBatchItemConsumerState::Woken->value."')
              ORDER BY created_at DESC, id DESC
              LIMIT 1",
             [$workId],
@@ -524,9 +545,11 @@ final readonly class DirectBatchRepository
         self::assertUuid($batchId, 'batchId');
         $manifestHex = self::assertSha256Hex($manifestHash, 'manifestHash');
 
+        $batchSealed = DirectBatchState::Sealed->value;
+        $batchCollecting = DirectBatchState::Collecting->value;
         $row = SqlRow::one(
             "UPDATE prc_direct_batches
-             SET state = 'sealed',
+             SET state = '{$batchSealed}',
                  manifest_hash = ?,
                  sealed_at = COALESCE(sealed_at, clock_timestamp()),
                  next_poll_at = clock_timestamp(),
@@ -534,7 +557,7 @@ final readonly class DirectBatchRepository
                  updated_at = clock_timestamp()
              WHERE id = ?::uuid
                AND revision = ?
-               AND state IN ('collecting', 'sealed')
+               AND state IN ('{$batchCollecting}', '{$batchSealed}')
              RETURNING *",
             [$manifestHex, $batchId, $expectedRevision],
         );
@@ -549,15 +572,17 @@ final readonly class DirectBatchRepository
         CallerTransaction::require('DirectBatch uploading');
         self::assertUuid($batchId, 'batchId');
 
+        $batchUploading = DirectBatchState::Uploading->value;
+        $batchSealed = DirectBatchState::Sealed->value;
         $row = SqlRow::one(
             "UPDATE prc_direct_batches
-             SET state = 'uploading',
+             SET state = '{$batchUploading}',
                  submit_started_at = clock_timestamp(),
                  revision = revision + 1,
                  updated_at = clock_timestamp()
              WHERE id = ?::uuid
                AND revision = ?
-               AND state IN ('sealed', 'uploading')
+               AND state IN ('{$batchSealed}', '{$batchUploading}')
              RETURNING *",
             [$batchId, $expectedRevision],
         );
@@ -579,9 +604,12 @@ final readonly class DirectBatchRepository
             throw new InvalidArgumentException('DirectBatch remote_input_file_id must be non-empty.');
         }
 
+        $batchUploading = DirectBatchState::Uploading->value;
+        $batchSealed = DirectBatchState::Sealed->value;
+        $batchUploaded = DirectBatchState::Uploaded->value;
         $row = SqlRow::one(
             "UPDATE prc_direct_batches
-             SET state = 'uploaded',
+             SET state = '{$batchUploaded}',
                  remote_input_file_id = ?,
                  last_http_status = COALESCE(?::smallint, last_http_status),
                  last_error_code = NULL,
@@ -590,7 +618,7 @@ final readonly class DirectBatchRepository
                  updated_at = clock_timestamp()
              WHERE id = ?::uuid
                AND revision = ?
-               AND state IN ('sealed', 'uploading')
+               AND state IN ('{$batchSealed}', '{$batchUploading}')
              RETURNING *",
             [$remoteInputFileId, $lastHttpStatus, $batchId, $expectedRevision],
         );
@@ -606,16 +634,20 @@ final readonly class DirectBatchRepository
         self::assertUuid($batchId, 'batchId');
         self::assertUuid($submitAttemptId, 'submitAttemptId');
 
+        $batchSubmitReconciling = DirectBatchState::SubmitReconciling->value;
+        $batchSubmitting = DirectBatchState::Submitting->value;
+        $batchUploaded = DirectBatchState::Uploaded->value;
+        $batchSealed = DirectBatchState::Sealed->value;
         $row = SqlRow::one(
             "UPDATE prc_direct_batches
-             SET state = 'submitting',
+             SET state = '{$batchSubmitting}',
                  submit_attempt_id = ?::uuid,
                  submit_started_at = clock_timestamp(),
                  revision = revision + 1,
                  updated_at = clock_timestamp()
              WHERE id = ?::uuid
                AND revision = ?
-               AND state IN ('sealed', 'uploaded', 'submitting', 'submit_reconciling')
+               AND state IN ('{$batchSealed}', '{$batchUploaded}', '{$batchSubmitting}', '{$batchSubmitReconciling}')
              RETURNING *",
             [$submitAttemptId, $batchId, $expectedRevision],
         );
@@ -641,21 +673,24 @@ final readonly class DirectBatchRepository
             throw new InvalidArgumentException('DirectBatch polling requires remoteJobId and remoteStatus.');
         }
 
+        $batchPolling = DirectBatchState::Polling->value;
+        $batchSubmitReconciling = DirectBatchState::SubmitReconciling->value;
+        $batchSubmitting = DirectBatchState::Submitting->value;
         $row = SqlRow::one(
             "UPDATE prc_direct_batches
-             SET state = 'polling',
+             SET state = '{$batchPolling}',
                  remote_job_id = ?,
                  remote_status = ?,
                  submitted_at = COALESCE(submitted_at, ?::timestamptz, clock_timestamp()),
                  next_poll_at = ?::timestamptz,
-                 poll_attempts = COALESCE(?::integer, CASE WHEN state = 'polling' THEN poll_attempts + 1 ELSE 0 END),
+                 poll_attempts = COALESCE(?::integer, CASE WHEN state = '{$batchPolling}' THEN poll_attempts + 1 ELSE 0 END),
                  last_http_status = COALESCE(?::smallint, last_http_status),
                  last_error_code = NULL,
                  revision = revision + 1,
                  updated_at = clock_timestamp()
              WHERE id = ?::uuid
                AND revision = ?
-               AND state IN ('submitting', 'submit_reconciling', 'polling')
+               AND state IN ('{$batchSubmitting}', '{$batchSubmitReconciling}', '{$batchPolling}')
              RETURNING *",
             [
                 $remoteJobId,
@@ -685,9 +720,11 @@ final readonly class DirectBatchRepository
         CallerTransaction::require('DirectBatch submit reconcile');
         self::assertUuid($batchId, 'batchId');
 
+        $batchSubmitReconciling = DirectBatchState::SubmitReconciling->value;
+        $batchSubmitting = DirectBatchState::Submitting->value;
         $row = SqlRow::one(
             "UPDATE prc_direct_batches
-             SET state = 'submit_reconciling',
+             SET state = '{$batchSubmitReconciling}',
                  reconcile_attempts = COALESCE(?::integer, reconcile_attempts + 1),
                  next_poll_at = ?::timestamptz,
                  last_http_status = COALESCE(?::smallint, last_http_status),
@@ -696,7 +733,7 @@ final readonly class DirectBatchRepository
                  updated_at = clock_timestamp()
              WHERE id = ?::uuid
                AND revision = ?
-               AND state IN ('submitting', 'submit_reconciling')
+               AND state IN ('{$batchSubmitting}', '{$batchSubmitReconciling}')
              RETURNING *",
             [
                 $reconcileAttempts,
@@ -728,9 +765,11 @@ final readonly class DirectBatchRepository
             throw new InvalidArgumentException('DirectBatch downloading requires remoteStatus.');
         }
 
+        $batchDownloading = DirectBatchState::Downloading->value;
+        $batchPolling = DirectBatchState::Polling->value;
         $row = SqlRow::one(
             "UPDATE prc_direct_batches
-             SET state = 'downloading',
+             SET state = '{$batchDownloading}',
                  remote_status = ?,
                  remote_output_file_id = COALESCE(?::text, remote_output_file_id),
                  remote_error_file_id = COALESCE(?::text, remote_error_file_id),
@@ -741,7 +780,7 @@ final readonly class DirectBatchRepository
                  updated_at = clock_timestamp()
              WHERE id = ?::uuid
                AND revision = ?
-               AND state IN ('polling', 'downloading')
+               AND state IN ('{$batchPolling}', '{$batchDownloading}')
              RETURNING *",
             [
                 $remoteStatus,
@@ -826,16 +865,19 @@ final readonly class DirectBatchRepository
         CallerTransaction::require('DirectBatch settling');
         self::assertUuid($batchId, 'batchId');
 
+        $batchSettling = DirectBatchState::Settling->value;
+        $batchDownloading = DirectBatchState::Downloading->value;
+        $batchPolling = DirectBatchState::Polling->value;
         $row = SqlRow::one(
             "UPDATE prc_direct_batches
-             SET state = 'settling',
+             SET state = '{$batchSettling}',
                  remote_status = COALESCE(?::text, remote_status),
                  next_poll_at = clock_timestamp(),
                  revision = revision + 1,
                  updated_at = clock_timestamp()
              WHERE id = ?::uuid
                AND revision = ?
-               AND state IN ('polling', 'downloading', 'settling')
+               AND state IN ('{$batchPolling}', '{$batchDownloading}', '{$batchSettling}')
              RETURNING *",
             [$remoteStatus, $batchId, $expectedRevision],
         );
@@ -860,6 +902,7 @@ final readonly class DirectBatchRepository
             throw new InvalidArgumentException("DirectBatch state {$terminalState->value} is not terminal.");
         }
 
+        $directBatchStateTerminal = DirectBatchStateSql::TERMINAL;
         $row = SqlRow::one(
             "UPDATE prc_direct_batches
              SET state = ?,
@@ -873,7 +916,7 @@ final readonly class DirectBatchRepository
                  updated_at = clock_timestamp()
              WHERE id = ?::uuid
                AND revision = ?
-               AND state NOT IN ('completed', 'failed', 'expired', 'cancelled_before_submit', 'ambiguous_unknown')
+               AND state NOT IN ({$directBatchStateTerminal})
              RETURNING *",
             [
                 $terminalState->value,
@@ -962,15 +1005,20 @@ final readonly class DirectBatchRepository
     {
         self::assertUuid($physicalCallId, 'physicalCallId');
 
+        $financialUnknownUnresolved = DirectBatchItemFinancialState::UnknownUnresolved->value;
+        $financialClaimed = DirectBatchItemFinancialState::Claimed->value;
+        $financialQueued = DirectBatchItemFinancialState::Queued->value;
+        $directBatchStateTerminal = DirectBatchStateSql::TERMINAL;
+
         return LedgerRow::one(
             "SELECT 1 AS protected
              FROM prc_direct_batch_items i
              JOIN prc_direct_batches b ON b.id = i.batch_id
              WHERE i.physical_call_id = ?::uuid
                AND (
-                   b.state NOT IN ('completed', 'failed', 'expired', 'cancelled_before_submit', 'ambiguous_unknown')
-                   OR i.financial_state IN ('queued', 'claimed')
-                   OR (i.financial_state = 'unknown_unresolved' AND b.financial_recovery_deadline_at > clock_timestamp())
+                   b.state NOT IN ({$directBatchStateTerminal})
+                   OR i.financial_state IN ('{$financialQueued}', '{$financialClaimed}')
+                   OR (i.financial_state = '{$financialUnknownUnresolved}' AND b.financial_recovery_deadline_at > clock_timestamp())
                )
              LIMIT 1",
             [$physicalCallId],
@@ -984,6 +1032,12 @@ final readonly class DirectBatchRepository
             throw new InvalidArgumentException('DirectBatch invalid-collecting limit must be positive.');
         }
 
+        $intentActive = IntentState::Active->value;
+        $deferWaitingRemoteJob = DeferralReason::WaitingRemoteJob->value;
+        $workDeferred = WorkState::Deferred->value;
+        $consumerWaiting = DirectBatchItemConsumerState::Waiting->value;
+        $financialQueued = DirectBatchItemFinancialState::Queued->value;
+        $batchCollecting = DirectBatchState::Collecting->value;
         $rows = LedgerRow::all(
             "SELECT DISTINCT b.id
              FROM prc_direct_batches b
@@ -991,16 +1045,16 @@ final readonly class DirectBatchRepository
              LEFT JOIN prc_process_work w ON w.id = i.work_id
              LEFT JOIN prc_operation_intents oi ON oi.id = w.intent_id
              LEFT JOIN prc_analysis_llm_requests r ON r.physical_call_id = i.physical_call_id
-             WHERE b.state = 'collecting'
+             WHERE b.state = '{$batchCollecting}'
                AND (b.processor_lease_until IS NULL OR b.processor_lease_until <= clock_timestamp())
                AND (
-                   i.financial_state <> 'queued'
-                   OR i.consumer_state <> 'waiting'
+                   i.financial_state <> '{$financialQueued}'
+                   OR i.consumer_state <> '{$consumerWaiting}'
                    OR w.id IS NULL
-                   OR w.state <> 'deferred'
-                   OR w.reason_code IS DISTINCT FROM 'waiting_remote_job'
+                   OR w.state <> '{$workDeferred}'
+                   OR w.reason_code IS DISTINCT FROM '{$deferWaitingRemoteJob}'
                    OR encode(w.input_hash, 'hex') <> encode(i.expected_input_hash, 'hex')
-                   OR (w.intent_id IS NOT NULL AND oi.state IS DISTINCT FROM 'active')
+                   OR (w.intent_id IS NOT NULL AND oi.state IS DISTINCT FROM '{$intentActive}')
                    OR r.physical_call_id IS NULL
                    OR r.recovery_active = false
                )
@@ -1074,7 +1128,7 @@ final readonly class DirectBatchRepository
         return DB::affectingStatement(
             "DELETE FROM prc_direct_batch_items
              WHERE id = ?::uuid
-               AND financial_state IN ('queued', 'not_sent')",
+               AND financial_state IN ('".DirectBatchItemFinancialState::Queued->value."', '".DirectBatchItemFinancialState::NotSent->value."')",
             [$itemId],
         ) === 1;
     }
@@ -1084,6 +1138,9 @@ final readonly class DirectBatchRepository
         CallerTransaction::require('DirectBatch recount active items');
         self::assertUuid($batchId, 'batchId');
 
+        $batchSealed = DirectBatchState::Sealed->value;
+        $batchCollecting = DirectBatchState::Collecting->value;
+        $financialNotSent = DirectBatchItemFinancialState::NotSent->value;
         $row = SqlRow::one(
             "UPDATE prc_direct_batches b
              SET item_count = COALESCE(counts.cnt, 0),
@@ -1095,11 +1152,11 @@ final readonly class DirectBatchRepository
                         COALESCE(SUM(wire_bytes), 0)::bigint AS bytes
                  FROM prc_direct_batch_items
                  WHERE batch_id = ?::uuid
-                   AND financial_state <> 'not_sent'
+                   AND financial_state <> '{$financialNotSent}'
              ) counts
              WHERE b.id = ?::uuid
                AND b.revision = ?
-               AND b.state IN ('collecting', 'sealed')
+               AND b.state IN ('{$batchCollecting}', '{$batchSealed}')
                AND b.manifest_hash IS NULL
              RETURNING b.*",
             [$batchId, $batchId, $expectedRevision],
@@ -1122,6 +1179,7 @@ final readonly class DirectBatchRepository
         CallerTransaction::require('DirectBatch next poll reschedule');
         self::assertUuid($batchId, 'batchId');
 
+        $directBatchStateTerminal = DirectBatchStateSql::TERMINAL;
         $row = SqlRow::one(
             "UPDATE prc_direct_batches
              SET next_poll_at = ?::timestamptz,
@@ -1133,7 +1191,7 @@ final readonly class DirectBatchRepository
                  updated_at = clock_timestamp()
              WHERE id = ?::uuid
                AND revision = ?
-               AND state NOT IN ('completed', 'failed', 'expired', 'cancelled_before_submit', 'ambiguous_unknown')
+               AND state NOT IN ({$directBatchStateTerminal})
              RETURNING *",
             [
                 $nextPollAt->format('Y-m-d H:i:s.uP'),
@@ -1163,7 +1221,7 @@ final readonly class DirectBatchRepository
 
         $row = SqlRow::one(
             "UPDATE prc_direct_batches
-             SET state = 'sealed',
+             SET state = '".DirectBatchState::Sealed->value."',
                  next_poll_at = ?::timestamptz,
                  last_http_status = COALESCE(?::smallint, last_http_status),
                  last_error_code = COALESCE(?::text, last_error_code),
@@ -1171,7 +1229,7 @@ final readonly class DirectBatchRepository
                  updated_at = clock_timestamp()
              WHERE id = ?::uuid
                AND revision = ?
-               AND state = 'uploading'
+               AND state = '".DirectBatchState::Uploading->value."'
              RETURNING *",
             [
                 $nextPollAt->format('Y-m-d H:i:s.uP'),

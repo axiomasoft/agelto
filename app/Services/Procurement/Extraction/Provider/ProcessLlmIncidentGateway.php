@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
-use App\Dto\Procurement\Process\Authority\ScopeDefinition;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Core\StageCode;
@@ -45,7 +45,7 @@ final readonly class ProcessLlmIncidentGateway implements LlmIncidentGateway
         $this->transactions->run(function () use ($fingerprint, $evidence): void {
             $this->incidents->open(
                 fingerprint: $fingerprint,
-                scopeKey: 'system',
+                scopeKey: ScopeKind::System->value,
                 kind: 'llm_all_routes_exhausted',
                 evidence: $evidence,
                 incidentId: ProcessUuid::random(),
@@ -87,14 +87,14 @@ final readonly class ProcessLlmIncidentGateway implements LlmIncidentGateway
         }
 
         $definitions = [
-            new ScopeDefinition(ScopeKind::System, ScopeKind::System->value, null),
-            new ScopeDefinition(ScopeKind::Documents, ScopeKind::Documents->value, ScopeKind::System->value),
+            ControlScopeKey::root(ScopeKind::System)->definition(),
+            ControlScopeKey::root(ScopeKind::Documents)->definition(),
         ];
         $stageScopeKeys = [];
         foreach (self::ANALYSIS_STAGES as $stage) {
-            $scopeKey = ScopeKind::Documents->value.':stage:'.$stage->value;
-            $stageScopeKeys[] = $scopeKey;
-            $definitions[] = new ScopeDefinition(ScopeKind::Stage, $scopeKey, ScopeKind::Documents->value);
+            $scope = ControlScopeKey::stage($stage);
+            $stageScopeKeys[] = $scope->value;
+            $definitions[] = $scope->definition();
         }
 
         $safeReason = mb_substr(trim($reason) !== '' ? trim($reason) : 'no_active_llm_accounts', 0, 200);

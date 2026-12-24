@@ -24,6 +24,7 @@ use App\Dto\Procurement\Process\Provider\ConsumesProviderOperation;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Enums\Procurement\Process\Core\AccountingRole;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
 use App\Enums\Procurement\Process\Core\RunWorkRelation;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
@@ -60,15 +61,16 @@ final readonly class WorkStoreSqlHelper
         CallerTransaction::require('Provider operation checkpoint linkage');
         $row = LedgerRow::one(
             "SELECT checkpoint::text AS checkpoint,checkpoint_schema_version,checkpoint_seq FROM prc_process_work
-             WHERE id=? AND generation=? AND owner_token=? AND state='running'",
+             WHERE id=? AND generation=? AND owner_token=? AND state='".WorkState::Running->value."'",
             [$lease->workId->value->value, $lease->generation, $lease->token->value],
         ) ?? throw LeaseLost::forWork($lease->workId->value->value);
         $current = $this->lockedCheckpoint($row);
         $envelope = new WorkCheckpointEnvelope($current->stageProgress ?? $this->registry->initialProgress($lease->stage), $plan);
         $payload = $this->registry->payloadCodec()->encodeCheckpoint($envelope);
+        $workRunning = WorkState::Running->value;
         $updated = LedgerRow::one(
             "UPDATE prc_process_work SET checkpoint=?::jsonb,checkpoint_schema_version=?,checkpoint_seq=checkpoint_seq+1
-             WHERE id=? AND generation=? AND owner_token=? AND state='running' AND checkpoint_seq=? AND lease_until > clock_timestamp()
+             WHERE id=? AND generation=? AND owner_token=? AND state='{$workRunning}' AND checkpoint_seq=? AND lease_until > clock_timestamp()
              RETURNING checkpoint_seq",
             [$payload->json, $payload->schemaVersion, $lease->workId->value->value, $lease->generation, $lease->token->value, $row->int('checkpoint_seq')],
         ) ?? throw LeaseLost::forWork($lease->workId->value->value);
@@ -226,10 +228,11 @@ final readonly class WorkStoreSqlHelper
     public function upsertDiscoveredRunLink(string $runId, WorkId $workId, string $role): void
     {
         CallerTransaction::require('Run link upsert');
+        $accountingRoleRequired = AccountingRole::Required->value;
         DB::insert(
             "INSERT INTO prc_process_run_work (run_id, work_id, relation, accounting_role) VALUES (?, ?, ?, ?)
              ON CONFLICT (run_id, work_id) DO UPDATE SET accounting_role = CASE
-               WHEN EXCLUDED.accounting_role = 'required' THEN 'required' ELSE prc_process_run_work.accounting_role END",
+               WHEN EXCLUDED.accounting_role = '{$accountingRoleRequired}' THEN '".AccountingRole::Required->value."' ELSE prc_process_run_work.accounting_role END",
             [$runId, $workId->value->value, RunWorkRelation::Discovered->value, $role],
         );
     }
@@ -238,9 +241,10 @@ final readonly class WorkStoreSqlHelper
     {
         CallerTransaction::require('Admission group release');
         $deleted = DB::delete('DELETE FROM prc_process_reservations WHERE admission_group_id = ?', [$group->string('id')]);
+        $groupReleased = AdmissionGroupState::Released->value;
         $released = DB::update(
-            "UPDATE prc_admission_groups SET state = 'released', version = version + 1, released_at = clock_timestamp(), release_reason = ?
-             WHERE id = ? AND version = ? AND state <> 'released'",
+            "UPDATE prc_admission_groups SET state = '{$groupReleased}', version = version + 1, released_at = clock_timestamp(), release_reason = ?
+             WHERE id = ? AND version = ? AND state <> '".AdmissionGroupState::Released->value."'",
             [$reason, $group->string('id'), $group->int('version')],
         );
         if ($deleted !== $expectedMembers || $released !== 1) {
@@ -270,11 +274,11 @@ final readonly class WorkStoreSqlHelper
         $dispatchGeneration = $prefix->work->int('dispatch_generation');
         $row = LedgerRow::one(
             "UPDATE prc_process_work
-             SET state = 'running', generation = generation + 1, owner_token = ?,
+             SET state = '".WorkState::Running->value."', generation = generation + 1, owner_token = ?,
                  lease_until = clock_timestamp() + make_interval(secs => ?), heartbeat_at = clock_timestamp(),
                  dispatch_claim_until = NULL, execution_attempts = execution_attempts + 1,
                  transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-             WHERE id = ? AND state = 'admitted' AND dispatch_generation = ?
+             WHERE id = ? AND state = '".WorkState::Admitted->value."' AND dispatch_generation = ?
              RETURNING generation, lease_until::text AS lease_until, transition_seq",
             [$ids->token->value, $this->policy->leaseSeconds($snapshot->handler->stage), $workId, $dispatchGeneration],
         ) ?? throw new \LogicException('Claim fence did not match the locked admitted work.');
@@ -287,12 +291,12 @@ final readonly class WorkStoreSqlHelper
         );
         $group = $prefix->group ?? throw new \LogicException('Claim requires the exact admission group.');
         $groupUpdated = DB::update(
-            "UPDATE prc_admission_groups SET state = 'running', attempt_id = ?, version = version + 1
-             WHERE id = ? AND state = 'admitted' AND dispatch_generation = ? AND version = ?",
+            "UPDATE prc_admission_groups SET state = '".AdmissionGroupState::Running->value."', attempt_id = ?, version = version + 1
+             WHERE id = ? AND state = '".AdmissionGroupState::Admitted->value."' AND dispatch_generation = ? AND version = ?",
             [$ids->attemptId->value, $group->string('id'), $dispatchGeneration, $group->int('version')],
         );
         $membersUpdated = DB::update(
-            "UPDATE prc_process_reservations SET state = 'running' WHERE admission_group_id = ? AND state = 'admitted'",
+            "UPDATE prc_process_reservations SET state = '".AdmissionGroupState::Running->value."' WHERE admission_group_id = ? AND state = '".AdmissionGroupState::Admitted->value."'",
             [$group->string('id')],
         );
         if ($groupUpdated !== 1 || $membersUpdated !== count($prefix->members)) {
@@ -341,14 +345,14 @@ final readonly class WorkStoreSqlHelper
                  ),
                  updated_at = clock_timestamp()
              FROM prc_admission_groups g
-             WHERE w.id = ? AND w.state = 'admitted' AND w.dispatch_generation = ?
-               AND g.id = ? AND g.state = 'admitted' AND g.dispatch_generation = ?
+             WHERE w.id = ? AND w.state = '".WorkState::Admitted->value."' AND w.dispatch_generation = ?
+               AND g.id = ? AND g.state = '".AdmissionGroupState::Admitted->value."' AND g.dispatch_generation = ?
              RETURNING w.dispatch_generation",
             [$claimVisibility, $maxClaimWindow, $snapshot->workId->value->value, $previous, $group->string('id'), $previous],
         ) ?? throw new \LogicException('CapacityWait fence did not match the locked admitted work.');
         $updated = DB::update(
             "UPDATE prc_admission_groups SET dispatch_generation = ?, version = version + 1
-             WHERE id = ? AND state = 'admitted' AND dispatch_generation = ? AND version = ?",
+             WHERE id = ? AND state = '".AdmissionGroupState::Admitted->value."' AND dispatch_generation = ? AND version = ?",
             [$row->int('dispatch_generation'), $group->string('id'), $previous, $group->int('version')],
         );
         if ($updated !== 1) {
@@ -376,7 +380,7 @@ final readonly class WorkStoreSqlHelper
              SET checkpoint = ?::jsonb, checkpoint_schema_version = ?, checkpoint_seq = checkpoint_seq + 1,
                  consecutive_deferrals = CASE WHEN ?::boolean THEN 0 ELSE consecutive_deferrals END,
                  lease_until = clock_timestamp() + make_interval(secs => ?), heartbeat_at = clock_timestamp(), updated_at = clock_timestamp()
-             WHERE id = ? AND generation = ? AND owner_token = ? AND state = 'running'
+             WHERE id = ? AND generation = ? AND owner_token = ? AND state = '".WorkState::Running->value."'
                AND lease_until > clock_timestamp() AND checkpoint_seq = ?
              RETURNING checkpoint_seq, lease_until::text AS lease_until",
             [$payload->json, $payload->schemaVersion, $advanced, $this->policy->leaseSeconds($lease->stage),

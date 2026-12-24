@@ -16,9 +16,16 @@ use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Procurement\Ai\Execution\FailoverScope;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Network as E;
+use App\Enums\Procurement\Network\OutboundCallerCode;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Proxy\AdmissionReason;
+use App\Enums\Procurement\Proxy\ProbeState;
+use App\Enums\Procurement\Proxy\ProxyPanel;
+use App\Enums\Procurement\Proxy\ProxySlot;
 use App\Enums\Telemetry\LogChannel;
 use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
@@ -113,7 +120,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
     public function executeAttempt(X\OutboundRequest $request, X\RouteSelectionContext $routes, int $attempt, int $redirects): X\PhysicalExecutionResult|X\ExecutionResult
     {
         $context = $this->context;
-        $source = app(TargetCatalogAdapter::class)->sourceFor($request->targetId) ?? throw new AdmissionRejected('target_missing');
+        $source = app(TargetCatalogAdapter::class)->sourceFor($request->targetId) ?? throw new AdmissionRejected(AdmissionReason::TargetMissing->value);
         $plan = new OutboundRequestPlan(new ProcessUuid($request->operationId->value), new ProcessUuid($source->id),
             $request->method, new SafeUrl($request->url->reveal()), $this->original->profile, $this->original->trafficClass,
             $this->original->idempotency, $request->body === null ? null : new ContentHash($request->body->hash->hex),
@@ -127,59 +134,59 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $targetId = $request->targetId;
         $lease = $context->lease();
         $probe = $lease instanceof OutboundOperationHandle && $lease->kind === E\OutboundOperationKind::Probe;
-        $notification = $source->provider_key === ProviderKey::TELEGRAM && $source->capability === 'notification'
-            && $lease instanceof OutboundOperationHandle && $this->records->isCaller($lease->id->value, 'notification.telegram');
+        $notification = $source->provider_key === ProviderKey::TELEGRAM && $source->capability === SourceCapability::Notification->value
+            && $lease instanceof OutboundOperationHandle && $this->records->isCaller($lease->id->value, OutboundCallerCode::NotificationTelegram->value);
         $path = (string) parse_url($plan->url->reveal(), PHP_URL_PATH);
         $uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
         $hubReadCaller = match (true) {
-            $path === '/v1/catalog' => 'llm.agenthub.catalog',
-            $path === '/v1/webhooks' => 'llm.agenthub.webhooks',
-            preg_match("~^/v1/jobs/(?:by-idempotency/{$uuid}|{$uuid}/(?:receipt|result))$~D", $path) === 1 => 'llm.agenthub.job',
+            $path === '/v1/catalog' => OutboundCallerCode::LlmAgentHubCatalog->value,
+            $path === '/v1/webhooks' => OutboundCallerCode::LlmAgentHubWebhooks->value,
+            preg_match("~^/v1/jobs/(?:by-idempotency/{$uuid}|{$uuid}/(?:receipt|result))$~D", $path) === 1 => OutboundCallerCode::LlmAgentHubJob->value,
             default => null,
         };
-        $hubService = $source->provider_key === ProviderKey::AGENTHUB && $source->capability === 'provider'
+        $hubService = $source->provider_key === ProviderKey::AGENTHUB && $source->capability === SourceCapability::Provider->value
             && (($lease instanceof OutboundOperationHandle && $plan->method === 'GET' && $plan->bodyHash === null && $hubReadCaller !== null
                     && $this->records->isCaller($lease->id->value, $hubReadCaller))
                 || ($lease instanceof OutboundOperationHandle && $plan->method === 'POST' && $path === '/v1/webhooks'
-                    && $this->records->isCaller($lease->id->value, 'llm.agenthub.webhooks'))
+                    && $this->records->isCaller($lease->id->value, OutboundCallerCode::LlmAgentHubWebhooks->value))
                 || ($lease instanceof ExecutionLease
                     && (($lease->stage === StageCode::Extraction
                             && (($plan->method === 'GET' && preg_match('~^/v1/jobs/(?:by-idempotency/)?[a-f0-9-]{36}(?:/receipt|/result)?$~D', $path))
                                 || ($plan->method === 'POST' && ($path === '/v1/files' || preg_match('~^/v1/jobs/[a-f0-9-]{36}/cancel$~D', $path)))))
                         || ($lease->stage === StageCode::Screening
                             && $this->isValidScreeningHubPoll($lease, $plan, $path)))));
-        $billingService = $source->provider_key === ProviderKey::OPENAI && $source->capability === 'provider'
+        $billingService = $source->provider_key === ProviderKey::OPENAI && $source->capability === SourceCapability::Provider->value
             && $lease instanceof OutboundOperationHandle && $plan->method === 'GET' && $plan->bodyHash === null
             && $path === '/v1/organization/costs'
-            && $this->records->isCaller($lease->id->value, 'llm.openai.costs');
-        $directBatchCaller = $source->capability === 'provider'
+            && $this->records->isCaller($lease->id->value, OutboundCallerCode::LlmOpenAiCosts->value);
+        $directBatchCaller = $source->capability === SourceCapability::Provider->value
             && $lease instanceof OutboundOperationHandle
             && in_array($lease->kind, [E\OutboundOperationKind::Diagnostic, E\OutboundOperationKind::Probe], true)
             ? $this->resolveDirectBatchCaller($source->provider_key, $plan, $path)
             : null;
         $directBatchService = $directBatchCaller !== null
             && $this->records->isCaller($lease->id->value, $directBatchCaller);
-        $evalStandalone = $source->capability === 'provider'
+        $evalStandalone = $source->capability === SourceCapability::Provider->value
             && $lease instanceof OutboundOperationHandle
             && $lease->kind === E\OutboundOperationKind::Standalone
             && (
-                ($this->records->isCaller($lease->id->value, 'eval.standalone')
+                ($this->records->isCaller($lease->id->value, OutboundCallerCode::EvalStandalone->value)
                     && $this->records->isSending($plan->physicalRequestId->value))
                 || ($source->provider_key === ProviderKey::AGENTHUB
                     && $plan->method === 'GET'
                     && $plan->bodyHash === null
                     && preg_match("~^/v1/jobs/(?:by-idempotency/{$uuid}|{$uuid}(?:/(?:receipt|result))?)$~D", $path) === 1
-                    && $this->records->isCaller($lease->id->value, 'eval.agenthub.read'))
+                    && $this->records->isCaller($lease->id->value, OutboundCallerCode::EvalAgentHubRead->value))
                 || ($source->provider_key === ProviderKey::AGENTHUB
                     && $plan->method === 'POST'
                     && $plan->bodyHash !== null
                     && $path === '/v1/files'
-                    && $this->records->isCaller($lease->id->value, 'eval.agenthub.upload'))
+                    && $this->records->isCaller($lease->id->value, OutboundCallerCode::EvalAgentHubUpload->value))
             );
         if ($source->provider_key !== null && ! $notification && ! $hubService && ! $billingService && ! $directBatchService && ! $evalStandalone
             && ! ($probe && in_array($plan->method, ['GET', 'HEAD'], true)
-                && $this->records->isCaller($lease->id->value, 'network.probe'))) {
-            throw new AdmissionRejected('provider_owner_required');
+                && $this->records->isCaller($lease->id->value, OutboundCallerCode::NetworkProbe->value))) {
+            throw new AdmissionRejected(AdmissionReason::ProviderOwnerRequired->value);
         }
         $settings = CallerPolicyContext::resolve($plan, $context);
         $effective = app(PolicyResolver::class)->resolveEffective($settings->subjects, $targetId, $settings->slot, panelKey: $settings->panel, bypassCache: true);
@@ -196,8 +203,8 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         }
         $total = min($callerTimeouts->totalTimeoutMs, $effective->timeouts->totalTimeoutMs);
         $cleanup = max($callerTimeouts->cleanupMarginMs, $effective->timeouts->cleanupMarginMs);
-        if ($settings->panel === 'agelto.provider' && $settings->slot === 'llm') {
-            $total = ProviderAdmissionPolicy::transferMs(app(QueueLimits::class), $total, $cleanup, 'reservation_deadline');
+        if ($settings->panel === ProxyPanel::Provider->value && $settings->slot === ProxySlot::Llm->value) {
+            $total = ProviderAdmissionPolicy::transferMs(app(QueueLimits::class), $total, $cleanup, AdmissionReason::ReservationDeadline->value);
         }
         $timeouts = new X\RequestTimeoutPolicy(
             min($total, $callerTimeouts->connectTimeoutMs, $effective->timeouts->connectTimeoutMs),
@@ -212,10 +219,10 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $profile = $effective->routeProfileId ?? ($bindings->profileId === null ? null : app(BindingAdapter::class)->activeProfile($bindings->profileId)->id);
         if ($bindings->directOnly && $bindings->profileId !== null
             && ! $profile?->equals(app(BindingAdapter::class)->activeProfile($bindings->profileId)->id)) {
-            throw new AdmissionRejected('direct_profile_required');
+            throw new AdmissionRejected(AdmissionReason::DirectProfileRequired->value);
         }
         if ($profile === null) {
-            throw new AdmissionRejected('profile_missing');
+            throw new AdmissionRejected(AdmissionReason::ProfileMissing->value);
         }
         $purpose = $lease instanceof ExecutionLease || $lease->kind === E\OutboundOperationKind::Standalone
             ? X\DemandPurpose::Ordinary : X\DemandPurpose::Diagnostic;
@@ -231,7 +238,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             if ($probeRoute !== null) {
                 $purpose = X\DemandPurpose::Probe;
             } elseif ($normal->route === null) {
-                throw new AdmissionRejected('probe_route_missing');
+                throw new AdmissionRejected(AdmissionReason::ProbeRouteMissing->value);
             }
         }
         $networkProbe = $purpose === X\DemandPurpose::Probe;
@@ -334,20 +341,20 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             }
             [$routeState, $pairState] = $this->health->routeAndTarget($db, $target, $route);
             $states = [$profileState, $targetState, $routeState, $pairState];
-            if (in_array('blocked', $states, true)) {
+            if (in_array(ProbeState::Blocked->value, $states, true)) {
                 continue;
             }
-            if ($routeState === 'due' || $pairState === 'due') {
+            if ($routeState === ProbeState::Due->value || $pairState === ProbeState::Due->value) {
                 $routeRecovery ??= $route;
 
                 continue;
             }
             // When the target itself is due, another eligible route distinguishes target recovery
             // from a repeat failure of the previously probed pair.
-            if ($targetState === 'due' || $profileState === 'due') {
+            if ($targetState === ProbeState::Due->value || $profileState === ProbeState::Due->value) {
                 $targetRecovery ??= $route;
             }
-            if ($allowBootstrap && in_array('unknown', $states, true)) {
+            if ($allowBootstrap && in_array(ProbeState::Unknown->value, $states, true)) {
                 $bootstrap ??= $route;
             }
         }
@@ -437,7 +444,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             $call = app(RequestRepository::class)->get($link->physicalCallId);
             $scope = match ($call->inputHash) {
                 $run->columnMapperInputHash()->hex => TaskPurpose::ColumnMapper,
-                $run->screeningSecondOpinionInputHash()->hex => 'screening_second_opinion',
+                $run->screeningSecondOpinionInputHash()->hex => FailoverScope::ScreeningSecondOpinion->value,
                 default => null,
             };
             $llm = $mapping->effectiveContext($run, $lease->workId, $scope);
@@ -477,7 +484,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             && $plan->bodyHash !== null
             && $hasNoQuery
             && $path === '/v1/files') {
-            return 'llm.direct_batch.upload';
+            return OutboundCallerCode::LlmDirectBatchUpload->value;
         }
 
         if ($plan->method !== 'GET' || $plan->bodyHash !== null) {
@@ -487,18 +494,18 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         if ($hasNoQuery) {
             if (($providerKey === ProviderKey::OPENAI && preg_match('~^/v1/batches/[A-Za-z0-9_-]{1,160}$~D', $path) === 1)
                 || ($providerKey === ProviderKey::GEMINI && preg_match('~^/v1(?:beta)?/batches/[A-Za-z0-9_-]{1,160}$~D', $path) === 1)) {
-                return 'llm.direct_batch.poll';
+                return OutboundCallerCode::LlmDirectBatchPoll->value;
             }
 
             if ($providerKey === ProviderKey::OPENAI && preg_match('~^/v1/files/[A-Za-z0-9_-]{1,160}/content$~D', $path) === 1) {
-                return 'llm.direct_batch.download';
+                return OutboundCallerCode::LlmDirectBatchDownload->value;
             }
 
             return null;
         }
 
         if (is_string($query) && $query !== '' && $this->isValidDirectBatchReconcileRequest($providerKey, $path, $query)) {
-            return 'llm.direct_batch.reconcile';
+            return OutboundCallerCode::LlmDirectBatchReconcile->value;
         }
 
         return null;

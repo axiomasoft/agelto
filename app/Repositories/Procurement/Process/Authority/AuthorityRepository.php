@@ -15,10 +15,13 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\AuthorityGap;
 use App\Enums\Procurement\Process\Governance\CapacityKind;
+use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -214,7 +217,7 @@ final readonly class AuthorityRepository
                     checkpoint::text AS checkpoint, checkpoint_schema_version, checkpoint_seq,
                     COALESCE(dispatch_claim_until <= clock_timestamp(), false) AS claim_expired,
                     COALESCE(lease_until <= clock_timestamp(), false) AS lease_expired,
-                    COALESCE(state = 'deferred' AND due_at <= clock_timestamp(), false) AS due
+                    COALESCE(state = '".WorkState::Deferred->value."' AND due_at <= clock_timestamp(), false) AS due
              FROM prc_process_work WHERE id = ? FOR NO KEY UPDATE".($skipLockedWork ? ' SKIP LOCKED' : ''),
             [$snapshot->workId->value->value],
         );
@@ -234,7 +237,7 @@ final readonly class AuthorityRepository
         $intent = $intentId === null ? null : LedgerRow::one('SELECT state FROM prc_operation_intents WHERE id = ?', [$intentId]);
         $group = LedgerRow::one(
             "SELECT id, state, dispatch_generation, version, encode(required_lane_set_hash, 'hex') AS lane_set_hash, attempt_id
-             FROM prc_admission_groups WHERE work_id = ? AND state <> 'released'",
+             FROM prc_admission_groups WHERE work_id = ? AND state <> '".AdmissionGroupState::Released->value."'",
             [$snapshot->workId->value->value],
         );
         $members = [];
@@ -250,12 +253,12 @@ final readonly class AuthorityRepository
             lanes: $lanes,
             subjects: $subjects,
             work: $work,
-            intentActive: $intent === null ? $intentId === null : $intent->string('state') === 'active',
+            intentActive: $intent === null ? $intentId === null : $intent->string('state') === IntentState::Active->value,
             group: $group,
             members: $members,
             enabledScopeKeys: $enabledKeys,
             healthyHandlerIds: $healthyIds,
-            intentPending: $intent?->string('state') === 'pending',
+            intentPending: $intent?->string('state') === IntentState::Pending->value,
         );
     }
 
@@ -318,7 +321,7 @@ final readonly class AuthorityRepository
                     checkpoint::text AS checkpoint, checkpoint_schema_version, checkpoint_seq,
                     COALESCE(dispatch_claim_until <= clock_timestamp(), false) AS claim_expired,
                     COALESCE(lease_until <= clock_timestamp(), false) AS lease_expired,
-                    COALESCE(state = 'deferred' AND due_at <= clock_timestamp(), false) AS due
+                    COALESCE(state = '".WorkState::Deferred->value."' AND due_at <= clock_timestamp(), false) AS due
              FROM prc_process_work
              WHERE id IN (".LedgerRow::placeholders(count($workIds)).')
              ORDER BY id FOR NO KEY UPDATE',
@@ -350,7 +353,7 @@ final readonly class AuthorityRepository
             $intent = $intentId === null ? null : LedgerRow::one('SELECT state FROM prc_operation_intents WHERE id = ?', [$intentId]);
             $group = LedgerRow::one(
                 "SELECT id, state, dispatch_generation, version, encode(required_lane_set_hash, 'hex') AS lane_set_hash, attempt_id
-                 FROM prc_admission_groups WHERE work_id = ? AND state <> 'released'",
+                 FROM prc_admission_groups WHERE work_id = ? AND state <> '".AdmissionGroupState::Released->value."'",
                 [$workId],
             );
             $members = [];
@@ -368,12 +371,12 @@ final readonly class AuthorityRepository
                 lanes: $lanes,
                 subjects: $subjects,
                 work: $work,
-                intentActive: $intent === null ? $intentId === null : $intent->string('state') === 'active',
+                intentActive: $intent === null ? $intentId === null : $intent->string('state') === IntentState::Active->value,
                 group: $group,
                 members: $members,
                 enabledScopeKeys: $enabledKeys,
                 healthyHandlerIds: $healthyIds,
-                intentPending: $intent?->string('state') === 'pending',
+                intentPending: $intent?->string('state') === IntentState::Pending->value,
             );
         }
 
@@ -414,7 +417,7 @@ final readonly class AuthorityRepository
             && $group->int('dispatch_generation') === $prefix->work->int('dispatch_generation')
             && $group->string('lane_set_hash') === $this->policy->requiredLaneSetHash($snapshot->handler->stage)->hex
             && array_keys($prefix->members) === $laneIds
-            && ($groupState !== 'admitted' || $group->nullableString('attempt_id') === null);
+            && ($groupState !== AdmissionGroupState::Admitted->value || $group->nullableString('attempt_id') === null);
     }
 
     public function lockCheckpointStorage(AuthoritySnapshot $snapshot): void

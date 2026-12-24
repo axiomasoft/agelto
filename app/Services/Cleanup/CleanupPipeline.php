@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Cleanup;
 
 use App\Enums\Cleanup\CleanupHandlerKey;
+use App\Enums\Cleanup\CleanupReason;
 use App\Repositories\Cleanup\CleanupHistory;
 use App\Repositories\Cleanup\CleanupPolicyRepository;
 use App\Repositories\Cleanup\CleanupSignals;
@@ -48,9 +49,9 @@ final readonly class CleanupPipeline
             if ($lock !== null && ! $lock->get()) {
                 Log::notice('cleanup.busy', ['handlers' => $group]);
                 foreach ($group as $key) {
-                    $this->signals->deferred($key, 'busy');
+                    $this->signals->deferred($key, CleanupReason::Busy->value);
                 }
-                $results += array_fill_keys($group, new CleanupResult(reason: 'busy'));
+                $results += array_fill_keys($group, CleanupResult::skippedFor(CleanupReason::Busy));
 
                 continue;
             }
@@ -96,7 +97,7 @@ final readonly class CleanupPipeline
             try {
                 $policy = $this->policies->get($key, $overrides);
                 if (! $policy->active()) {
-                    $results[$key] = new CleanupResult(reason: 'disabled');
+                    $results[$key] = CleanupResult::skippedFor(CleanupReason::Disabled);
                     if (! $dryRun) {
                         $this->signals->observe($key, $policy, $now->getTimestamp(), $results[$key]);
                     }
@@ -105,7 +106,7 @@ final readonly class CleanupPipeline
                 }
                 // Расписание привязано к минутам. Дрейф секунд старта не должен пропускать каждый второй такт.
                 if (isset($last[$key]) && intdiv($now->getTimestamp(), 60) < intdiv($last[$key], 60) + $policy->interval_minutes) {
-                    $results[$key] = new CleanupResult(reason: 'not_due');
+                    $results[$key] = CleanupResult::skippedFor(CleanupReason::NotDue);
 
                     continue;
                 }
@@ -120,7 +121,7 @@ final readonly class CleanupPipeline
                 $result = ($stop = $budget->stopReason()) === null ? $handler->run($context) : new CleanupResult(reason: $stop);
             } catch (Throwable $error) {
                 CleanupFailureReport::record($key, $error);
-                $result = new CleanupResult(failed: 1, reason: $error instanceof AuthorizationDenied ? 'denied' : $error::class);
+                $result = new CleanupResult(failed: 1, reason: $error instanceof AuthorizationDenied ? CleanupReason::Denied->value : $error::class);
             }
             $results[$key] = $result;
             $failed = $failed || $result->failed > 0;

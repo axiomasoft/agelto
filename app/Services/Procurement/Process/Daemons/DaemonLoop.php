@@ -7,6 +7,8 @@ namespace App\Services\Procurement\Process\Daemons;
 use App\Dto\Procurement\Process\Governance\DaemonTick;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Process\Governance\DaemonErrorCode;
+use App\Enums\Procurement\Process\Governance\SupervisorEvent;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Repositories\Procurement\Process\Authority\DaemonHeartbeatRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
@@ -75,7 +77,7 @@ final class DaemonLoop
         } catch (\Throwable $failure) {
             ProcessLog::daemonError($kindValue, 'heartbeat_register_failed', $failure);
         }
-        $this->notifySupervisor('ready', $kindValue, $instance->value);
+        $this->notifySupervisor(SupervisorEvent::Ready, $kindValue, $instance->value);
         $heartbeat = function (bool $interruptible = false) use ($daemon, $instance, $heartbeatNs, $kindValue, &$lastBeat, &$reportedError, $started, $maxRuntimeSeconds, $shouldStop): void {
             if ($interruptible) {
                 $stop = $this->stopReason($started, $maxRuntimeSeconds, $shouldStop);
@@ -85,7 +87,7 @@ final class DaemonLoop
             }
             if ($this->clock->monotonicNs() - $lastBeat >= $heartbeatNs) {
                 $this->beat($daemon, $instance, $reportedError);
-                $this->notifySupervisor('heartbeat', $kindValue, $instance->value, $reportedError);
+                $this->notifySupervisor(SupervisorEvent::Heartbeat, $kindValue, $instance->value, $reportedError);
                 $lastBeat = $this->clock->monotonicNs();
             }
         };
@@ -96,7 +98,7 @@ final class DaemonLoop
                 if ($stop !== null) {
                     return $stop;
                 }
-                $this->notifySupervisor('tick_start', $kindValue, $instance->value, $reportedError);
+                $this->notifySupervisor(SupervisorEvent::TickStart, $kindValue, $instance->value, $reportedError);
                 try {
                     ProcessSettingsReset::forgetAll();
                     $tick = $daemon->tick(heartbeat: $heartbeat);
@@ -126,7 +128,7 @@ final class DaemonLoop
                         gc_mem_caches();
                     }
                 }
-                $this->notifySupervisor('tick_done', $kindValue, $instance->value, $tick->errorCode);
+                $this->notifySupervisor(SupervisorEvent::TickDone, $kindValue, $instance->value, $tick->errorCode);
                 if ($tick->errorCode !== $reportedError) {
                     $reportedError = $tick->errorCode;
                     $this->beat($daemon, $instance, $reportedError);
@@ -153,7 +155,7 @@ final class DaemonLoop
                 }
             }
         } finally {
-            $this->notifySupervisor('stopping', $kindValue, $instance->value, $reportedError);
+            $this->notifySupervisor(SupervisorEvent::Stopping, $kindValue, $instance->value, $reportedError);
             $this->retire($daemon, $instance);
         }
     }
@@ -206,7 +208,7 @@ final class DaemonLoop
     }
 
     /** Fail-open non-blocking SOCK_DGRAM datagram emitter for external Rust supervisor. */
-    private function notifySupervisor(string $event, string $daemon, string $instanceId, ?string $errorCode = null): void
+    private function notifySupervisor(SupervisorEvent $event, string $daemon, string $instanceId, ?string $errorCode = null): void
     {
         $sockPath = getenv('AGELTO_SUPERVISOR_SOCK');
         if (! is_string($sockPath) || $sockPath === '') {
@@ -219,7 +221,7 @@ final class DaemonLoop
 
         try {
             $payload = json_encode([
-                'event' => $event,
+                'event' => $event->value,
                 'daemon' => $daemonName,
                 'instance_id' => $instanceId,
                 'pid' => $pid === false ? 0 : $pid,
@@ -236,7 +238,7 @@ final class DaemonLoop
     private static function errorCode(\Throwable $failure): string
     {
         return DatabaseFailureClassifier::isTransient($failure)
-            ? 'database_unavailable'
-            : 'tick_failed';
+            ? DaemonErrorCode::DatabaseUnavailable->value
+            : DaemonErrorCode::TickFailed->value;
     }
 }

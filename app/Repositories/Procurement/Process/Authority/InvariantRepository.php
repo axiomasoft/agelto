@@ -6,10 +6,14 @@ namespace App\Repositories\Procurement\Process\Authority;
 
 use App\Dto\Procurement\Process\Governance\InvariantViolation;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ControlChangeStatus;
 use App\Enums\Procurement\Process\Governance\ControlMode;
+use App\Enums\Procurement\Process\Governance\IncidentState;
 use App\Enums\Procurement\Process\Governance\InvariantKind;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
@@ -40,7 +44,7 @@ final readonly class InvariantRepository
         if ($limit < 1 || $limit > 50) {
             throw new \InvalidArgumentException('Invariant batch must be between 1 and 50.');
         }
-        LedgerRow::one("SELECT id FROM prc_control_scopes WHERE scope_key = 'system'")
+        LedgerRow::one("SELECT id FROM prc_control_scopes WHERE scope_key = '".ScopeKind::System->value."'")
             ?? throw new \LogicException('Invariant scan requires the materialized system authority.');
 
         $values = [];
@@ -52,15 +56,29 @@ final readonly class InvariantRepository
             array_push($bindings, $stage->value, '{'.implode(',', $keys).'}', $this->policy->requiredLaneSetHash($stage)->hex);
         }
         $required = implode(', ', $values);
+        $controlModePaused = ControlMode::Paused->value;
+        $scopeSystem = ScopeKind::System->value;
+        $incidentResolved = IncidentState::Resolved->value;
+        $invariantLaneRunning = InvariantKind::LaneRunning->value;
+        $invariantLaneOutstanding = InvariantKind::LaneOutstanding->value;
+        $groupRunning = AdmissionGroupState::Running->value;
+        $groupReleased = AdmissionGroupState::Released->value;
+        $invariantReleasedMembers = InvariantKind::ReleasedMembers->value;
+        $workRunning = WorkState::Running->value;
+        $invariantAttemptState = InvariantKind::AttemptState->value;
+        $workAdmitted = WorkState::Admitted->value;
+        $invariantWorkState = InvariantKind::WorkState->value;
+        $invariantDispatchGeneration = InvariantKind::DispatchGeneration->value;
+        $invariantGroupMembership = InvariantKind::GroupMembership->value;
         $rows = LedgerRow::all(
             <<<SQL
             WITH required(stage, lane_keys, lane_hash) AS (VALUES {$required}),
             candidate_work(id) AS (
-                SELECT id FROM prc_process_work WHERE state = 'admitted'
+                SELECT id FROM prc_process_work WHERE state = '{$workAdmitted}'
                 UNION
-                SELECT id FROM prc_process_work WHERE state = 'running'
+                SELECT id FROM prc_process_work WHERE state = '{$workRunning}'
                 UNION
-                SELECT work_id FROM prc_admission_groups WHERE state <> 'released'
+                SELECT work_id FROM prc_admission_groups WHERE state <> '{$groupReleased}'
                 UNION
                 SELECT work_id FROM prc_process_attempts WHERE finished_at IS NULL OR terminal_kind IS NULL
             ), work_facts AS (
@@ -84,44 +102,44 @@ final readonly class InvariantRepository
                 FROM candidate_work c
                 JOIN prc_process_work w ON w.id = c.id
                 JOIN required ON required.stage = w.stage
-                LEFT JOIN prc_admission_groups g ON g.work_id = w.id AND g.state <> 'released'
+                LEFT JOIN prc_admission_groups g ON g.work_id = w.id AND g.state <> '{$groupReleased}'
                 LEFT JOIN prc_process_attempts a ON a.id = g.attempt_id
             ), violations AS (
                 SELECT 'work:' || f.id AS scope_key, v.kind
                 FROM work_facts f CROSS JOIN LATERAL (VALUES
-                    ('invariant_group_membership', f.group_id IS NOT NULL AND
+                    ('{$invariantGroupMembership}', f.group_id IS NOT NULL AND
                         (f.group_hash <> f.lane_hash OR f.member_keys <> f.lane_keys OR f.bad_member)),
-                    ('invariant_dispatch_generation', f.group_id IS NOT NULL AND f.group_dispatch <> f.dispatch_generation),
-                    ('invariant_work_state', ((f.state IN ('admitted', 'running')) <> (f.group_id IS NOT NULL))
+                    ('{$invariantDispatchGeneration}', f.group_id IS NOT NULL AND f.group_dispatch <> f.dispatch_generation),
+                    ('{$invariantWorkState}', ((f.state IN ('{$workAdmitted}', '{$workRunning}')) <> (f.group_id IS NOT NULL))
                         OR (f.group_id IS NOT NULL AND f.group_state::text <> f.state::text)),
-                    ('invariant_attempt_state', f.bad_attempt OR
-                        (f.state <> 'running' AND (f.unfinished <> 0 OR f.attempt_id IS NOT NULL)) OR
-                        (f.state = 'running' AND (f.unfinished <> 1 OR f.attempt_id IS NULL
+                    ('{$invariantAttemptState}', f.bad_attempt OR
+                        (f.state <> '{$workRunning}' AND (f.unfinished <> 0 OR f.attempt_id IS NOT NULL)) OR
+                        (f.state = '{$workRunning}' AND (f.unfinished <> 1 OR f.attempt_id IS NULL
                             OR f.attempt_work IS DISTINCT FROM f.id
                             OR f.attempt_generation IS DISTINCT FROM f.generation
                             OR f.attempt_finished IS NOT NULL OR f.attempt_terminal IS NOT NULL
                             OR f.attempt_token IS DISTINCT FROM sha256(convert_to(f.owner_token::text, 'UTF8')))))
                 ) AS v(kind, violated) WHERE v.violated
                 UNION ALL
-                SELECT 'group:' || g.id, 'invariant_released_members'
+                SELECT 'group:' || g.id, '{$invariantReleasedMembers}'
                 FROM (SELECT DISTINCT admission_group_id FROM prc_process_reservations) r
                 JOIN prc_admission_groups g ON g.id = r.admission_group_id
-                WHERE g.state = 'released'
+                WHERE g.state = '{$groupReleased}'
                 UNION ALL
                 SELECT 'lane:' || l.id, v.kind
                 FROM prc_process_lanes l CROSS JOIN LATERAL (
-                    SELECT count(*) AS outstanding, count(*) FILTER (WHERE r.state = 'running') AS running
+                    SELECT count(*) AS outstanding, count(*) FILTER (WHERE r.state = '{$groupRunning}') AS running
                     FROM prc_process_reservations r WHERE r.lane_id = l.id
                 ) counts CROSS JOIN LATERAL (VALUES
-                    ('invariant_lane_outstanding', counts.outstanding > l.max_outstanding),
-                    ('invariant_lane_running', counts.running > l.max_running)
+                    ('{$invariantLaneOutstanding}', counts.outstanding > l.max_outstanding),
+                    ('{$invariantLaneRunning}', counts.running > l.max_running)
                 ) AS v(kind, violated) WHERE v.violated
             )
             SELECT scope_key, kind FROM violations v
             WHERE NOT EXISTS (
                 SELECT 1 FROM prc_process_incidents i
-                WHERE i.scope_key = v.scope_key AND i.kind = v.kind AND i.state <> 'resolved'
-                  AND (SELECT desired_mode FROM prc_control_scopes WHERE scope_key = 'system') = 'paused'
+                WHERE i.scope_key = v.scope_key AND i.kind = v.kind AND i.state <> '{$incidentResolved}'
+                  AND (SELECT desired_mode FROM prc_control_scopes WHERE scope_key = '{$scopeSystem}') = '{$controlModePaused}'
             )
             ORDER BY scope_key COLLATE "C", kind COLLATE "C" LIMIT ?
             SQL,
@@ -147,7 +165,7 @@ final readonly class InvariantRepository
         ProcessUuid $controlProjectionId,
     ): bool {
         CallerTransaction::require('Invariant incident and hold');
-        $control = LedgerRow::one("SELECT control_version FROM prc_control_scopes WHERE scope_key = 'system' FOR UPDATE")
+        $control = LedgerRow::one("SELECT control_version FROM prc_control_scopes WHERE scope_key = '".ScopeKind::System->value."' FOR UPDATE")
             ?? throw new \LogicException('Invariant hold requires the materialized system authority.');
         $change = $this->controls->setMode(
             'system', ControlMode::Paused, null, 'process_invariant:'.$violation->kind->value,
@@ -159,7 +177,7 @@ final readonly class InvariantRepository
         // Locking system first also serializes scanners across different findings. Known
         // incidents are durable progress: repeated bad rows cannot starve later batches/restarts.
         $existing = LedgerRow::one(
-            "SELECT id FROM prc_process_incidents WHERE fingerprint = decode(?, 'hex') AND state <> 'resolved'",
+            "SELECT id FROM prc_process_incidents WHERE fingerprint = decode(?, 'hex') AND state <> '".IncidentState::Resolved->value."'",
             [$violation->fingerprint()->hex],
         );
         if ($existing !== null) {

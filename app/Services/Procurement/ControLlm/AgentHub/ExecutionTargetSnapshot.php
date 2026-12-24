@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Enums\Llm\BillingMode;
 use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Llm\ExecutionVia;
 use ControLlm\Application\Schema\CanonicalJson;
@@ -43,12 +44,12 @@ final readonly class ExecutionTargetSnapshot
             ExecutionVia::AgentHubApi->value => 'api',
             default => throw new InvalidArgumentException('Цель AgentHub поддерживает только execution_via agenthub_cli или agenthub_api.'),
         };
-        $metered = $billingMode === 'metered_api';
+        $metered = $billingMode === BillingMode::MeteredApi->value;
         $capabilities = $target->effectiveCapabilities();
 
         if (($effort === null && $allowedEfforts !== [])
             || ($effort !== null && ! in_array($effort, $allowedEfforts, true))
-            || ! in_array([$remoteKind, $billingMode], [['cli', 'subscription_quota'], ['api', 'metered_api']], true)
+            || ! in_array([$remoteKind, $billingMode], [['cli', BillingMode::SubscriptionQuota->value], ['api', BillingMode::MeteredApi->value]], true)
             || ($attached && (($capabilities['supports_attachments'] ?? false) !== true
                 || ($metered && ($capabilities['normalized_files'] ?? false) !== true)))) {
             throw new InvalidArgumentException('Цель AgentHub не поддерживает этот режим, усилие или условия тарификации.');

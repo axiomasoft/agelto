@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Daemons;
 
+use App\Enums\Procurement\Process\Governance\DaemonKind;
 use Illuminate\Contracts\Config\Repository;
 
 /**
@@ -60,7 +61,7 @@ final readonly class DaemonPolicy
         }
 
         $daemons = $config->get('process.daemons');
-        self::closed($daemons, ['heartbeat_seconds', 'live_seconds', 'max_runtime_seconds', 'memory_limit_mb', 'error_backoff_min_seconds', 'error_backoff_max_seconds', 'relay', 'reconcile', 'feed', 'project'], 'process.daemons');
+        self::closed($daemons, ['heartbeat_seconds', 'live_seconds', 'max_runtime_seconds', 'memory_limit_mb', 'error_backoff_min_seconds', 'error_backoff_max_seconds', DaemonKind::Relay->value, DaemonKind::Reconcile->value, DaemonKind::Feed->value, DaemonKind::Project->value], 'process.daemons');
         $this->heartbeatSeconds = self::positive($daemons, 'heartbeat_seconds', 'process.daemons');
         $this->liveSeconds = self::positive($daemons, 'live_seconds', 'process.daemons');
         $this->maxRuntimeSeconds = self::positive($daemons, 'max_runtime_seconds', 'process.daemons');
@@ -75,7 +76,7 @@ final readonly class DaemonPolicy
             throw new \InvalidArgumentException('Invalid daemon policy: process.daemons.error_backoff_max_seconds');
         }
 
-        $relay = $daemons['relay'] ?? null;
+        $relay = $daemons[DaemonKind::Relay->value] ?? null;
         self::closed($relay, ['batch', 'claim_seconds', 'idle_min_ms', 'idle_max_ms'], 'process.daemons.relay');
         $this->relayBatch = self::positive($relay, 'batch', 'process.daemons.relay');
         $this->relayClaimSeconds = self::positive($relay, 'claim_seconds', 'process.daemons.relay');
@@ -85,12 +86,12 @@ final readonly class DaemonPolicy
             throw new \InvalidArgumentException('Invalid daemon policy: process.daemons.relay.idle_max_ms');
         }
 
-        $reconcile = $daemons['reconcile'] ?? null;
+        $reconcile = $daemons[DaemonKind::Reconcile->value] ?? null;
         self::closed($reconcile, ['tick_seconds', 'jitter_percent'], 'process.daemons.reconcile');
         $this->reconcileTickSeconds = self::positive($reconcile, 'tick_seconds', 'process.daemons.reconcile');
         $this->reconcileJitterPercent = self::jitter($reconcile, 'jitter_percent', 'process.daemons.reconcile');
 
-        $feed = $daemons['feed'] ?? null;
+        $feed = $daemons[DaemonKind::Feed->value] ?? null;
         self::closed($feed, ['tick_seconds', 'jitter_percent', 'poll_ms', 'wake_batch', 'claim_seconds'], 'process.daemons.feed');
         $this->feedTickSeconds = self::positive($feed, 'tick_seconds', 'process.daemons.feed');
         $this->feedJitterPercent = self::jitter($feed, 'jitter_percent', 'process.daemons.feed');
@@ -98,7 +99,7 @@ final readonly class DaemonPolicy
         $this->feedWakeBatch = self::positive($feed, 'wake_batch', 'process.daemons.feed');
         $this->feedClaimSeconds = self::positive($feed, 'claim_seconds', 'process.daemons.feed');
 
-        $project = $daemons['project'] ?? null;
+        $project = $daemons[DaemonKind::Project->value] ?? null;
         self::closed($project, ['tick_seconds', 'batch', 'claim_seconds'], 'process.daemons.project');
         $this->projectTickSeconds = self::positive($project, 'tick_seconds', 'process.daemons.project');
         $this->projectBatch = self::positive($project, 'batch', 'process.daemons.project');

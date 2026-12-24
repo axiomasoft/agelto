@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai\Execution;
 
+use App\Enums\Llm\BillingMode;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Domain\Enums\LlmAccountStatus;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
@@ -39,7 +41,7 @@ final readonly class AnalysisCatalogRepository
             ->whereHas('provider', static function ($query) use ($context): void {
                 $query->where('driver', $context->provider)->where('is_active', true);
             })
-            ->orderByRaw("CASE WHEN billing_mode = 'metered_api' THEN 0 ELSE 1 END")
+            ->orderByRaw("CASE WHEN billing_mode = '".BillingMode::MeteredApi->value."' THEN 0 ELSE 1 END")
             ->orderBy('id')
             ->first();
     }
@@ -103,7 +105,7 @@ final readonly class AnalysisCatalogRepository
             ->whereHas('provider', static function ($query) use ($context): void {
                 $query->where('driver', $context->provider);
             })
-            ->orderByRaw("CASE WHEN billing_mode = 'metered_api' THEN 0 ELSE 1 END")
+            ->orderByRaw("CASE WHEN billing_mode = '".BillingMode::MeteredApi->value."' THEN 0 ELSE 1 END")
             ->orderBy('id')
             ->first();
     }
@@ -119,7 +121,7 @@ final readonly class AnalysisCatalogRepository
 
         $query = LlmAccount::query()
             ->where('billing_group_id', $account->billing_group_id)
-            ->where('status', 'balance_exhausted');
+            ->where('status', LlmAccountStatus::BalanceExhausted->value);
         $query->getQuery()
             ->whereIn('status_reason', [GeminiAssetReceiptPolicy::PREPAY_402_CODE, 'balance_exhausted_guard'])
             ->whereRaw("COALESCE(billing_sync_config->'holds'->'balance_hold'->>'scope', '') <> 'single_account'");

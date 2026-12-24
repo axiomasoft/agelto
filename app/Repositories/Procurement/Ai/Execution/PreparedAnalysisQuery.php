@@ -6,6 +6,8 @@ namespace App\Repositories\Procurement\Ai\Execution;
 
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Repositories\Procurement\Ai\DocumentAnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Support\Database\PostgresBulkInserter;
@@ -132,10 +134,10 @@ final readonly class PreparedAnalysisQuery
         // Формат ключа document-analysis:<id>:<uuid>. LIKE исключает NULL до NOT IN.
         $bindings = [$versionId ?? DocumentAnalysisRequestRepository::TRIGGER_PREFIX.'%:%'];
         $filter = $versionId === null
-            ? "AND d.status <> 'deduplicated_sibling' AND d.deduplicated_by_document_id IS NULL
+            ? "AND d.status <> '".DocumentStatus::DeduplicatedSibling->value."' AND d.deduplicated_by_document_id IS NULL
                AND d.id::text NOT IN (
                    SELECT split_part(p.trigger_key, ':', 2) FROM prc_process_runs p
-                   WHERE p.discovery_outcome='collecting' AND p.cancel_requested_at IS NULL AND p.trigger_key LIKE ?
+                   WHERE p.discovery_outcome='".DiscoveryOutcome::Collecting->value."' AND p.cancel_requested_at IS NULL AND p.trigger_key LIKE ?
                )"
             : 'AND v.id=?';
         if (! $includeAnalyzed) {

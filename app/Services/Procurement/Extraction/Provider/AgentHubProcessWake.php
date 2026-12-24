@@ -10,6 +10,7 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Repositories\Procurement\Ai\Execution\AnalysisWorkRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
@@ -79,7 +80,7 @@ final readonly class AgentHubProcessWake implements AsyncOperationWake
             return true;
         }
 
-        if ($state === WorkState::Blocked->value && $work->nullableString('reason_code') === 'provider_result_unknown') {
+        if ($state === WorkState::Blocked->value && $work->nullableString('reason_code') === BlockedReason::ProviderResultUnknown->value) {
             return $this->work->wakeAsyncProviderRecovery($workId, $physicalCallId);
         }
 

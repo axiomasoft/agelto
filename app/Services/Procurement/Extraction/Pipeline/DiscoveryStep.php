@@ -18,6 +18,7 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
@@ -84,10 +85,10 @@ final readonly class DiscoveryStep
             $receipt = $this->generation->discoveryReceipt($run, $range, $ordinal, $task, $execution, $checkpoint->requiresRawPdfVision);
         } catch (AgentHubPending|DirectBatchPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
             if ($failure instanceof OperationDenied) {
-                if ($failure->getMessage() === 'context_length_exceeded') {
+                if ($failure->getMessage() === OperationDenialCode::ContextLengthExceeded->value) {
                     return $this->splitRangeOnContextOverflow($run, $progress, $checkpoint, $range, $key);
                 }
-                if ($failure->getMessage() === 'inline_pdf_memory_limit' && $range->end - $range->start > 1) {
+                if ($failure->getMessage() === OperationDenialCode::InlinePdfMemoryLimit->value && $range->end - $range->start > 1) {
                     return $this->splitRangeOnContextOverflow(
                         $run,
                         $progress,

@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Enums\Llm\AgentHubErrorCode;
+use App\Enums\Llm\BillingMode;
 use App\Enums\Llm\ExecutionVia;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Repositories\Procurement\Ai\Execution\ProviderCatalogRepository;
 use Closure;
 use ControLlm\Configuration\ControLlmOptions;
@@ -34,58 +37,58 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
 
     /** @var list<string> */
     public const array CAPACITY_WAIT_CODES = [
-        'pool_busy',
-        'concurrent_job_limit',
+        AgentHubErrorCode::PoolBusy->value,
+        AgentHubErrorCode::ConcurrentJobLimit->value,
     ];
 
     /** @var list<string> */
     public const array ROUTE_UNAVAILABLE_CODES = [
-        'route_unavailable',
-        'no_eligible_route',
-        'node_unavailable',
+        AgentHubErrorCode::RouteUnavailable->value,
+        AgentHubErrorCode::NoEligibleRoute->value,
+        AgentHubErrorCode::NodeUnavailable->value,
     ];
 
     /** @var list<string> */
     private const array TRANSIENT_SUBMIT_REJECTION_CODES = [
-        'concurrent_job_limit',
-        'rate_limit',
-        'rate_limit_exceeded',
-        'too_many_requests',
-        'quota_exhausted',
-        'pool_busy',
-        'route_unavailable',
-        'no_eligible_route',
-        'node_unavailable',
-        'provider_error',
-        'service_unavailable',
+        AgentHubErrorCode::ConcurrentJobLimit->value,
+        AgentHubErrorCode::RateLimit->value,
+        AgentHubErrorCode::RateLimitExceeded->value,
+        AgentHubErrorCode::TooManyRequests->value,
+        AgentHubErrorCode::QuotaExhausted->value,
+        AgentHubErrorCode::PoolBusy->value,
+        AgentHubErrorCode::RouteUnavailable->value,
+        AgentHubErrorCode::NoEligibleRoute->value,
+        AgentHubErrorCode::NodeUnavailable->value,
+        AgentHubErrorCode::ProviderError->value,
+        AgentHubErrorCode::ServiceUnavailable->value,
     ];
 
     /** @var list<string> */
     private const array TRANSIENT_SUBSCRIPTION_FAILURE_CODES = [
-        'timeout',
-        'gateway_timeout',
-        'print_timeout',
-        'provider_error',
-        'service_unavailable',
-        'upstream_error',
-        'upstream_unavailable',
-        'pool_busy',
-        'route_unavailable',
-        'no_eligible_route',
-        'node_unavailable',
-        'concurrent_job_limit',
-        'rate_limit',
-        'rate_limit_exceeded',
-        'too_many_requests',
-        'quota_exhausted',
+        AgentHubErrorCode::Timeout->value,
+        AgentHubErrorCode::GatewayTimeout->value,
+        AgentHubErrorCode::PrintTimeout->value,
+        AgentHubErrorCode::ProviderError->value,
+        AgentHubErrorCode::ServiceUnavailable->value,
+        AgentHubErrorCode::UpstreamError->value,
+        AgentHubErrorCode::UpstreamUnavailable->value,
+        AgentHubErrorCode::PoolBusy->value,
+        AgentHubErrorCode::RouteUnavailable->value,
+        AgentHubErrorCode::NoEligibleRoute->value,
+        AgentHubErrorCode::NodeUnavailable->value,
+        AgentHubErrorCode::ConcurrentJobLimit->value,
+        AgentHubErrorCode::RateLimit->value,
+        AgentHubErrorCode::RateLimitExceeded->value,
+        AgentHubErrorCode::TooManyRequests->value,
+        AgentHubErrorCode::QuotaExhausted->value,
     ];
 
     /** @var list<string> */
     private const array STRUCTURAL_CLIENT_REJECTION_CODES = [
-        'ingest_invalid_input',
-        'validation_failed',
-        'invalid_request',
-        'unsupported_parameter',
+        AgentHubErrorCode::IngestInvalidInput->value,
+        AgentHubErrorCode::ValidationFailed->value,
+        AgentHubErrorCode::InvalidRequest->value,
+        AgentHubErrorCode::UnsupportedParameter->value,
     ];
 
     /** @param (Closure(string): ?bool)|null $thinkingIncludedLookup */
@@ -126,10 +129,10 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
             return null;
         }
         if (in_array($normalized, self::CAPACITY_WAIT_CODES, true)) {
-            return 'capacity_wait';
+            return DeferralReason::CapacityWait->value;
         }
         if (in_array($normalized, self::ROUTE_UNAVAILABLE_CODES, true)) {
-            return 'provider_unavailable';
+            return DeferralReason::ProviderUnavailable->value;
         }
 
         return null;
@@ -218,9 +221,9 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
                 $total = bcadd($total, FinancialAmount::normalize($attempt['cost_usd']), 8);
             }
             if (bccomp($total, $cost, 8) !== 0
-                || ! in_array($mode = $receipt['billing_mode'] ?? null, ['subscription_quota', 'metered_api'], true)
-                || ($mode === 'metered_api' && $attempts === [] && ! in_array($status, ['FAILED', 'CANCELLED'], true))
-                || ($mode === 'subscription_quota' && bccomp($cost, '0', 8) !== 0)) {
+                || ! in_array($mode = $receipt['billing_mode'] ?? null, [BillingMode::SubscriptionQuota->value, BillingMode::MeteredApi->value], true)
+                || ($mode === BillingMode::MeteredApi->value && $attempts === [] && ! in_array($status, ['FAILED', 'CANCELLED'], true))
+                || ($mode === BillingMode::SubscriptionQuota->value && bccomp($cost, '0', 8) !== 0)) {
                 return $unknown;
             }
         } catch (\InvalidArgumentException) {
@@ -228,7 +231,7 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
         }
 
         $result = $value['result'] ?? null;
-        $isSubscriptionCli = $mode === 'subscription_quota'
+        $isSubscriptionCli = $mode === BillingMode::SubscriptionQuota->value
             || ($receipt['execution_via'] ?? $value['execution_via'] ?? null) === ExecutionVia::AgentHubCli->value;
         $outcome = match (true) {
             $status === 'COMPLETED' && is_string($result)
@@ -317,14 +320,27 @@ final readonly class AgentHubReceiptPolicy implements AsyncReceiptPolicy, Header
 
         if ($signal !== null) {
             $hubCode = strtolower(trim($signal));
-            $mapped = match ($hubCode) {
-                'quota_budget_exceeded' => ProviderErrorCode::BillingHardLimitReached,
-                'quota_exhausted', 'rate_limit', 'rate_limit_exceeded', 'too_many_requests', 'concurrent_job_limit' => ProviderErrorCode::RateLimitExceeded,
-                'auth_required', 'invalid_token', 'unauthorized', 'invalid_api_key' => ProviderErrorCode::AuthExpired,
-                'pool_busy', 'route_unavailable', 'no_eligible_route', 'node_unavailable',
-                'provider_error', 'service_unavailable', 'upstream_error', 'upstream_unavailable' => ProviderErrorCode::ServiceUnavailable,
-                'timeout', 'gateway_timeout', 'print_timeout' => ProviderErrorCode::Timeout,
-                'context_length_exceeded' => ProviderErrorCode::ContextLengthExceeded,
+            $mapped = match (AgentHubErrorCode::tryFrom($hubCode)) {
+                AgentHubErrorCode::QuotaBudgetExceeded => ProviderErrorCode::BillingHardLimitReached,
+                AgentHubErrorCode::QuotaExhausted,
+                AgentHubErrorCode::RateLimit,
+                AgentHubErrorCode::RateLimitExceeded,
+                AgentHubErrorCode::TooManyRequests,
+                AgentHubErrorCode::ConcurrentJobLimit => ProviderErrorCode::RateLimitExceeded,
+                AgentHubErrorCode::AuthRequired,
+                AgentHubErrorCode::InvalidToken,
+                AgentHubErrorCode::Unauthorized,
+                AgentHubErrorCode::InvalidApiKey => ProviderErrorCode::AuthExpired,
+                AgentHubErrorCode::PoolBusy,
+                AgentHubErrorCode::RouteUnavailable,
+                AgentHubErrorCode::NoEligibleRoute,
+                AgentHubErrorCode::NodeUnavailable,
+                AgentHubErrorCode::ProviderError,
+                AgentHubErrorCode::ServiceUnavailable,
+                AgentHubErrorCode::UpstreamError,
+                AgentHubErrorCode::UpstreamUnavailable => ProviderErrorCode::ServiceUnavailable,
+                AgentHubErrorCode::Timeout, AgentHubErrorCode::GatewayTimeout, AgentHubErrorCode::PrintTimeout => ProviderErrorCode::Timeout,
+                AgentHubErrorCode::ContextLengthExceeded => ProviderErrorCode::ContextLengthExceeded,
                 default => $resolved,
             };
 

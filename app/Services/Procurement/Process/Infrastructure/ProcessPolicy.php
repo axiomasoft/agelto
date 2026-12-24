@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Infrastructure;
 
-use App\Dto\Procurement\Process\Authority\CohortKey;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Authority\LanePolicy;
 use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Enums\Procurement\Process\Core\LaneKey;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\ScopeKind;
 use Illuminate\Contracts\Config\Repository;
@@ -22,36 +23,24 @@ final readonly class ProcessPolicy
 {
     /** @var array<string, list<string>> stage → required lane keys, parent перед child */
     private const array REQUIRED_LANES = [
-        'listing' => ['acquisition', 'acquisition.listing'],
-        'detail' => ['acquisition', 'acquisition.detail'],
-        'status_refresh' => ['acquisition', 'acquisition.status_refresh'],
-        'download' => ['download'],
-        'prepare' => ['prepare'],
-        'screening' => ['analysis', 'analysis.screening'],
-        'extraction' => ['analysis', 'analysis.extraction'],
-        'publication' => ['publication'],
-    ];
-
-    /** @var array<string, ScopeKind> stage → purpose root его control scope */
-    private const array STAGE_PURPOSES = [
-        'listing' => ScopeKind::Acquisition,
-        'detail' => ScopeKind::Acquisition,
-        'status_refresh' => ScopeKind::Acquisition,
-        'download' => ScopeKind::Documents,
-        'prepare' => ScopeKind::Documents,
-        'screening' => ScopeKind::Documents,
-        'extraction' => ScopeKind::Documents,
-        'publication' => ScopeKind::Documents,
+        StageCode::Listing->value => [LaneKey::Acquisition->value, LaneKey::AcquisitionListing->value],
+        StageCode::Detail->value => [LaneKey::Acquisition->value, LaneKey::AcquisitionDetail->value],
+        StageCode::StatusRefresh->value => [LaneKey::Acquisition->value, LaneKey::AcquisitionStatusRefresh->value],
+        StageCode::Download->value => [LaneKey::Download->value],
+        StageCode::Prepare->value => [LaneKey::Prepare->value],
+        StageCode::Screening->value => [LaneKey::Analysis->value, LaneKey::AnalysisScreening->value],
+        StageCode::Extraction->value => [LaneKey::Analysis->value, LaneKey::AnalysisExtraction->value],
+        StageCode::Publication->value => [LaneKey::Publication->value],
     ];
 
     /** @var array<string, bool> stages с anti-monopoly лимитом активных окон на document_version_id */
     private const array PER_DOCUMENT_WINDOW_LIMITED = [
-        'extraction' => true,
+        StageCode::Extraction->value => true,
     ];
 
     /** @var array<string, list<string>> parent lane → priority-ordered stage values inside admission */
     private const array PRIORITY_STAGES_BY_PARENT = [
-        'analysis' => ['extraction'],
+        LaneKey::Analysis->value => [StageCode::Extraction->value],
     ];
 
     public int $policyVersion;
@@ -183,26 +172,13 @@ final readonly class ProcessPolicy
      */
     public function workScopes(StageCode $stage, string $cohort): array
     {
-        $purpose = self::STAGE_PURPOSES[$stage->value]->value;
-        $platform = CohortKey::platformCode($cohort);
-        $cohortScope = $platform === null
-            ? new ScopeDefinition(ScopeKind::Cohort, $purpose.':cohort:'.CohortKey::MANUAL, $purpose)
-            : new ScopeDefinition(ScopeKind::Platform, $purpose.':platform:'.$platform, $purpose);
-
-        return [...$this->stageScopes($stage), $cohortScope];
+        return [...$this->stageScopes($stage), ControlScopeKey::cohort($stage, $cohort)->definition()];
     }
 
     /** Извлекает cohort key из scope_key, если это cohort или platform scope. */
     public function cohortFromScopeKey(string $scopeKey): ?string
     {
-        if (preg_match('/^(acquisition|documents):cohort:manual$/', $scopeKey) === 1) {
-            return CohortKey::MANUAL;
-        }
-        if (preg_match('/^(acquisition|documents):platform:(.+)$/', $scopeKey, $matches) === 1) {
-            return 'platform:'.$matches[2];
-        }
-
-        return null;
+        return ControlScopeKey::cohortFrom($scopeKey);
     }
 
     /** @return list<LanePolicy> parent перед child, стабильный порядок ключей */
@@ -250,12 +226,10 @@ final readonly class ProcessPolicy
      */
     public function stageScopes(StageCode $stage): array
     {
-        $purpose = self::STAGE_PURPOSES[$stage->value];
-
         return [
-            new ScopeDefinition(ScopeKind::System, ScopeKind::System->value, null),
-            new ScopeDefinition($purpose, $purpose->value, ScopeKind::System->value),
-            new ScopeDefinition(ScopeKind::Stage, $purpose->value.':stage:'.$stage->value, $purpose->value),
+            ControlScopeKey::root(ScopeKind::System)->definition(),
+            ControlScopeKey::root(ControlScopeKey::purpose($stage))->definition(),
+            ControlScopeKey::stage($stage)->definition(),
         ];
     }
 

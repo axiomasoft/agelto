@@ -9,6 +9,7 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
+use App\Dto\Procurement\Process\Authority\CohortKey;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Execution\WorkIdentity;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
@@ -17,6 +18,7 @@ use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Core\AccountingRole;
@@ -143,7 +145,7 @@ final class AnalysisFeeder implements ReconcileCategory
 
             return false;
         } catch (OperationDenied $denied) {
-            if ($denied->getMessage() === 'llm_all_routes_exhausted') {
+            if ($denied->getMessage() === OperationDenialCode::LlmAllRoutesExhausted->value) {
                 $this->backoff->exhausted($denied);
             } else {
                 ProcessLog::deliveryWarning('analysis_feeder_skipped', [
@@ -216,7 +218,7 @@ final class AnalysisFeeder implements ReconcileCategory
             // or recording fabricated metrics. Actual routing still uses the prepared document.
             $this->selector->selectForLocalInput(new LocalAnalysisInput(RepresentationKind::Text, 1, 0, '{}'));
         } catch (OperationDenied $denied) {
-            if ($denied->getMessage() === 'llm_all_routes_exhausted') {
+            if ($denied->getMessage() === OperationDenialCode::LlmAllRoutesExhausted->value) {
                 $this->backoff->exhausted($denied);
             }
 
@@ -390,7 +392,7 @@ final class AnalysisFeeder implements ReconcileCategory
             input: $input,
             inputRevision: $run->expectedAnalysisGeneration,
             intentId: $intentId,
-            cohortKey: $candidate->procurementId === null || $platformCode === null ? 'manual' : 'platform:'.$platformCode,
+            cohortKey: $candidate->procurementId === null || $platformCode === null ? CohortKey::MANUAL : CohortKey::platform($platformCode),
             platformId: $candidate->platformId,
             originRunId: $processRunId,
             priority: $candidate->priority,

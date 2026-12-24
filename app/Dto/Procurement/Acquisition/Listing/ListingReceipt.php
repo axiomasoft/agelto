@@ -7,6 +7,7 @@ namespace App\Dto\Procurement\Acquisition\Listing;
 use App\Dto\Procurement\Acquisition\Fetch\ProcurementSummary;
 use App\Dto\Procurement\Platform\Identity\CollectionGuard;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Enums\Procurement\Crawler\ListingProofOutcome;
 
 /** Indexed by crawl block: bounded page membership, never embedded in work checkpoint JSON. */
 final readonly class ListingReceipt
@@ -20,8 +21,8 @@ final readonly class ListingReceipt
     {
         CollectionGuard::check($observations, ContentHash::class, 1000);
         CollectionGuard::check($details, ListingDetailReference::class, 1000);
-        if (! in_array($outcome, ['page', 'pass', 'split', 'observed', 'complete', 'incomplete'], true)
-            || (($outcome === 'incomplete') !== ($reason !== null))
+        if (! in_array($outcome, [ListingProofOutcome::Page->value, ListingProofOutcome::Pass->value, ListingProofOutcome::Split->value, ListingProofOutcome::Observed->value, ListingProofOutcome::Complete->value, ListingProofOutcome::Incomplete->value], true)
+            || (($outcome === ListingProofOutcome::Incomplete->value) !== ($reason !== null))
             || ($rulesHash !== null && preg_match('/^[0-9a-f]{64}$/D', $rulesHash) !== 1)) {
             throw new \InvalidArgumentException('Invalid listing receipt.');
         }

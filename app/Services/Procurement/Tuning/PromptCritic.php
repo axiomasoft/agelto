@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Tuning;
 
 use App\Dto\Procurement\Ai\Tuning\PromptSuggestionResponse;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\CoreLlmPurpose;
 use App\Enums\Procurement\Ai\CorePromptStep;
@@ -68,7 +69,7 @@ final readonly class PromptCritic
         ));
 
         if ($target instanceof AllTargetsExhausted) {
-            throw new OperationDenied('llm_all_routes_exhausted');
+            throw new OperationDenied(OperationDenialCode::LlmAllRoutesExhausted->value);
         }
 
         $criticPrompt = $this->promptComposer->compose(CorePromptStep::PromptCritic);

@@ -6,6 +6,7 @@ namespace App\Dto\Procurement\Ai\Execution;
 
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
+use App\Enums\Procurement\Network\RequestProfileCode;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Services\Procurement\Network\UrlPolicy;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
@@ -29,7 +30,7 @@ final readonly class AnalysisProviderConnection
 
     public static function requestProfile(int $lowSpeedSeconds = 180, int $timeoutSeconds = 240): RequestProfile
     {
-        return new RequestProfile('provider.analysis', 5, $lowSpeedSeconds, $timeoutSeconds, 8_000_000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+        return new RequestProfile(RequestProfileCode::ProviderAnalysis->value, 5, $lowSpeedSeconds, $timeoutSeconds, 8_000_000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
     }
 
     /** @return array<string, mixed> */

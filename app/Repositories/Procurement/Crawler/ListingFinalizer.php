@@ -21,9 +21,16 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\ProcurementSnapshotData;
+use App\Enums\Procurement\Crawler\ListingProofOutcome;
 use App\Enums\Procurement\Platform\TerminalProof;
+use App\Enums\Procurement\Process\Core\AccountingRole;
+use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Enums\Procurement\Process\Outcomes\AttemptTerminalKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabled;
 use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailable;
@@ -31,6 +38,7 @@ use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use App\Services\Procurement\Acquisition\Detail\HeadSnapshot;
 use App\Services\Procurement\Acquisition\Detail\IdentityResolver;
 use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
@@ -104,14 +112,18 @@ final class ListingFinalizer implements StagePublicationRepository
     private function isBlockUninterrupted(ListingInput $input, ListingTask $task): bool
     {
         // Recovery clears the work reason, but the transition keeps the hold for that attempt.
+        $workBlocked = WorkState::Blocked->value;
+        $workRunning = WorkState::Running->value;
+        $attemptBlocked = AttemptTerminalKind::Blocked->value;
+        $attemptInterrupted = AttemptTerminalKind::Interrupted->value;
         $uninterrupted = LedgerRow::one("SELECT NOT EXISTS (
             SELECT 1 FROM prc_process_attempts a JOIN prc_process_work w ON w.id=a.work_id
             WHERE w.crawl_block_id=? AND (
-                a.terminal_kind='interrupted' OR a.fault_signature IS NOT NULL
-                OR (a.terminal_kind='blocked' AND EXISTS (
+                a.terminal_kind='{$attemptInterrupted}' OR a.fault_signature IS NOT NULL
+                OR (a.terminal_kind='{$attemptBlocked}' AND EXISTS (
                     SELECT 1 FROM prc_process_transitions t
                     WHERE t.work_id=a.work_id AND t.generation=a.generation
-                      AND t.previous_state='running' AND t.new_state='blocked' AND t.reason_code=?
+                      AND t.previous_state='{$workRunning}' AND t.new_state='{$workBlocked}' AND t.reason_code=?
                 ))
             )
         ) AS uninterrupted", [$input->crawlBlockId->value, BlockedReason::HandlerHold->value])?->bool('uninterrupted') ?? false;
@@ -182,14 +194,14 @@ final class ListingFinalizer implements StagePublicationRepository
     {
         $task = $result->task;
         $newHash = $result->activeRulesHash;
-        $outcome = 'page';
+        $outcome = ListingProofOutcome::Page->value;
         $reason = null;
         $next = [];
         // Only the first page of a new window has no prior rule version to compare.
         $unbound = $task->rulesHash === null && $task->pass === 1 && $task->page === 1 && $task->ruleEpoch === 0;
         if (! $unbound && $newHash !== $task->rulesHash) {
             if ($task->ruleEpoch >= 3) {
-                return ['outcome' => 'incomplete', 'reason' => 'unstable_source', 'next' => []];
+                return ['outcome' => ListingProofOutcome::Incomplete->value, 'reason' => 'unstable_source', 'next' => []];
             }
             $nextEpoch = $task->ruleEpoch + 1;
             $next[] = [
@@ -197,15 +209,15 @@ final class ListingFinalizer implements StagePublicationRepository
                 $task->withRuleEpoch($nextEpoch, $newHash),
             ];
 
-            return ['outcome' => 'pass', 'reason' => null, 'next' => $next];
+            return ['outcome' => ListingProofOutcome::Pass->value, 'reason' => null, 'next' => $next];
         }
         if ($result->split !== null) {
             $count = $this->store->allocatedPartitions($input->crawlBlockId);
             if ($result->split->children === [] || $count + count($result->split->children) > $task->maxPartitions) {
-                $outcome = 'incomplete';
+                $outcome = ListingProofOutcome::Incomplete->value;
                 $reason = 'listing_cap_unresolved';
             } else {
-                $outcome = 'split';
+                $outcome = ListingProofOutcome::Split->value;
                 foreach ($result->split->children as $cursor) {
                     $id = ListingStoreRepository::id($crawlRun->value.':'.$cursor->payloadHash->hex);
                     $next[] = [$id, $task->child($cursor, $id)];
@@ -213,7 +225,7 @@ final class ListingFinalizer implements StagePublicationRepository
             }
         } elseif ($result->page->terminalProof === TerminalProof::None) {
             if ($task->page >= 12) {
-                $outcome = 'incomplete';
+                $outcome = ListingProofOutcome::Incomplete->value;
                 $reason = 'listing_cap_unresolved';
             } else {
                 $cursor = $result->page->nextCursor ?? throw new \LogicException('Missing next cursor.');
@@ -225,17 +237,17 @@ final class ListingFinalizer implements StagePublicationRepository
                 $next[] = [ListingStoreRepository::id($task->rootBlockId->value.$epochSuffix.':'.$nextTask->pass.':'.$nextTask->page), $nextTask];
             }
         } else {
-            $digest = $this->store->fullDigest($task, ListingReceipt::page($result->page, 'pass', rulesHash: $newHash));
+            $digest = $this->store->fullDigest($task, ListingReceipt::page($result->page, ListingProofOutcome::Pass->value, rulesHash: $newHash));
             $closed = LedgerRow::one('SELECT clock_timestamp() >= ?::timestamptz AS closed', [$task->closesAt])?->bool('closed') ?? false;
             if (! $result->page->canVerifyCoverage || ! $closed) {
-                $outcome = 'observed';
+                $outcome = ListingProofOutcome::Observed->value;
             } elseif ($uninterrupted && $task->previousPass?->hex === $digest->hex) {
-                $outcome = 'complete';
+                $outcome = ListingProofOutcome::Complete->value;
             } elseif ($task->pass === 3) {
-                $outcome = 'incomplete';
+                $outcome = ListingProofOutcome::Incomplete->value;
                 $reason = 'unstable_source';
             } else {
-                $outcome = 'pass';
+                $outcome = ListingProofOutcome::Pass->value;
                 // Resumed offset passes are best-observed, never the first half of stability proof.
                 $comparison = $uninterrupted ? $digest : ContentHash::of('interrupted:'.$task->rootBlockId->value.':'.$task->pass);
                 $nextTask = $task->next($task->rootCursor, true, $comparison, $newHash);
@@ -261,20 +273,27 @@ final class ListingFinalizer implements StagePublicationRepository
         $key = ContentHash::of(json_encode([$procurementId, $summary->sourceRevision, $summary->fingerprint->hex,
             $semantic->hex, $input->accessPolicyHash->hex], JSON_THROW_ON_ERROR));
         $id = ListingStoreRepository::id('detail:'.$key->hex);
+        $intentActive = IntentState::Active->value;
+        $intentPending = IntentState::Pending->value;
+        $subjectProcurements = SubjectKind::Procurement->value;
+        $stageDetail = StageCode::Detail->value;
         DB::insert("INSERT INTO prc_operation_intents
             (id,intent_key,stage,subject_kind,subject_id,semantic_policy_hash,access_policy_hash,expected_head_generation,state,requested_at)
-            VALUES (?,decode(?,'hex'),'detail','prc_procurements',?,decode(?,'hex'),decode(?,'hex'),?,
-            CASE WHEN EXISTS(SELECT 1 FROM prc_operation_intents WHERE stage='detail' AND subject_kind='prc_procurements'
-                AND subject_id=? AND state='active') THEN 'pending' ELSE 'active' END,clock_timestamp())
+            VALUES (?,decode(?,'hex'),'{$stageDetail}','{$subjectProcurements}',?,decode(?,'hex'),decode(?,'hex'),?,
+            CASE WHEN EXISTS(SELECT 1 FROM prc_operation_intents WHERE stage='{$stageDetail}' AND subject_kind='{$subjectProcurements}'
+                AND subject_id=? AND state='{$intentActive}') THEN '{$intentPending}' ELSE '{$intentActive}' END,clock_timestamp())
             ON CONFLICT (intent_key) DO NOTHING", [$id->value, $key->hex, (string) $procurementId, $semantic->hex,
             $input->accessPolicyHash->hex, $head, (string) $procurementId]);
         $row = LedgerRow::one("SELECT id, expected_head_generation, state FROM prc_operation_intents WHERE intent_key=decode(?,'hex')", [$key->hex])
             ?? throw new \LogicException('Missing detail intent.');
-        if ($row->string('state') === 'terminal'
+        if ($row->string('state') === IntentState::Terminal->value
             && $summary->updatedAtDayPrecision
             && $summary->updatedBefore !== null
             && $observedAt < $summary->updatedBefore) {
             $cooldown = $this->refreshPolicy->sameDayDetailSeconds;
+            $intentTerminal = IntentState::Terminal->value;
+            $workSucceeded = WorkState::Succeeded->value;
+            $workStateOpenIntents = WorkStateSql::OPEN_INTENTS;
             DB::update(
                 "UPDATE prc_operation_intents
                  SET next_due_at = LEAST(
@@ -283,19 +302,19 @@ final class ListingFinalizer implements StagePublicationRepository
                          (SELECT MAX(w.updated_at)
                           FROM prc_operation_intents di
                           JOIN prc_process_work w ON w.intent_id = di.id
-                          WHERE di.subject_kind = 'prc_procurements'
+                          WHERE di.subject_kind = '{$subjectProcurements}'
                             AND di.subject_id = prc_operation_intents.subject_id
-                            AND di.stage = 'detail'
-                            AND w.state = 'succeeded'),
+                            AND di.stage = '{$stageDetail}'
+                            AND w.state = '{$workSucceeded}'),
                          requested_at
                      ) + make_interval(secs => ?::integer)
                  )
                  WHERE id = ?
-                   AND state = 'terminal'
+                   AND state = '{$intentTerminal}'
                    AND NOT EXISTS (
                        SELECT 1 FROM prc_operation_intents a
-                       WHERE a.subject_kind = 'prc_procurements' AND a.subject_id = ?
-                         AND a.stage = 'detail' AND a.state IN ('active', 'pending')
+                       WHERE a.subject_kind = '{$subjectProcurements}' AND a.subject_id = ?
+                         AND a.stage = '{$stageDetail}' AND a.state IN ({$workStateOpenIntents})
                    )",
                 [$cooldown, $cooldown, $row->string('id'), (string) $procurementId],
             );
@@ -356,19 +375,23 @@ final class ListingFinalizer implements StagePublicationRepository
             ORDER BY r.id FOR UPDATE OF r', [$workId->value->value]);
         foreach ($runs as $run) {
             // Required listing graph can span shared runs. Every unfinished registered page retains discovery.
+            $accountingRoleRequired = AccountingRole::Required->value;
+            $proofObserved = ListingProofOutcome::Observed->value;
+            $proofIncomplete = ListingProofOutcome::Incomplete->value;
+            $workStateTerminal = WorkStateSql::TERMINAL;
             $counts = LedgerRow::one("SELECT count(*) FILTER (WHERE b.terminal_proof IS NULL AND EXISTS (
                     SELECT 1 FROM prc_process_work lw WHERE lw.crawl_block_id = b.id
-                        AND lw.state NOT IN ('succeeded', 'failed_item', 'cancelled', 'superseded')
+                        AND lw.state NOT IN ({$workStateTerminal})
                 )) AS pending,
-                count(*) FILTER (WHERE b.terminal_proof IS NULL OR b.terminal_proof->>'outcome' IN ('incomplete','observed')) AS debt
+                count(*) FILTER (WHERE b.terminal_proof IS NULL OR b.terminal_proof->>'outcome' IN ('{$proofIncomplete}','{$proofObserved}')) AS debt
                 FROM prc_crawl_blocks b WHERE b.crawl_run_id IN (
                     SELECT DISTINCT cb.crawl_run_id FROM prc_process_run_work rw JOIN prc_process_work w ON w.id=rw.work_id
-                    JOIN prc_crawl_blocks cb ON cb.id=w.crawl_block_id WHERE rw.run_id=? AND rw.accounting_role='required')", [$run->string('id')]);
+                    JOIN prc_crawl_blocks cb ON cb.id=w.crawl_block_id WHERE rw.run_id=? AND rw.accounting_role='{$accountingRoleRequired}')", [$run->string('id')]);
             if ($counts === null || $counts->int('pending') > 0) {
                 continue;
             }
-            $outcome = $counts->int('debt') > 0 ? 'incomplete' : 'complete';
-            $reason = $outcome === 'incomplete' ? 'listing_coverage_debt' : null;
+            $outcome = $counts->int('debt') > 0 ? DiscoveryOutcome::Incomplete->value : DiscoveryOutcome::Complete->value;
+            $reason = $outcome === DiscoveryOutcome::Incomplete->value ? 'listing_coverage_debt' : null;
             DB::update('UPDATE prc_process_runs SET discovery_outcome=?, discovery_reason_code=?, discovery_closed_at=clock_timestamp(),
                 transition_seq=transition_seq+1 WHERE id=?', [$outcome, $reason, $run->string('id')]);
             $this->transitions->recordRun(new TransitionData(
@@ -376,7 +399,7 @@ final class ListingFinalizer implements StagePublicationRepository
                 projectionMessageId: ListingStoreRepository::id($projectionId->value.':'.$run->string('id')),
                 entityId: new ProcessUuid($run->string('id')),
                 entitySeq: $run->int('transition_seq') + 1,
-                previousState: 'collecting',
+                previousState: DiscoveryOutcome::Collecting->value,
                 newState: $outcome,
                 reasonCode: $reason,
                 actor: ActorKind::Worker,

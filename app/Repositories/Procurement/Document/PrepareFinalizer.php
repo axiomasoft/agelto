@@ -23,10 +23,12 @@ use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Document\CoverageUnit;
+use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Document\DocumentHeadChanged;
@@ -135,7 +137,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
             throw new \InvalidArgumentException('Preparation result source/recipe mismatch.');
         }
         $owner = $result->text->reservation;
-        if ($owner->workId === null || LedgerRow::one("SELECT id FROM prc_process_work WHERE id=? AND document_version_id=? AND generation=? AND owner_token=? AND state='running'",
+        if ($owner->workId === null || LedgerRow::one("SELECT id FROM prc_process_work WHERE id=? AND document_version_id=? AND generation=? AND owner_token=? AND state='".WorkState::Running->value."'",
             [$owner->workId->value, $input->documentVersionId, $owner->generation, $owner->ownerToken->value]) === null) {
             throw new \LogicException('Preparation artifact owner mismatch.');
         }
@@ -290,7 +292,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
 
     private function markPrepared(int $documentId): void
     {
-        DB::update("UPDATE prc_documents SET status='prepared', unprocessable_reason=NULL, last_error=NULL, updated_at=clock_timestamp() WHERE id=?", [$documentId]);
+        DB::update("UPDATE prc_documents SET status='".DocumentStatus::Prepared->value."', unprocessable_reason=NULL, last_error=NULL, updated_at=clock_timestamp() WHERE id=?", [$documentId]);
     }
 
     public function afterSuccessors(WorkInput $input, WorkId $workId, ProcessUuid $eventId, ProcessUuid $projectionId): void {}
@@ -348,7 +350,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
             ));
         }
 
-        DB::update("UPDATE prc_documents SET status='expanded', unprocessable_reason=NULL, last_error=NULL, updated_at=clock_timestamp() WHERE id=?", [$result->head->documentId]);
+        DB::update("UPDATE prc_documents SET status='".DocumentStatus::Expanded->value."', unprocessable_reason=NULL, last_error=NULL, updated_at=clock_timestamp() WHERE id=?", [$result->head->documentId]);
 
         $this->scheduleChildrenPrepareLocked(
             parentDocumentId: $result->head->documentId,
@@ -489,7 +491,7 @@ final readonly class PrepareFinalizer implements StagePublicationPreparation, St
         }
 
         DB::update(
-            "UPDATE prc_documents SET status='unprocessable', unprocessable_reason=?, last_error=?, updated_at=clock_timestamp() WHERE id=?",
+            "UPDATE prc_documents SET status='".DocumentStatus::Unprocessable->value."', unprocessable_reason=?, last_error=?, updated_at=clock_timestamp() WHERE id=?",
             [$result->reason->value, "unprocessable:{$result->reason->value}: {$result->detail}", $result->head->documentId],
         );
 

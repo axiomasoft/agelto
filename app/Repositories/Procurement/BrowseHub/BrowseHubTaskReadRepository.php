@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\BrowseHub;
 
+use App\Enums\Procurement\BrowseHub\TaskKind;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use BrowseHub\Database\SchemaTables;
+use BrowseHub\Domain\Enums\TaskStatus;
 use Illuminate\Support\Facades\DB;
 
 final readonly class BrowseHubTaskReadRepository
@@ -67,6 +69,8 @@ final readonly class BrowseHubTaskReadRepository
     {
         $tasksTable = SchemaTables::table('tasks');
 
+        $taskStatusActive = TaskStatusSql::ACTIVE;
+
         return LedgerRow::one(
             "SELECT t.id, l.task_kind, t.status, t.target_url AS source_url, t.attempts,
                     COALESCE(l.uploaded_blob_id::text, t.artifact_ref) AS uploaded_blob_id,
@@ -74,7 +78,7 @@ final readonly class BrowseHubTaskReadRepository
                     t.context_payload::text AS context_payload
              FROM {$tasksTable} t
              JOIN prc_browsehub_task_links l ON l.task_id = t.id
-             WHERE l.work_id = ? AND l.is_active AND t.status IN ('pending', 'leased', 'uploaded')
+             WHERE l.work_id = ? AND l.is_active AND t.status IN ({$taskStatusActive})
              ORDER BY t.created_at DESC, t.id DESC
              LIMIT 1",
             [$workId],
@@ -84,6 +88,10 @@ final readonly class BrowseHubTaskReadRepository
     public function latestTaskForWork(string $workId): ?LedgerRow
     {
         $tasksTable = SchemaTables::table('tasks');
+
+        $taskFailed = TaskStatus::Failed->value;
+        $taskKindDocument = TaskKind::Document->value;
+        $taskStatusActive = TaskStatusSql::ACTIVE;
 
         return LedgerRow::one(
             "SELECT t.id, t.status, t.route_pool_key AS route_profile_key,
@@ -97,8 +105,8 @@ final readonly class BrowseHubTaskReadRepository
                     t.error_code
              FROM {$tasksTable} t
              JOIN prc_browsehub_task_links l ON l.task_id = t.id
-             WHERE l.work_id = ? AND l.task_kind = 'document' AND (l.is_active OR t.status = 'failed')
-             ORDER BY CASE WHEN t.status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
+             WHERE l.work_id = ? AND l.task_kind = '{$taskKindDocument}' AND (l.is_active OR t.status = '{$taskFailed}')
+             ORDER BY CASE WHEN t.status IN ({$taskStatusActive}) THEN 0 ELSE 1 END ASC,
                       t.created_at DESC,
                       t.id DESC
              LIMIT 1",
@@ -115,8 +123,8 @@ final readonly class BrowseHubTaskReadRepository
                 ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
                 ->where('t.id', $taskId)
                 ->where('l.work_id', $workId)
-                ->where('l.task_kind', 'document')
-                ->whereRaw("(l.is_active OR t.status IN ('failed', 'consumed'))")
+                ->where('l.task_kind', TaskKind::Document->value)
+                ->whereRaw("(l.is_active OR t.status IN ('".TaskStatus::Failed->value."', '".TaskStatus::Consumed->value."'))")
                 ->value('t.status');
             if (is_string($status) && $status !== '') {
                 return $status;
@@ -127,8 +135,8 @@ final readonly class BrowseHubTaskReadRepository
             ->join('prc_browsehub_task_links as l', 'l.task_id', '=', 't.id')
             ->where('l.work_id', $workId)
             ->where('l.is_active', true)
-            ->where('l.task_kind', 'document')
-            ->whereIn('t.status', ['pending', 'leased', 'uploaded'])
+            ->where('l.task_kind', TaskKind::Document->value)
+            ->whereIn('t.status', [TaskStatus::Pending->value, TaskStatus::Leased->value, TaskStatus::Uploaded->value])
             ->value('t.status');
 
         return is_string($activeStatus) && $activeStatus !== '' ? $activeStatus : null;
@@ -136,7 +144,7 @@ final readonly class BrowseHubTaskReadRepository
 
     public function latestListingTaskForWork(
         string $workId,
-        string $taskKind = 'listing_csv',
+        string $taskKind = TaskKind::ListingCsv->value,
         ?string $sourceUrl = null,
         ?string $readingKey = null,
     ): ?LedgerRow {
@@ -150,15 +158,21 @@ final readonly class BrowseHubTaskReadRepository
                     encode(t.artifact_sha256, 'hex') AS uploaded_sha256_hex,
                     t.error_code, t.error_detail, t.context_payload::text AS context_payload
              FROM {$tasksTable} t
-             JOIN prc_browsehub_task_links l ON l.task_id = t.id AND (l.is_active OR t.status = 'failed')";
+             JOIN prc_browsehub_task_links l ON l.task_id = t.id AND (l.is_active OR t.status = '".TaskStatus::Failed->value."')";
 
         if ($readingKey !== null) {
+            $taskUploaded = TaskStatus::Uploaded->value;
+            $taskLeased = TaskStatus::Leased->value;
+            $taskPending = TaskStatus::Pending->value;
+            $taskFailed = TaskStatus::Failed->value;
+            $taskStatusActive = TaskStatusSql::ACTIVE;
+            $taskStatusObsoleteErrors = TaskStatusSql::OBSOLETE_ERRORS;
             $byKey = LedgerRow::one(
                 $selectColumns."
                  WHERE l.work_id = ? AND l.task_kind = ? AND t.context_payload->>'reading_key' = ?
-                   AND t.status IN ('pending', 'leased', 'uploaded', 'failed')
-                   AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')
-                 ORDER BY CASE WHEN t.status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
+                   AND t.status IN ('{$taskPending}', '{$taskLeased}', '{$taskUploaded}', '{$taskFailed}')
+                   AND COALESCE(t.error_code, '') NOT IN ({$taskStatusObsoleteErrors})
+                 ORDER BY CASE WHEN t.status IN ({$taskStatusActive}) THEN 0 ELSE 1 END ASC,
                           t.created_at DESC,
                           t.id DESC
                  LIMIT 1",
@@ -170,13 +184,20 @@ final readonly class BrowseHubTaskReadRepository
         }
 
         if ($sourceUrl !== null) {
+            $taskUploaded = TaskStatus::Uploaded->value;
+            $taskLeased = TaskStatus::Leased->value;
+            $taskPending = TaskStatus::Pending->value;
+            $taskFailed = TaskStatus::Failed->value;
+            $taskStatusActive = TaskStatusSql::ACTIVE;
+            $taskStatusObsoleteErrors = TaskStatusSql::OBSOLETE_ERRORS;
+
             return LedgerRow::one(
                 $selectColumns."
                  WHERE l.work_id = ? AND l.task_kind = ? AND t.target_url = ?
                    AND (?::text IS NULL OR t.context_payload->>'reading_key' IS NULL)
-                   AND t.status IN ('pending', 'leased', 'uploaded', 'failed')
-                   AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')
-                 ORDER BY CASE WHEN t.status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
+                   AND t.status IN ('{$taskPending}', '{$taskLeased}', '{$taskUploaded}', '{$taskFailed}')
+                   AND COALESCE(t.error_code, '') NOT IN ({$taskStatusObsoleteErrors})
+                 ORDER BY CASE WHEN t.status IN ({$taskStatusActive}) THEN 0 ELSE 1 END ASC,
                           t.created_at DESC,
                           t.id DESC
                  LIMIT 1",
@@ -184,12 +205,15 @@ final readonly class BrowseHubTaskReadRepository
             );
         }
 
+        $taskStatusActive = TaskStatusSql::ACTIVE;
+        $taskStatusObsoleteErrors = TaskStatusSql::OBSOLETE_ERRORS;
+
         return LedgerRow::one(
             $selectColumns."
              WHERE l.work_id = ? AND l.task_kind = ?
                AND (?::text IS NULL OR t.context_payload->>'reading_key' IS NULL)
-               AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')
-             ORDER BY CASE WHEN t.status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
+               AND COALESCE(t.error_code, '') NOT IN ({$taskStatusObsoleteErrors})
+             ORDER BY CASE WHEN t.status IN ({$taskStatusActive}) THEN 0 ELSE 1 END ASC,
                       t.created_at DESC,
                       t.id DESC
              LIMIT 1",
@@ -199,7 +223,7 @@ final readonly class BrowseHubTaskReadRepository
 
     public function countFailedListingTasksForWork(
         string $workId,
-        string $taskKind = 'listing_csv',
+        string $taskKind = TaskKind::ListingCsv->value,
         ?string $sourceUrl = null,
         ?string $readingKey = null,
     ): int {
@@ -208,7 +232,7 @@ final readonly class BrowseHubTaskReadRepository
 
     public function countPhysicalClaimsForReading(
         string $workId,
-        string $taskKind = 'listing_csv',
+        string $taskKind = TaskKind::ListingCsv->value,
         ?string $sourceUrl = null,
         ?string $readingKey = null,
     ): int {
@@ -225,12 +249,15 @@ final readonly class BrowseHubTaskReadRepository
         $tasksTable = SchemaTables::table('tasks');
 
         if ($readingKey !== null) {
+            $taskFailed = TaskStatus::Failed->value;
+            $taskStatusObsoleteErrors = TaskStatusSql::OBSOLETE_ERRORS;
+
             return LedgerRow::one(
                 "SELECT {$aggregateSql}::bigint AS total
                  FROM {$tasksTable} t
                  JOIN prc_browsehub_task_links l ON l.task_id = t.id
-                 WHERE l.work_id = ? AND l.task_kind = ? AND t.status = 'failed'
-                   AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')
+                 WHERE l.work_id = ? AND l.task_kind = ? AND t.status = '{$taskFailed}'
+                   AND COALESCE(t.error_code, '') NOT IN ({$taskStatusObsoleteErrors})
                    AND (
                        t.context_payload->>'reading_key' = ?
                        OR (t.context_payload->>'reading_key' IS NULL AND (?::text IS NULL OR t.target_url = ?))
@@ -240,22 +267,28 @@ final readonly class BrowseHubTaskReadRepository
         }
 
         if ($sourceUrl !== null) {
+            $taskFailed = TaskStatus::Failed->value;
+            $taskStatusObsoleteErrors = TaskStatusSql::OBSOLETE_ERRORS;
+
             return LedgerRow::one(
                 "SELECT {$aggregateSql}::bigint AS total
                  FROM {$tasksTable} t
                  JOIN prc_browsehub_task_links l ON l.task_id = t.id
-                 WHERE l.work_id = ? AND l.task_kind = ? AND t.target_url = ? AND t.status = 'failed'
-                   AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')",
+                 WHERE l.work_id = ? AND l.task_kind = ? AND t.target_url = ? AND t.status = '{$taskFailed}'
+                   AND COALESCE(t.error_code, '') NOT IN ({$taskStatusObsoleteErrors})",
                 [$workId, $taskKind, $sourceUrl],
             )?->int('total') ?? 0;
         }
+
+        $taskFailed = TaskStatus::Failed->value;
+        $taskStatusObsoleteErrors = TaskStatusSql::OBSOLETE_ERRORS;
 
         return LedgerRow::one(
             "SELECT {$aggregateSql}::bigint AS total
              FROM {$tasksTable} t
              JOIN prc_browsehub_task_links l ON l.task_id = t.id
-             WHERE l.work_id = ? AND l.task_kind = ? AND t.status = 'failed'
-               AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')",
+             WHERE l.work_id = ? AND l.task_kind = ? AND t.status = '{$taskFailed}'
+               AND COALESCE(t.error_code, '') NOT IN ({$taskStatusObsoleteErrors})",
             [$workId, $taskKind],
         )?->int('total') ?? 0;
     }

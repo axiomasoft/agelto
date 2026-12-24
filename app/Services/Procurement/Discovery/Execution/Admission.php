@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Discovery\Execution;
 
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Governance\ControlMode;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Models\User;
 use DomainException;
 use Illuminate\Support\Facades\DB;
@@ -33,8 +37,8 @@ final class Admission
             throw new DomainException('discovery_disabled');
         }
         if (DB::table('prc_control_scopes')->whereIn('scope_key', [
-            'system', 'documents', 'documents:stage:screening', 'documents:stage:extraction',
-        ])->where('desired_mode', 'enabled')->count() !== 4) {
+            ScopeKind::System->value, ScopeKind::Documents->value, ControlScopeKey::stage(StageCode::Screening)->value, ControlScopeKey::stage(StageCode::Extraction)->value,
+        ])->where('desired_mode', ControlMode::Enabled->value)->count() !== 4) {
             throw new DomainException('discovery_paused');
         }
     }

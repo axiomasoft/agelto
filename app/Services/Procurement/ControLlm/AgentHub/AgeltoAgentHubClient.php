@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\ControLlm\AgentHub;
 
+use App\Enums\Llm\OperationDenialCode;
 use App\Support\Database\TransactionGuard;
 use Closure;
 use ControLlm\Application\Execution\ProviderDispatch;
@@ -37,7 +38,7 @@ final readonly class AgeltoAgentHubClient
         $bytesHash = hash('sha256', $bytes);
         [$boundary, $safeFilename, $prefix, $suffix] = self::multipartEnvelope($name);
         if ($bytesLen > self::MAX_MULTIPART_BYTES - strlen($prefix) - strlen($suffix)) {
-            throw new OperationDenied('agenthub_upload_input_rejected');
+            throw new OperationDenied(OperationDenialCode::AgentHubUploadInputRejected->value);
         }
         $multipart = $prefix.$bytes.$suffix;
         $bytes = '';
@@ -63,12 +64,12 @@ final readonly class AgeltoAgentHubClient
         [$boundary, $safeFilename, $prefix, $suffix] = self::multipartEnvelope($name);
         $envelopeOverhead = strlen($prefix) + strlen($suffix);
         if ($expectedBytes > self::MAX_MULTIPART_BYTES - $envelopeOverhead) {
-            throw new OperationDenied('agenthub_upload_input_rejected');
+            throw new OperationDenied(OperationDenialCode::AgentHubUploadInputRejected->value);
         }
 
         $spool = tmpfile();
         if (! is_resource($spool)) {
-            throw new OperationDenied('provider_upload_unavailable');
+            throw new OperationDenied(OperationDenialCode::ProviderUploadUnavailable->value);
         }
 
         try {
@@ -82,17 +83,17 @@ final readonly class AgeltoAgentHubClient
             while (! feof($stream)) {
                 $chunk = fread($stream, 65_536);
                 if ($chunk === false) {
-                    throw new OperationDenied('agenthub_upload_integrity_mismatch');
+                    throw new OperationDenied(OperationDenialCode::AgentHubUploadIntegrityMismatch->value);
                 }
                 if ($chunk === '') {
                     continue;
                 }
                 $totalBytes += strlen($chunk);
                 if ($totalBytes > self::MAX_MULTIPART_BYTES - $envelopeOverhead) {
-                    throw new OperationDenied('agenthub_upload_input_rejected');
+                    throw new OperationDenied(OperationDenialCode::AgentHubUploadInputRejected->value);
                 }
                 if ($totalBytes > $expectedBytes) {
-                    throw new OperationDenied('agenthub_upload_integrity_mismatch');
+                    throw new OperationDenied(OperationDenialCode::AgentHubUploadIntegrityMismatch->value);
                 }
                 hash_update($fileHashCtx, $chunk);
                 hash_update($multipartHashCtx, $chunk);
@@ -101,19 +102,19 @@ final readonly class AgeltoAgentHubClient
 
             $actualSha256 = hash_final($fileHashCtx);
             if ($totalBytes !== $expectedBytes || ! hash_equals($expectedSha256, $actualSha256)) {
-                throw new OperationDenied('agenthub_upload_integrity_mismatch');
+                throw new OperationDenied(OperationDenialCode::AgentHubUploadIntegrityMismatch->value);
             }
 
             self::writeAll($spool, $suffix);
             hash_update($multipartHashCtx, $suffix);
             if (! fflush($spool) || ! rewind($spool)) {
-                throw new OperationDenied('provider_upload_unavailable');
+                throw new OperationDenied(OperationDenialCode::ProviderUploadUnavailable->value);
             }
 
             $multipartSha256 = hash_final($multipartHashCtx);
             $multipartBytes = $envelopeOverhead + $totalBytes;
             if ($multipartBytes > self::MAX_MULTIPART_BYTES) {
-                throw new OperationDenied('agenthub_upload_input_rejected');
+                throw new OperationDenied(OperationDenialCode::AgentHubUploadInputRejected->value);
             }
 
             $response = $exchange(
@@ -184,7 +185,7 @@ final readonly class AgeltoAgentHubClient
         while ($writtenTotal < $length) {
             $written = fwrite($target, substr($data, $writtenTotal));
             if ($written === false || $written === 0) {
-                throw new OperationDenied('provider_upload_unavailable');
+                throw new OperationDenied(OperationDenialCode::ProviderUploadUnavailable->value);
             }
             $writtenTotal += $written;
         }
@@ -210,10 +211,10 @@ final readonly class AgeltoAgentHubClient
     {
         $status = $response->status();
         if (in_array($status, [400, 413, 415, 422], true)) {
-            throw new OperationDenied('agenthub_upload_input_rejected');
+            throw new OperationDenied(OperationDenialCode::AgentHubUploadInputRejected->value);
         }
         if ($status >= 400 && $status < 500 && ! in_array($status, [408, 409, 425, 429], true)) {
-            throw new OperationDenied('agenthub_upload_access_denied');
+            throw new OperationDenied(OperationDenialCode::AgentHubUploadAccessDenied->value);
         }
         $value = $response->json();
         if ($status !== 201 || ! is_array($value) || ! is_string($value['id'] ?? null) || ! Str::isUuid($value['id'])
@@ -221,7 +222,7 @@ final readonly class AgeltoAgentHubClient
             || (array_key_exists('bytes', $value) && $value['bytes'] !== $expectedBytes)
             || (array_key_exists('filename', $value) && $value['filename'] !== $safeFilename)
             || (! isset($value['sha256']) && (! isset($value['bytes']) || ! isset($value['filename'])))) {
-            throw new OperationDenied('provider_unavailable');
+            throw new OperationDenied(OperationDenialCode::ProviderUnavailable->value);
         }
 
         return $value['id'];

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Enums\Cleanup\CleanupHandlerKey;
+use App\Enums\Cleanup\CleanupRetentionMode;
 use App\Services\Cleanup\Handlers;
 
 $handler = static fn (string $class, string $label, int $hours, int $interval = 60, int $limit = 500, string $hint = ''): array => [
@@ -10,7 +11,7 @@ $handler = static fn (string $class, string $label, int $hours, int $interval = 
     'label' => $label,
     'hint' => $hint,
     'enabled' => true,
-    'retention_mode' => $hours === 0 ? 'immediate' : 'ttl',
+    'retention_mode' => $hours === 0 ? CleanupRetentionMode::Immediate->value : CleanupRetentionMode::Ttl->value,
     'ttl_hours' => $hours,
     'interval_minutes' => $interval,
     'batch_limit' => $limit,

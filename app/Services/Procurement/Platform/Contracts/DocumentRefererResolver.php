@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Platform\Contracts;
 
+use App\Enums\Procurement\Platform\CardTab;
+
 /** Platform-owned fallback canonical card URL resolution for document referer headers. */
 interface DocumentRefererResolver
 {
@@ -11,7 +13,7 @@ interface DocumentRefererResolver
         string $regNumber,
         ?string $procedureType = null,
         ?string $procedureTypeRaw = null,
-        string $tab = 'common-info',
+        string $tab = CardTab::CommonInfo->value,
     ): ?string;
 
     public function defaultRefererUrl(): ?string;

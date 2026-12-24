@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Proxy;
 
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use BrowseHub\Database\SchemaTables;
+use BrowseHub\Domain\Enums\TaskStatus;
 use Illuminate\Support\Facades\DB;
 
 final class ProxyPoolRepository
@@ -18,22 +21,29 @@ final class ProxyPoolRepository
     {
         $tasks = SchemaTables::table('tasks');
 
+        $deferProxyWait = DeferralReason::ProxyWait->value;
+        $workDeferred = WorkState::Deferred->value;
+        $workAdmitted = WorkState::Admitted->value;
+        $workRunning = WorkState::Running->value;
+        $taskLeased = TaskStatus::Leased->value;
+        $taskPending = TaskStatus::Pending->value;
+
         return <<<SQL
             WITH held AS MATERIALIZED (
                 SELECT id, stage FROM prc_process_work
                 WHERE proxy_owner_generation IS NOT NULL AND proxy_owner_generation=generation
-                  AND state='running' AND lease_until>clock_timestamp()
+                  AND state='{$workRunning}' AND lease_until>clock_timestamp()
                 UNION
                 SELECT w.id, w.stage FROM prc_browsehub_task_links l
                 JOIN {$tasks} t ON t.id=l.task_id
                 JOIN prc_process_work w ON w.id=l.work_id
-                WHERE l.is_active AND (t.status='pending' OR (t.status='leased' AND t.lease_until>clock_timestamp()))
+                WHERE l.is_active AND (t.status='{$taskPending}' OR (t.status='{$taskLeased}' AND t.lease_until>clock_timestamp()))
             ), waiting AS (
                 SELECT w.id, w.stage, w.proxy_wait_since, w.updated_at FROM prc_process_work w
                 WHERE w.proxy_wait_since IS NOT NULL
-                  AND ((w.state='running' AND w.lease_until>clock_timestamp())
-                    OR (w.state='admitted' AND w.dispatch_claim_until>clock_timestamp())
-                    OR (w.state='deferred' AND w.reason_code='proxy_wait'))
+                  AND ((w.state='{$workRunning}' AND w.lease_until>clock_timestamp())
+                    OR (w.state='{$workAdmitted}' AND w.dispatch_claim_until>clock_timestamp())
+                    OR (w.state='{$workDeferred}' AND w.reason_code='{$deferProxyWait}'))
                   AND NOT EXISTS (SELECT 1 FROM held h WHERE h.id=w.id)
             )
             SQL;
@@ -45,7 +55,7 @@ final class ProxyPoolRepository
         CallerTransaction::require('Proxy admission');
         $id = $lease->workId->value->value;
         $work = LedgerRow::one("SELECT proxy_owner_generation, proxy_wait_since FROM prc_process_work
-            WHERE id=? AND generation=? AND owner_token=? AND state='running' AND lease_until>clock_timestamp()
+            WHERE id=? AND generation=? AND owner_token=? AND state='".WorkState::Running->value."' AND lease_until>clock_timestamp()
             FOR NO KEY UPDATE", [$id, $lease->generation, $lease->token->value]) ?? throw LeaseLost::forWork($id);
         if ($work->nullableInt('proxy_owner_generation') === $lease->generation) {
             return true;

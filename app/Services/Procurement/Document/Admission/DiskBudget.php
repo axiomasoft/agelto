@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Document\Admission;
 
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
+use App\Enums\Procurement\Document\AdmissionStopReason;
+use App\Enums\Procurement\Process\Core\LaneKey;
 use Illuminate\Support\Facades\Config;
 use Symfony\Component\Process\Process;
 
@@ -33,14 +35,14 @@ final readonly class DiskBudget
         int $pendingBytes = 0, int $pendingRequests = 0): ?string
     {
         if (min($size, $inodes) <= 0 || min($free, $available, $reserved, $requests) < 0 || $free > $size || $available > $inodes) {
-            return 'capacity_unknown';
+            return AdmissionStopReason::CapacityUnknown->value;
         }
         $bytes = max($this->minBytes, ceil($size * $this->percent / 100));
         $files = max($this->minInodes, ceil($inodes * $this->percent / 100));
 
         return match (true) {
-            $free - $reserved - ($resume ? 0 : max($this->resumeBytes, $pendingBytes)) < $bytes => 'bytes',
-            $available - $requests * $this->reservationInodes - ($resume ? 0 : max($this->resumeInodes, $pendingRequests * $this->reservationInodes)) < $files => 'inodes',
+            $free - $reserved - ($resume ? 0 : max($this->resumeBytes, $pendingBytes)) < $bytes => AdmissionStopReason::Bytes->value,
+            $available - $requests * $this->reservationInodes - ($resume ? 0 : max($this->resumeInodes, $pendingRequests * $this->reservationInodes)) < $files => AdmissionStopReason::Inodes->value,
             default => null,
         };
     }
@@ -65,7 +67,7 @@ final readonly class DiskBudget
         // Keep existing reservations charged, including work issued before the document pause.
         $disks = ['local', Config::string('acquisition.raw_html_disk'), Config::string('documents.disk'), ...array_keys($pending)];
 
-        return $this->measure($reservations, $disks, null, $pending)['download'];
+        return $this->measure($reservations, $disks, null, $pending)[LaneKey::Download->value];
     }
 
     /**
@@ -75,8 +77,8 @@ final readonly class DiskBudget
      */
     private function measure(string $reservations, array $disks, ?StorageReservationRequest $request, array $pending): array
     {
-        $unknown = ['download' => 'capacity_unknown', 'prepare' => 'capacity_unknown'];
-        $stops = ['download' => null, 'prepare' => null];
+        $unknown = [LaneKey::Download->value => AdmissionStopReason::CapacityUnknown->value, LaneKey::Prepare->value => AdmissionStopReason::CapacityUnknown->value];
+        $stops = [LaneKey::Download->value => null, LaneKey::Prepare->value => null];
         $charges = json_decode($reservations, true, flags: JSON_THROW_ON_ERROR);
         if (! is_array($charges)) {
             return $unknown;
@@ -123,8 +125,8 @@ final readonly class DiskBudget
             } catch (\RuntimeException) {
                 return $unknown;
             }
-            foreach (['download', 'prepare'] as $lane) {
-                $stops[$lane] ??= $this->reason((int) $m[1], (int) $m[2], (int) $m[3], (int) $m[4], $reserved, $requests, $lane === 'prepare', $pendingBytes, $pendingRequests);
+            foreach ([LaneKey::Download->value, LaneKey::Prepare->value] as $lane) {
+                $stops[$lane] ??= $this->reason((int) $m[1], (int) $m[2], (int) $m[3], (int) $m[4], $reserved, $requests, $lane === LaneKey::Prepare->value, $pendingBytes, $pendingRequests);
             }
         }
 

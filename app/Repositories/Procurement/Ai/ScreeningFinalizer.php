@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
@@ -26,9 +27,14 @@ use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\Execution\FailoverScope;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
@@ -128,7 +134,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         if ($link === null) {
             throw new \LogicException('Screening receipt/input identity mismatch.');
         }
-        $expectedContextTarget = $progress->secondOpinionCall ? 'screening_second_opinion' : $progress->consumedPurpose;
+        $expectedContextTarget = $progress->secondOpinionCall ? FailoverScope::ScreeningSecondOpinion->value : $progress->consumedPurpose;
         $expectedLlm = $this->mapping->effectiveContext($run, $link->workId, $expectedContextTarget);
         $expectedInputHash = match (true) {
             $progress->secondOpinionCall => $run->screeningSecondOpinionInputHash()->hex,
@@ -199,8 +205,9 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             $run->recipe->tasks->task(TaskPurpose::Screening)->schema->hash,
         );
         $canonical = CanonicalJson::encode($screening->toArray());
+        $stageScreening = StageCode::Screening->value;
         $work = LedgerRow::one("SELECT checkpoint::text AS checkpoint,checkpoint_schema_version FROM prc_process_work
-            WHERE id=? AND stage='screening' AND document_version_id=? AND state='running' AND input_hash=decode(?,'hex')", [
+            WHERE id=? AND stage='{$stageScreening}' AND document_version_id=? AND state='".WorkState::Running->value."' AND input_hash=decode(?,'hex')", [
             $result->sourceWorkId->value->value, $input->documentVersionId,
             WorkStoreRepository::inputHash((new ProcessPayloadCodec)->encodeInput($input)->json ?? '')->hex]);
         $checkpoint = $work === null ? null : (new ProcessPayloadCodec([new ScreeningStageCodec]))->decodeCheckpoint(
@@ -313,7 +320,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                             pageCount: max(1, $metrics->pageCount),
                             isScanned: $guard->requiresRawPdfVision || $metrics->ocrPageRatio >= 0.50,
                             expectedPrefixReuses: max(2, count($windows)),
-                            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+                            spendScopeKey: DocumentSpendScope::forVersion($run->documentVersionId)->value,
                         );
                     } else {
                         $targetRequest = ($this->complexityGuard ?? new ComplexityGuard)->buildExtractionTargetRequest(
@@ -394,7 +401,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             secondOpinion: $secondOpinion,
             isEstimateCandidate: $isEstimateCandidate,
         ), $screening->document_type);
-        DB::update("UPDATE prc_operation_intents SET state='terminal' WHERE stage='screening' AND subject_kind='prc_document_versions' AND subject_id=? AND state='active'",
+        DB::update("UPDATE prc_operation_intents SET state='".IntentState::Terminal->value."' WHERE stage='".StageCode::Screening->value."' AND subject_kind='".SubjectKind::DocumentVersion->value."' AND subject_id=? AND state='".IntentState::Active->value."'",
             [(string) $input->documentVersionId]);
         if ($decision->disposition !== ScreeningDisposition::Extract) {
             ($this->diagnosticsSandbox ?? new AnalysisDiagnosticsSandbox)->scheduleCleanupAfterCommit($run->id->value);
@@ -497,9 +504,10 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             return false;
         }
 
+        $stageScreening = StageCode::Screening->value;
         $work = LedgerRow::one(
             "SELECT checkpoint::text AS checkpoint, checkpoint_schema_version FROM prc_process_work
-             WHERE stage='screening' AND document_version_id=? AND state='running' AND input_hash=decode(?,'hex')
+             WHERE stage='{$stageScreening}' AND document_version_id=? AND state='".WorkState::Running->value."' AND input_hash=decode(?,'hex')
              ORDER BY updated_at DESC LIMIT 1",
             [$input->documentVersionId, WorkStoreRepository::inputHash((new ProcessPayloadCodec)->encodeInput($input)->json ?? '')->hex],
         );
@@ -548,7 +556,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             pageCount: 1,
             isScanned: false,
             expectedPrefixReuses: 1,
-            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+            spendScopeKey: DocumentSpendScope::forVersion($run->documentVersionId)->value,
         );
         $this->mapping->storeDocumentRoutingInputs($run->documentVersionId, $mapperRequest);
 

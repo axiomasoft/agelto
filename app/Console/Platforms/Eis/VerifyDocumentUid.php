@@ -6,7 +6,9 @@ namespace App\Console\Platforms\Eis;
 
 use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\SafeUrl;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Models\Procurement\Platform\Registry;
 use App\Repositories\Platforms\Eis\EisCatalogRepository;
@@ -172,7 +174,7 @@ final class VerifyDocumentUid extends Command
         $response = $outbound->request(callerCode: 'diagnostic.uid_verification', platformId: $platform->id,
             providerKey: null, capability: 'detail', url: new SafeUrl($url),
             trafficClass: TrafficClass::Diagnostic, routePolicy: $proxies->profile(),
-            controls: ['system', 'acquisition', 'acquisition:platform:'.$platformCode], deadlineSeconds: 90,
+            controls: [ScopeKind::System->value, ScopeKind::Acquisition->value, ControlScopeKey::platform(ScopeKind::Acquisition, $platformCode)->value], deadlineSeconds: 90,
             payload: new HttpRequestPayload([
                 'user-agent' => config()->string('outbound.http.user_agent'), 'referer' => 'https://zakupki.gov.ru/',
             ]), sendLimit: 1);

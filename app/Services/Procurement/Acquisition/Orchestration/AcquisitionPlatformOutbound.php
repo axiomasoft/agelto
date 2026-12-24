@@ -16,6 +16,7 @@ use App\Dto\Procurement\Platform\Diagnostics\ResponseAssessment;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\BrowseHub\TaskKind;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Platform\Contracts\DesktopListingTransport;
@@ -83,7 +84,7 @@ final class AcquisitionPlatformOutbound implements PlatformOutbound
                 bool $allowDirect = false,
                 int $pollDeferSeconds = 30,
                 int $maxAttempts = 3,
-                string $taskKind = 'listing_csv',
+                string $taskKind = TaskKind::ListingCsv->value,
                 bool $allowHtml = false,
                 ?string $expectedFormat = null,
                 ?string $readingKey = null,

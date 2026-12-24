@@ -17,7 +17,7 @@ function alignedDomainLayoutLayers(): array
                 'ProcurementStatus', 'ProtocolType', 'StatusMappingApplicability',
                 'DetailSnapshotStatus',
             ],
-            'subareas' => ['Ai', 'Analyzers', 'Crawler', 'Document', 'Errors', 'Estimate', 'Health', 'Intelligence', 'Network', 'Parsing', 'Platform', 'Prepare', 'Process', 'Proxy'],
+            'subareas' => ['Ai', 'Analyzers', 'BrowseHub', 'Crawler', 'Discovery', 'Document', 'Errors', 'Estimate', 'Health', 'Intelligence', 'Network', 'Parsing', 'Platform', 'Prepare', 'Process', 'Proxy'],
         ],
         'App\Exceptions\Procurement' => [
             'root' => ['OperationFailed', 'UnknownReportFormat', 'InvalidEvalDiffPayload'],

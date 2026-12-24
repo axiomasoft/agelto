@@ -12,12 +12,22 @@ use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Llm\AsyncPollError;
+use App\Enums\Procurement\Ai\AnalysisRunRole;
+use App\Enums\Procurement\Ai\Execution\RuntimeNamespace;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
+use App\Enums\Procurement\Process\Core\RecoveryNamespace;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\ControlMode;
+use App\Enums\Procurement\Process\Governance\HandlerEligibility;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Support\LockedPrefix;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
+use ControLlm\Domain\Enums\LlmAccountStatus;
 
 /**
  * Candidate selectors, bounded cursor pagination и read/hydration helpers для RecoveryRepository.
@@ -38,7 +48,7 @@ final readonly class RecoveryQueryRepository
     public function expiredRunning(int $limit, ?array &$cursor = null): array
     {
         return $this->selectWorkIds(
-            where: "state = 'running' AND lease_until < clock_timestamp() - interval '2 seconds'",
+            where: "state = '".WorkState::Running->value."' AND lease_until < clock_timestamp() - interval '2 seconds'",
             sortColumn: 'lease_until',
             bindings: [],
             limit: $limit,
@@ -58,7 +68,7 @@ final readonly class RecoveryQueryRepository
         [$groupDeadline, $deadlineBindings] = $this->groupDeadlineExpiredPredicate();
 
         return $this->selectWorkIds(
-            where: "state = 'admitted' AND (dispatch_claim_until <= clock_timestamp() OR {$groupDeadline} OR {$control})",
+            where: "state = '".WorkState::Admitted->value."' AND (dispatch_claim_until <= clock_timestamp() OR {$groupDeadline} OR {$control})",
             sortColumn: 'dispatch_claim_until',
             bindings: [...$deadlineBindings, ...$controlBindings],
             limit: $limit,
@@ -78,7 +88,7 @@ final readonly class RecoveryQueryRepository
         [$control, $bindings] = $this->controlPredicate();
 
         return $this->selectWorkIds(
-            where: "state = 'blocked' AND reason_code IN ('paused', 'handler_hold') AND NOT ({$control}) AND NOT ({$this->unavailableCatalogAccountPredicate()})",
+            where: "state = '".WorkState::Blocked->value."' AND reason_code IN ('".BlockedReason::Paused->value."', '".BlockedReason::HandlerHold->value."') AND NOT ({$control}) AND NOT ({$this->unavailableCatalogAccountPredicate()})",
             sortColumn: 'updated_at',
             bindings: $bindings,
             limit: $limit,
@@ -89,15 +99,25 @@ final readonly class RecoveryQueryRepository
     public function blockedByUnavailableCatalogAccount(WorkId $workId): bool
     {
         return LedgerRow::one(
-            "SELECT 1 AS blocked FROM prc_process_work WHERE id = ? AND state = 'blocked' AND ({$this->unavailableCatalogAccountPredicate()})",
+            "SELECT 1 AS blocked FROM prc_process_work WHERE id = ? AND state = '".WorkState::Blocked->value."' AND ({$this->unavailableCatalogAccountPredicate()})",
             [$workId->value->value],
         ) !== null;
     }
 
     private function unavailableCatalogAccountPredicate(): string
     {
-        return "(prc_process_work.reason_code = 'paused'
-            AND prc_process_work.stage IN ('screening', 'extraction')
+        $llmAccountStatusActive = LlmAccountStatus::Active->value;
+        $roleDefault = AnalysisRunRole::Default->value;
+        $stageScreening = StageCode::Screening->value;
+        $namespaceRunColumnMapperContext = RuntimeNamespace::LlmRunColumnMapperContext->value;
+        $namespaceRunExtractionContext = RuntimeNamespace::LlmRunExtractionContext->value;
+        $stageExtraction = StageCode::Extraction->value;
+        $namespaceWorkEscalatedContext = RuntimeNamespace::LlmWorkEscalatedContext->value;
+        $namespaceWorkFailover = RuntimeNamespace::LlmWorkFailover->value;
+        $blockedPaused = BlockedReason::Paused->value;
+
+        return "(prc_process_work.reason_code = '{$blockedPaused}'
+            AND prc_process_work.stage IN ('{$stageScreening}', '{$stageExtraction}')
             AND EXISTS (
                 WITH pinned AS (
                     SELECT ctx
@@ -105,12 +125,12 @@ final readonly class RecoveryQueryRepository
                         SELECT 1 AS ord, (wrs.payload->'context') AS ctx, wrs.updated_at AS ts
                         FROM prc_work_runtime_states wrs
                         WHERE wrs.work_id = prc_process_work.id
-                          AND wrs.namespace = 'llm_work_failover'
+                          AND wrs.namespace = '{$namespaceWorkFailover}'
                         UNION ALL
                         SELECT 2 AS ord, wrs.payload AS ctx, wrs.updated_at AS ts
                         FROM prc_work_runtime_states wrs
                         WHERE wrs.work_id = prc_process_work.id
-                          AND wrs.namespace = 'llm_work_escalated_context'
+                          AND wrs.namespace = '{$namespaceWorkEscalatedContext}'
                         UNION ALL
                         SELECT 3 AS ord, q.context_json AS ctx, COALESCE(c.sent_at, c.send_claimed_at, to_timestamp(0)) AS ts
                         FROM prc_analysis_llm_requests alr
@@ -124,10 +144,10 @@ final readonly class RecoveryQueryRepository
                         WHERE (
                             r.id = prc_process_work.analysis_run_id
                             OR r.id = (SELECT aw.run_id FROM prc_analysis_windows aw WHERE aw.id = prc_process_work.analysis_window_id)
-                            OR (prc_process_work.stage = 'screening' AND r.run_role = 'default' AND r.document_version_id = prc_process_work.document_version_id
+                            OR (prc_process_work.stage = '{$stageScreening}' AND r.run_role = '{$roleDefault}' AND r.document_version_id = prc_process_work.document_version_id
                                 AND EXISTS (SELECT 1 FROM prc_document_versions v WHERE v.id = prc_process_work.document_version_id AND v.current_analysis_run_id = r.id))
                         )
-                          AND ars.namespace = CASE WHEN prc_process_work.stage = 'extraction' THEN 'llm_run_extraction_context' ELSE 'llm_run_column_mapper_context' END
+                          AND ars.namespace = CASE WHEN prc_process_work.stage = '{$stageExtraction}' THEN '{$namespaceRunExtractionContext}' ELSE '{$namespaceRunColumnMapperContext}' END
                         UNION ALL
                         SELECT 5 AS ord, (d.recipe_json->'llm') AS ctx, to_timestamp(0) AS ts
                         FROM prc_analysis_runs r
@@ -135,7 +155,7 @@ final readonly class RecoveryQueryRepository
                         WHERE (
                             r.id = prc_process_work.analysis_run_id
                             OR r.id = (SELECT aw.run_id FROM prc_analysis_windows aw WHERE aw.id = prc_process_work.analysis_window_id)
-                            OR (prc_process_work.stage = 'screening' AND r.run_role = 'default' AND r.document_version_id = prc_process_work.document_version_id
+                            OR (prc_process_work.stage = '{$stageScreening}' AND r.run_role = '{$roleDefault}' AND r.document_version_id = prc_process_work.document_version_id
                                 AND EXISTS (SELECT 1 FROM prc_document_versions v WHERE v.id = prc_process_work.document_version_id AND v.current_analysis_run_id = r.id))
                         )
                     ) candidates
@@ -153,7 +173,7 @@ final readonly class RecoveryQueryRepository
                 WHERE (
                     NOT a.locally_enabled
                     OR NOT a.is_available_remote
-                    OR a.status <> 'active'
+                    OR a.status <> '{$llmAccountStatusActive}'
                     OR EXISTS (
                         SELECT 1
                         FROM llm_execution_targets t
@@ -175,7 +195,7 @@ final readonly class RecoveryQueryRepository
                       AND t2.is_available_remote
                       AND a2.locally_enabled
                       AND a2.is_available_remote
-                      AND a2.status = 'active'
+                      AND a2.status = '{$llmAccountStatusActive}'
                       AND pr2.is_active
                 )
             ))";
@@ -190,14 +210,19 @@ final readonly class RecoveryQueryRepository
      */
     public function cancelledProvider(int $limit, ?array &$cursor = null): array
     {
+        $asyncPollErrorRecoveryTtlExpired = AsyncPollError::RecoveryTtlExpired->value;
+        $recoveryNamespacePlan = RecoveryNamespace::ProviderRecoveryPlan->value;
+        $workSuperseded = WorkState::Superseded->value;
+        $workCancelled = WorkState::Cancelled->value;
+
         return $this->selectWorkIds(
-            where: "state IN ('cancelled', 'superseded')
-                AND checkpoint->'provider_recovery_plan'->>'variant' = 'provider'
+            where: "state IN ('{$workCancelled}', '{$workSuperseded}')
+                AND checkpoint->'{$recoveryNamespacePlan}'->>'variant' = 'provider'
                 AND updated_at <= clock_timestamp()
                 AND NOT EXISTS (
                     SELECT 1 FROM llm_async_operations op
-                    WHERE op.physical_call_id::text = checkpoint->'provider_recovery_plan'->>'physical_call_id'
-                      AND op.last_error_code = 'recovery_ttl_expired'
+                    WHERE op.physical_call_id::text = checkpoint->'{$recoveryNamespacePlan}'->>'physical_call_id'
+                      AND op.last_error_code = '{$asyncPollErrorRecoveryTtlExpired}'
                       AND op.next_poll_at > clock_timestamp()
                 )",
             sortColumn: 'updated_at',
@@ -216,7 +241,7 @@ final readonly class RecoveryQueryRepository
     public function blockedProvider(int $limit, ?array &$cursor = null): array
     {
         return $this->selectWorkIds(
-            where: "state = 'blocked' AND reason_code = 'provider_result_unknown' AND provider_recovery_due_at <= clock_timestamp()",
+            where: "state = '".WorkState::Blocked->value."' AND reason_code = '".BlockedReason::ProviderResultUnknown->value."' AND provider_recovery_due_at <= clock_timestamp()",
             sortColumn: 'provider_recovery_due_at',
             bindings: [],
             limit: $limit,
@@ -276,7 +301,7 @@ final readonly class RecoveryQueryRepository
         // Stage codec нужен только когда в envelope реально есть provider plan: reconcile process без
         // привязанных stage codecs не должен падать на обычном stage progress без provider recovery.
         $decoded = $checkpoint === null ? null : json_decode($checkpoint, true);
-        $plan = is_array($decoded) && is_array($decoded['provider_recovery_plan'] ?? null) && ($decoded['provider_recovery_plan']['variant'] ?? null) === 'provider'
+        $plan = is_array($decoded) && is_array($decoded[RecoveryNamespace::ProviderRecoveryPlan->value] ?? null) && ($decoded[RecoveryNamespace::ProviderRecoveryPlan->value]['variant'] ?? null) === 'provider'
             ? $this->registry->payloadCodec()->decodeCheckpoint(new VersionedPayload($checkpoint, $row->int('checkpoint_schema_version')))?->providerRecoveryPlan
             : null;
 
@@ -370,9 +395,9 @@ final readonly class RecoveryQueryRepository
     {
         $paused = array_map(
             static fn (LedgerRow $row): string => $row->string('scope_key'),
-            LedgerRow::all("SELECT scope_key FROM prc_control_scopes WHERE desired_mode = 'paused'"),
+            LedgerRow::all("SELECT scope_key FROM prc_control_scopes WHERE desired_mode = '".ControlMode::Paused->value."'"),
         );
-        if (in_array('system', $paused, true)) {
+        if (in_array(ScopeKind::System->value, $paused, true)) {
             return ['TRUE', []];
         }
         $pausedSet = array_fill_keys($paused, true);
@@ -401,7 +426,7 @@ final readonly class RecoveryQueryRepository
     private function heldStages(): array
     {
         $held = [];
-        foreach (LedgerRow::all("SELECT stage, handler_version FROM prc_process_handler_holds WHERE state = 'held'") as $row) {
+        foreach (LedgerRow::all("SELECT stage, handler_version FROM prc_process_handler_holds WHERE state = '".HandlerEligibility::Held->value."'") as $row) {
             $code = StageCode::tryFrom($row->string('stage'));
             if ($code !== null && ($this->registry->handlerVersion($code) ?? $row->string('handler_version')) === $row->string('handler_version')) {
                 $held[$code->value] = true;
@@ -486,7 +511,7 @@ final readonly class RecoveryQueryRepository
         $caseSql = 'CASE prc_process_work.stage '.implode(' ', $cases).' END';
 
         return [
-            "EXISTS (SELECT 1 FROM prc_admission_groups g WHERE g.work_id = prc_process_work.id AND g.state = 'admitted' AND g.admitted_at + make_interval(secs => {$caseSql}) <= clock_timestamp())",
+            "EXISTS (SELECT 1 FROM prc_admission_groups g WHERE g.work_id = prc_process_work.id AND g.state = '".AdmissionGroupState::Admitted->value."' AND g.admitted_at + make_interval(secs => {$caseSql}) <= clock_timestamp())",
             $bindings,
         ];
     }

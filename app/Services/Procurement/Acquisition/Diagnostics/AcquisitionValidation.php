@@ -16,6 +16,7 @@ use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\TransferBudget;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Network\Outcome\TransportDeferred;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Authority\ControlSnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
@@ -24,8 +25,10 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Network\AdapterHealthState;
 use App\Enums\Procurement\Network\AdapterVerdict;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
+use App\Enums\Procurement\Network\OutboundCallerCode;
 use App\Enums\Procurement\Network\OutboundOperationKind;
 use App\Enums\Procurement\Platform\Completeness;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
@@ -61,7 +64,7 @@ final readonly class AcquisitionValidation
         UrlPolicy $urls, ExecutionContext $work, \Closure $call): StageOutcome
     {
         $health = $this->adapters->find($contract);
-        if ($health === null || $health->string('state') === 'held') {
+        if ($health === null || $health->string('state') === AdapterHealthState::Held->value) {
             return new StageBlocked(BlockedReason::HandlerHold);
         }
         $work->tick();
@@ -70,17 +73,17 @@ final readonly class AcquisitionValidation
             ? new TransportDeferred(NetworkDeferralReason::TargetCooldown, new RetryAt($work->dbNow()->value->modify('+1 second'))) : null;
         $probe = null;
         $owner = $work;
-        if ($health->string('state') !== 'healthy' || $selection instanceof TransportDeferred) {
+        if ($health->string('state') !== AdapterHealthState::Healthy->value || $selection instanceof TransportDeferred) {
             $seconds = min(240, (int) floor($work->remainingSlice()->milliseconds / 1000) - 15);
             if ($seconds < 1) {
                 return new StageDeferred(DeferralReason::SliceExhausted, new RetryAt($work->dbNow()->value->modify('+1 second')));
             }
             $authority = app(NetworkOwnerFence::class)->snapshot($work->lease())
                 ?? throw new \LogicException('Missing acquisition authority.');
-            $controls = array_values(array_unique([...array_map(fn (ControlSnapshot $c): string => $c->scopeKey, $authority->controls), 'monitoring']));
+            $controls = array_values(array_unique([...array_map(fn (ControlSnapshot $c): string => $c->scopeKey, $authority->controls), ControlScopeKey::MONITORING]));
             $token = new ProcessUuid((string) Str::uuid());
             $probe = $this->tx->run(fn () => $this->operations->open(new ProcessUuid((string) Str::uuid()), $token,
-                OutboundOperationKind::Probe, $platformId, 'acquisition.contract_canary', $contract->fingerprint(),
+                OutboundOperationKind::Probe, $platformId, OutboundCallerCode::AcquisitionContractCanary->value, $contract->fingerprint(),
                 $controls, $seconds, max($seconds, 240), probeToken: $token, parentAttemptId: $work->lease()->attemptId));
             $owner = new OutboundExecutionContext($probe,
                 fn ($handle) => $this->tx->run(fn () => $this->operations->renew($handle, $seconds)), $work->tick(...), $seconds, 15);
@@ -90,7 +93,7 @@ final readonly class AcquisitionValidation
             $claim = $this->tx->run(fn () => $this->adapters->admit($contract, $owner));
             if (! $claim instanceof AdapterValidationClaim) {
                 if ($probe === null && $claim instanceof TransportBlocked
-                    && in_array($this->adapters->find($contract)?->string('state'), ['validating', 'suspect'], true)) {
+                    && in_array($this->adapters->find($contract)?->string('state'), [AdapterHealthState::Validating->value, AdapterHealthState::Suspect->value], true)) {
                     return new StageDeferred(DeferralReason::CapacityWait, new RetryAt($work->dbNow()->value->modify('+1 second')));
                 }
 

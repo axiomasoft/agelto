@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Document\Retention;
 
+use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\AnalysisTrack;
+use App\Enums\Procurement\Ai\EstimateCardinality;
+use App\Enums\Procurement\Ai\ScreeningDecisionReason;
+use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\RetentionMode;
 use Carbon\CarbonImmutable;
 
@@ -51,25 +57,30 @@ final readonly class BlobRetentionPolicy
             $projection = $row['projection'] ?? null;
             $disposition = $row['disposition'] ?? null;
             $schema = $row['schema'] ?? null;
-            $unknown = $type === 'unknown';
-            if (! in_array($type, ['tech_spec', 'contract_draft', 'protocol', 'unknown'], true)
-                || ($row['type'] ?? null) !== $type || ! in_array($disposition, ['ignore', 'retain'], true)
+            $unknown = $type === AiDocumentType::Unknown->value;
+            $expectedReason = match (true) {
+                $unknown => ScreeningDecisionReason::UnknownType,
+                $disposition === ScreeningDisposition::Ignore->value => ScreeningDecisionReason::IgnoreRule,
+                default => ScreeningDecisionReason::KnownTypeNoAnalyzer,
+            };
+            if (! in_array($type, [AiDocumentType::TechSpec->value, AiDocumentType::ContractDraft->value, AiDocumentType::Protocol->value, AiDocumentType::Unknown->value], true)
+                || ($row['type'] ?? null) !== $type || ! in_array($disposition, [ScreeningDisposition::Ignore->value, ScreeningDisposition::Retain->value], true)
                 || ! is_array($source) || ! is_array($projection) || ! in_array($schema, [1, 2], true)
                 || ($projection['schema_version'] ?? null) !== 2
                 || ! is_array($projection['screening'] ?? null) || ! is_array($projection['decision'] ?? null)
-                || ($projection['screening']['estimate_cardinality'] ?? null) !== 'none'
+                || ($projection['screening']['estimate_cardinality'] ?? null) !== EstimateCardinality::None->value
                 || ($projection['decision']['disposition'] ?? null) !== $disposition
-                || ($projection['decision']['reason'] ?? null) !== ($unknown ? 'unknown_type' : ($disposition === 'ignore' ? 'ignore_rule' : 'known_type_no_analyzer'))
-                || ($unknown && ($disposition !== 'ignore' || $schema !== 2
+                || ($projection['decision']['reason'] ?? null) !== $expectedReason->value
+                || ($unknown && ($disposition !== ScreeningDisposition::Ignore->value || $schema !== 2
                     || ($source['is_estimate_candidate'] ?? null) !== false
-                    || ($source['recommended_track'] ?? null) !== 'non_estimate'))
+                    || ($source['recommended_track'] ?? null) !== AnalysisTrack::NonEstimate->value))
                 || ($projection['decision']['extraction_dispatched'] ?? null) !== false) {
                 return false;
             }
             $stored = $schema === 2 && $source === $projection && ! array_key_exists('document_type', $source)
                 && ! array_key_exists('estimate_cardinality', $source);
             if (! $stored && (($source['document_type'] ?? null) !== $type
-                || ($source['estimate_cardinality'] ?? null) !== 'none'
+                || ($source['estimate_cardinality'] ?? null) !== EstimateCardinality::None->value
                 || ($schema === 2 && ($source['is_estimate_candidate'] ?? null) !== false))) {
                 return false;
             }
@@ -91,13 +102,13 @@ final readonly class BlobRetentionPolicy
         if (($data['needs_review'] ?? false) === true) {
             return false;
         }
-        foreach (['document_type' => $type, 'estimate_cardinality' => 'none', 'is_estimate_candidate' => false,
+        foreach (['document_type' => $type, 'estimate_cardinality' => EstimateCardinality::None->value, 'is_estimate_candidate' => false,
             'estimate_subtype' => null, 'estimate_form_variant' => null, 'tax_regime' => null] as $key => $expected) {
             if (array_key_exists($key, $data) && $data[$key] !== $expected) {
                 return false;
             }
         }
-        if (($data['recommended_track'] ?? 'non_estimate') !== 'non_estimate'
+        if (($data['recommended_track'] ?? AnalysisTrack::NonEstimate->value) !== AnalysisTrack::NonEstimate->value
             || (array_key_exists('decision', $data) && (! is_array($data['decision']) || ($data['decision']['disposition'] ?? null) !== $disposition
                 || ($data['decision']['extraction_dispatched'] ?? null) !== false))) {
             return false;
@@ -166,7 +177,7 @@ final readonly class BlobRetentionPolicy
             $disposition = $row['disposition'] ?? null;
             if (! is_array($decision) || ($projection['schema_version'] ?? null) !== 2
                 || ! is_array($projection['screening'] ?? null)
-                || ! in_array($disposition, ['ignore', 'retain', 'review', 'extract'], true)
+                || ! in_array($disposition, [ScreeningDisposition::Ignore->value, ScreeningDisposition::Retain->value, ScreeningDisposition::Review->value, ScreeningDisposition::Extract->value], true)
                 || ($decision['disposition'] ?? null) !== $disposition) {
                 return null;
             }
@@ -177,10 +188,10 @@ final readonly class BlobRetentionPolicy
                     }
                 }
             }
-            $candidate = $candidate || $row['type'] === 'estimate' || $disposition === 'extract'
-                || ($source['document_type'] ?? null) === 'estimate' || ($source['is_estimate_candidate'] ?? null) === true
-                || in_array($source['estimate_cardinality'] ?? null, ['single', 'multiple'], true)
-                || in_array($projection['screening']['estimate_cardinality'] ?? null, ['single', 'multiple'], true);
+            $candidate = $candidate || $row['type'] === AiDocumentType::Estimate->value || $disposition === ScreeningDisposition::Extract->value
+                || ($source['document_type'] ?? null) === AiDocumentType::Estimate->value || ($source['is_estimate_candidate'] ?? null) === true
+                || in_array($source['estimate_cardinality'] ?? null, [EstimateCardinality::Single->value, EstimateCardinality::Multiple->value], true)
+                || in_array($projection['screening']['estimate_cardinality'] ?? null, [EstimateCardinality::Single->value, EstimateCardinality::Multiple->value], true);
         }
 
         return $current === 1 && $candidate ? RetentionMode::AfterClosure : null;
@@ -189,7 +200,7 @@ final readonly class BlobRetentionPolicy
     /** Удаление по сроку закрытия само по себе не подтверждает несметный характер вложения. */
     public function releasesArchiveMember(string $status, bool $evicted, string $names, ?string $screenings): bool
     {
-        return $evicted && $status === 'prepared' && $screenings !== null && $this->confirmedNonEstimate($names, $screenings);
+        return $evicted && $status === DocumentStatus::Prepared->value && $screenings !== null && $this->confirmedNonEstimate($names, $screenings);
     }
 
     public function due(
@@ -201,20 +212,20 @@ final readonly class BlobRetentionPolicy
         int $hours,
         CarbonImmutable $now,
     ): bool {
-        if ($status === 'prepared' && $classification === RetentionMode::AfterClosure) {
+        if ($status === DocumentStatus::Prepared->value && $classification === RetentionMode::AfterClosure) {
             return $this->afterClosure($procurementStatus, $closedAt, $now);
         }
 
         $processed = match ($status) {
-            'prepared' => $classification === RetentionMode::AfterProcessing,
-            'expanded' => true,
+            DocumentStatus::Prepared->value => $classification === RetentionMode::AfterProcessing,
+            DocumentStatus::Expanded->value => true,
             default => false,
         };
         if (! $processed || ($this->mode === RetentionMode::AfterClosure && ! $this->afterClosure($procurementStatus, $closedAt, $now))) {
             return false;
         }
 
-        if ($status === 'prepared' && $this->mode === RetentionMode::AfterAnalysis) {
+        if ($status === DocumentStatus::Prepared->value && $this->mode === RetentionMode::AfterAnalysis) {
             $delay = $this->ttlHours ?? $hours;
         } else {
             $delay = $this->ttlHours ?? 0;

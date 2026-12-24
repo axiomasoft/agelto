@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
+use App\Enums\Procurement\Ai\Evaluation\EvalSplit;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Repositories\Procurement\Ai\AnalysisReadRepository;
@@ -217,7 +218,7 @@ final readonly class DatasetExporter
     {
         $rowSplit = $this->splitOf($example, $holdoutCodes, $holdoutVersionSet);
 
-        if ($split !== 'all' && $rowSplit !== $split) {
+        if ($split !== EvalSplit::All->value && $rowSplit !== $split) {
             return null;
         }
 
@@ -288,7 +289,7 @@ final readonly class DatasetExporter
             return 'none';
         }
 
-        return in_array($code, $holdoutCodes, true) ? 'holdout' : 'tune';
+        return in_array($code, $holdoutCodes, true) ? EvalSplit::Holdout->value : EvalSplit::Tune->value;
     }
 
     /**
@@ -299,7 +300,7 @@ final readonly class DatasetExporter
         $path = config('ai.fixtures.splits_path');
 
         if (is_string($path) && $path !== '' && ! is_file($path)) {
-            if ($split !== 'all') {
+            if ($split !== EvalSplit::All->value) {
                 throw new RuntimeException("Файл разбиения не найден: {$path}. Для --split={$split} прогони `estimate:eval:run --write-splits`.");
             }
 

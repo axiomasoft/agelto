@@ -5,9 +5,15 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Provider\Async;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptEvent;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptOutcome;
+use App\Enums\Procurement\Ai\Execution\EscalatedPurpose;
+use App\Enums\Procurement\Ai\Execution\FailoverScope;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Execution\ProviderCatalogRepository;
@@ -110,8 +116,8 @@ final readonly class AgentHubFailover
                 : ($stored['preferred_mode'] ?? null);
             $selectionPurpose = match ($scope) {
                 TaskPurpose::ColumnMapper, TaskPurpose::ColumnMapper->value => TaskPurpose::ColumnMapper,
-                'screening:second_opinion', 'screening_second_opinion' => TaskPurpose::Screening,
-                'extraction:repair_escalated', 'extraction_repair' => TaskPurpose::Repair,
+                EscalatedPurpose::ScreeningSecondOpinion->value, FailoverScope::ScreeningSecondOpinion->value => TaskPurpose::Screening,
+                EscalatedPurpose::ExtractionRepairEscalated->value, FailoverScope::ExtractionRepair->value => TaskPurpose::Repair,
                 default => TaskPurpose::Rows,
             };
             $isMapper = $selectionPurpose === TaskPurpose::ColumnMapper;
@@ -133,7 +139,7 @@ final readonly class AgentHubFailover
                     default => $preferredMode,
                 },
                 excludedAccountIds: $excludedIds,
-                spendScopeKey: 'doc_ver:'.$run->documentVersionId,
+                spendScopeKey: DocumentSpendScope::forVersion($run->documentVersionId)->value,
             );
         }
 
@@ -151,7 +157,7 @@ final readonly class AgentHubFailover
                 $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt, execution: $execution);
             }
 
-            throw new OperationDenied('physical_attempt_budget_exhausted');
+            throw new OperationDenied(OperationDenialCode::PhysicalAttemptBudgetExhausted->value);
         }
 
         if ($allowFailover && ! $isNonbillableRetry && $provenSafeFailure && $hopCount >= $maxHops) {
@@ -166,15 +172,15 @@ final readonly class AgentHubFailover
                 purpose: $purpose,
                 physicalCallId: $receipt->call->authorization->physicalCallId,
                 meta: $receiptMeta,
-                outcome: 'blocked',
+                outcome: AnalysisAttemptOutcome::Blocked->value,
                 errorCode: $receiptMeta['error_code'] ?? 'max_failover_hops_reached',
                 errorSummary: $receiptMeta['error_summary'] ?? ('Max failover hops reached ('.$maxHops.')'),
                 nextAction: 'Достигнут лимит failover (max_failover_hops='.$maxHops.'); проверить модели/аккаунты (php artisan llm:agenthub:sync) и повторить через process:control',
                 failoverHop: $hopCount,
-                event: 'attempt_failed',
+                event: AnalysisAttemptEvent::AttemptFailed->value,
             );
 
-            throw new OperationDenied('max_failover_hops_reached');
+            throw new OperationDenied(OperationDenialCode::MaxFailoverHopsReached->value);
         }
 
         if ($failoverOutcome instanceof ResolvedExecutionTarget) {
@@ -215,17 +221,17 @@ final readonly class AgentHubFailover
                 purpose: $purpose,
                 physicalCallId: $receipt->call->authorization->physicalCallId,
                 meta: $receiptMeta,
-                outcome: 'failover_retry',
+                outcome: AnalysisAttemptOutcome::FailoverRetry->value,
                 errorCode: $receiptMeta['error_code'] ?? ($status >= 400 ? 'http_'.$status : 'provider_error'),
                 errorSummary: $receiptMeta['error_summary'] ?? ('Provider failed with http='.$status.'; switching target'),
                 nextAction: 'Failover hop '.($hopCount + 1).': переключение на '.$nextMeta['model']
                     .($nextMeta['effort'] !== null ? ' (effort='.$nextMeta['effort'].')' : '')
                     .' ['.$nextMeta['provider'].']',
                 failoverHop: $hopCount,
-                event: 'failover_scheduled',
+                event: AnalysisAttemptEvent::FailoverScheduled->value,
             );
 
-            throw new OperationDenied('provider_failover_retry', retryAfterSeconds: 1);
+            throw new OperationDenied(OperationDenialCode::ProviderFailoverRetry->value, retryAfterSeconds: 1);
         }
 
         if ($failoverOutcome instanceof AllTargetsExhausted) {
@@ -253,15 +259,15 @@ final readonly class AgentHubFailover
                 purpose: $purpose,
                 physicalCallId: $receipt->call->authorization->physicalCallId,
                 meta: $receiptMeta,
-                outcome: 'deferred',
+                outcome: AnalysisAttemptOutcome::Deferred->value,
                 errorCode: $receiptMeta['error_code'] ?? 'llm_all_routes_exhausted',
                 errorSummary: $receiptMeta['error_summary'] ?? 'All failover routes exhausted; deferring until retry window',
                 nextAction: 'Все маршруты в cooldown (retry_after='.$retryAfterSeconds.'s); проверить llm_accounts/llm_execution_targets (php artisan llm:agenthub:sync)',
                 failoverHop: $hopCount,
-                event: 'attempt_failed',
+                event: AnalysisAttemptEvent::AttemptFailed->value,
             );
 
-            throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
+            throw new OperationDenied(OperationDenialCode::LlmAllRoutesExhausted->value, retryAfterSeconds: $retryAfterSeconds);
         }
     }
 

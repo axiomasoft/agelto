@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Analyzers\Estimate;
 
+use App\Enums\Llm\BudgetReservationState;
+use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Correction;
@@ -63,8 +65,8 @@ final readonly class EvaluationRepository
     public function committedBudget(string $runId): ?LedgerRow
     {
         return LedgerRow::one(
-            "SELECT COALESCE(SUM(CASE WHEN b.state = 'settled' THEN COALESCE(b.settled_amount, 0)
-                                       WHEN b.state = 'reserved' THEN b.upper_bound ELSE 0 END), 0) AS committed
+            "SELECT COALESCE(SUM(CASE WHEN b.state = '".BudgetReservationState::Settled->value."' THEN COALESCE(b.settled_amount, 0)
+                                       WHEN b.state = '".BudgetReservationState::Reserved->value."' THEN b.upper_bound ELSE 0 END), 0) AS committed
              FROM prc_analysis_llm_requests r
              JOIN llm_provider_calls c ON c.physical_call_id = r.physical_call_id
              JOIN llm_budget_reservations b ON b.id = c.reservation_id
@@ -142,7 +144,7 @@ final readonly class EvaluationRepository
      * @return Collection<int,DatasetExample> */
     public function extractionExamples(array $onlyCodes, ?int $limit): Collection
     {
-        $query = DatasetExample::query()->where('task', 'extraction')->with(['fixture', 'documentVersion']);
+        $query = DatasetExample::query()->where('task', AnalysisStep::Extraction->value)->with(['fixture', 'documentVersion']);
         if ($onlyCodes !== []) {
             $query->whereHas('fixture', fn ($q) => $q->whereIn('code', $onlyCodes));
         }

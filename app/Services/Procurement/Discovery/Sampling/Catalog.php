@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Discovery\Sampling;
 
+use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Services\Procurement\Discovery\Text;
+use App\Services\Procurement\Discovery\Validation\Outcome;
 use App\Support\Database\SqlRow;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -123,17 +126,20 @@ final class Catalog
     /** @param Pick $pick */
     public function check(array $pick): ?string
     {
-        $row = SqlRow::one(<<<'SQL'
+        $documentExpanded = DocumentStatus::Expanded->value;
+        $documentDownloaded = DocumentStatus::Downloaded->value;
+        $documentPrepared = DocumentStatus::Prepared->value;
+        $row = SqlRow::one(<<<SQL
             WITH RECURSIVE source AS (
                 SELECT d.id,d.platform_id,d.parent_document_id,v.parent_version_id,0 AS depth
                 FROM prc_documents d JOIN prc_document_versions v ON v.document_id=d.id AND d.current_version_id=v.id
                 WHERE v.id=? AND d.id=? AND v.content_hash=decode(?,'hex') AND v.size_bytes=? AND d.removed_at IS NULL
-                    AND d.status IN ('prepared','downloaded')
+                    AND d.status IN ('{$documentPrepared}','{$documentDownloaded}')
                 UNION ALL
                 SELECT d.id,d.platform_id,d.parent_document_id,v.parent_version_id,s.depth+1
                 FROM source s JOIN prc_documents d ON d.id=s.parent_document_id AND d.platform_id=s.platform_id
                 JOIN prc_document_versions v ON v.id=s.parent_version_id AND d.current_version_id=v.id AND v.document_id=d.id
-                WHERE s.depth<2 AND d.removed_at IS NULL AND d.status='expanded'
+                WHERE s.depth<2 AND d.removed_at IS NULL AND d.status='{$documentExpanded}'
             )
             SELECT count(DISTINCT p.id) AS links FROM source s JOIN prc_platforms pf ON pf.id=s.platform_id AND pf.is_public
             JOIN prc_procurement_documents l ON l.document_id=s.id AND l.removed_at IS NULL
@@ -143,13 +149,15 @@ final class Catalog
         if ($row?->int('links') !== count($pick['procurements'])) {
             return 'version_changed';
         }
-        $known = SqlRow::one(<<<'SQL'
+        $outcomeExcluded = Outcome::Excluded->value;
+        $outcomeFound = Outcome::Found->value;
+        $known = SqlRow::one(<<<SQL
             SELECT 1 FROM discovery.analyses a JOIN discovery.jobs j ON j.id=a.job_id
             LEFT JOIN discovery.clusters c ON c.id=j.cluster_id
             WHERE a.coverage->'complete'='true'::jsonb AND a.review_state<>'disputed' AND (
-                (a.clean_result->>'outcome'='found' AND (j.content_hash=? OR
+                (a.clean_result->>'outcome'='{$outcomeFound}' AND (j.content_hash=? OR
                     (c.signature=? AND c.algorithm_version=? AND (?<>'control' OR j.selection_reason='control'))))
-                OR (a.clean_result->>'outcome'='excluded' AND a.document_version_id=? AND a.review_state='verified'
+                OR (a.clean_result->>'outcome'='{$outcomeExcluded}' AND a.document_version_id=? AND a.review_state='verified'
                     AND a.superseded_at IS NULL AND EXISTS (SELECT FROM discovery.blacklist b WHERE b.kind='type' AND b.code=a.clean_result->>'excluded_code'))
             ) LIMIT 1
             SQL, [$pick['hash'], $pick['profile']->signature, Profile::VERSION, $pick['reason'], $pick['version']]);
@@ -174,11 +182,13 @@ final class Catalog
         if ($representation === null) {
             return null;
         }
-        $row = SqlRow::one(<<<'SQL'
+        $kindTextGrid = RepresentationKind::TextGrid->value;
+        $kindText = RepresentationKind::Text->value;
+        $row = SqlRow::one(<<<SQL
             SELECT r.disk,r.storage_path,r.size_bytes,encode(r.content_hash,'hex') AS hash,v.filename
             FROM prc_document_representations r JOIN prc_document_blobs b ON b.id=r.blob_id
             JOIN prc_document_versions v ON v.id=r.document_version_id
-            WHERE r.id=? AND r.document_version_id=? AND r.kind IN ('text','text_grid')
+            WHERE r.id=? AND r.document_version_id=? AND r.kind IN ('{$kindText}','{$kindTextGrid}')
             AND b.deletion_marked_at IS NULL AND b.disk=r.disk AND b.object_key=r.storage_path
             AND b.size_bytes=r.size_bytes AND b.content_hash=r.content_hash
             SQL, [$representation, $version]);
@@ -234,14 +244,15 @@ final class Catalog
         foreach ($profiles as $profile) {
             $tokens = array_merge($tokens, array_slice($profile->tokens, 0, 4));
         }
-        $rows = SqlRow::all(<<<'SQL'
+        $outcomeFound = Outcome::Found->value;
+        $rows = SqlRow::all(<<<SQL
             SELECT c.family,c.features, bool_or(j.selection_reason='control') AS controlled
             FROM discovery.clusters c JOIN discovery.jobs j ON j.cluster_id=c.id
             JOIN discovery.analyses a ON a.job_id=j.id
             WHERE c.algorithm_version=? AND (c.family IN (SELECT jsonb_array_elements_text(?::jsonb))
                OR c.signature IN (SELECT jsonb_array_elements_text(?::jsonb))
                OR c.features->'tokens' ??| ARRAY(SELECT jsonb_array_elements_text(?::jsonb)))
-               AND a.coverage->'complete'='true'::jsonb AND a.clean_result->>'outcome'='found' AND a.review_state<>'disputed'
+               AND a.coverage->'complete'='true'::jsonb AND a.clean_result->>'outcome'='{$outcomeFound}' AND a.review_state<>'disputed'
             GROUP BY c.id ORDER BY c.id LIMIT 500
             SQL, [Profile::VERSION, Text::json($families), Text::json(array_column($profiles, 'signature')), Text::json($tokens)]);
         $result = [];

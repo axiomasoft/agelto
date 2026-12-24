@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Document;
 
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentBlob;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Repositories\Procurement\Process\Support\WorkStateSql;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -28,15 +31,19 @@ final readonly class DocumentActionRepository
 
     public function blockingPreparation(int $versionId): ?LedgerRow
     {
+        $workFailedItem = WorkState::FailedItem->value;
+        $stagePrepare = StageCode::Prepare->value;
+        $workStateOutstanding = WorkStateSql::OUTSTANDING;
+
         return LedgerRow::one(
             "SELECT w.id, w.state, w.reason_code, w.transition_seq
              FROM prc_process_work w
-             WHERE w.stage = 'prepare'
+             WHERE w.stage = '{$stagePrepare}'
                AND w.document_version_id = ?
                AND (
-                   w.state IN ('ready', 'admitted', 'running', 'deferred', 'blocked')
+                   w.state IN ({$workStateOutstanding})
                    OR (
-                       w.state = 'failed_item'
+                       w.state = '{$workFailedItem}'
                        AND NOT EXISTS (
                            SELECT 1 FROM prc_process_work s
                            WHERE s.work_identity->'manual_retry'->>'retry_of_work_id' = w.id::text

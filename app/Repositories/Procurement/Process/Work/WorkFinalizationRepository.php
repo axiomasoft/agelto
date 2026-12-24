@@ -30,9 +30,13 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Procurement\Ai\Batch\DirectBatchItemFinancialState;
+use App\Enums\Procurement\Process\Core\AccountingRole;
+use App\Enums\Procurement\Process\Core\AdmissionGroupState;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Enums\Procurement\Process\Outcomes\AttemptTerminalKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
@@ -182,7 +186,7 @@ final readonly class WorkFinalizationRepository
             && ! ($current?->providerRecoveryPlan instanceof ProviderRecoveryPlan)) {
             $decision = new FinalizationDecision(
                 state: WorkState::Blocked,
-                terminalKind: 'blocked',
+                terminalKind: AttemptTerminalKind::Blocked,
                 reason: BlockedReason::DeferralLimit->value,
                 checkpoint: $current,
             );
@@ -245,7 +249,7 @@ final readonly class WorkFinalizationRepository
         }
         $group = $prefix->group;
         if ($group === null
-            || ! $this->authority->exactMembership($snapshot, $prefix, 'running')
+            || ! $this->authority->exactMembership($snapshot, $prefix, AdmissionGroupState::Running->value)
             || $group->nullableString('attempt_id') !== $lease->attemptId->value) {
             return [new FinishLockedResult(CompletionResult::invariantViolation(), membershipCorrupt: true), null];
         }
@@ -282,16 +286,19 @@ final readonly class WorkFinalizationRepository
         $envelope = $decision->clearCheckpoint ? null : $decision->checkpoint;
         $payload = $this->registry->payloadCodec()->encodeCheckpoint($envelope);
         [$dueSql, $dueBindings] = $decision->due;
+        $workRunning = WorkState::Running->value;
+        $deferProxyWait = DeferralReason::ProxyWait->value;
+        $workDeferred = WorkState::Deferred->value;
         $row = LedgerRow::one(
             "UPDATE prc_process_work
              SET state = ?, reason_code = ?, due_at = {$dueSql},
                  provider_recovery_due_at = CASE WHEN ?::int = 1 THEN clock_timestamp() + make_interval(secs => ?) ELSE NULL END,
                  checkpoint = ?::jsonb, checkpoint_schema_version = ?, checkpoint_seq = checkpoint_seq + ?,
                  consecutive_deferrals = ?, item_failures = item_failures + ?,
-                 proxy_wait_since = CASE WHEN ?::text = 'deferred' AND ?::text = 'proxy_wait' THEN proxy_wait_since ELSE NULL END,
+                 proxy_wait_since = CASE WHEN ?::text = '{$workDeferred}' AND ?::text = '{$deferProxyWait}' THEN proxy_wait_since ELSE NULL END,
                  owner_token = NULL, lease_until = NULL, dispatch_claim_until = NULL,
                  transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-             WHERE id = ? AND generation = ? AND owner_token = ? AND state = 'running'
+             WHERE id = ? AND generation = ? AND owner_token = ? AND state = '{$workRunning}'
              RETURNING transition_seq",
             [
                 $decision->state->value, $decision->reason, ...$dueBindings,
@@ -304,7 +311,7 @@ final readonly class WorkFinalizationRepository
         $closed = DB::update(
             "UPDATE prc_process_attempts SET finished_at = clock_timestamp(), terminal_kind = ?, peak_memory_bytes = ?, fault_signature = decode(?, 'hex')
              WHERE id = ? AND work_id = ? AND generation = ? AND finished_at IS NULL",
-            [$decision->terminalKind, memory_get_peak_usage(true), $decision->faultSignature?->hex, $lease->attemptId->value, $lease->workId->value->value, $lease->generation],
+            [$decision->terminalKind->value, memory_get_peak_usage(true), $decision->faultSignature?->hex, $lease->attemptId->value, $lease->workId->value->value, $lease->generation],
         );
         if ($closed !== 1) {
             throw new \LogicException('Finalize must close exactly the current attempt.');
@@ -314,7 +321,7 @@ final readonly class WorkFinalizationRepository
             $details = AttemptFailureRepository::record($lease->workId->value->value, $lease->attemptId->value,
                 $decision->state, $decision->reason, $code, $input, $decision->checkpoint?->stageProgress);
         }
-        $this->works->releaseGroupLocked($group, $memberCount, $decision->terminalKind);
+        $this->works->releaseGroupLocked($group, $memberCount, $decision->terminalKind->value);
         $this->storeSuccessors($lease->workId, $work, $decision->successors, $successorIds);
         if (in_array($decision->state, [WorkState::Succeeded, WorkState::FailedItem], true)) {
             $publication?->afterSuccessors($input, $lease->workId, $ids['incident_event'], $ids['incident_projection']);
@@ -410,7 +417,7 @@ final readonly class WorkFinalizationRepository
                     ?->nullableInt('access_descriptor_version') !== $outcome->result->accessDescriptorVersion) {
                 return new FinalizationDecision(
                     state: WorkState::Deferred,
-                    terminalKind: 'deferred',
+                    terminalKind: AttemptTerminalKind::Deferred,
                     reason: DeferralReason::DependencyUnavailable->value,
                     due: ['clock_timestamp()', []],
                     checkpoint: $current,
@@ -420,7 +427,7 @@ final readonly class WorkFinalizationRepository
 
             return new FinalizationDecision(
                 state: WorkState::Succeeded,
-                terminalKind: 'succeeded',
+                terminalKind: AttemptTerminalKind::Succeeded,
                 checkpoint: $current,
                 clearCheckpoint: true,
                 successors: $results->storeResult($input, $outcome->result),
@@ -432,7 +439,7 @@ final readonly class WorkFinalizationRepository
 
             return new FinalizationDecision(
                 state: WorkState::Ready,
-                terminalKind: 'partial',
+                terminalKind: AttemptTerminalKind::Partial,
                 checkpoint: WorkStoreRepository::mergeProgress($current, $progress),
                 progressSaved: true,
             );
@@ -444,7 +451,7 @@ final readonly class WorkFinalizationRepository
                     || $this->hasTerminalAsyncOperation($lease->workId))) {
                 return new FinalizationDecision(
                     state: WorkState::Deferred,
-                    terminalKind: 'deferred',
+                    terminalKind: AttemptTerminalKind::Deferred,
                     reason: $outcome->reason->value,
                     due: ['clock_timestamp()', []],
                     checkpoint: $current,
@@ -457,7 +464,7 @@ final readonly class WorkFinalizationRepository
 
             return new FinalizationDecision(
                 state: WorkState::Deferred,
-                terminalKind: 'deferred',
+                terminalKind: AttemptTerminalKind::Deferred,
                 reason: $outcome->reason->value,
                 due: ["GREATEST(?::timestamptz, clock_timestamp()) + GREATEST(?::timestamptz - clock_timestamp(), interval '0') * ?", [$retryAt, $retryAt, $jitter]],
                 checkpoint: $current,
@@ -481,7 +488,7 @@ final readonly class WorkFinalizationRepository
 
             return new FinalizationDecision(
                 state: WorkState::Blocked,
-                terminalKind: 'blocked',
+                terminalKind: AttemptTerminalKind::Blocked,
                 reason: $outcome->reason->value,
                 providerRecovery: $unknown,
                 checkpoint: $current,
@@ -492,7 +499,7 @@ final readonly class WorkFinalizationRepository
             if ($failures >= self::ITEM_FAILURE_LIMIT || $outcome->reason === ItemFailureReason::InvalidInput) {
                 return new FinalizationDecision(
                     state: WorkState::FailedItem,
-                    terminalKind: 'failed_item',
+                    terminalKind: AttemptTerminalKind::FailedItem,
                     reason: $outcome->reason->value,
                     checkpoint: $current,
                     clearCheckpoint: true,
@@ -502,7 +509,7 @@ final readonly class WorkFinalizationRepository
 
             return new FinalizationDecision(
                 state: WorkState::Deferred,
-                terminalKind: 'failed_item',
+                terminalKind: AttemptTerminalKind::FailedItem,
                 reason: DeferralReason::ItemRetry->value,
                 due: ['clock_timestamp() + make_interval(secs => ?)', [$failures === 1 ? self::FIRST_ITEM_RETRY_SECONDS : self::SECOND_ITEM_RETRY_SECONDS]],
                 checkpoint: $current,
@@ -519,7 +526,7 @@ final readonly class WorkFinalizationRepository
             if ($faults >= $this->policy->maxHandlerFaultsPerWorkVersion) {
                 return new FinalizationDecision(
                     state: WorkState::Blocked,
-                    terminalKind: 'blocked',
+                    terminalKind: AttemptTerminalKind::Blocked,
                     reason: BlockedReason::HandlerFaultLimit->value,
                     checkpoint: $current,
                     faultSignature: $outcome->signature,
@@ -529,7 +536,7 @@ final readonly class WorkFinalizationRepository
 
             return new FinalizationDecision(
                 state: WorkState::Deferred,
-                terminalKind: 'deferred',
+                terminalKind: AttemptTerminalKind::Deferred,
                 reason: DeferralReason::HandlerFault->value,
                 due: ['clock_timestamp() + make_interval(secs => ?)', [self::HANDLER_FAULT_DELAY_SECONDS]],
                 checkpoint: $current,
@@ -582,7 +589,7 @@ final readonly class WorkFinalizationRepository
                 ));
             }
             foreach ($runs as $run) {
-                if ($run->bool('cancelled') && $run->string('accounting_role') === 'required') {
+                if ($run->bool('cancelled') && $run->string('accounting_role') === AccountingRole::Required->value) {
                     continue;
                 }
                 $this->works->upsertDiscoveredRunLink($run->string('run_id'), $successorId, $run->string('accounting_role'));
@@ -593,6 +600,10 @@ final readonly class WorkFinalizationRepository
     private function hasTerminalAsyncOperation(WorkId $workId): bool
     {
         $terminalPgArray = '{'.implode(',', AsyncOperationStatus::terminalValues()).'}';
+
+        $financialUnknownUnresolved = DirectBatchItemFinancialState::UnknownUnresolved->value;
+        $financialNotSent = DirectBatchItemFinancialState::NotSent->value;
+        $financialReceiptRecorded = DirectBatchItemFinancialState::ReceiptRecorded->value;
 
         return LedgerRow::one(
             "SELECT 1 AS found
@@ -607,7 +618,7 @@ final readonly class WorkFinalizationRepository
                        AND (o.remote_status = ANY(?::text[]) OR o.webhook_received_at IS NOT NULL)
                        AND (o.next_poll_at IS NULL OR o.next_poll_at <= clock_timestamp())
                    )
-                   OR dbi.financial_state IN ('receipt_recorded', 'not_sent', 'unknown_unresolved')
+                   OR dbi.financial_state IN ('{$financialReceiptRecorded}', '{$financialNotSent}', '{$financialUnknownUnresolved}')
                )
              LIMIT 1",
             [$workId->value->value, $terminalPgArray],

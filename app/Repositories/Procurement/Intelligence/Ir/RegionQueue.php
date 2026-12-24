@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Intelligence\Ir;
 
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
@@ -49,7 +52,7 @@ final readonly class RegionQueue
     public function enabled(): bool
     {
         return DB::table('prc_control_scopes')->whereIn('scope_key', [
-            'system', 'documents', 'documents:stage:screening', 'documents:stage:extraction',
+            ScopeKind::System->value, ScopeKind::Documents->value, ControlScopeKey::stage(StageCode::Screening)->value, ControlScopeKey::stage(StageCode::Extraction)->value,
         ])->where('desired_mode', 'enabled')->count() === 4;
     }
 

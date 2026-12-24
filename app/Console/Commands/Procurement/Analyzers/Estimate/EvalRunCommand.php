@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement\Analyzers\Estimate;
 
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Enums\Procurement\Ai\Evaluation\EvalCiStatus;
+use App\Enums\Procurement\Ai\Evaluation\EvalSplit;
 use App\Exceptions\Procurement\OperationFailed;
 use App\Jobs\Procurement\Analyzers\Estimate\EvalRunJob;
 use App\Models\Procurement\Ai\EvalRun;
@@ -75,7 +78,7 @@ final class EvalRunCommand extends Command
 
         $task = $this->optionString('task');
 
-        if (! in_array($task, ['extraction', 'screening'], true)) {
+        if (! in_array($task, [AnalysisStep::Extraction->value, AnalysisStep::Screening->value], true)) {
             $this->error("Неизвестный --task={$task} (ожидается extraction|screening).");
 
             return self::FAILURE;
@@ -83,7 +86,7 @@ final class EvalRunCommand extends Command
 
         $split = $this->optionString('split');
 
-        if (! in_array($split, ['tune', 'holdout', 'all'], true)) {
+        if (! in_array($split, [EvalSplit::Tune->value, EvalSplit::Holdout->value, EvalSplit::All->value], true)) {
             $this->error("Неизвестный --split={$split} (ожидается tune|holdout|all).");
 
             return self::FAILURE;
@@ -107,7 +110,7 @@ final class EvalRunCommand extends Command
         $dryRun = (bool) $this->option('dry-run');
 
         if ((bool) $this->option('queue') && ! $dryRun) {
-            $documentType = $task === 'screening' ? DocumentTypeScope::Any->value : AiDocumentType::Estimate->value;
+            $documentType = $task === AnalysisStep::Screening->value ? DocumentTypeScope::Any->value : AiDocumentType::Estimate->value;
             $trackedRunId = $runId;
             $createdTrackedRun = false;
             if ($trackedRunId === null) {
@@ -126,7 +129,7 @@ final class EvalRunCommand extends Command
                         'dictionary_id' => $dictionaryId,
                         'routing_policy_id' => $routingPolicyId,
                     ],
-                    'ci_status' => 'queued',
+                    'ci_status' => EvalCiStatus::Queued->value,
                     'started_at' => now(),
                     'finished_at' => null,
                 ]);
@@ -156,7 +159,7 @@ final class EvalRunCommand extends Command
                     return self::FAILURE;
                 }
 
-                if ($existingRun->finished_at !== null || ! in_array($existingRun->ci_status, ['queued', 'running'], true)) {
+                if ($existingRun->finished_at !== null || ! in_array($existingRun->ci_status, [EvalCiStatus::Queued->value, EvalCiStatus::Running->value], true)) {
                     $this->error("EvalRun #{$trackedRunId} уже завершён (ci_status={$existingRun->ci_status}) — повторная постановка в очередь с --run-id запрещена.");
 
                     return self::FAILURE;
@@ -187,9 +190,9 @@ final class EvalRunCommand extends Command
             $observed = $this->evalRunReads->find($trackedRunId);
             if ($observed !== null
                 && $observed->finished_at !== null
-                && ! in_array($observed->ci_status, ['queued', 'running'], true)) {
+                && ! in_array($observed->ci_status, [EvalCiStatus::Queued->value, EvalCiStatus::Running->value], true)) {
                 $gateData = $observed->metrics?->get('gate');
-                $passed = $observed->ci_status === 'pass'
+                $passed = $observed->ci_status === EvalCiStatus::Pass->value
                     && is_array($gateData)
                     && ($gateData['passed'] ?? false) === true;
 
@@ -236,7 +239,7 @@ final class EvalRunCommand extends Command
         }
 
         try {
-            $holdoutCodes = $split !== 'all' ? $this->splitPlanner->loadHoldoutCodes() : [];
+            $holdoutCodes = $split !== EvalSplit::All->value ? $this->splitPlanner->loadHoldoutCodes() : [];
         } catch (OperationFailed|RuntimeException $e) {
             $this->error($e->getMessage());
 
@@ -349,7 +352,7 @@ final class EvalRunCommand extends Command
             return "EvalRun #{$run->id}: несовпадение routing_policy_id с параметрами прогона.";
         }
         if ((array_key_exists('split', $metrics) && $metrics['split'] !== $split)
-            || (! array_key_exists('split', $metrics) && $split !== 'all')) {
+            || (! array_key_exists('split', $metrics) && $split !== EvalSplit::All->value)) {
             return "EvalRun #{$run->id}: несовпадение split с параметрами прогона.";
         }
         if ((array_key_exists('limit', $metrics) && $this->nullableMetricInt($metrics['limit']) !== $limit)

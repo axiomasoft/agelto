@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Batch\Processing;
 
+use App\Dto\Procurement\Ai\Batch\DirectBatchError;
 use App\Dto\Procurement\Ai\Batch\DirectBatchRecord;
+use App\Enums\Procurement\Ai\Batch\DirectBatchDenial;
 use App\Enums\Procurement\Ai\Batch\DirectBatchState;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
@@ -43,7 +45,7 @@ final readonly class BatchSubmission
         } catch (DaemonStopRequested $stop) {
             throw $stop;
         } catch (OperationDenied $denied) {
-            if ($denied->getMessage() === 'direct_batch_cancelled_before_submit') {
+            if ($denied->getMessage() === DirectBatchDenial::CancelledBeforeSubmit->value) {
                 return;
             }
             $this->handlePostSubmitException($batch->id, $denied->getMessage());
@@ -101,7 +103,7 @@ final readonly class BatchSubmission
             return;
         }
 
-        $errorCode = $status !== null ? 'submit_http_'.$status : ('submit_'.($outcome->failure !== null ? $outcome->failure->value : 'ambiguous'));
+        $errorCode = $status !== null ? DirectBatchError::submit('http_'.$status)->value : DirectBatchError::submit($outcome->failure->value ?? 'ambiguous')->value;
         $this->handleStaleSubmitting($current, $status, $errorCode);
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Execution;
 
+use App\Dto\Procurement\Process\Authority\CohortKey;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Execution\ExecutionLogContext;
 use App\Repositories\Procurement\Process\Projection\RunReadRepository;
@@ -44,7 +45,7 @@ final readonly class ExecutionCorrelation
         $cohort = $correlation['cohort_key'] ?? null;
         $platform = match (true) {
             $cohort === null => null,
-            $cohort === 'manual' => 'manual',
+            $cohort === CohortKey::MANUAL => 'manual',
             str_starts_with($cohort, 'platform:') => substr($cohort, strlen('platform:')),
             default => null,
         };

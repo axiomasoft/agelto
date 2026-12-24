@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Daemons;
 
 use App\Dto\Procurement\Process\Execution\ClaimedOutboxMessage;
+use App\Dto\Procurement\Process\Execution\OutboxQuarantineCode;
 use App\Dto\Procurement\Process\Governance\DaemonTick;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\OutboxKind;
+use App\Enums\Procurement\Process\Delivery\OutboxFailure;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Exceptions\Procurement\Process\DaemonStopRequested;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
@@ -144,7 +146,7 @@ final class FeederDaemon implements ProcessDaemon
                 throw $firstFailure;
             }
         } catch (\Throwable $failure) {
-            $code = $failure instanceof DaemonStopRequested ? 'feed_stopped' : 'feed_tick_failed';
+            $code = $failure instanceof DaemonStopRequested ? OutboxFailure::FeedStopped->value : OutboxFailure::FeedTickFailed->value;
             $this->delivery->release($this->kind(), $wakes, $code);
 
             throw $failure;
@@ -186,13 +188,13 @@ final class FeederDaemon implements ProcessDaemon
             try {
                 $decoded = $this->codec->decodeFeederWakeTarget($wake->payload);
             } catch (\InvalidArgumentException) {
-                $invalid[] = ['wake' => $wake, 'reason' => 'payload_invalid'];
+                $invalid[] = ['wake' => $wake, 'reason' => OutboxQuarantineCode::PAYLOAD_INVALID];
 
                 continue;
             }
             $lane = $decoded['lane'];
             if (! array_key_exists($lane, $parentByLane)) {
-                $invalid[] = ['wake' => $wake, 'reason' => 'lane_missing'];
+                $invalid[] = ['wake' => $wake, 'reason' => OutboxQuarantineCode::LANE_MISSING];
 
                 continue;
             }

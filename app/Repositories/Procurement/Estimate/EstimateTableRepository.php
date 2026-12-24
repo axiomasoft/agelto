@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Estimate;
 
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use App\Repositories\Procurement\Ai\Execution\WorkFailureSql;
@@ -42,8 +43,8 @@ final readonly class EstimateTableRepository
 
         $issueSub = WorkFailureSql::joinEvidence($work)
             ->whereColumn('dv.id', 'prc_estimates.document_version_id')
-            ->whereIn('w.state', ['blocked', 'failed_item'])
-            ->orderByRaw("CASE w.state WHEN 'blocked' THEN 0 ELSE 1 END")
+            ->whereIn('w.state', [WorkState::Blocked->value, WorkState::FailedItem->value])
+            ->orderByRaw("CASE w.state WHEN '".WorkState::Blocked->value."' THEN 0 ELSE 1 END")
             ->orderByDesc('w.updated_at')
             ->orderByDesc('w.id')
             ->limit(1)
@@ -94,7 +95,7 @@ final readonly class EstimateTableRepository
                             ->whereRaw(WorkFailureSql::WORK_RUN_LINK);
                     })
                     ->whereColumn('dv.id', 'prc_estimates.document_version_id')
-                    ->whereIn('w.state', ['blocked', 'failed_item']);
+                    ->whereIn('w.state', [WorkState::Blocked->value, WorkState::FailedItem->value]);
             });
         });
     }
@@ -121,7 +122,7 @@ final readonly class EstimateTableRepository
                         ->whereRaw(WorkFailureSql::WORK_RUN_LINK);
                 })
                 ->whereColumn('dv.id', 'prc_estimates.document_version_id')
-                ->whereIn('w.state', ['blocked', 'failed_item']);
+                ->whereIn('w.state', [WorkState::Blocked->value, WorkState::FailedItem->value]);
 
             AnalysisRunReadRepository::applyWorkReasonFilter($sub, $normalized);
         });

@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai\Batch;
 
 use App\Dto\Procurement\Ai\Batch\DirectBatchBillingSummary;
+use App\Dto\Procurement\Process\Provider\ProviderCallOutcome;
+use App\Enums\Llm\BillingMode;
+use App\Enums\Llm\BudgetReservationState;
 use App\Support\Database\SqlRow;
 use DateTimeInterface;
 use Illuminate\Support\Str;
@@ -138,18 +141,21 @@ final readonly class DirectBatchBillingRepository
         $billingModeExpr = "COALESCE(NULLIF(q.context_json->>'billing_mode', ''), NULLIF(q.context_json->'options'->>'billing_mode', ''), a.billing_mode)";
         $catalogIdExpr = "COALESCE(NULLIF(q.context_json->>'catalog_account_id', ''), NULLIF(b.pricing_snapshot->>'catalog_account_id', ''))";
 
+        $callNotSent = ProviderCallOutcome::NOT_SENT;
+        $billingModeSubscriptionQuota = BillingMode::SubscriptionQuota->value;
+        $budgetReserved = BudgetReservationState::Reserved->value;
         $ledgerRow = SqlRow::one(
             "SELECT
                 COALESCE(SUM(
                     CASE
-                        WHEN {$billingModeExpr} = 'subscription_quota' THEN 0::bigint
-                        WHEN b.state = 'reserved' THEN ceil(b.upper_bound * 1000000)::bigint
+                        WHEN {$billingModeExpr} = '{$billingModeSubscriptionQuota}' THEN 0::bigint
+                        WHEN b.state = '{$budgetReserved}' THEN ceil(b.upper_bound * 1000000)::bigint
                         ELSE 0::bigint
                     END
                 ), 0::bigint) AS reserved_upper_bound_micros,
                 COALESCE(SUM(
                     CASE
-                        WHEN {$billingModeExpr} = 'subscription_quota' OR c.outcome = 'not_sent' THEN 0::bigint
+                        WHEN {$billingModeExpr} = '{$billingModeSubscriptionQuota}' OR c.outcome = '{$callNotSent}' THEN 0::bigint
                         ELSE round(COALESCE(c.cost_actual, b.settled_amount, 0) * 1000000)::bigint
                     END
                 ), 0::bigint) AS estimated_usage_cost_micros

@@ -6,14 +6,16 @@ namespace App\Repositories\Procurement\Network;
 
 use App\Dto\Procurement\Network\Control\OutboundOperationHandle;
 use App\Dto\Procurement\Network\Control\ProviderKey;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 
 final readonly class OwnerFenceRepository
 {
     public function providerControl(ProviderKey $provider): ?LedgerRow
     {
-        return LedgerRow::one('SELECT id,scope_key,desired_mode,control_version FROM prc_control_scopes WHERE scope_key=?', ['provider:'.$provider->value]);
+        return LedgerRow::one('SELECT id,scope_key,desired_mode,control_version FROM prc_control_scopes WHERE scope_key=?', [ControlScopeKey::provider($provider->value)->value]);
     }
 
     public function activeAttempt(ExecutionLease $owner): ?LedgerRow
@@ -52,6 +54,6 @@ final readonly class OwnerFenceRepository
         return LedgerRow::one("SELECT a.work_id,a.generation,a.handler_version,w.owner_token,w.lease_until,
             w.input_revision,encode(w.input_hash,'hex') AS input_hash,w.checkpoint_seq,w.stage
             FROM prc_process_attempts a JOIN prc_process_work w ON w.id=a.work_id AND w.generation=a.generation
-            WHERE a.id=? AND a.finished_at IS NULL AND w.state='running' AND w.owner_token IS NOT NULL", [$attemptId]);
+            WHERE a.id=? AND a.finished_at IS NULL AND w.state='".WorkState::Running->value."' AND w.owner_token IS NOT NULL", [$attemptId]);
     }
 }

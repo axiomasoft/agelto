@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Cleanup;
 
+use App\Enums\Cleanup\CleanupHandlerStatus;
 use App\Services\Cleanup\CleanupPolicy;
 use App\Services\Cleanup\CleanupResult;
 use DateTimeImmutable;
@@ -34,7 +35,7 @@ final class CleanupHistory
 
     public function averageMs(string $key): float
     {
-        $times = DB::table('cleanup_handler_runs')->where('handler', $key)->where('status', 'success')
+        $times = DB::table('cleanup_handler_runs')->where('handler', $key)->where('status', CleanupHandlerStatus::Success->value)
             ->orderByDesc('started_at')->limit(60)->pluck('duration_ms');
 
         return (float) $times->avg();

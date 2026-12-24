@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Ops;
 
 use App\Services\Ops\Checks\MeasurementSource;
+use App\Services\Ops\Data\CheckCode;
 use App\Services\Ops\Data\Checker;
 use App\Services\Ops\Data\CheckResult;
 use App\Services\Ops\Data\LeaseBudget;
@@ -111,6 +112,6 @@ final readonly class Supervisor
             }
         }
 
-        return $results ?: [new CheckResult('T02', 'source:'.$slot->checker->value, $slot->asOf, Status::Unknown, diagnostic: $code)];
+        return $results ?: [new CheckResult(CheckCode::T02->value, 'source:'.$slot->checker->value, $slot->asOf, Status::Unknown, diagnostic: $code)];
     }
 }

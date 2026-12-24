@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Cleanup;
 
+use App\Enums\Cleanup\CleanupReason;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use Illuminate\Cache\Lock;
 use Illuminate\Contracts\Cache\Lock as LockContract;
@@ -31,11 +32,11 @@ final class CleanupBudget
             return $this->stopped;
         }
         if ($this->remainingMs() === 0) {
-            return $this->stopped = 'partial_budget';
+            return $this->stopped = CleanupReason::PartialBudget->value;
         }
         // Redis сравнивает owner и продлевает TTL одной атомарной операцией.
         if ($this->lock !== null && (! $this->lock instanceof Lock || ! $this->lock->refresh())) {
-            return $this->stopped = 'busy';
+            return $this->stopped = CleanupReason::Busy->value;
         }
 
         return null;

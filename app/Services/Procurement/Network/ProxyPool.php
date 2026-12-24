@@ -87,8 +87,8 @@ final readonly class ProxyPool
     private static function usesBrowser(LedgerRow $row): bool
     {
         $transport = match ($row->string('stage')) {
-            'listing' => 'listing_transport',
-            'detail', 'status_refresh' => 'detail_transport',
+            StageCode::Listing->value => 'listing_transport',
+            StageCode::Detail->value, StageCode::StatusRefresh->value => 'detail_transport',
             default => null,
         };
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai\Execution;
 
 use App\Dto\Procurement\Ai\Planning\PositionManifest;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -140,20 +141,28 @@ final readonly class AnalysisInputRepository
     public static function preparedReference(int $documentVersionId, ?int $representationId = null): ?LedgerRow
     {
         if ($representationId !== null) {
+            $kindStructuredXml = RepresentationKind::StructuredXml->value;
+            $kindTextGrid = RepresentationKind::TextGrid->value;
+            $kindText = RepresentationKind::Text->value;
+
             return LedgerRow::one(
                 "SELECT r.kind, b.disk, b.object_key AS storage_path, b.size_bytes, encode(b.content_hash, 'hex') AS hash
                  FROM prc_document_representations r JOIN prc_document_blobs b ON b.id = r.blob_id
                  WHERE r.document_version_id = ? AND r.id = ? AND b.deletion_marked_at IS NULL
                    AND r.content_hash = b.content_hash AND r.size_bytes = b.size_bytes
-                   AND r.kind IN ('text', 'text_grid', 'structured_xml')",
+                   AND r.kind IN ('{$kindText}', '{$kindTextGrid}', '{$kindStructuredXml}')",
                 [$documentVersionId, $representationId],
             );
         }
 
+        $kindTextGrid = RepresentationKind::TextGrid->value;
+        $kindText = RepresentationKind::Text->value;
+        $kindStructuredXml = RepresentationKind::StructuredXml->value;
+
         return LedgerRow::one(
             "SELECT kind, disk, storage_path FROM prc_document_representations
-             WHERE document_version_id = ? AND kind IN ('text', 'text_grid', 'structured_xml') AND storage_path IS NOT NULL
-             ORDER BY CASE kind WHEN 'text' THEN 0 WHEN 'text_grid' THEN 1 ELSE 2 END, id DESC LIMIT 1",
+             WHERE document_version_id = ? AND kind IN ('{$kindText}', '{$kindTextGrid}', '{$kindStructuredXml}') AND storage_path IS NOT NULL
+             ORDER BY CASE kind WHEN '{$kindText}' THEN 0 WHEN '{$kindTextGrid}' THEN 1 ELSE 2 END, id DESC LIMIT 1",
             [$documentVersionId],
         );
     }

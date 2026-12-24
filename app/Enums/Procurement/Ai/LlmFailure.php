@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace App\Enums\Procurement\Ai;
 
 use App\Contracts\Procurement\Errors\ClassifiedFailure;
+use App\Enums\Llm\OperationDenialCode;
 use App\Enums\Procurement\Errors\FailureNode;
 use App\Enums\Procurement\Errors\FailureRecovery;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use ControLlm\Domain\Enums\ProviderSendDenial;
 use ControLlm\Domain\Enums\StructuredDisposition;
 
@@ -117,68 +120,68 @@ enum LlmFailure: string implements ClassifiedFailure
 
     public static function fromOperationDeniedCode(string $message): ?self
     {
-        return match ($message) {
-            'consumer_send_authority_revoked',
-            'consumer_authority_missing',
-            'slice_exhausted',
-            'paused',
-            'handler_hold' => null,
+        return match (OperationDenialCode::tryFrom($message)) {
+            OperationDenialCode::ConsumerSendAuthorityRevoked,
+            OperationDenialCode::ConsumerAuthorityMissing,
+            OperationDenialCode::SliceExhausted,
+            OperationDenialCode::Paused,
+            OperationDenialCode::HandlerHold => null,
 
-            'provider_budget',
-            'pricing_or_period_expired',
-            'pricing_or_reservation_expired' => self::ProviderBudget,
+            OperationDenialCode::ProviderBudget,
+            OperationDenialCode::PricingOrPeriodExpired,
+            OperationDenialCode::PricingOrReservationExpired => self::ProviderBudget,
 
-            'no_route',
-            'llm_all_routes_exhausted' => self::NoRoute,
+            OperationDenialCode::NoRoute,
+            OperationDenialCode::LlmAllRoutesExhausted => self::NoRoute,
 
-            'rate_limit' => self::RateLimit,
+            OperationDenialCode::RateLimit => self::RateLimit,
 
-            'provider_failover_retry',
-            'account_cooldown',
-            'target_cooldown' => self::TargetCooldown,
+            OperationDenialCode::ProviderFailoverRetry,
+            OperationDenialCode::AccountCooldown,
+            OperationDenialCode::TargetCooldown => self::TargetCooldown,
 
-            'capacity_wait',
-            'pool_busy',
-            'concurrent_job_limit',
-            'direct_batch_account_limit_reached' => self::CapacityWait,
+            OperationDenialCode::CapacityWait,
+            OperationDenialCode::PoolBusy,
+            OperationDenialCode::ConcurrentJobLimit,
+            OperationDenialCode::DirectBatchAccountLimitReached => self::CapacityWait,
 
-            'provider_send_not_sent',
-            'provider_unavailable',
-            'route_unavailable',
-            'no_eligible_route',
-            'node_unavailable',
-            'provider_file_processing' => self::ProviderUnavailable,
+            OperationDenialCode::ProviderSendNotSent,
+            OperationDenialCode::ProviderUnavailable,
+            OperationDenialCode::RouteUnavailable,
+            OperationDenialCode::NoEligibleRoute,
+            OperationDenialCode::NodeUnavailable,
+            OperationDenialCode::ProviderFileProcessing => self::ProviderUnavailable,
 
-            'provider_upload_unavailable' => self::ProviderUploadUnavailable,
+            OperationDenialCode::ProviderUploadUnavailable => self::ProviderUploadUnavailable,
 
-            'billing_group_balance_exhausted',
-            'account_balance_exhausted',
-            'account_spend_limit_exceeded' => self::AccountBalanceExhausted,
+            OperationDenialCode::BillingGroupBalanceExhausted,
+            OperationDenialCode::AccountBalanceExhausted,
+            OperationDenialCode::AccountSpendLimitExceeded => self::AccountBalanceExhausted,
 
-            'context_length_exceeded' => self::ContextLengthExceeded,
+            OperationDenialCode::ContextLengthExceeded => self::ContextLengthExceeded,
 
-            'provider_result_unknown',
-            'invalid_receipt_capture' => self::ProviderResultUnknown,
+            OperationDenialCode::ProviderResultUnknown,
+            OperationDenialCode::InvalidReceiptCapture => self::ProviderResultUnknown,
 
-            'ai_response_invalid' => self::AiResponseInvalid,
-            'agenthub_upload_input_rejected', 'document_quality' => self::UploadInputRejected,
-            'inline_pdf_memory_limit' => self::InlinePdfMemoryLimit,
-            'agenthub_upload_access_denied', 'invalid_recipe_configuration' => self::Configuration,
-            'agenthub_upload_attempts_exhausted' => self::UploadAttemptsExhausted,
+            OperationDenialCode::AiResponseInvalid => self::AiResponseInvalid,
+            OperationDenialCode::AgentHubUploadInputRejected, OperationDenialCode::DocumentQuality => self::UploadInputRejected,
+            OperationDenialCode::InlinePdfMemoryLimit => self::InlinePdfMemoryLimit,
+            OperationDenialCode::AgentHubUploadAccessDenied, OperationDenialCode::InvalidRecipeConfiguration => self::Configuration,
+            OperationDenialCode::AgentHubUploadAttemptsExhausted => self::UploadAttemptsExhausted,
 
-            'provider_error_review',
-            'max_failover_hops_reached',
-            'policy_review',
-            'physical_attempt_budget_exhausted',
-            'account_unknown_hold',
-            'account_exposure_hold',
-            'account_disabled',
-            'account_unavailable_remote',
-            'account_unavailable',
-            'target_disabled',
-            'target_unavailable_remote',
-            'max_cost_per_document_exceeded',
-            'repair_budget_exceeded' => self::PolicyReview,
+            OperationDenialCode::ProviderErrorReview,
+            OperationDenialCode::MaxFailoverHopsReached,
+            OperationDenialCode::PolicyReview,
+            OperationDenialCode::PhysicalAttemptBudgetExhausted,
+            OperationDenialCode::AccountUnknownHold,
+            OperationDenialCode::AccountExposureHold,
+            OperationDenialCode::AccountDisabled,
+            OperationDenialCode::AccountUnavailableRemote,
+            OperationDenialCode::AccountUnavailable,
+            OperationDenialCode::TargetDisabled,
+            OperationDenialCode::TargetUnavailableRemote,
+            OperationDenialCode::MaxCostPerDocumentExceeded,
+            OperationDenialCode::RepairBudgetExceeded => self::PolicyReview,
 
             default => null,
         };
@@ -187,15 +190,15 @@ enum LlmFailure: string implements ClassifiedFailure
     public static function fromProcessReason(string $code): ?self
     {
         return match ($code) {
-            'provider_unavailable' => self::ProviderUnavailable,
-            'provider_upload_unavailable' => self::ProviderUploadUnavailable,
-            'provider_budget' => self::ProviderBudget,
-            'target_cooldown' => self::TargetCooldown,
-            'provider_result_unknown' => self::ProviderResultUnknown,
-            'ai_response_invalid' => self::AiResponseInvalid,
-            'model_refusal' => self::ModelRefusal,
-            'model_response_incomplete' => self::ModelResponseIncomplete,
-            'unsupported_provider_outcome' => self::UnsupportedProviderOutcome,
+            DeferralReason::ProviderUnavailable->value => self::ProviderUnavailable,
+            DeferralReason::ProviderUploadUnavailable->value => self::ProviderUploadUnavailable,
+            DeferralReason::ProviderBudget->value => self::ProviderBudget,
+            DeferralReason::TargetCooldown->value => self::TargetCooldown,
+            BlockedReason::ProviderResultUnknown->value => self::ProviderResultUnknown,
+            BlockedReason::AiResponseInvalid->value => self::AiResponseInvalid,
+            BlockedReason::ModelRefusal->value => self::ModelRefusal,
+            BlockedReason::ModelResponseIncomplete->value => self::ModelResponseIncomplete,
+            BlockedReason::UnsupportedProviderOutcome->value => self::UnsupportedProviderOutcome,
             default => null,
         };
     }

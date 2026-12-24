@@ -7,6 +7,7 @@ namespace App\Dto\Procurement\Process\Outcomes;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Outcomes\AttemptTerminalKind;
 
 /** Типизированное решение по финализации/отложению/блокировке текущей work под lock. */
 final readonly class FinalizationDecision
@@ -17,7 +18,7 @@ final readonly class FinalizationDecision
      */
     public function __construct(
         public WorkState $state,
-        public string $terminalKind,
+        public AttemptTerminalKind $terminalKind,
         public ?string $reason = null,
         public array $due = ['NULL', []],
         public bool $providerRecovery = false,

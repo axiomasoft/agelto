@@ -7,6 +7,8 @@ namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Models\Procurement\Ai\DatasetExample;
@@ -53,7 +55,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
         string $inputText,
     ): array {
         $attachment = null;
-        if ($target->inputMode === 'attached_document_dialogue') {
+        if ($target->inputMode === AnalysisInputMode::AttachedDocumentDialogue->value) {
             if ($target->account->provider->driver !== BuiltinProvider::AgentHub->value) {
                 throw new OperationDenied("eval_unsupported_input_mode:{$target->inputMode}");
             }
@@ -67,7 +69,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
             if (! is_string($userContent) || trim($userContent) === '') {
                 throw new OperationDenied('eval_attached_user_instruction_missing');
             }
-        } elseif (in_array($target->inputMode, ['windowed_structured', 'text'], true)) {
+        } elseif (in_array($target->inputMode, [AnalysisInputMode::WindowedStructured->value, 'text'], true)) {
             $userContent = $this->wrapUntrusted($prompt->rulesHash, $inputText);
         } else {
             throw new OperationDenied("eval_unsupported_input_mode:{$target->inputMode}");
@@ -137,7 +139,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
         ComposedPrompt $prompt,
         string $inputText,
     ): array {
-        if (! in_array($target->inputMode, ['windowed_structured', 'text'], true)) {
+        if (! in_array($target->inputMode, [AnalysisInputMode::WindowedStructured->value, 'text'], true)) {
             throw new OperationDenied("eval_unsupported_input_mode:{$target->inputMode}");
         }
 
@@ -319,7 +321,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
     private function resolveDocumentAttachment(?DocumentVersion $version): array
     {
         if ($version === null) {
-            throw new OperationDenied('eval_attached_source_missing');
+            throw new OperationDenied(OperationDenialCode::EvalAttachedSourceMissing->value);
         }
 
         $rawExt = $version->extension !== ''
@@ -359,6 +361,6 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
             }
         }
 
-        throw new OperationDenied('eval_attached_source_missing');
+        throw new OperationDenied(OperationDenialCode::EvalAttachedSourceMissing->value);
     }
 }

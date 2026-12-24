@@ -10,7 +10,10 @@ use App\Dto\Procurement\Ai\Planning\PositionManifest;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Enums\Procurement\Ai\Execution\PublicationStatus;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Support\Database\PostgresBulkInserter;
@@ -87,6 +90,12 @@ final readonly class AnalysisReuseRepository
             }
         }
 
+        $publishedStatus = PublicationStatus::Published->value;
+        $kindTextGrid = RepresentationKind::TextGrid->value;
+        $dispositionExtract = ScreeningDisposition::Extract->value;
+        $dispositionRetain = ScreeningDisposition::Retain->value;
+        $dispositionIgnore = ScreeningDisposition::Ignore->value;
+
         return LedgerRow::one(
             "SELECT r.*, encode(r.publication_digest, 'hex') AS pub_digest_hex
              FROM prc_analysis_runs r
@@ -107,16 +116,16 @@ final readonly class AnalysisReuseRepository
                AND {$notRejected}
                AND {$noRegions}
                AND (
-                   r.screening_disposition IN ('ignore', 'retain')
+                   r.screening_disposition IN ('{$dispositionIgnore}', '{$dispositionRetain}')
                    OR (
-                       r.screening_disposition = 'extract'
+                       r.screening_disposition = '{$dispositionExtract}'
                        AND r.screening_result->>'document_type' = ?
-                       AND (prepared.kind <> 'text_grid' AND lower(donor.filename) NOT LIKE '%.pdf'
+                       AND (prepared.kind <> '{$kindTextGrid}' AND lower(donor.filename) NOT LIKE '%.pdf'
                             OR (prepared.meta->'position_manifest'->>'schema_version' = '1'
                                 AND prepared.meta->'position_manifest'->>'confidence' = 'exact'
                                 AND prepared.meta->'position_manifest'->>'algorithm_version' = ?
                                 AND prepared.meta->'position_manifest'->>'representation_hash' = encode(prepared.content_hash,'hex')))
-                       AND r.publication_status = 'published'
+                       AND r.publication_status = '{$publishedStatus}'
                        AND r.publication_digest IS NOT NULL
                        AND EXISTS (
                            SELECT 1 FROM prc_estimates e
@@ -140,7 +149,7 @@ final readonly class AnalysisReuseRepository
         return LedgerRow::one(
             "SELECT result::text AS result_json, document_type
              FROM prc_ai_analyses
-             WHERE analysis_run_id = ? AND step = 'screening' AND superseded_at IS NULL
+             WHERE analysis_run_id = ? AND step = '".AnalysisStep::Screening->value."' AND superseded_at IS NULL
              ORDER BY id DESC LIMIT 1",
             [$runId],
         );
@@ -174,9 +183,9 @@ final readonly class AnalysisReuseRepository
             if ($digest === null || $estimateIds === []) {
                 return false;
             }
-            $condition = "r.screening_disposition = 'extract'
+            $condition = "r.screening_disposition = '".ScreeningDisposition::Extract->value."'
                AND r.screening_result->>'document_type' = ?
-               AND r.publication_status = 'published' AND r.publication_digest = decode(?, 'hex')
+               AND r.publication_status = '".PublicationStatus::Published->value."' AND r.publication_digest = decode(?, 'hex')
                AND (
                    SELECT bool_and(e.validation_status = 'valid' AND e.document_version_id = r.document_version_id)
                       AND array_agg(e.id ORDER BY e.ordinal) = ?::bigint[]
@@ -294,8 +303,8 @@ final readonly class AnalysisReuseRepository
     {
         CallerTransaction::require('Reused analysis publication');
         $updated = DB::update(
-            "UPDATE prc_analysis_runs SET publication_status='published', publication_digest=decode(?, 'hex')
-             WHERE id=? AND publication_status='unpublished' AND generation=?",
+            "UPDATE prc_analysis_runs SET publication_status='".PublicationStatus::Published->value."', publication_digest=decode(?, 'hex')
+             WHERE id=? AND publication_status='".PublicationStatus::Unpublished->value."' AND generation=?",
             [$publicationDigest->hex, $run->id->value, $run->generation],
         );
         if ($updated !== 1) {

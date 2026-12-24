@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
+use App\Dto\Procurement\Ai\Execution\DocumentSpendScope;
 use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Control\ProviderKey;
@@ -16,11 +17,17 @@ use App\Dto\Procurement\Network\Http\TransferBudget;
 use App\Dto\Procurement\Network\Outcome\TransportOutcome;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\OperationDenialCode;
+use App\Enums\Llm\ProviderRequestState;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Network\IdempotencyClass;
+use App\Enums\Procurement\Network\OutboundCallerCode;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Repositories\Procurement\Analyzers\Estimate\EvaluationRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
@@ -135,7 +142,7 @@ final readonly class StandaloneLlmCallRunner
             providerKey: $connection->context->provider,
             capability: 'provider',
             origin: CanonicalOrigin::fromUrl($connection->origin)->value(),
-        ) ?? throw new OperationDenied('provider_target_missing');
+        ) ?? throw new OperationDenied(OperationDenialCode::ProviderTargetMissing->value);
 
         $periodId = $connection->periodId !== ''
             ? $connection->periodId
@@ -170,7 +177,7 @@ final readonly class StandaloneLlmCallRunner
                 schema: $this->schemaCompiler->compile($task->schema),
                 purpose: $task->purpose,
             ),
-            spendScopeKey: $documentVersionId !== null ? 'doc_ver:'.$documentVersionId : null,
+            spendScopeKey: $documentVersionId !== null ? DocumentSpendScope::forVersion($documentVersionId)->value : null,
         );
 
         // Select configured provider route profile BEFORE authorizing or claiming financial send.
@@ -181,11 +188,11 @@ final readonly class StandaloneLlmCallRunner
         if ($isAgentHub) {
             $connectionId = $connection->context->options['connection_id'] ?? null;
             if (! is_string($connectionId) || $connectionId === '') {
-                throw new OperationDenied('provider_configuration_hold');
+                throw new OperationDenied(OperationDenialCode::ProviderConfigurationHold->value);
             }
             $hub = AgeltoAgentHubConnection::configured($connectionId);
-            if (($connection->context->options['input_mode'] ?? null) === 'attached_document_dialogue' && $attachment === null) {
-                throw new OperationDenied('eval_attached_source_missing');
+            if (($connection->context->options['input_mode'] ?? null) === AnalysisInputMode::AttachedDocumentDialogue->value && $attachment === null) {
+                throw new OperationDenied(OperationDenialCode::EvalAttachedSourceMissing->value);
             }
         } elseif ($attachment !== null) {
             throw new OperationDenied('eval_unsupported_attachment_provider');
@@ -268,7 +275,7 @@ final readonly class StandaloneLlmCallRunner
         $claimed = $this->transactions->run(function () use ($operation, $wire): bool {
             $lockedAccount = null;
             $call = $this->requests->lock(expected: $this->requests->get($operation->physicalCallId), lockedAccount: $lockedAccount);
-            if ($call->authorization != $operation || $call->wireFingerprint !== $wire->fingerprint || $call->claimed || $call->requestState !== 'sending') {
+            if ($call->authorization != $operation || $call->wireFingerprint !== $wire->fingerprint || $call->claimed || $call->requestState !== ProviderRequestState::Sending->value) {
                 return false;
             }
             $this->finance->assertSendEligible(account: $lockedAccount, newExposure: $call->upperBound, alreadyReserved: true);
@@ -290,9 +297,9 @@ final readonly class StandaloneLlmCallRunner
         $deadlineSeconds = min($this->outboundPolicy->standaloneMaxDeadlineSeconds, max(60, $connection->profile->totalSeconds + 45));
 
         $outcome = $this->outboundRunner->run(
-            callerCode: 'eval.standalone',
+            callerCode: OutboundCallerCode::EvalStandalone->value,
             platformId: null,
-            controlScopeKeys: ['system', 'provider:'.$connection->context->provider],
+            controlScopeKeys: [ScopeKind::System->value, ControlScopeKey::provider($connection->context->provider)->value],
             deadlineSeconds: $deadlineSeconds,
             policyHash: ContentHash::of($wire->fingerprint),
             call: function (OutboundExecutionContext $context) use ($operation, $targetId, $wire, $safeUrl, $connection, $payload, $routes): TransportOutcome {
@@ -406,7 +413,7 @@ final readonly class StandaloneLlmCallRunner
             if ($existingCall->recordedAssessment?->outcome === ReceiptOutcome::Success) {
                 $receipt = $this->receiptStore()->inspect($existingCall);
                 if ($receipt === null || $receipt->assessment->outcome !== ReceiptOutcome::Success) {
-                    throw new OperationDenied('provider_result_unknown');
+                    throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
                 }
 
                 return $this->buildExecutionResult($receipt, $existingCall->authorization->reservationId, $startedNs, $attached);
@@ -419,12 +426,12 @@ final readonly class StandaloneLlmCallRunner
 
         if ($existingCall->claimed && $existingCall->receiptHash === null) {
             if ($hub === null) {
-                throw new OperationDenied('provider_result_unknown');
+                throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
             }
 
             $existingAsync = $asyncOps->get($existingCall->authorization->physicalCallId);
             if ($existingAsync === null) {
-                throw new OperationDenied('provider_result_unknown');
+                throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
             }
 
             $receipt = $this->pollAndCaptureAgentHubOperation(
@@ -445,11 +452,11 @@ final readonly class StandaloneLlmCallRunner
             return $this->buildExecutionResult($receipt, $existingCall->authorization->reservationId, $startedNs, $attached);
         }
 
-        if ($existingRequest->string('state') === 'completed') {
-            throw new OperationDenied('provider_result_unknown');
+        if ($existingRequest->string('state') === ProviderRequestState::Completed->value) {
+            throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
         }
 
-        if (! $existingCall->claimed && in_array($existingCall->requestState, ['sending', 'unknown'], true)) {
+        if (! $existingCall->claimed && in_array($existingCall->requestState, [ProviderRequestState::Sending->value, ProviderRequestState::Unknown->value], true)) {
             $this->transactions->run(
                 fn () => $this->requests->interruptLocked($this->requests->get($existingCall->authorization->physicalCallId)),
             );
@@ -469,12 +476,12 @@ final readonly class StandaloneLlmCallRunner
         array $attachment,
     ): string {
         if ($attachment['size_bytes'] > $hub->maxUploadBytes) {
-            throw new OperationDenied('agenthub_upload_input_rejected');
+            throw new OperationDenied(OperationDenialCode::AgentHubUploadInputRejected->value);
         }
 
         $stream = Storage::disk($attachment['disk'])->readStream($attachment['path']);
         if (! is_resource($stream)) {
-            throw new OperationDenied('eval_attached_source_missing');
+            throw new OperationDenied(OperationDenialCode::EvalAttachedSourceMissing->value);
         }
 
         $exchange = fn (
@@ -496,7 +503,7 @@ final readonly class StandaloneLlmCallRunner
             contentType: $contentType,
             bodySha256: $bodySha256,
             bodyLength: $bodyLength,
-            callerCode: 'eval.agenthub.upload',
+            callerCode: OutboundCallerCode::EvalAgentHubUpload->value,
             trafficClass: TrafficClass::Provider,
         );
 
@@ -656,16 +663,16 @@ final readonly class StandaloneLlmCallRunner
             $metadata = CanonicalJson::decodeAssocObject($bodyBytes);
             if (isset($metadata['request_sha256']) && $metadata['request_sha256'] !== $requestHash) {
                 $asyncOps->observe($physicalCallId, null, 202, $hub->pollInterval, 'ack_request_hash_mismatch');
-                throw new OperationDenied('provider_result_unknown');
+                throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
             }
             $ack = AsyncOperationAck::fromMetadata($metadata);
         } catch (\InvalidArgumentException|\JsonException $e) {
             $asyncOps->observe($physicalCallId, null, 202, $hub->pollInterval, 'invalid_ack');
-            throw new OperationDenied('provider_result_unknown', previous: $e);
+            throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value, previous: $e);
         }
 
         $asyncOps->observe($physicalCallId, $ack, 202, $hub->pollInterval);
-        $operation = $asyncOps->get($physicalCallId) ?? throw new OperationDenied('provider_result_unknown');
+        $operation = $asyncOps->get($physicalCallId) ?? throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
 
         return $this->pollAndCaptureAgentHubOperation(
             hub: $hub,
@@ -710,7 +717,7 @@ final readonly class StandaloneLlmCallRunner
 
         while (! $remoteStatus->isTerminal()) {
             if (hrtime(true) >= $deadlineNs) {
-                throw new OperationDenied('provider_result_unknown');
+                throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
             }
 
             $pollResponse = $jobId === null
@@ -722,24 +729,24 @@ final readonly class StandaloneLlmCallRunner
                     $pollMeta = CanonicalJson::decodeAssocObject($pollResponse->body());
                     $pollAck = AsyncOperationAck::fromMetadata($pollMeta);
                 } catch (\InvalidArgumentException|\JsonException $e) {
-                    throw new OperationDenied('provider_result_unknown', previous: $e);
+                    throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value, previous: $e);
                 }
 
                 if (($jobId !== null && $jobId !== $pollAck->jobId) || ($pollMeta['request_sha256'] ?? null) !== $requestHash) {
-                    throw new OperationDenied('provider_result_unknown');
+                    throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
                 }
 
                 $asyncOps->observe($physicalCallId, $pollAck, 200, $hub->pollInterval);
                 $jobId = $pollAck->jobId;
                 $remoteStatus = $pollAck->status;
             } elseif ($pollResponse->status() !== 404 && $pollResponse->status() < 500) {
-                throw new OperationDenied('provider_result_unknown');
+                throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
             }
 
             if (! $remoteStatus->isTerminal()) {
                 $remainingSeconds = max(0, (int) intdiv((int) max(0, $deadlineNs - hrtime(true)), 1_000_000_000));
                 if ($remainingSeconds <= 0) {
-                    throw new OperationDenied('provider_result_unknown');
+                    throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
                 }
                 sleep(max(1, min($hub->pollInterval, $remainingSeconds, 2)));
                 $operation = $asyncOps->get($physicalCallId) ?? $operation;
@@ -749,7 +756,7 @@ final readonly class StandaloneLlmCallRunner
         }
 
         if ($jobId === null) {
-            throw new OperationDenied('provider_result_unknown');
+            throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
         }
 
         $operation = $asyncOps->get($physicalCallId) ?? $operation;
@@ -757,7 +764,7 @@ final readonly class StandaloneLlmCallRunner
         if ($rawReceipt === null) {
             $receiptResponse = $jobClient->getReceipt($exchange, $jobId);
             if ($receiptResponse->status() !== 200 || strlen($receiptResponse->body()) > self::MAX_AGENTHUB_RECEIPT_BYTES) {
-                throw new OperationDenied('provider_result_unknown');
+                throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
             }
             $rawReceipt = $receiptResponse->body();
         }
@@ -770,11 +777,11 @@ final readonly class StandaloneLlmCallRunner
             $asyncOps->rememberTerminalReceipt($physicalCallId, $rawReceipt);
             $output = $jobClient->getResult($exchange, $jobId);
             if ($output->status() !== 200 || ! is_string($receiptJson['result_sha256'] ?? null)) {
-                throw new OperationDenied('provider_result_unknown');
+                throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
             }
             $verifiedResult = $codec->verifiedResult($output->body(), $jobId, $receiptJson['result_sha256']);
             if ($verifiedResult === null) {
-                throw new OperationDenied('provider_result_unknown');
+                throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
             }
         }
 
@@ -799,7 +806,7 @@ final readonly class StandaloneLlmCallRunner
         ?string $contentType = null,
         ?string $bodySha256 = null,
         ?int $bodyLength = null,
-        string $callerCode = 'eval.agenthub.read',
+        string $callerCode = OutboundCallerCode::EvalAgentHubRead->value,
         TrafficClass $trafficClass = TrafficClass::Diagnostic,
     ): Response {
         $profile = AgentHubNetwork::profile($hub);
@@ -828,7 +835,7 @@ final readonly class StandaloneLlmCallRunner
         $outcome = $this->outboundRunner->run(
             callerCode: $callerCode,
             platformId: null,
-            controlScopeKeys: ['system', 'provider:agenthub'],
+            controlScopeKeys: [ScopeKind::System->value, ControlScopeKey::provider(ProviderKey::AGENTHUB)->value],
             deadlineSeconds: $deadlineSeconds,
             policyHash: ContentHash::of($method.':'.$safeUrl->reveal()),
             call: function (OutboundExecutionContext $context) use ($targetId, $method, $safeUrl, $profile, $payload, $routes, $urlPolicy, $bodyHash, $trafficClass): TransportOutcome {
@@ -857,7 +864,7 @@ final readonly class StandaloneLlmCallRunner
         );
 
         if (! $outcome instanceof TransportSucceeded) {
-            throw new OperationDenied('provider_unavailable');
+            throw new OperationDenied(OperationDenialCode::ProviderUnavailable->value);
         }
 
         $bodyBytes = $this->readBoundedResponseBody($outcome->response->body, $profile->maxEntityBytes, $physicalCallId);
@@ -892,7 +899,7 @@ final readonly class StandaloneLlmCallRunner
             || ($receipt['requested_model'] ?? null) !== $call->context->model
             || ($receipt['requested_effort'] ?? null) !== ($call->context->thinking['effort'] ?? null)
             || ($receipt['failover_policy'] ?? 'none') !== 'none') {
-            throw new OperationDenied('provider_result_unknown');
+            throw new OperationDenied(OperationDenialCode::ProviderResultUnknown->value);
         }
     }
 

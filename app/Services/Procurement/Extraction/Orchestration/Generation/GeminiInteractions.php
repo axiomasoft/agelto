@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Orchestration\Generation;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\InteractionScope;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Llm\BuiltinProvider;
+use App\Enums\Llm\ProviderApiSurface;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\Execution\AnalysisCatalogRepository;
@@ -38,7 +40,7 @@ final readonly class GeminiInteractions
             return null;
         }
         $context = $receipt->call->context;
-        if ($context->provider !== BuiltinProvider::Gemini->value || ($context->options['api_surface'] ?? null) !== 'interactions') {
+        if ($context->provider !== BuiltinProvider::Gemini->value || ($context->options['api_surface'] ?? null) !== ProviderApiSurface::Interactions->value) {
             return null;
         }
 
@@ -79,7 +81,7 @@ final readonly class GeminiInteractions
             $stageProgress instanceof ExtractionProgress => $stageProgress->geminiContinuation,
             default => null,
         };
-        $expectedScope = $purpose === TaskPurpose::Discovery ? 'discovery' : 'work:'.$lease->workId->value->value;
+        $expectedScope = $purpose === TaskPurpose::Discovery ? InteractionScope::discovery()->value : InteractionScope::work($lease->workId)->value;
         if (is_array($checkpointContinuation)
             && $checkpointContinuation['document_bearing'] === true
             && $checkpointContinuation['account'] === $llmContext->account
@@ -107,7 +109,7 @@ final readonly class GeminiInteractions
                 runId: $run->id,
                 account: $llmContext->account,
                 model: $llmContext->model,
-                scope: 'discovery',
+                scope: InteractionScope::discovery()->value,
                 catalogAccountId: $llmContext->catalogAccountId,
             );
         }
@@ -134,7 +136,7 @@ final readonly class GeminiInteractions
             if ($decoded->interactionId === null) {
                 return;
             }
-            $scope = $purpose === TaskPurpose::Discovery ? 'discovery' : 'work:'.$workId->value->value;
+            $scope = $purpose === TaskPurpose::Discovery ? InteractionScope::discovery()->value : InteractionScope::work($workId)->value;
             $predecessorId = $this->extractPredecessorFromCallWire($physicalCallId);
             if ($predecessorId === null) {
                 $acceptedPredecessor = $this->mapping->interactionRecord(
@@ -149,7 +151,7 @@ final readonly class GeminiInteractions
                         runId: $run->id,
                         account: $llmContext->account,
                         model: $llmContext->model,
-                        scope: 'discovery',
+                        scope: InteractionScope::discovery()->value,
                         catalogAccountId: $llmContext->catalogAccountId,
                     );
                 }

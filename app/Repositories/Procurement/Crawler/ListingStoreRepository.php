@@ -14,6 +14,7 @@ use App\Dto\Procurement\Process\Inputs\ListingInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
+use App\Enums\Procurement\Crawler\ListingProofOutcome;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -59,7 +60,7 @@ final readonly class ListingStoreRepository
             $task = new ListingTask($registryId, $registry, $filter, $window->cursor, $window->cursor, $streamKey,
                 $window->start, $window->end, $window->closesAt, $id, maxPartitions: $maxPartitions);
             $input = $this->storeTask($crawlRun, $id, null, $task);
-            $this->receipt($input, new ListingReceipt(ContentHash::of(''), [], 'incomplete', 'root_allocation_bound'));
+            $this->receipt($input, new ListingReceipt(ContentHash::of(''), [], ListingProofOutcome::Incomplete->value, 'root_allocation_bound'));
         }
 
         return $inputs;

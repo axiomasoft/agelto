@@ -30,6 +30,9 @@ use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Enums\Llm\BuiltinProvider;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisRunRole;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptEvent;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptOutcome;
+use App\Enums\Procurement\Ai\Execution\FailoverScope;
 use App\Enums\Procurement\Ai\LlmFailure;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
@@ -278,7 +281,7 @@ final readonly class ScreeningHandler implements StageHandler
                         finishedAt: gmdate('c'),
                         errorCode: $desc['error_code'],
                         errorSummary: $desc['error_summary'],
-                        event: 'stage_failure',
+                        event: AnalysisAttemptEvent::StageFailure->value,
                     );
                 }
             }
@@ -349,7 +352,7 @@ final readonly class ScreeningHandler implements StageHandler
                 analysisRunId: $run->id->value,
                 workId: $lease->workId->value->value,
                 attemptId: $lease->attemptId->value,
-                outcome: 'blocked',
+                outcome: AnalysisAttemptOutcome::Blocked->value,
                 stage: $lease->stage->value,
                 purpose: TaskPurpose::Screening->value,
                 physicalCallId: $receipt->call->authorization->physicalCallId,
@@ -359,7 +362,7 @@ final readonly class ScreeningHandler implements StageHandler
                 finishedAt: gmdate('c'),
                 errorCode: $blocked->value,
                 errorSummary: 'Screening response rejected: disposition='.$result->disposition->value.', errors='.count($result->errors),
-                event: 'validation_blocked',
+                event: AnalysisAttemptEvent::ValidationBlocked->value,
             );
         }
         $screening = ($result->data instanceof ScreeningOutputV2
@@ -410,7 +413,7 @@ final readonly class ScreeningHandler implements StageHandler
 
         $lease = $execution->lease();
         $requests = app(AnalysisRequestRepository::class);
-        $secondContext = $requests->workEscalatedContext($lease->workId, 'screening_second_opinion');
+        $secondContext = $requests->workEscalatedContext($lease->workId, FailoverScope::ScreeningSecondOpinion->value);
         if ($secondContext === null) {
             $primaryContext = $this->safeEffectiveContext($run, $lease->workId) ?? $run->recipe->llm;
             $secondContext = ($this->escalationSelector ?? new EscalationTargetSelector)->resolveScreeningSecondOpinion(
@@ -425,7 +428,7 @@ final readonly class ScreeningHandler implements StageHandler
             if (! $requests->authorizeSecondOpinion($run->id, 'screening', $lease->workId->value->value)) {
                 return null;
             }
-            $requests->storeWorkEscalatedContext($lease->workId, 'screening_second_opinion', $secondContext);
+            $requests->storeWorkEscalatedContext($lease->workId, FailoverScope::ScreeningSecondOpinion->value, $secondContext);
         }
 
         $primarySummary = [

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Proxy;
 
 use App\Dto\Procurement\Network\Control\ProviderKey;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Models\Procurement\Proxyma\TargetLink;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
@@ -63,7 +64,7 @@ final readonly class TargetMappingRepository
         return $db->table('prc_proxyma_target_links as l')
             ->join('prc_source_targets as s', 's.id', '=', 'l.source_target_id')
             ->where('s.provider_key', ProviderKey::AGENTHUB)
-            ->where('s.capability', 'provider')
+            ->where('s.capability', SourceCapability::Provider->value)
             ->where('s.canonical_origin', $origin)
             ->whereNull('s.retired_at')
             ->pluck('l.target_id')

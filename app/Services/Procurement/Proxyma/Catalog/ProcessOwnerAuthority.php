@@ -10,6 +10,8 @@ use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Enums\Procurement\Network\CallerOwnerType;
+use App\Enums\Procurement\Proxy\AdmissionReason;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Proxy\AuthoritySnapshotRepository;
 use App\Services\Procurement\Network\NetworkOwnerFence;
@@ -71,7 +73,7 @@ final class ProcessOwnerAuthority implements OwnerAuthority, SqlConnectionPartic
             throw new \InvalidArgumentException('Only an owned adapter canary can translate its network purpose.');
         }
         $owner = new OwnerRef(new TenantKey(TenantKey::SYSTEM),
-            $lease instanceof ExecutionLease ? 'process_attempt' : 'outbound_operation',
+            $lease instanceof ExecutionLease ? CallerOwnerType::ProcessAttempt->value : CallerOwnerType::OutboundOperation->value,
             $lease instanceof ExecutionLease ? $lease->attemptId->value : $lease->id->value,
             $lease instanceof ExecutionLease ? $lease->token->value : $lease->ownerToken->value, $lease->generation);
         /** @var WeakMap<OwnerSnapshot, array{native: AuthoritySnapshot|null}> $snapshots */
@@ -146,7 +148,7 @@ final class ProcessOwnerAuthority implements OwnerAuthority, SqlConnectionPartic
         if ($state instanceof TransportBlocked) {
             return new ExecutionBlocked(match ($state->reason->value) {
                 'paused' => BlockedReason::OwnerPaused,
-                'configuration_hold' => BlockedReason::ConfigurationHold,
+                AdmissionReason::ConfigurationHold->value => BlockedReason::ConfigurationHold,
                 default => BlockedReason::OwnerLost,
             });
         }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Batch;
 
+use App\Enums\Procurement\Ai\Batch\DirectBatchProvider;
 use ControLlm\Application\Schema\CanonicalJson;
 use InvalidArgumentException;
 
@@ -30,7 +31,7 @@ final readonly class DirectBatchCompatibilityKey
         string $contextJson,
         public string $promptFamily,
     ) {
-        if (! in_array($provider, ['openai', 'gemini'], true)) {
+        if (! in_array($provider, [DirectBatchProvider::OpenAi->value, DirectBatchProvider::Gemini->value], true)) {
             throw new InvalidArgumentException('DirectBatch supports only openai and gemini providers.');
         }
         foreach (['accountId' => $accountId, 'model' => $model, 'apiVersion' => $apiVersion, 'origin' => $origin, 'promptFamily' => $promptFamily] as $field => $value) {

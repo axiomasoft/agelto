@@ -21,6 +21,7 @@ use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Network\AdapterVerdict;
 use App\Enums\Procurement\Network\NetworkChangeStatus;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Enums\Procurement\Process\Governance\OperatorCommandStatus;
 use App\Repositories\Procurement\Crawler\AdapterDiagnosticRepository;
 use App\Repositories\Procurement\Crawler\DetailSnapshotRepository;
@@ -63,7 +64,7 @@ final readonly class AdapterDiagnosticRunner
         if ($dryRun) {
             throw new \InvalidArgumentException('Полная проверка требует сохранения канонического факта; --dry-run доступен пассивным проверкам.');
         }
-        if (! in_array($capability, ['listing', 'detail'], true)) {
+        if (! in_array($capability, [SourceCapability::Listing->value, SourceCapability::Detail->value], true)) {
             throw new \InvalidArgumentException('--adapter: listing или detail.');
         }
         if ($platformArg === '') {
@@ -75,7 +76,7 @@ final readonly class AdapterDiagnosticRunner
             throw new \LogicException('Platform code is unavailable.');
         }
         $definition = $this->platforms->get(new PlatformCode($code));
-        $supported = $capability === 'listing' ? $definition->listing : $definition->detail;
+        $supported = $capability === SourceCapability::Listing->value ? $definition->listing : $definition->detail;
         if (! $supported instanceof SupportedListingCapability && ! $supported instanceof SupportedDetailCapability) {
             throw new \InvalidArgumentException('Capability is unsupported.');
         }
@@ -109,9 +110,9 @@ final readonly class AdapterDiagnosticRunner
             throw new \InvalidArgumentException('Выберите вход: --crawler-id для listing, --procurement-id для detail.');
         }
 
-        if ($capability === 'listing' && $procurementId === null) {
+        if ($capability === SourceCapability::Listing->value && $procurementId === null) {
             [$request, $route, $hash] = $this->prepareListing($definition, $platform->id, $crawlerId);
-        } elseif ($capability === 'detail' && $crawlerId === null) {
+        } elseif ($capability === SourceCapability::Detail->value && $crawlerId === null) {
             [$request, $route, $hash] = $this->prepareDetail($platform->id, $procurementId, $releaseInput, $actorId, $reason);
         } else {
             throw new \InvalidArgumentException('Тип входа не соответствует выбранному контракту.');

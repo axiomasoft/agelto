@@ -9,6 +9,7 @@ use App\Dto\Procurement\Ai\Execution\RecoveredProviderAsset;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Llm\FileAssetState;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
@@ -79,7 +80,7 @@ final readonly class AnalysisAssetRecovery
             $fileKeyHash = $recovery->asset->key->hash;
             if ($recovery->asset->usable()) {
                 $this->mapping->clearFilePollOrdinal($run->id, $mapping->workId, $fileKeyHash);
-            } elseif ($recovery->asset->state === 'PROCESSING' && $call->purpose === OperationPurpose::Lookup) {
+            } elseif ($recovery->asset->state === FileAssetState::Processing->value && $call->purpose === OperationPurpose::Lookup) {
                 $pollOrdinal = $this->mapping->filePollOrdinal($run->id, $mapping->workId, $fileKeyHash);
                 $this->mapping->advanceFilePollOrdinal($run->id, $mapping->workId, $fileKeyHash, $pollOrdinal);
             }

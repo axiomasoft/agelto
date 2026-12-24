@@ -10,6 +10,8 @@ use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptEvent;
+use App\Enums\Procurement\Ai\Diagnostics\AnalysisAttemptOutcome;
 use App\Enums\Procurement\Estimate\EstimatePipelineFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
@@ -38,9 +40,9 @@ final readonly class EstimatePublicationHandler implements StageHandler
                 $lease = $execution->lease();
                 (new AnalysisAttemptJournal)->recordSafely(
                     analysisRunId: $input->analysisRunId->value, workId: $lease->workId->value->value,
-                    attemptId: $lease->attemptId->value, outcome: 'blocked', stage: $lease->stage->value,
+                    attemptId: $lease->attemptId->value, outcome: AnalysisAttemptOutcome::Blocked->value, stage: $lease->stage->value,
                     errorCode: $blocked->reason->value, errorSummary: $blocked->getPrevious()?->getMessage() ?? $blocked->getMessage(),
-                    event: 'validation_blocked',
+                    event: AnalysisAttemptEvent::ValidationBlocked->value,
                 );
             }
             $classified = EstimatePipelineFailure::fromProcessReason($blocked->reason->value)

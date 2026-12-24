@@ -10,6 +10,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\AnalysisRunRole;
+use App\Enums\Procurement\Ai\Execution\FailoverScope;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use ControLlm\Application\Schema\CanonicalJson;
 
@@ -43,14 +44,14 @@ final readonly class AnalysisRunSnapshot
 
     public function screeningInputHash(): ContentHash
     {
-        return new ContentHash(CanonicalJson::hash(['version' => 1, 'task_purpose' => 'screening', 'run_id' => $this->id->value,
+        return new ContentHash(CanonicalJson::hash(['version' => 1, 'task_purpose' => TaskPurpose::Screening->value, 'run_id' => $this->id->value,
             'document_version_id' => $this->documentVersionId, 'representation_hash' => $this->representationHash->hex,
             'recipe_hash' => $this->recipe->hash->hex]));
     }
 
     public function screeningSecondOpinionInputHash(): ContentHash
     {
-        return new ContentHash(CanonicalJson::hash(['version' => 1, 'task_purpose' => 'screening_second_opinion', 'run_id' => $this->id->value,
+        return new ContentHash(CanonicalJson::hash(['version' => 1, 'task_purpose' => FailoverScope::ScreeningSecondOpinion->value, 'run_id' => $this->id->value,
             'document_version_id' => $this->documentVersionId, 'representation_hash' => $this->representationHash->hex,
             'recipe_hash' => $this->recipe->hash->hex]));
     }
@@ -61,7 +62,7 @@ final readonly class AnalysisRunSnapshot
             throw new \InvalidArgumentException('Independent source page manifest required.');
         }
 
-        return new ContentHash(CanonicalJson::hash(['version' => 1, 'task_purpose' => 'discovery', 'run_id' => $this->id->value,
+        return new ContentHash(CanonicalJson::hash(['version' => 1, 'task_purpose' => TaskPurpose::Discovery->value, 'run_id' => $this->id->value,
             'representation_hash' => $this->representationHash->hex, 'recipe_hash' => $this->recipe->hash->hex, 'range' => $range->fields()]));
     }
 
@@ -99,7 +100,7 @@ final readonly class AnalysisRunSnapshot
     {
         return new ContentHash(CanonicalJson::hash([
             'version' => 1,
-            'task_purpose' => 'column_mapper',
+            'task_purpose' => TaskPurpose::ColumnMapper->value,
             'run_id' => $this->id->value,
             'document_version_id' => $this->documentVersionId,
             'representation_hash' => $this->representationHash->hex,

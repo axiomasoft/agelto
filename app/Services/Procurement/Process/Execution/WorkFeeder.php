@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Authority\FairnessCursor;
 use App\Dto\Procurement\Process\Authority\LaneLoad;
 use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Process\Core\LaneKey;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Governance\HandlerEligibility;
@@ -78,7 +79,7 @@ final class WorkFeeder
             return 0;
         }
 
-        if ($parentLane === 'acquisition') {
+        if ($parentLane === LaneKey::Acquisition->value) {
             $stop = $this->pressure->collectionStop();
             if ($stop !== null) {
                 // Release already stored imports at the logical cap. Under physical pressure
@@ -93,13 +94,13 @@ final class WorkFeeder
         }
         if ($limit === 0) {
             // Uploaded bytes already consume space. Finalize them through normal fenced admission.
-            return $parentLane === 'download'
+            return $parentLane === LaneKey::Download->value
                 ? $this->grantTargets($parentLane, BrowseHubWorkRepository::uploadedDownloads($parent->refillMax), $stages, $heartbeat)
                 : 0;
         }
 
         $granted = 0;
-        $ceiling = in_array($parentLane, ['download', 'prepare'], true) ? $parent->outstanding + $limit : null;
+        $ceiling = in_array($parentLane, [LaneKey::Download->value, LaneKey::Prepare->value], true) ? $parent->outstanding + $limit : null;
         $passes = $limit * self::PASSES_PER_GRANT;
         while ($granted < $limit && $passes-- > 0) {
             DaemonStopRequested::checkpoint($heartbeat);
@@ -142,7 +143,7 @@ final class WorkFeeder
         }
         $limit = $this->pressure->grantLimit($parentLane, count($workIds), $parent->outstanding);
 
-        $ceiling = in_array($parentLane, ['download', 'prepare'], true) ? $parent->outstanding + $limit : null;
+        $ceiling = in_array($parentLane, [LaneKey::Download->value, LaneKey::Prepare->value], true) ? $parent->outstanding + $limit : null;
 
         return $this->grantTargets($parentLane, $workIds, $this->supportedStages($parentLane), $heartbeat, $limit, $ceiling);
     }

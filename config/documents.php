@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Enums\Procurement\Document\RetentionMode;
 use App\Enums\Procurement\Document\StorageDomainKey;
 
 $retentionPlatforms = env('BLOB_RETENTION_PLATFORMS');
@@ -51,7 +52,7 @@ return [
         'platforms' => $retentionPlatforms === null ? null : (is_string($retentionPlatforms)
             ? array_map(trim(...), explode(',', $retentionPlatforms)) : []),
         'enabled' => env('BLOB_RETENTION_ENABLED', false),
-        'policy' => env('BLOB_RETENTION_POLICY', 'combined'),
+        'policy' => env('BLOB_RETENTION_POLICY', RetentionMode::Combined->value),
         'after_analysis_hours' => filter_var(env('BLOB_RETENTION_AFTER_ANALYSIS_HOURS', 24), FILTER_VALIDATE_INT),
         'representations_enabled' => env('DOCUMENT_REPRESENTATION_GC_ENABLED', false),
         'representation_days' => filter_var(env('DOCUMENT_REPRESENTATION_TTL_DAYS', 7), FILTER_VALIDATE_INT),

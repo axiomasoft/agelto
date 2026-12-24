@@ -16,11 +16,16 @@ use App\Dto\Procurement\Network\Outcome\TransportDeferred;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
+use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network\IdempotencyClass;
+use App\Enums\Procurement\Network\OutboundCallerCode;
 use App\Enums\Procurement\Network\OutboundOperationKind;
+use App\Enums\Procurement\Network\RequestProfileCode;
+use App\Enums\Procurement\Network\SourceCapability;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Repositories\Procurement\Network\OutboundOperationRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Services\Procurement\Network\UrlPolicy;
@@ -52,7 +57,7 @@ final readonly class OpenAiCostsOutbound implements OpenAiCostsTransport
         }
 
         $canonicalOrigin = CanonicalOrigin::fromUrl($origin);
-        $target = $this->targets->targetForCall(null, ProviderKey::OPENAI, 'provider', $canonicalOrigin->value())
+        $target = $this->targets->targetForCall(null, ProviderKey::OPENAI, SourceCapability::Provider->value, $canonicalOrigin->value())
             ?? throw new \RuntimeException('OpenAI Costs API target is not configured in prc_source_targets.');
 
         $profile = $this->resolveProfile($target->string('endpoint_policy'));
@@ -84,9 +89,9 @@ final readonly class OpenAiCostsOutbound implements OpenAiCostsTransport
             $token,
             $probe ? OutboundOperationKind::Probe : OutboundOperationKind::Diagnostic,
             null,
-            'llm.openai.costs',
+            OutboundCallerCode::LlmOpenAiCosts->value,
             ContentHash::of(json_encode($profile->toArray(), JSON_THROW_ON_ERROR)),
-            ['system', 'provider:openai'],
+            [ScopeKind::System->value, ControlScopeKey::provider(ProviderKey::OPENAI)->value],
             $deadline,
             $deadline,
             probeToken: $probe ? $token : null,
@@ -150,7 +155,7 @@ final readonly class OpenAiCostsOutbound implements OpenAiCostsTransport
             if ($candidate->code === 'openai.costs') {
                 return $candidate;
             }
-            if ($candidate->code === 'provider.response' || ($candidate->code !== 'network.probe' && $fallback === null)) {
+            if ($candidate->code === RequestProfileCode::ProviderResponse->value || ($candidate->code !== OutboundCallerCode::NetworkProbe->value && $fallback === null)) {
                 $fallback = $candidate;
             }
         }

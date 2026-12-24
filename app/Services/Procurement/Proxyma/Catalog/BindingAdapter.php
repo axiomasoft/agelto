@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Proxyma\Catalog;
 use App\Dto\Procurement\Acquisition\Control\AcquisitionConfiguration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Proxy\ProxySubjectType;
 use App\Models\Procurement\Crawler\Crawler;
 use App\Repositories\Procurement\Proxy\SubjectBindingRepository;
 use App\Services\Procurement\Proxy\ProxyBindingResolver;
@@ -48,19 +49,19 @@ final readonly class BindingAdapter implements SubjectResolver
             return null;
         }
         $db = $this->scope->connection;
-        if ($leaf->type === 'system') {
+        if ($leaf->type === ProxySubjectType::System->value) {
             return $leaf->id === 'network' ? new SubjectChain($leaf) : null;
         }
-        if ($leaf->type === 'provider') {
+        if ($leaf->type === ProxySubjectType::Provider->value) {
             return $this->subjects->activeProvider($db, $leaf->id) ? new SubjectChain($leaf) : null;
         }
-        if ($leaf->type === 'platform') {
+        if ($leaf->type === ProxySubjectType::Platform->value) {
             return $this->subjects->hasPlatform($db, $leaf->id) ? new SubjectChain($leaf) : null;
         }
-        if ($leaf->type === 'registry') {
+        if ($leaf->type === ProxySubjectType::Registry->value) {
             $platform = $this->subjects->registryPlatform($db, $leaf->id);
 
-            return ! is_int($platform) && ! is_string($platform) ? null : new SubjectChain($leaf, [new SubjectRef($leaf->tenant, 'platform', (string) $platform)]);
+            return ! is_int($platform) && ! is_string($platform) ? null : new SubjectChain($leaf, [new SubjectRef($leaf->tenant, ProxySubjectType::Platform->value, (string) $platform)]);
         }
         $row = $this->subjects->ancestry($db, $leaf->type, $leaf->id);
 
@@ -70,8 +71,8 @@ final readonly class BindingAdapter implements SubjectResolver
         }
 
         return new SubjectChain($leaf, [
-            new SubjectRef($leaf->tenant, 'platform', (string) $row->platform_id),
-            new SubjectRef($leaf->tenant, 'registry', (string) $row->id),
+            new SubjectRef($leaf->tenant, ProxySubjectType::Platform->value, (string) $row->platform_id),
+            new SubjectRef($leaf->tenant, ProxySubjectType::Registry->value, (string) $row->id),
         ]);
     }
 

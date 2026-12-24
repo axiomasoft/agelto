@@ -23,6 +23,8 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\DetailSnapshotStatus;
 use App\Enums\Procurement\Platform\Completeness;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabled;
 use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailable;
@@ -202,7 +204,7 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
             }
         }
         $activeIntentId = LedgerRow::one(
-            "SELECT intent_id FROM prc_process_work WHERE procurement_id=? AND stage='detail' AND state='running' AND intent_id IS NOT NULL ORDER BY updated_at DESC, id DESC LIMIT 1",
+            "SELECT intent_id FROM prc_process_work WHERE procurement_id=? AND stage='".StageCode::Detail->value."' AND state='".WorkState::Running->value."' AND intent_id IS NOT NULL ORDER BY updated_at DESC, id DESC LIMIT 1",
             [$p->id],
         )?->string('intent_id') ?? $input->intentId->value;
         $this->parts->progress($input, $result->progress);
@@ -220,7 +222,7 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         $this->unknown->record($p);
         if (DB::update(
             "UPDATE prc_operation_intents
-             SET state = 'terminal',
+             SET state = '".IntentState::Terminal->value."',
                  next_due_at = clock_timestamp() + make_interval(secs =>
                      CASE WHEN EXISTS (
                          SELECT 1 FROM prc_procurements p
@@ -230,7 +232,7 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
                            AND clock_timestamp() < p.source_updated_before
                      ) THEN ?::integer ELSE ?::integer END
                  )
-             WHERE id = ? AND state = 'active'",
+             WHERE id = ? AND state = '".IntentState::Active->value."'",
             [$p->id, $this->policy->sameDayDetailSeconds, $this->policy->detailSeconds, $activeIntentId],
         ) !== 1) {
             throw new \LogicException('Detail intent fence failed.');
