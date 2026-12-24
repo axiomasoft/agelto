@@ -17,7 +17,6 @@ use App\Enums\Procurement\Process\Outcomes\DeliveryOutcome;
 use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
 use App\Guards\Admin\Permissions\Procurement\DocumentPermission;
 use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
-use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Intelligence\Ir\DocumentIrRepository;
 use App\Repositories\Procurement\Intelligence\Ir\ReplayCandidateRepository;
@@ -59,7 +58,7 @@ final readonly class RegionReplayPublication
 
     public static function allowed(int $actor): bool
     {
-        $user = User::query()->find($actor);
+        $user = RegionReplayRepository::actor($actor);
 
         return $user && $user->hasPermission(AnalysisPermission::Create)
             && $user->hasPermission(ProcessControlPermission::LaunchRun)
@@ -110,7 +109,7 @@ final readonly class RegionReplayPublication
         $document = $this->repository->owner($candidate);
 
         return $document !== null && self::allowed($actor)
-            && User::query()->find($actor)?->hasPermission(DocumentPermission::View, $document) === true
+            && RegionReplayRepository::actor($actor)?->hasPermission(DocumentPermission::View, $document) === true
             && ($this->store->findMetaBySha256($candidate->contentSha256)['ir_storage'] ?? null) === DocumentIrEnvelope::STORAGE_INLINE_ZSTD;
     }
 

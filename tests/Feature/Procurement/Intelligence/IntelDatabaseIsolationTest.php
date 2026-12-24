@@ -99,10 +99,13 @@ function intelOwnedTables(): array
         'intel_lot_profiles',
         'intel_package_membership_events',
         'intel_package_reviews',
+        'intel_private_preparations',
         'intel_review_sentences',
         'intel_saved_searches',
         'intel_searchable_facts',
         'intel_taxonomy_terms',
+        'intel_workbook_blocks',
+        'intel_workbook_staging',
     ];
 }
 

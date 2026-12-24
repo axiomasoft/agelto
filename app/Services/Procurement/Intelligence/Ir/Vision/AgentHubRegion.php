@@ -16,7 +16,6 @@ use ControLlm\Domain\Dto\Requests\StructuredTask;
 use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
 use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use ControLlm\Domain\Dto\Schema\CanonicalSchema;
-use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use DomainException;
 use Illuminate\Support\Str;
 use Ramsey\Uuid\Uuid;
@@ -42,7 +41,7 @@ final class AgentHubRegion extends Data
             $resolved = app(SmartTargetResolver::class)->resolve(new TargetSelectionRequest(
                 docType: 'any', purpose: 'document_region', isBackgroundRun: true,
                 estimatedInputTokens: $size, estimatedOutputTokens: 2048,
-                excludedTargetIds: array_values(ExecutionTarget::query()->where('id', '<>', $id)->get(['id'])->map(fn (ExecutionTarget $t): string => $t->id)->all()),
+                excludedTargetIds: app(RegionQueue::class)->otherTargetIds($id),
             ));
             if (! $resolved instanceof ResolvedExecutionTarget || $resolved->target->id !== $id ||
                 $resolved->account->provider->driver !== BuiltinProvider::AgentHub->value ||

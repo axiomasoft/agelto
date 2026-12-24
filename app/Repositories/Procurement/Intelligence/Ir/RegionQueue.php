@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Intelligence\Ir;
 
 use App\Models\Procurement\Document\DocumentVersion;
+use App\Models\User;
 use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
+use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -16,6 +18,23 @@ final readonly class RegionQueue
     private const string PREFIX = 'document-region/1:';
 
     public function __construct(private PipelineRunStateRepository $states) {}
+
+    public function actor(int $id): User
+    {
+        return User::query()->findOrFail($id);
+    }
+
+    public function version(int $id): DocumentVersion
+    {
+        return DocumentVersion::query()->findOrFail($id);
+    }
+
+    /** @return list<string> */
+    public function otherTargetIds(string $id): array
+    {
+        return array_values(ExecutionTarget::query()->where('id', '<>', $id)->get(['id'])
+            ->map(fn (ExecutionTarget $target): string => $target->id)->all());
+    }
 
     /** @return list<string> */
     public function accepted(int $version, string $digest): array

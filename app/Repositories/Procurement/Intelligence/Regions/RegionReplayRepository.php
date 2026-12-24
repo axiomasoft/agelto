@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Models\Procurement\Document\Document;
+use App\Models\User;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Intelligence\Ir\DocumentIrProof;
@@ -22,6 +23,11 @@ use Illuminate\Support\Facades\DB;
 final readonly class RegionReplayRepository
 {
     public function __construct(private ProcessPayloadCodec $codec) {}
+
+    public static function actor(int $id): ?User
+    {
+        return User::query()->find($id);
+    }
 
     public function owner(IrReplayCandidate $candidate): ?Document
     {

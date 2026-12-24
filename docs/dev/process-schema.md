@@ -258,6 +258,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_23_110000_create_workbook_cursors.php` | keep | Атомарное продолжение обработки блоков книги для версии и потребителя. |
 | `2026_12_23_120000_create_schedule_intervals.php` | keep | Проверенные относительные интервалы графика для версии, слепка и рецепта. |
 | `2026_12_23_130000_create_workbook_checks.php` | keep | Независимые проверки книг по блокам и адресные наблюдения ВОР, ТЗ и спецификаций. |
+| `2026_12_24_100000_validate_reference_snapshot_fields.php` | keep | Проверка дат и источников срезов после освобождения исключительных блокировок справочников. |
 
 Параметры Process Outbox — `PARTITION BY RANGE (created_at);`
 

@@ -10,7 +10,9 @@ return new class extends Migration
     public function up(): void
     {
         DB::statement("SET LOCAL lock_timeout = '2s'");
-        DB::statement('ALTER TABLE prc_items ALTER COLUMN classifier_code DROP NOT NULL,
+        // Unresolved source codes are retained in classifier_evidence without inventing a classifier code.
+        DB::statement('-- squawk-ignore ban-drop-not-null
+            ALTER TABLE prc_items ALTER COLUMN classifier_code DROP NOT NULL,
             ADD COLUMN classifier_evidence jsonb');
     }
 

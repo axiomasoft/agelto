@@ -8,8 +8,6 @@ use App\Enums\Procurement\Intelligence\Contract\PiiState;
 use App\Guards\Admin\Permissions\Procurement\AnalysisPermission;
 use App\Guards\Admin\Permissions\Procurement\DocumentPermission;
 use App\Guards\Admin\Permissions\Procurement\EstimatePermission;
-use App\Models\Procurement\Document\DocumentVersion;
-use App\Models\User;
 use App\Repositories\Procurement\Intelligence\Ir\RegionQueue;
 use App\Services\Procurement\Discovery\Execution\Receipt;
 use App\Services\Procurement\Intelligence\Contract\PiiRedactor;
@@ -29,13 +27,13 @@ final readonly class RegionProcessor
      */
     public function run(int $versionId, int $actorId, ?callable $send = null): array
     {
-        $actor = User::query()->findOrFail($actorId);
+        $actor = $this->queue->actor($actorId);
         foreach ([DocumentPermission::ViewAny, DocumentPermission::View, AnalysisPermission::Create, AnalysisPermission::View, EstimatePermission::View] as $permission) {
             if (! $actor->hasPermission($permission, panelId: 'admin')) {
                 throw new DomainException('region_access_denied');
             }
         }
-        $version = DocumentVersion::query()->findOrFail($versionId);
+        $version = $this->queue->version($versionId);
         $ir = $this->proof->verifiedEnvelope($versionId, $version->content_hash) ?? throw new DomainException('region_ir_unverified');
         $digest = hash('sha256', $ir->toCanonicalJson());
         $regions = RegionReview::pending($ir, $versionId, $version->content_hash, $this->queue->accepted($versionId, $digest));

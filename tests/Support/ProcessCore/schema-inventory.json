@@ -421,7 +421,7 @@
             "note": "В агрегации не потеряны индексы и ограничения. Добавлены два индекса, поле и проверка неотрицательности."
         },
         "current": {
-            "migration_sha256": "5a15433cb2b0a578b1375806acea591ef64bc1a44db83491291f86955e70c8a2",
+            "migration_sha256": "e8eac1b924821260e8d202a71b2bd0c133d3216a9aeeff599915971f52c4b9c6",
             "ddl_sha256": "adadaa41d44d3a65d5e57041dd8678a3b45dba5547900cd3173276e3cb8c83ba",
             "installation_sha256": "38305cf4cbb66bac8b4ab8374828c29c479f8157e605345d6cb6df182f687c40",
             "projection_sha256": "7d5677251bc5c406de61a9475d812a0f3281f5c913d69fc8ec90338327ea9b55"
@@ -1302,14 +1302,14 @@
         },
         {
             "path": "database/migrations/2026_12_22_100000_preserve_reference_snapshot_fields.php",
-            "sha256": "7e41beff52eb6e7ede28f13a4e4222e12f1521955d8aca00be4677e9b8a73915",
+            "sha256": "6ee3ab137cef4c9a9bd82f6c71d94ecbbeb5cba45574992ff33ac49f8d5ad520",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Срезы справочников ЕИС сохраняют происхождение, длинные наименования и отсутствие даты действия или национального обозначения."
         },
         {
             "path": "database/migrations/2026_12_22_110000_preserve_item_classifier_evidence.php",
-            "sha256": "131c9021ff49ea69d8ccf8b9f53c59966fa4ac94a02e5ccfd45364754a0b117c",
+            "sha256": "6c799458d0eb8d4e1dc27799d79c7546d503d0a8fa8d3648a1098810a3d39c03",
             "action": "keep",
             "owner_item": "P3.17",
             "reason": "Сохранение исходных полей классификации и источника позиции независимо от полноты справочника."
@@ -1341,6 +1341,13 @@
             "owner_item": "P0-A",
             "reason": "Независимые проверки книг по блокам и адресные наблюдения ВОР, ТЗ и спецификаций.",
             "sha256": "1f9721c451b396f2c629fbd008e51a038a152ece41c6ead2a1a6a43ccf2644eb"
+        },
+        {
+            "path": "database/migrations/2026_12_24_100000_validate_reference_snapshot_fields.php",
+            "action": "keep",
+            "owner_item": "P3.17",
+            "reason": "Проверка дат и источников срезов после освобождения исключительных блокировок справочников.",
+            "sha256": "8ef6f81211e8e6fccef84245ab5bf4085523dd10dc13de5e6a95769f38bb1d4d"
         }
     ],
     "baseline": {
