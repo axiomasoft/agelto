@@ -17,9 +17,9 @@ function platformExtensionSourceLiteralViolations(array $paths): array
 
 function platformExtensionSourceLiteralIsAllowed(string $path): bool
 {
-    $allowedRoots = [database_path('seeders/Platforms')];
+    $allowedRoots = [dirname(__DIR__, 3).'/database/seeders/Platforms'];
 
-    foreach (Finder::create()->directories()->in(app_path())->depth('== 0') as $layer) {
+    foreach (Finder::create()->directories()->in(dirname(__DIR__, 3).'/app')->depth('== 0') as $layer) {
         $platforms = $layer->getPathname().'/Platforms';
 
         if (is_dir($platforms)) {
@@ -27,26 +27,26 @@ function platformExtensionSourceLiteralIsAllowed(string $path): bool
         }
     }
     $allowedPaths = [
-        app_path('Console/Commands/Procurement/HealthCheckCommand.php'),
-        app_path('Console/Commands/Procurement/SyncOkpd2Nodes.php'),
-        app_path('Console/Commands/Procurement/VerifyDocumentUid.php'),
-        app_path('Console/Commands/Procurement/VerifyFreshBoundary.php'),
-        app_path('Dto/Procurement/Crawler/Contracts/RequiresScope.php'),
-        app_path('Enums/Procurement/ProcurementStatus.php'),
-        app_path('Models/Procurement/Platform/Registry.php'),
-        app_path('Providers/AppServiceProvider.php'),
-        app_path('Repositories/Procurement/ProcurementDetailStoreRepository.php'),
-        app_path('Repositories/Health/ReleaseStateRepository.php'),
-        app_path('Services/Procurement/ArchiveWindowScanner.php'),
-        app_path('Services/Procurement/Detail/CommonInfoProcessor.php'),
-        app_path('Services/Procurement/Health/PlatformHealthChecker.php'),
-        app_path('Services/Procurement/Modes/DetailAnalysisProcessor.php'),
-        app_path('Services/Procurement/Modes/FreshRunProcessor.php'),
-        database_path('seeders/BrowseHubProfilesSeeder.php'),
-        database_path('seeders/StatusMappingSeeder.php'),
-        database_path('seeders/BaseSeeder.php'),
-        database_path('seeders/Procurement/CrawlerProfileSeeder.php'),
-        database_path('seeders/Procurement/Okpd2NodeSeeder.php'),
+        dirname(__DIR__, 3).'/app/Console/Commands/Procurement/HealthCheckCommand.php',
+        dirname(__DIR__, 3).'/app/Console/Commands/Procurement/SyncOkpd2Nodes.php',
+        dirname(__DIR__, 3).'/app/Console/Commands/Procurement/VerifyDocumentUid.php',
+        dirname(__DIR__, 3).'/app/Console/Commands/Procurement/VerifyFreshBoundary.php',
+        dirname(__DIR__, 3).'/app/Dto/Procurement/Crawler/Contracts/RequiresScope.php',
+        dirname(__DIR__, 3).'/app/Enums/Procurement/ProcurementStatus.php',
+        dirname(__DIR__, 3).'/app/Models/Procurement/Platform/Registry.php',
+        dirname(__DIR__, 3).'/app/Providers/AppServiceProvider.php',
+        dirname(__DIR__, 3).'/app/Repositories/Procurement/ProcurementDetailStoreRepository.php',
+        dirname(__DIR__, 3).'/app/Repositories/Health/ReleaseStateRepository.php',
+        dirname(__DIR__, 3).'/app/Services/Procurement/ArchiveWindowScanner.php',
+        dirname(__DIR__, 3).'/app/Services/Procurement/Detail/CommonInfoProcessor.php',
+        dirname(__DIR__, 3).'/app/Services/Procurement/Health/PlatformHealthChecker.php',
+        dirname(__DIR__, 3).'/app/Services/Procurement/Modes/DetailAnalysisProcessor.php',
+        dirname(__DIR__, 3).'/app/Services/Procurement/Modes/FreshRunProcessor.php',
+        dirname(__DIR__, 3).'/database/seeders/BrowseHubProfilesSeeder.php',
+        dirname(__DIR__, 3).'/database/seeders/StatusMappingSeeder.php',
+        dirname(__DIR__, 3).'/database/seeders/BaseSeeder.php',
+        dirname(__DIR__, 3).'/database/seeders/Procurement/CrawlerProfileSeeder.php',
+        dirname(__DIR__, 3).'/database/seeders/Procurement/Okpd2NodeSeeder.php',
     ];
 
     return in_array($path, $allowedPaths, strict: true)
@@ -57,7 +57,7 @@ function platformExtensionPhpSources(): array
 {
     $paths = [];
 
-    foreach ([app_path(), database_path('seeders')] as $root) {
+    foreach ([dirname(__DIR__, 3).'/app', dirname(__DIR__, 3).'/database/seeders'] as $root) {
         $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root));
 
         foreach ($iterator as $file) {

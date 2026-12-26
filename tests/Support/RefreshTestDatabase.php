@@ -27,10 +27,11 @@ trait RefreshTestDatabase
     protected function refreshTestDatabase(): void
     {
         $started = hrtime(true);
-        if (RefreshDatabaseState::$migrated && ! $this->databaseIsPristine()) {
+        $fingerprints = [];
+        if (RefreshDatabaseState::$migrated && ! $this->databaseIsPristine($fingerprints)) {
             RefreshDatabaseState::$migrated = false;
         }
-        if (! RefreshDatabaseState::$migrated && $this->restoreDatabaseBaselines()) {
+        if (! RefreshDatabaseState::$migrated && $this->restoreDatabaseBaselines($fingerprints)) {
             RefreshDatabaseState::$migrated = true;
         }
 
@@ -47,12 +48,17 @@ trait RefreshTestDatabase
         ReleaseTimings::record('refresh', $started);
     }
 
-    private function databaseIsPristine(): bool
+    /** @param array<int, string> $fingerprints */
+    private function databaseIsPristine(array &$fingerprints): bool
     {
         foreach ($this->baselineConnections() as $connection) {
             $before = hrtime(true);
-            $ok = TestDatabaseBaseline::isPristine($connection);
+            $fingerprint = null;
+            $ok = TestDatabaseBaseline::isPristine($connection, $fingerprint);
             ReleaseTimings::record('pristine', $before);
+            if ($fingerprint !== null) {
+                $fingerprints[spl_object_id($connection)] = $fingerprint;
+            }
             if (! $ok) {
                 return false;
             }
@@ -61,12 +67,13 @@ trait RefreshTestDatabase
         return true;
     }
 
-    private function restoreDatabaseBaselines(): bool
+    /** @param array<int, string> $fingerprints */
+    private function restoreDatabaseBaselines(array $fingerprints): bool
     {
         TestEnvironmentGuard::assertActiveTestDatabase($this->app);
         foreach ($this->baselineConnections() as $connection) {
             $before = hrtime(true);
-            $ok = TestDatabaseBaseline::restore($connection);
+            $ok = TestDatabaseBaseline::restore($connection, $fingerprints[spl_object_id($connection)] ?? null);
             ReleaseTimings::record('restore', $before);
             if (! $ok) {
                 return false;

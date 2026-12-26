@@ -18,11 +18,11 @@ use Tests\Support\ProcessCore\FixtureStageCheckpoint;
 use Tests\Support\ProcessCore\FixtureStagePayloadCodec;
 
 test('manifest закрепляет вручную подготовленный recovery corpus и его schema version', function (): void {
-    $manifest = json_decode(file_get_contents(base_path('tests/Fixtures/ProcessCore/manifest.json')), true, flags: JSON_THROW_ON_ERROR);
+    $manifest = json_decode(file_get_contents(dirname(__DIR__, 5).'/tests/Fixtures/ProcessCore/manifest.json'), true, flags: JSON_THROW_ON_ERROR);
     $fixture = collect($manifest['contract_fixtures'] ?? [])->sole('id', 'process-contracts-v1');
 
     expect($fixture['path'])->toBe('tests/Support/ProcessCore/contracts-v1.json')
-        ->and($fixture['sha256'])->toBe(hash_file('sha256', base_path($fixture['path'])))
+        ->and($fixture['sha256'])->toBe(hash_file('sha256', dirname(__DIR__, 5).'/'.($fixture['path'])))
         ->and($fixture['expected']['canonical_dto'])->toBe(WorkCheckpointEnvelope::class)
         ->and($fixture['expected']['schema_version'])->toBe(1)
         ->and($fixture['scenario_ids'])->toBe(['T15', 'T22'])
@@ -30,7 +30,7 @@ test('manifest закрепляет вручную подготовленный 
 });
 
 test('versioned recovery corpus проверяет вручную заданный DTO и отказ error variant', function (): void {
-    $corpus = json_decode(file_get_contents(base_path('tests/Support/ProcessCore/contracts-v1.json')), true, flags: JSON_THROW_ON_ERROR);
+    $corpus = json_decode(file_get_contents(dirname(__DIR__, 5).'/tests/Support/ProcessCore/contracts-v1.json'), true, flags: JSON_THROW_ON_ERROR);
     $payload = new VersionedPayload(json_encode($corpus['valid_checkpoint'], JSON_THROW_ON_ERROR), $corpus['schema_version']);
     expect(F::codec()->decodeCheckpoint($payload))->toEqual(new WorkCheckpointEnvelope(new FixtureStageCheckpoint(7), F::recovery()));
     $invalid = new VersionedPayload(json_encode($corpus['invalid_checkpoint'], JSON_THROW_ON_ERROR), $corpus['schema_version']);

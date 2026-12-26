@@ -10,10 +10,10 @@ function processSurfaceFiles(): array
 {
     $files = [];
     foreach (['app/Filament', 'app/Pulse'] as $root) {
-        if (! is_dir(base_path($root))) {
+        if (! is_dir(dirname(__DIR__, 3).'/'.($root))) {
             continue;
         }
-        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path($root), FilesystemIterator::SKIP_DOTS)) as $file) {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__, 3).'/'.($root), FilesystemIterator::SKIP_DOTS)) as $file) {
             if ($file->getExtension() === 'php') {
                 $files[] = $file->getPathname();
             }
@@ -31,10 +31,10 @@ test('Filament и Pulse не пишут в Process ledger напрямую и н
         $code = (string) file_get_contents($path);
         $touchesProcess = str_contains($code, 'Models\\Procurement\\Process') || str_contains($code, 'Services\\Procurement\\Process') || str_contains($code, "'prc_process_") || str_contains($code, "'prc_control_");
         if (preg_match('/'.$writers.'/', $code) === 1) {
-            $violations[] = str_replace(base_path().'/', '', $path).': writer repository/action вместо ProcessOperatorCommands';
+            $violations[] = str_replace(dirname(__DIR__, 3).'/', '', $path).': writer repository/action вместо ProcessOperatorCommands';
         }
         if ($touchesProcess && preg_match('/(DB::(update|insert|delete|statement)\(|->(update|delete|forceDelete|save|insert|upsert)\()/', $code) === 1) {
-            $violations[] = str_replace(base_path().'/', '', $path).': прямая запись рядом с Process моделями';
+            $violations[] = str_replace(dirname(__DIR__, 3).'/', '', $path).': прямая запись рядом с Process моделями';
         }
     }
 

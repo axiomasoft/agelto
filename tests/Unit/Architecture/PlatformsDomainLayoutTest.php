@@ -11,7 +11,7 @@ function platformArchitectureSources(): array
     $sources = [];
 
     foreach (['app', 'config', 'database/factories', 'database/seeders', 'database/migrations', 'tests/Support/Platforms'] as $root) {
-        foreach (Finder::create()->files()->in(base_path($root))->name('*.php') as $file) {
+        foreach (Finder::create()->files()->in(dirname(__DIR__, 3).'/'.($root))->name('*.php') as $file) {
             $path = $root.'/'.$file->getRelativePathname();
             $sources[$path] = $file->getContents();
         }
@@ -25,7 +25,7 @@ function platformArchitectureSources(): array
 pest()->group('platform-dependency-boundary');
 
 test('Platforms layout совпадает с путями и явным fixture registry во всех слоях', function (): void {
-    $codes = array_values(require base_path('tests/Fixtures/Platforms/registry.php'));
+    $codes = array_values(require dirname(__DIR__, 3).'/tests/Fixtures/Platforms/registry.php');
     $violations = [];
     $count = 0;
 
@@ -132,10 +132,10 @@ test('layout отклоняет чужой code неправильный namespa
 });
 
 test('старые FQCN и физические move paths отсутствуют а fixture bytes сохранены', function (): void {
-    $map = json_decode(file_get_contents(base_path('tests/Fixtures/ProcessCore/platforms-move-map.json')), associative: true, flags: JSON_THROW_ON_ERROR);
+    $map = json_decode(file_get_contents(dirname(__DIR__, 3).'/tests/Fixtures/ProcessCore/platforms-move-map.json'), associative: true, flags: JSON_THROW_ON_ERROR);
     $sources = platformArchitectureSources();
 
-    foreach (Finder::create()->files()->in(base_path('tests'))->name('*.php') as $file) {
+    foreach (Finder::create()->files()->in(dirname(__DIR__, 3).'/tests')->name('*.php') as $file) {
         $sources['tests/'.$file->getRelativePathname()] = $file->getContents();
     }
 
@@ -146,11 +146,11 @@ test('старые FQCN и физические move paths отсутствую�
     }
 
     foreach ($map['moves'] as $move) {
-        expect(is_file(base_path($move['old'])))->toBeFalse()
-            ->and(is_file(base_path($move['new'])))->toBe(! isset($move['removed_in']));
+        expect(is_file(dirname(__DIR__, 3).'/'.($move['old'])))->toBeFalse()
+            ->and(is_file(dirname(__DIR__, 3).'/'.($move['new'])))->toBe(! isset($move['removed_in']));
 
         if (str_starts_with($move['old'], 'tests/Fixtures/')) {
-            expect(hash_file('sha256', base_path($move['new'])))->toBe($move['before_sha256']);
+            expect(hash_file('sha256', dirname(__DIR__, 3).'/'.($move['new'])))->toBe($move['before_sha256']);
 
             continue;
         }
@@ -165,7 +165,7 @@ test('старые FQCN и физические move paths отсутствую�
 });
 
 test('каждый перенесённый class enum factory и seeder доступен через autoload', function (): void {
-    $map = json_decode(file_get_contents(base_path('tests/Fixtures/ProcessCore/platforms-move-map.json')), associative: true, flags: JSON_THROW_ON_ERROR);
+    $map = json_decode(file_get_contents(dirname(__DIR__, 3).'/tests/Fixtures/ProcessCore/platforms-move-map.json'), associative: true, flags: JSON_THROW_ON_ERROR);
     $count = 0;
 
     foreach ($map['moves'] as $move) {

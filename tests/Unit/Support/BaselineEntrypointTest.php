@@ -2,14 +2,15 @@
 
 declare(strict_types=1);
 
+use Illuminate\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 
 function processCoreBaselineFixture(): string
 {
     $root = sys_get_temp_dir().'/core-baseline-entrypoint-'.bin2hex(random_bytes(8));
-    $manifest = json_decode(file_get_contents(base_path('tests/Fixtures/ProcessCore/manifest.json')), true, flags: JSON_THROW_ON_ERROR);
-    $runtime = json_decode(file_get_contents(base_path('tests/Fixtures/ProcessCore/runtime-inputs.json')), true, flags: JSON_THROW_ON_ERROR);
-    $schema = json_decode(file_get_contents(base_path('tests/Support/ProcessCore/schema-inventory.json')), true, flags: JSON_THROW_ON_ERROR);
+    $manifest = json_decode(file_get_contents(dirname(__DIR__, 3).'/tests/Fixtures/ProcessCore/manifest.json'), true, flags: JSON_THROW_ON_ERROR);
+    $runtime = json_decode(file_get_contents(dirname(__DIR__, 3).'/tests/Fixtures/ProcessCore/runtime-inputs.json'), true, flags: JSON_THROW_ON_ERROR);
+    $schema = json_decode(file_get_contents(dirname(__DIR__, 3).'/tests/Support/ProcessCore/schema-inventory.json'), true, flags: JSON_THROW_ON_ERROR);
     $paths = [
         'tests/Support/ProcessCore/verify-baseline.php',
         'tests/Support/ProcessCore/BaselineVerifier.php',
@@ -31,7 +32,7 @@ function processCoreBaselineFixture(): string
             mkdir(dirname($root.'/'.$path), permissions: 0755, recursive: true);
         }
 
-        copy(base_path($path), $root.'/'.$path);
+        copy(dirname(__DIR__, 3).'/'.($path), $root.'/'.$path);
     }
 
     return $root;
@@ -66,6 +67,6 @@ test('проверка фикстур принимает правки тесто
             file_put_contents($path, $original);
         }
     } finally {
-        $this->app->make('files')->deleteDirectory($root);
+        (new Filesystem)->deleteDirectory($root);
     }
 });

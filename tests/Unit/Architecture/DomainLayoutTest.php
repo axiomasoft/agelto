@@ -36,7 +36,7 @@ function alignedDomainLayoutLayers(): array
 
 function domainLayoutLayerDirectory(string $namespace): string
 {
-    return app_path(str_replace('\\', '/', substr($namespace, strlen('App\\'))));
+    return dirname(__DIR__, 3).'/app/'.str_replace('\\', '/', substr($namespace, strlen('App\\')));
 }
 
 test('в корне выровненных слоёв раскладки нет файлов сверх реестра root-legal классов', function (): void {
@@ -64,7 +64,7 @@ test('подкаталоги выровненных слоёв принадле�
 test('namespace каждого файла выровненных слоёв совпадает с его путём', function (): void {
     $violations = [];
 
-    foreach (Finder::create()->files()->in(app_path())->name('*.php') as $file) {
+    foreach (Finder::create()->files()->in(dirname(__DIR__, 3).'/app')->name('*.php') as $file) {
         $expected = rtrim('App\\'.str_replace('/', '\\', $file->getRelativePath()), '\\');
         $actual = PlatformSourceRules::inspect($file->getContents())['namespace'];
         if ($actual !== $expected) {
@@ -77,7 +77,7 @@ test('namespace каждого файла выровненных слоёв со
 
 test('подготовка документов и обработка смет не зависят от команд и панели', function (): void {
     $violations = [];
-    $roots = [app_path('Services/Procurement/Prepare'), app_path('Services/Procurement/Estimate')];
+    $roots = [dirname(__DIR__, 3).'/app/Services/Procurement/Prepare', dirname(__DIR__, 3).'/app/Services/Procurement/Estimate'];
 
     foreach (Finder::create()->files()->in($roots)->name('*.php') as $file) {
         $source = PlatformSourceRules::inspect($file->getContents());
@@ -92,7 +92,7 @@ test('подготовка документов и обработка смет �
 });
 
 test('controllm-core не знает про AgentHub, а мост AgentHub живёт на стороне хоста в ControLlm/AgentHub', function (): void {
-    $packageFiles = Finder::create()->files()->in(base_path('vendor/axiomasoft/controllm-core/src'))->name('*.php');
+    $packageFiles = Finder::create()->files()->in(dirname(__DIR__, 3).'/vendor/axiomasoft/controllm-core/src')->name('*.php');
     $packageAgentHubViolations = [];
     $packageHostViolations = [];
     foreach ($packageFiles as $file) {
@@ -105,7 +105,7 @@ test('controllm-core не знает про AgentHub, а мост AgentHub жи�
         }
     }
 
-    $hostBridgeFiles = Finder::create()->files()->in(app_path('Services/Procurement/ControLlm/AgentHub'))->name('*.php');
+    $hostBridgeFiles = Finder::create()->files()->in(dirname(__DIR__, 3).'/app/Services/Procurement/ControLlm/AgentHub')->name('*.php');
     $hostClasses = [];
     foreach ($hostBridgeFiles as $file) {
         $hostClasses[] = 'App\\Services\\Procurement\\ControLlm\\AgentHub\\'.str_replace('/', '\\', substr($file->getRelativePathname(), 0, -4));

@@ -188,8 +188,8 @@ function loadCanonicalProposalArray(): array
 }
 
 test('AC-1: новая схема v2 идентична канону checks/tech-spec-proposal.schema.json, а v1 схема не затронута', function (): void {
-    $registeredSchema = (string) file_get_contents(resource_path('ai/schemas/agelto_tech_spec_proposal.v2.schema.json'));
-    $legacyV1 = (string) file_get_contents(resource_path('ai/schemas/agelto_tech_spec_summary.v1.schema.json'));
+    $registeredSchema = (string) file_get_contents(dirname(__DIR__, 4).'/resources/ai/schemas/agelto_tech_spec_proposal.v2.schema.json');
+    $legacyV1 = (string) file_get_contents(dirname(__DIR__, 4).'/resources/ai/schemas/agelto_tech_spec_summary.v1.schema.json');
 
     expect(hash('sha256', $registeredSchema))->toBe('5916b993832aeb022c773db324a9137a5be19a8c504206fef9368d4b9ac48832')
         ->and($registeredSchema)->toContain('"const": "tech-spec-proposal/2"')

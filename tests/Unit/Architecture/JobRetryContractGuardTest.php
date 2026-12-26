@@ -14,7 +14,7 @@ function procurementJobFiles(): array
 {
     $files = [];
 
-    foreach (Finder::create()->files()->in(app_path('Jobs/Procurement'))->name('*.php') as $file) {
+    foreach (Finder::create()->files()->in(dirname(__DIR__, 3).'/app/Jobs/Procurement')->name('*.php') as $file) {
         $files[] = $file->getRealPath();
     }
 
@@ -36,7 +36,7 @@ test('ни один job Procurement не объявляет свойства о�
 });
 
 test('AI continuation uses the sole Process delivery without queue uniqueness middleware', function (): void {
-    expect(is_file(app_path('Jobs/Procurement/Analyzers/Estimate/EstimateExtractionJob.php')))->toBeFalse();
+    expect(is_file(dirname(__DIR__, 3).'/app/Jobs/Procurement/Analyzers/Estimate/EstimateExtractionJob.php'))->toBeFalse();
     $interfaces = class_implements(ExecuteWorkJob::class);
     expect($interfaces)->not->toHaveKey(ShouldBeUniqueUntilProcessing::class)
         ->not->toHaveKey(ShouldBeUnique::class);

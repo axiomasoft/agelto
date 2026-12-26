@@ -8,8 +8,8 @@ use Tests\Support\Tia\NativeFileHandles;
 
 test('withNativeHandles даёт нативные дескрипторы для fsync и proc_open и сохраняет ReadCapture до и после', function (): void {
     $path = tempnam(sys_get_temp_dir(), 'native_handles_');
-    $beforeFixture = base_path('tests/Fixtures/Tia/alpha.json');
-    $afterFixture = base_path('tests/Fixtures/Tia/beta.json');
+    $beforeFixture = dirname(__DIR__, 3).'/tests/Fixtures/Tia/alpha.json';
+    $afterFixture = dirname(__DIR__, 3).'/tests/Fixtures/Tia/beta.json';
     assert(is_string($path));
 
     $wasActive = NativeFileHandles::isReadCaptureActive();
@@ -110,11 +110,11 @@ test('обёртки потоков сохраняют параметры PHP и
         command: [PHP_BINARY, '-r', 'echo getcwd().getenv("CHECK_SHIM");'],
         descriptor_spec: [1 => ['pipe', 'w']],
         pipes: $pipes,
-        cwd: base_path('tests'),
+        cwd: dirname(__DIR__, 3).'/tests',
         env_vars: ['CHECK_SHIM' => 'ok', 'PHP_MEMORY_LIMIT' => '256M'],
         options: ['bypass_shell' => true],
     );
-    expect(stream_get_contents($pipes[1]))->toBe(base_path('tests').'ok');
+    expect(stream_get_contents($pipes[1]))->toBe(dirname(__DIR__, 3).'/tests'.'ok');
     fclose($pipes[1]);
     expect(proc_close($process))->toBe(0);
 });

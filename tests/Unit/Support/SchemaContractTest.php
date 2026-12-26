@@ -9,7 +9,7 @@ use App\Enums\Procurement\Process\Core\WorkState;
 use Tests\Support\ProcessCore\ContractFixtures;
 
 test('состояния PHP совпадают с ENUM схемы и не включают события попытки', function () {
-    $inventory = json_decode(file_get_contents(base_path('tests/Support/ProcessCore/schema-inventory.json')), true, flags: JSON_THROW_ON_ERROR);
+    $inventory = json_decode(file_get_contents(dirname(__DIR__, 3).'/tests/Support/ProcessCore/schema-inventory.json'), true, flags: JSON_THROW_ON_ERROR);
     $baselineColumns = array_column($inventory['baseline']['tables']['prc_process_work']['columns'], null, 'column_name');
 
     expect($inventory['baseline']['enums'])->toBe([])
@@ -24,7 +24,7 @@ test('состояния PHP совпадают с ENUM схемы и не вк�
 })->group('ledger-authority');
 
 test('полный enum стадий не активирует будущую схему или handlers', function () {
-    $inventory = json_decode(file_get_contents(base_path('tests/Support/ProcessCore/schema-inventory.json')), true, flags: JSON_THROW_ON_ERROR);
+    $inventory = json_decode(file_get_contents(dirname(__DIR__, 3).'/tests/Support/ProcessCore/schema-inventory.json'), true, flags: JSON_THROW_ON_ERROR);
     $initial = array_column($inventory['staging'], null, 'at')['P1.6'];
 
     expect(array_column(StageCode::cases(), 'value'))
@@ -53,7 +53,7 @@ test('полный enum стадий не активирует будущую с
 })->group('ledger-authority');
 
 test('typed subject сохраняет реальную таблицу, тип PK и момент добавления FK', function (StageCode $stage, SubjectKind $kind, string $column, string $fkAt) {
-    $inventory = json_decode(file_get_contents(base_path('tests/Support/ProcessCore/schema-inventory.json')), true, flags: JSON_THROW_ON_ERROR);
+    $inventory = json_decode(file_get_contents(dirname(__DIR__, 3).'/tests/Support/ProcessCore/schema-inventory.json'), true, flags: JSON_THROW_ON_ERROR);
     $subject = $inventory['subjects'][$stage->value];
     $owner = $inventory['carriers']['prc_process_work']['columns'][$column];
     $id = $subject['type'] === 'bigint' ? 42 : ContractFixtures::id();

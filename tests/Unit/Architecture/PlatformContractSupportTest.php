@@ -6,7 +6,7 @@ use Tests\Support\Architecture\PlatformSourceRules;
 
 test('neutral contract kit имеет exact root namespace и не импортирует реализации площадок', function (): void {
     $path = 'tests/Support/Platforms/Contract/RecordingOutbound.php';
-    $source = file_get_contents(base_path($path));
+    $source = file_get_contents(dirname(__DIR__, 3).'/'.($path));
     expect(PlatformSourceRules::layoutViolations($path, $source, ['Eis', 'JsonProcurement']))->toBe([])
         ->and(PlatformSourceRules::forbiddenDependencies($path, $source))->toBe([]);
     expect(PlatformSourceRules::forbiddenDependencies($path, '<?php use Tests\Support\Platforms\JsonProcurement\JsonListingSource;'))

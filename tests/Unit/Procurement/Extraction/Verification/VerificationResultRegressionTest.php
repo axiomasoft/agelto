@@ -49,5 +49,5 @@ test('полный результат проверки сохраняет пор
     ];
 
     expect(json_encode($results, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)."\n")
-        ->toBe(file_get_contents(base_path('tests/Fixtures/Procurement/Extraction/verification-results.json')));
+        ->toBe(file_get_contents(dirname(__DIR__, 5).'/tests/Fixtures/Procurement/Extraction/verification-results.json'));
 });

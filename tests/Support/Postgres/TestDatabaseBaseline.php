@@ -76,12 +76,16 @@ final class TestDatabaseBaseline
      * processes or autocommit statements wrote rows while the wrapping transaction stayed open is
      * never flagged by Laravel, so the next test of the worker would inherit those rows.
      */
-    public static function isPristine(Connection $connection): bool
+    public static function isPristine(Connection $connection, ?string &$fingerprint = null): bool
     {
         $baseline = self::$baselines[self::key($connection)] ?? null;
         // Unwrapped tests can commit DDL without changing any rows. Verify the schema
         // before probing tables, which may themselves have been dropped or renamed.
-        if ($baseline === null || self::fingerprint($connection) !== $baseline->fingerprint) {
+        if ($baseline === null) {
+            return false;
+        }
+        $fingerprint = self::fingerprint($connection);
+        if ($fingerprint !== $baseline->fingerprint) {
             return false;
         }
 
@@ -90,7 +94,7 @@ final class TestDatabaseBaseline
     }
 
     /** Returns false when no baseline matches the current schema; the caller migrates instead. */
-    public static function restore(Connection $connection): bool
+    public static function restore(Connection $connection, ?string $verifiedFingerprint = null): bool
     {
         $baseline = self::$baselines[self::key($connection)] ?? null;
         $pdo = self::pdo($connection);
@@ -100,7 +104,8 @@ final class TestDatabaseBaseline
         if ($connection->transactionLevel() !== 0) {
             throw new LogicException('Test database baseline is restored only outside transactions.');
         }
-        if (self::fingerprint($connection) !== $baseline->fingerprint) {
+        $fingerprint = $verifiedFingerprint ?? self::fingerprint($connection);
+        if ($fingerprint !== $baseline->fingerprint) {
             unset(self::$baselines[self::key($connection)]);
 
             return false;

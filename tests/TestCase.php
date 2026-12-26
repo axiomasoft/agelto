@@ -7,6 +7,7 @@ use App\Services\Procurement\Proxyma\Caller\AdapterSendGuard;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use AzGuard\Storage\Internal\StorageRegistry;
 use AzGuard\Testing\InteractsWithAzGuard;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Events\MigrationsStarted;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
@@ -55,7 +56,15 @@ abstract class TestCase extends BaseTestCase
     public function createApplication(): Application
     {
         $started = hrtime(true);
-        $app = parent::createApplication();
+        $app = require Application::inferBasePath().'/bootstrap/app.php';
+        assert($app instanceof Application);
+        // Core fixtures bind their own handlers explicitly. Set the empty fixture registry before
+        // booting so ProxymaPolicyRegistrar does not eagerly construct the full runtime stage graph.
+        // Runtime composition tests still resolve the application registration after forgetInstance().
+        $app->booting(static function (Application $app): void {
+            $app->instance(StageRegistry::class, new StageRegistry);
+        });
+        $app->make(Kernel::class)->bootstrap();
         ReleaseTimings::record('laravel', $started);
 
         $started = hrtime(true);
@@ -83,9 +92,6 @@ abstract class TestCase extends BaseTestCase
                 $connection->statement("DROP FUNCTION {$name}()");
             }
         });
-        // Core fixtures bind their own handlers explicitly. Runtime composition tests resolve
-        // the application registration after forgetting this deliberately empty fixture registry.
-        $app->instance(StageRegistry::class, new StageRegistry);
         // Synchronous fixtures run stages in this process without any Horizon pools.
         if ($app['config']->get('queue.default') === 'sync') {
             $app['config']->set('documents.backpressure.require_consumers', false);

@@ -481,7 +481,7 @@ XML;
 });
 
 test('у самостоятельного материала цена единицы не вытесняет напечатанную сумму и знак возврата', function (): void {
-    $path = nativeEstimateFile(gzdecode(file_get_contents(resource_path('corpus/common/sources/MAT-GGE-001.gge.gz'))));
+    $path = nativeEstimateFile(gzdecode(file_get_contents(dirname(__DIR__, 5).'/resources/corpus/common/sources/MAT-GGE-001.gge.gz')));
     try {
         $payload = (new GgeXmlParser)->parse($path);
         expect($payload['items'])->toHaveCount(2);

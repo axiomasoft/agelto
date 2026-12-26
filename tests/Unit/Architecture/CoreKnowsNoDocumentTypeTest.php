@@ -5,7 +5,7 @@ declare(strict_types=1);
 use ControLlm\Infrastructure\Eloquent\LlmModel;
 use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
 use ControLlm\Infrastructure\Repositories\Catalog\LlmAccountRepository;
-use Illuminate\Support\Facades\File;
+use Symfony\Component\Finder\Finder;
 use Tests\Support\Architecture\CorePerimeterInventory;
 use Tests\Support\Architecture\PlatformSourceRules;
 
@@ -17,12 +17,12 @@ use Tests\Support\Architecture\PlatformSourceRules;
  */
 function coreClassesOfContract(): array
 {
-    return CorePerimeterInventory::discover(base_path());
+    return CorePerimeterInventory::discover(dirname(__DIR__, 3));
 }
 
 test('периметр ядра собран правилом вычитания §6.2, не перечнем руками', function (): void {
     $classes = coreClassesOfContract();
-    $expected = CorePerimeterInventory::loadFixture(base_path(CorePerimeterInventory::FIXTURE_RELATIVE_PATH));
+    $expected = CorePerimeterInventory::loadFixture(dirname(__DIR__, 3).'/'.(CorePerimeterInventory::FIXTURE_RELATIVE_PATH));
     $diff = CorePerimeterInventory::diff($expected, $classes);
 
     expect($diff)->toBe(
@@ -122,7 +122,7 @@ test('ядро не импортирует поверхность типа до�
 
         // Покрываем также строковые имена классов и любой слой с сегментом Analyzers.
         // Проверяем фактически найденные файлы, чтобы устаревшая фикстура не скрывала новые классы.
-        $source = PlatformSourceRules::inspect((string) file_get_contents(base_path($entry['path'])));
+        $source = PlatformSourceRules::inspect((string) file_get_contents(dirname(__DIR__, 3).'/'.($entry['path'])));
         foreach ($source['dependencies'] as $dependency) {
             expect($dependency)->not->toContain('\Procurement\Analyzers\\', 'App\Models\Procurement\Estimate\\');
         }
@@ -130,23 +130,23 @@ test('ядро не импортирует поверхность типа до�
 });
 
 test('ControLlm execution port не импортирует Procurement и Gemini codec не отправляет HTTP', function (): void {
-    foreach (File::allFiles(base_path('vendor/axiomasoft/controllm-core/src/Application/Execution')) as $file) {
+    foreach (Finder::create()->files()->in(dirname(__DIR__, 3).'/vendor/axiomasoft/controllm-core/src/Application/Execution') as $file) {
         $source = $file->getContents();
         expect($source)->not->toContain('App\\Services\\Procurement', 'App\\Repositories\\Procurement', 'App\\Dto\\Procurement');
     }
-    $codec = file_get_contents(base_path('vendor/axiomasoft/controllm-core/src/Application/Providers/GeminiGenerateContentClient.php'));
+    $codec = file_get_contents(dirname(__DIR__, 3).'/vendor/axiomasoft/controllm-core/src/Application/Providers/GeminiGenerateContentClient.php');
     expect($codec)->not->toContain('Facades\\Http', 'PendingRequest', 'Prism\\', 'ProxyResolver', '->send(', '->retry(');
 });
 
 test('provider layers не знают тип документа а analyzer pipeline не зависит от площадки', function (): void {
     foreach (['Repositories/Llm', 'Models/Llm'] as $root) {
-        foreach (File::allFiles(app_path($root)) as $file) {
+        foreach (Finder::create()->files()->in(dirname(__DIR__, 3).'/app/'.($root)) as $file) {
             $dependencies = PlatformSourceRules::inspect($file->getContents())['dependencies'];
             expect(array_values(array_filter($dependencies, fn (string $d): bool => str_contains($d, '\\Procurement\\'))))->toBe([]);
         }
     }
     foreach (['Services/Procurement/Extraction', 'Services/Procurement/Screening', 'Services/Procurement/Analyzers/Estimate'] as $root) {
-        foreach (File::allFiles(app_path($root)) as $file) {
+        foreach (Finder::create()->files()->in(dirname(__DIR__, 3).'/app/'.($root)) as $file) {
             $dependencies = PlatformSourceRules::inspect($file->getContents())['dependencies'];
             expect(array_values(array_filter($dependencies, fn (string $d): bool => str_contains($d, '\\Platforms\\'))))->toBe([]);
         }

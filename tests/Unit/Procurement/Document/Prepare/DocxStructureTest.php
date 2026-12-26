@@ -10,7 +10,7 @@ use App\Services\Procurement\Prepare\DocxStructure;
 test('границы DOCX переживают перенос в PDF, а несовпадение слов отменяет всю привязку', function (): void {
     $path = tempnam(sys_get_temp_dir(), 'word');
     try {
-        file_put_contents($path, gzdecode(file_get_contents(resource_path('corpus/common/sources/TERM-DOCX-001.docx.gz'))));
+        file_put_contents($path, gzdecode(file_get_contents(dirname(__DIR__, 5).'/resources/corpus/common/sources/TERM-DOCX-001.docx.gz')));
         $shape = DocxStructure::read($path);
     } finally {
         unlink($path);

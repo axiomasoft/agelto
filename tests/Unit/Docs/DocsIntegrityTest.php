@@ -22,7 +22,7 @@ const DOCS_INTEGRITY_EXCLUDED_PATHS = [];
  */
 function documentationMarkdownFiles(): array
 {
-    $roots = array_map(base_path(...), DOCS_INTEGRITY_ROOTS);
+    $roots = array_map(static fn (string $root): string => dirname(__DIR__, 3).'/'.$root, DOCS_INTEGRITY_ROOTS);
     $missingRoots = array_filter($roots, fn (string $root): bool => ! is_dir($root));
 
     expect($missingRoots)->toBe([], 'Не найдены корни документации: '.implode(', ', $missingRoots));
@@ -35,7 +35,7 @@ function documentationMarkdownFiles(): array
 
 function documentationRelativePath(string $path): string
 {
-    return str_replace(base_path().'/', '', $path);
+    return str_replace(dirname(__DIR__, 3).'/', '', $path);
 }
 
 function isExcludedDocumentationPath(string $relativePath): bool
@@ -52,7 +52,7 @@ function isExcludedDocumentationPath(string $relativePath): bool
 function resolveDocumentationLink(string $path, string $target): ?string
 {
     $candidate = str_starts_with($target, '/')
-        ? base_path('docs'.$target)
+        ? dirname(__DIR__, 3).'/'.('docs'.$target)
         : dirname($path).'/'.$target;
     $resolvedPath = realpath($candidate);
 
@@ -98,7 +98,7 @@ function linkedDocumentationPaths(string $path): array
 test('разделы документации имеют согласованные имена без числовых префиксов', function (): void {
     $sections = [];
 
-    foreach (Finder::create()->directories()->in(base_path('docs'))->depth('== 0') as $directory) {
+    foreach (Finder::create()->directories()->in(dirname(__DIR__, 3).'/docs')->depth('== 0') as $directory) {
         $sections[] = $directory->getFilename();
     }
 
@@ -183,7 +183,7 @@ test('каждая относительная markdown-ссылка ведёт �
 // VitePress публикует только страницы из docs/ (и docs/public), поэтому ссылка на код, тест или
 // патч внутри сайта становится мёртвой и роняет сборку образа. Такие файлы связываются через GitHub.
 test('ссылки внутри сайта ведут на страницы, а на файлы репозитория — через GitHub', function (): void {
-    $docsRoot = (string) realpath(base_path('docs'));
+    $docsRoot = (string) realpath(dirname(__DIR__, 3).'/docs');
     $violations = [];
 
     foreach (documentationMarkdownFiles() as $path) {
@@ -195,7 +195,7 @@ test('ссылки внутри сайта ведут на страницы, а 
             $line = substr_count($contents, "\n", 0, $offset) + 1;
 
             if (preg_match('#^https://github\.com/axiomasoft/agelto/blob/main/([^\#?]+)#', $rawTarget, $github) === 1) {
-                if (! is_file(base_path(rawurldecode($github[1])))) {
+                if (! is_file(dirname(__DIR__, 3).'/'.rawurldecode($github[1]))) {
                     $violations[] = sprintf('%s:%d: файл %s не найден в репозитории.', $relativePath, $line, $github[1]);
                 }
 
@@ -238,7 +238,7 @@ test('список временных исключений пуст', function (
 
 test('каждый документ достижим из стартовой страницы', function (): void {
     $files = documentationMarkdownFiles();
-    $root = realpath(base_path('docs/index.md'));
+    $root = realpath(dirname(__DIR__, 3).'/docs/index.md');
 
     expect($root)->not->toBeFalse();
 
@@ -260,7 +260,7 @@ test('каждый документ достижим из стартовой с�
 
     $orphans = array_values(array_filter(
         array_map(documentationRelativePath(...), $files),
-        fn (string $relativePath): bool => ! isset($reachable[base_path($relativePath)]),
+        fn (string $relativePath): bool => ! isset($reachable[dirname(__DIR__, 3).'/'.($relativePath)]),
     ));
 
     expect(count($files))->toBeGreaterThanOrEqual(DOCS_INTEGRITY_MINIMUM_FILES);
