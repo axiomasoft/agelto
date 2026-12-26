@@ -46,7 +46,7 @@
 | `Feature/Procurement/Network` | 42 | 324 | **249,1** | 268,0 | 0,0 с |
 | `Feature/Procurement/Intelligence` | 28 | 152 | **188,9** | 245,3 | 188,9 с (100%) |
 | `Feature/Llm/Routing` | 18 | 145 | **171,6** | 228,8 | 0,0 с |
-| `Unit/Procurement/Document` | 34 | 282 | **128,7** | 68,7 | 55,0 с (42,7%) |
+| `Unit/Procurement/Document` | 34 | 282 | **128,7** | 68,7 | 85,8 с (66,7%) |
 | `Integration/Procurement/Concurrency` | 20 | 87 | **118,9** | 99,9 | 0,0 с |
 
 ## 3. Доказательные эксперименты для предложений категорий C и D
@@ -63,14 +63,14 @@
 
 ### C2. `ProcurementSiblingDeduplicatorTest.php` (тест 1) ↔ `ProcurementSiblingDeduplicatorUnitTest.php` (`permanent-core`)
 
-- **Наблюдение:** первый тест в [ProcurementSiblingDeduplicatorTest.php](../../tests/Feature/Procurement/Document/Dedup/ProcurementSiblingDeduplicatorTest.php#L84) (`normalizeStem` + `formatPriority`) запускается с полным `ExecutionFixtures::truncateLedger()` + `DocumentStorageFixtures::reset()` в `beforeEach`, хотя полностью перекрыт [ProcurementSiblingDeduplicatorUnitTest.php](../../tests/Unit/Procurement/Document/ProcurementSiblingDeduplicatorUnitTest.php) (131 исполнение).
+- **Наблюдение:** первый тест в [ProcurementSiblingDeduplicatorTest.php](../../tests/Feature/Procurement/Document/Dedup/ProcurementSiblingDeduplicatorTest.php#L86) (`normalizeStem` + `formatPriority`) запускается с полным `ExecutionFixtures::truncateLedger()` + `DocumentStorageFixtures::reset()` в `beforeEach`, хотя полностью перекрыт [ProcurementSiblingDeduplicatorUnitTest.php](../../tests/Unit/Procurement/Document/ProcurementSiblingDeduplicatorUnitTest.php) (131 исполнение).
 - **Совместимость:** `orig=0, tr=0`, критичные файлы не затронуты.
 - **Эксперимент с дефектом:** в `ProcurementSiblingDeduplicator.php` сломан `normalizeStem` (`mb_strtolower` → `strtoupper`). Прогон `ProcurementSiblingDeduplicatorUnitTest.php` поймал **29 упавших тестов** (`29 failed, 102 passed`).
 - **Риск:** нулевой; вдобавок сам `ProcurementSiblingDeduplicatorUnitTest.php` (`19,4 с` coverage) относится к категории **B** (отделить 2–3 теста со `Storage::fake()` и перевести остальные ~125 чистых кейсов в standalone → экономия `~16 с` coverage).
 
 ### C3. `Unit/Support/EnumPresentationTest.php` ↔ `Feature/Admin/Panel/EnumPresentationTest.php` (`permanent-core`)
 
-- **Наблюдение:** в [Unit/Support/EnumPresentationTest.php](../../tests/Unit/Support/EnumPresentationTest.php) (`6,5 с` coverage, 39 исполнений) 38 из 39 кейсов не используют Laravel; единственный тест с `app(AgeltoPromptScopePresentation::class)` (строка 132) частично перекрывается с [Feature/Admin/Panel/EnumPresentationTest.php](../../tests/Feature/Admin/Panel/EnumPresentationTest.php) (`0,2 с`, `orig=1`).
+- **Наблюдение:** в [Unit/Support/EnumPresentationTest.php](../../tests/Unit/Support/EnumPresentationTest.php) (`6,5 с` coverage, 39 исполнений) 38 из 39 кейсов не используют Laravel; единственный тест с `app(AgeltoPromptScopePresentation::class)` (строка 134) частично перекрывается с [Feature/Admin/Panel/EnumPresentationTest.php](../../tests/Feature/Admin/Panel/EnumPresentationTest.php) (`0,2 с`, `orig=1`).
 - **Эксперимент с дефектом:** в `AdminPresentation.php` сломан `->label()` → `->value`. Тест поймал падение в `AdminPresentation::workReason` (`1 failed, 38 passed`).
 - **Предложение:** объединить 1 Laravel-тест в `Feature/Admin/Panel/EnumPresentationTest.php` и перевести 38 чистых кейсов `Unit/Support/EnumPresentationTest.php` в standalone (`6,5 с -> ~0,2 с`).
 - **Риск:** нулевой (`orig=1` в Feature-файле сохраняется).

@@ -65,8 +65,6 @@ def classify_layer(rel_from_tests: str) -> str:
     lower = rel_from_tests.lower()
     if any(k in lower for k in ("estimatecorpus", "gsfx", "arps110", "smeta", "gge", "mid_sheet", "midsheet")):
         return "frozen-unidock-layer"
-    if rel_from_tests.startswith(BOUNDARY_REVIEW_PREFIXES):
-        return "permanent-core"
     return "permanent-core"
 
 
@@ -288,12 +286,38 @@ def main() -> None:
         }
 
     serial_summary = aggregate_junits([args.serial[0]]) if args.serial else None
+    random_summaries = {p.name: aggregate_junits([p]) for p in args.random}
+    profile_summary = aggregate_junits([args.profile]) if args.profile else None
     cov_summary = aggregate_junits(args.coverage_junit) if args.coverage_junit else None
     routine_summary = aggregate_junits(args.routine_junit) if args.routine_junit else None
     load_summary = aggregate_junits(args.load_junit) if args.load_junit else None
 
-    # Compare serial-1 vs coverage union vs routine union
+    # Compare serial-1 vs random, profile, coverage union and routine union
     reconciliation = {}
+    if serial_summary and random_summaries:
+        s_cls = set(serial_summary["by_rel"])
+        reconciliation["serial_vs_random"] = {
+            name: {
+                "only_in_serial": sorted(s_cls - set(rs["by_rel"])),
+                "only_in_random": sorted(set(rs["by_rel"]) - s_cls),
+                "serial_executions": serial_summary["total_executions"],
+                "random_executions": rs["total_executions"],
+                "diff_executions": rs["total_executions"] - serial_summary["total_executions"],
+                "random_time_s": rs["total_time_s"],
+            }
+            for name, rs in sorted(random_summaries.items())
+        }
+    if serial_summary and profile_summary:
+        s_cls = set(serial_summary["by_rel"])
+        p_cls = set(profile_summary["by_rel"])
+        reconciliation["serial_vs_profile"] = {
+            "only_in_serial": sorted(s_cls - p_cls),
+            "only_in_profile": sorted(p_cls - s_cls),
+            "serial_executions": serial_summary["total_executions"],
+            "profile_executions": profile_summary["total_executions"],
+            "diff_executions": profile_summary["total_executions"] - serial_summary["total_executions"],
+            "profile_time_s": profile_summary["total_time_s"],
+        }
     if serial_summary and cov_summary:
         s_cls = set(serial_summary["by_rel"])
         c_cls = set(cov_summary["by_rel"])
@@ -422,6 +446,7 @@ def main() -> None:
             "zero_assert_files": zero_assert_files,
         },
         "reconciliation": reconciliation,
+        "load": load_summary,
         "layers": {
             k: {**v, "serial_s": round(v["serial_s"], 3), "cov_s": round(v["cov_s"], 3), "routine_s": round(v["routine_s"], 3)}
             for k, v in sorted(layer_totals.items())
