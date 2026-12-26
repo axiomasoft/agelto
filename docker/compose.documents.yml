@@ -1,9 +1,9 @@
 # Opt-in host overlay for Production CD. The probe must be an empty directory on
 # the S3 backing filesystem, never the bucket root or a container data directory.
-x-eis-env: &eis-env
+x-documents-env: &documents-env
   INTEL_DB_HOST: ${INTEL_DB_HOST:-postgres}
   INTEL_DB_PORT: ${INTEL_DB_PORT:-5432}
-  INTEL_DB_DATABASE: agelto_intel
+  INTEL_DB_DATABASE: ${INTEL_DB_DATABASE:-agelto_intel}
   INTEL_DB_USERNAME: ${INTEL_DB_USERNAME:-agelto_intel_app}
   INTEL_DB_PASSWORD_FILE: /run/secrets/intel_db_password
   INTEL_DB_SSLMODE: ${INTEL_DB_SSLMODE:-prefer}
@@ -14,7 +14,7 @@ x-eis-env: &eis-env
   DOCUMENT_REPRESENTATION_GC_ENABLED: "false"
   DOCUMENTS_INITIAL_SOURCE_BUFFER: "0"
   DOCUMENTS_GUARD_DISK: "true"
-  DOCUMENTS_S3_VOLUME: /run/eis-s3-capacity
+  DOCUMENTS_S3_VOLUME: /run/s3-capacity
   DOCUMENTS_MAX_DOWNLOADED: ${DOCUMENTS_MAX_DOWNLOADED:?required}
   DOCUMENTS_MAX_PENDING_PREPARED: ${DOCUMENTS_MAX_PENDING_PREPARED:?required}
   DOCUMENTS_DOWNLOAD_STOP_BYTES: ${DOCUMENTS_DOWNLOAD_STOP_BYTES:?required}
@@ -27,35 +27,35 @@ x-eis-env: &eis-env
   DOCUMENTS_RESERVATION_INODES: ${DOCUMENTS_RESERVATION_INODES:?required}
   DOCUMENTS_RASTER_BATCH_BYTES: ${DOCUMENTS_RASTER_BATCH_BYTES:?required}
 
-x-eis-service: &eis
-  environment: *eis-env
+x-documents-service: &documents
+  environment: *documents-env
   secrets:
     - intel_db_password
   volumes:
     - type: bind
-      source: ./local/eis-s3-capacity
-      target: /run/eis-s3-capacity
+      source: ./local/s3-capacity
+      target: /run/s3-capacity
       read_only: true
       bind:
         create_host_path: false
 
 services:
-  app: *eis
-  app-green: *eis
-  horizon: *eis
+  app: *documents
+  app-green: *documents
+  horizon: *documents
   horizon-prepare:
-    <<: *eis
+    <<: *documents
     environment:
-      <<: *eis-env
+      <<: *documents-env
       INTEL_DB_USERNAME: ${INTEL_PREPARE_DB_USERNAME:?dedicated IR writer required}
     secrets:
       - source: prepare_intel_db_password
         target: intel_db_password
-  scheduler: *eis
-  process-feeder: *eis
-  process-reconciler: *eis
-  process-relay: *eis
-  process-projector: *eis
+  scheduler: *documents
+  process-feeder: *documents
+  process-reconciler: *documents
+  process-relay: *documents
+  process-projector: *documents
 
 secrets:
   intel_db_password:

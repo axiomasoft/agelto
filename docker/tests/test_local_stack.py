@@ -19,11 +19,11 @@ class LocalStackTest(unittest.TestCase):
         area = tempfile.TemporaryDirectory()
         self.addCleanup(area.cleanup)
         self.root = Path(area.name)
-        for file in ("docker-compose.prod.yml", "docker/compose.local.yml", "docker/instances/eis.yml",
+        for file in ("docker-compose.prod.yml", "docker/compose.local.yml", "docker/instances/dev.yml",
                      "scripts/ops/local-stack", "scripts/ops/eis-local"):
             (self.root / file).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / file, self.root / file)
-        for instance in ("trial", "eis", "core_test"):
+        for instance in ("trial", "dev", "prod", "core_test"):
             folder = self.root / "local" / instance
             folder.mkdir(parents=True)
             settings = dict(IMAGE_TAG="local-test", DB_USERNAME="worker", DB_DATABASE="trial_db",
@@ -70,14 +70,18 @@ class LocalStackTest(unittest.TestCase):
 
     def test_existing_installation(self):
         legacy = self.render("trial", "eis-local")
-        self.assertEqual(legacy, self.render("eis"))
-        self.assertEqual(legacy["name"], "agelto_eis")
-        self.assertEqual(legacy["volumes"]["pgsql_data"]["name"], "agelto_eis_pgsql_data")
+        self.assertEqual(legacy, self.render("dev"))
+        self.assertEqual(legacy["name"], "agelto_dev")
+        self.assertEqual(legacy["volumes"]["pgsql_data"]["name"], "agelto_dev_pgsql_data")
         for service in CONSUMERS:
             env = legacy["services"][service]["environment"]
             self.assertEqual(env["EIS_LISTING_TRANSPORT"], "desktop_browser")
             self.assertEqual(env["EIS_DETAIL_TRANSPORT"], "desktop_browser")
-        self.assertEqual(legacy["services"]["postgres"]["secrets"][0]["source"], "eis_postgres_password")
+        self.assertEqual(legacy["services"]["postgres"]["secrets"][0]["source"], "local_postgres_password")
+        prod = self.render("prod")
+        self.assertEqual(prod["name"], "agelto_prod")
+        self.assertEqual(prod["volumes"]["pgsql_data"]["name"], "agelto_prod_pgsql_data")
+        self.assertEqual(prod["services"]["postgres"]["secrets"][0]["source"], "local_postgres_password")
 
     def test_isolate_inherited_limits_endpoints_and_volume_overrides(self):
         with (self.root / "local/trial/.env").open("a") as env:

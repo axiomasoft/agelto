@@ -118,7 +118,7 @@ class LocalRun(unittest.TestCase):
         self.root = Path(sandbox.name)
         self.ops = self.root / "scripts/ops"
         self.ops.mkdir(parents=True)
-        for instance in ("test-ag", "eis"):
+        for instance in ("test-ag", "dev"):
             directory = self.root / "local" / instance
             directory.mkdir(parents=True)
             (directory / ".env").touch()

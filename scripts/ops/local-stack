@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 instance=${AGELTO_INSTANCE:?Set AGELTO_INSTANCE to the local installation name}
 [[ $instance =~ ^[a-z][a-z0-9_-]{0,47}$ && -f local/$instance/.env ]] || { echo 'Invalid or missing local instance' >&2; exit 2; }
-case "$instance" in dev|prod|production|core_test|cd) echo 'Reserved project' >&2; exit 2 ;; esac
+case "$instance" in production|core_test|cd) echo 'Reserved project' >&2; exit 2 ;; esac
 [[ $(docker context show) == default && -z ${DOCKER_HOST:-} ]] || { echo 'Local Docker only' >&2; exit 2; }
 # Only the selected instance may provide application, storage and adapter settings.
 compose=(env -i "PATH=$PATH" "HOME=$HOME" "AGELTO_INSTANCE=$instance" DOCKER_CONTEXT=default

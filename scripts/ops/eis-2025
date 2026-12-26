@@ -8,7 +8,7 @@ case "$1" in
     --rehearse|--start) [[ $# == 2 ]] || exit 2 ;;
     *) echo 'Use --check, --check-ready, --rehearse VERSION or --start VERSION' >&2; exit 2 ;;
 esac
-export AGELTO_INSTANCE=eis
+export AGELTO_INSTANCE=dev
 exec scripts/ops/local-run "$@" --preset=eis-2025 --platform=eis --profile=1 --expect-profile-version=1 \
     --kind=archive --from=2025-01-01 --to=2025-12-31 --command-id=950c72cd-2943-4815-a75e-378c9a2d3b4e \
     --user=eis-local@example.invalid --browsehub-acks=7 --refresh-worker=yes

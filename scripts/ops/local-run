@@ -57,7 +57,7 @@ calendar_day "$to" || usage
 [[ -z $preset || $preset =~ ^[a-z][a-z0-9_-]*$ ]] || usage
 [[ $refresh == no || ( $refresh == yes && -n $acks ) ]] || usage
 [[ ${AGELTO_INSTANCE:-} =~ ^[a-z][a-z0-9_-]{0,47}$ && -f local/$AGELTO_INSTANCE/.env ]] || usage
-case "$AGELTO_INSTANCE" in dev|prod|production|core_test|cd) usage ;; esac
+case "$AGELTO_INSTANCE" in production|core_test|cd) usage ;; esac
 [[ $(docker context show) == default && -z ${DOCKER_HOST:-} ]] || refuse 'Допустим только локальный Docker.'
 exec 9>>"local/$AGELTO_INSTANCE/first-run.lock"
 flock -n 9 || refuse 'Другой запуск уже удерживает блокировку.'

@@ -17,7 +17,7 @@ $app->make(Kernel::class)->bootstrap();
 
 // Never print secret values, references, hostnames or exception payloads.
 try {
-    if (! preg_match('/^(pxmseed_[a-z0-9_]+|agelto_eis2025)$/D', DB::scalar('select current_database()'))) {
+    if (! preg_match('/^(pxmseed_[a-z0-9_]+|agelto)$/D', DB::scalar('select current_database()'))) {
         throw new RuntimeException;
     }
     DB::statement('SET default_transaction_read_only TO on');

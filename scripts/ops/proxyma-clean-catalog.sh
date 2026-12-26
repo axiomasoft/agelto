@@ -42,7 +42,7 @@ export)
     sha256sum -- "${files[@]}" >SHA256SUMS
     ;;
 import)
-    [[ $# == 3 && "$3" =~ ^(pxmseed_[a-z0-9_]+|agelto_eis2025)$ ]] || die 'Unexpected target'
+    [[ $# == 3 && "$3" =~ ^(pxmseed_[a-z0-9_]+|agelto)$ ]] || die 'Unexpected target'
     cd "$dir"
     [[ $(stat -c '%u:%a' .) == "$(id -u):700" ]] || die 'Archive directory must be private'
     files=()
