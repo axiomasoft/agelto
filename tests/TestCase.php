@@ -63,6 +63,9 @@ abstract class TestCase extends BaseTestCase
 
     protected function tearDown(): void
     {
+        if ($this->app !== null) {
+            TestFilesystemIsolation::cleanStagedOutbound($this->app);
+        }
         parent::tearDown();
         Facade::clearResolvedInstances();
         Facade::setFacadeApplication(null);

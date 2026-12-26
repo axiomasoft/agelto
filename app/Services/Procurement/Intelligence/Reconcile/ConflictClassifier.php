@@ -902,12 +902,17 @@ final readonly class ConflictClassifier
         $versionsUnchanged = hash_equals($overrideVersionsHash, $computed->sourceVersionsHash);
 
         if ($versionsUnchanged) {
+            $conflictKind = $existingOverride->operatorOverrideStatus === LinkDecisionStatus::Conflict
+                ? $computed->conflictKind
+                : null;
+            $questionText = $existingOverride->operatorOverrideStatus === LinkDecisionStatus::Linked
+                ? null
+                : $computed->questionText;
+
             return new LinkDecisionInput(
                 linkKey: $computed->linkKey,
                 status: $existingOverride->operatorOverrideStatus ?? $computed->status,
-                conflictKind: $existingOverride->operatorOverrideStatus === LinkDecisionStatus::Conflict
-                    ? $computed->conflictKind
-                    : null,
+                conflictKind: $conflictKind,
                 relation: $computed->relation,
                 leftEvidenceRef: $computed->leftEvidenceRef,
                 rightEvidenceRef: $computed->rightEvidenceRef,
@@ -919,9 +924,7 @@ final readonly class ConflictClassifier
                 operatorOverrideVersionsHash: $overrideVersionsHash,
                 overrideIsStale: false,
                 overrideStaleReason: null,
-                questionText: $existingOverride->operatorOverrideStatus === LinkDecisionStatus::Linked
-                    ? null
-                    : $computed->questionText,
+                questionText: $questionText,
                 note: $existingOverride->note ?? $computed->note,
             );
         }

@@ -545,14 +545,15 @@ final readonly class ScreeningFinalizer implements StageResultRepository
 
         $docType = $screening->document_type->value;
         $priorInputs = $this->mapping->readDocumentRoutingInputs($run->documentVersionId);
+        $estimatedInputTokens = $metrics->estimatedInputTokens > 0
+            ? $metrics->estimatedInputTokens
+            : ($priorInputs['estimated_input_tokens'] ?? 0);
         $mapperRequest = new TargetSelectionRequest(
             docType: $docType,
             purpose: TaskPurpose::ColumnMapper,
             tier: $guard->complexityTier,
             requiresRawPdfVision: false,
-            estimatedInputTokens: $metrics->estimatedInputTokens > 0
-                ? $metrics->estimatedInputTokens
-                : ($priorInputs['estimated_input_tokens'] ?? 0),
+            estimatedInputTokens: $estimatedInputTokens,
             pageCount: 1,
             isScanned: false,
             expectedPrefixReuses: 1,
