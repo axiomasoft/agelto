@@ -458,6 +458,7 @@ jobs:
           prepared: 'true'
       - run: make core-test-ci-unit
         env:
+          CORE_TEST_PARALLEL: auto
           PROCESS_CORE_SUITE_TIMEOUT: 1200
       - uses: ./.github/actions/collect-diagnostics
         if: failure()
@@ -827,8 +828,8 @@ jobs:
           path: |
             /tmp/agelto-trivy/db
             /tmp/agelto-trivy/java-db
-          key: trivy-db-${{ runner.os }}-${{ runner.arch }}-${{ steps.metadata.outputs.date }}
-          restore-keys: trivy-db-${{ runner.os }}-${{ runner.arch }}-
+          key: trivy-db-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.metadata.outputs.date }}
+          restore-keys: trivy-db-v2-${{ runner.os }}-${{ runner.arch }}-
       - name: Scope the gosu exception to the reviewed PostgreSQL image
         id: gosu
         env:

@@ -48,6 +48,8 @@ test('10 000 ссылок не превращаются в скачивания 
             i.state,i.pending_reason,now()
         FROM owners o CROSS JOIN prc_operation_intents i WHERE i.stage='download' AND i.subject_id=?
         SQL, [$first, (string) $first]);
+    // Refresh planner statistics after bulk-inserting 10,000 rows inside the test transaction.
+    DB::statement('ANALYZE prc_documents, prc_procurement_documents, prc_operation_intents, prc_process_runs');
     config(['documents.backpressure.require_consumers' => true, 'documents.backpressure.initial_source_buffer' => 0]);
     $map = app(StageQueueMap::class);
     $pools = [];

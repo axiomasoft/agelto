@@ -24,7 +24,6 @@ def evidence(kind, **fields):
         with open(root + '/events.jsonl', 'a') as stream:
             stream.write(json.dumps(dict(kind=kind, **fields)) + '\n')
             stream.flush()
-            os.fsync(stream.fileno())
 
 
 def exact(sock, count):

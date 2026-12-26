@@ -318,7 +318,7 @@
       "source": "tests/Fixtures/Http/wire.py",
       "sha256": "f6eefdf7177366fef9f5881f0336d19e5d0499791e22f00e7340af2e0da47ae1",
       "replay": "tests/Fixtures/ProcessCore/ProxymaReplay/Http/wire.py",
-      "replay_sha256": "2b43450a9fc7df9895e5f24a5f7d911e36d0564e774ce6afaf8114d458a08fa6"
+      "replay_sha256": "bc059d35ce286d78a0f604ad14fd6d2d17b55d0acae5c99cbaaba8a30e49e345"
     },
     {
       "source": "tests/Fixtures/Http/certificates/proxy.pem",

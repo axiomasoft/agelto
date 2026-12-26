@@ -2,8 +2,6 @@
 
 [Замеры и критерии](README.md) · [Приёмка](02-acceptance.md) · [Аудит тестов](03-test-relevance.md)
 
-Устаревший промпт от 22.12 по ветке `perf/ci-release-latency` снят — ветка объединена в `main` через [PR #50](https://github.com/axiomasoft/agelto/pull/50) и удалена. Актуальное задание для следующей сессии находится в [README.md](README.md#промпт-для-новой-сессии).
-
 ## Волна 1 — выполнено и объединено в main (PR #50, merge SHA `24372cb17`)
 
 - [x] Пакетное восстановление последовательностей и проверка seed (`46af2fc40`).
@@ -18,27 +16,29 @@
 - [x] Перенос 312 автономных Unit-тестов с Laravel на чистый Pest (`db15d485d`).
 - [x] Запись фазовых таймингов app/DB в release-сэмплах (`71e4a4294`).
 
-Стабилизация после PR #50: [PR #51](https://github.com/axiomasoft/agelto/pull/51) (починка `EnvExampleContractTest`, SQL-границы, `acceptance_inputs`, `eloquent-power-joins` `4.4.1`), [PR #52](https://github.com/axiomasoft/agelto/pull/52) (`nesbot/carbon` `3.17.0`), [PR #53](https://github.com/axiomasoft/agelto/pull/53) (актуализация доков и защита `main`).
+Стабилизация после PR #50: [PR #51](https://github.com/axiomasoft/agelto/pull/51)–[#54](https://github.com/axiomasoft/agelto/pull/54). Контрольный `scope=full` (`51958043833` на `f9169e47d`) зафиксирован в [02-acceptance.md](02-acceptance.md).
 
-## Волна 2 — актуальные приоритеты оптимизации и надёжности
+## Волна 2 — выполнено и результаты анализа (26.12.2026)
 
-- [ ] **P0. Снять актуальный профиль полного CI на `main`.** Проанализировать фазовые тайминги (`71e4a4294`: загрузка Laravel, подготовка БД, тело тестов, PCOV) и JUnit из свежего `scope=full` ([02-acceptance.md](02-acceptance.md)) до внесения новых оптимизаций.
-- [ ] **P0. Снизить стоимость загрузки Laravel и закрыть дефицит суммы покрытия (4 000 с).**
-  - Отдельно профилировать построение реестров Proxyma и AzGuard: в локальном профиле [pilot-20261222.md](pilot-20261222.md) на два вызова ушло 7,06 из 11,46 с создания приложения под PCOV. Не разделять изменяемые контейнеры между тестами.
-  - Проверить оставшиеся Unit-тесты, поднимающие полный Laravel (`tests/Unit` в [shards.json](../../tests/.pest/shards.json) занимает **863,5 с**, в том числе `ProxymaOwnershipBoundaryTest` 22,1 с, `CanonicalUnitTest` 17,6 с, `EnumPresentationTest` 11,5 с, `PiiRedactorTest` 9,3 с).
-  - Разобрать самые дорогие Feature-классы: `AgentHubAsyncDialogueExtractionTest` (255,5 с), `PrepareStageDispatcherTest` (110,3 с), `BlobRetentionGcTest` (92,2 с), `RoutingGoldenParityTest` (87,1 с), `DownloadHandlerTest` (84,3 с), `AnalysisReuseIntegrityTest` (78,8 с).
-  - Сохранить формулу бюджета и контроль покрытия дочерних процессов.
-- [ ] **P0. Провести аудит актуальности и пересечений тестов.** См. [03-test-relevance.md](03-test-relevance.md): 75,4% веса покрытия приходится на 614 Feature-файлов; это главный долгосрочный рычаг ускорения ~60-минутного полного CI.
-- [ ] **P1. Исправить наблюдённые флейки и дефекты CI (26.12.2026):**
-  1. [docker/scripts/ci-images-check.sh](../../docker/scripts/ci-images-check.sh): `trivy image --download-db-only` скачивает только основную БД, после чего очереди `a` и `b` параллельно скачивают `trivy-java-db` (~974 МиБ дважды), перегружая runner и срывая `timeout 30s python3 docker/scripts/ci/scheduler_smoke.py` (PR #51 attempt 1). Предзагрузить/раздать `java-db` однократно (или исключить повторную загрузку без ослабления сканирования) и проверить запас по таймауту `scheduler_smoke.py`.
-  2. [DocumentDemandTest.php](../../tests/Feature/Procurement/Process/Liveness/DocumentDemandTest.php) (10 000 ссылок): `statement timeout` PostgreSQL под 4-процессным параллелизмом `tests (5)` (run `51949705538` attempt 1).
-  3. [ReplayPhysicalTransportTest.php](../../tests/Feature/Procurement/Network/Proxyma/ReplayPhysicalTransportTest.php) (`authenticated CONNECT delimiters`, строка 33): транзиентный `TransportFailure` под 4-процессным параллелизмом `tests (2)` (run `51943250583` attempt 1).
-  4. [tests/.pest/shards.json](../../tests/.pest/shards.json): обновить веса после свежего `scope=full` и устранить предупреждение `out of date` (отсутствуют `LoadTest` и `TypedIdentifiersTest`).
-- [ ] **P1. Сократить критический путь обычного CI (11,6 мин → 7–10 мин).** Разобрать, почему `unit` занял 6,6 мин в [51952880033](https://github.com/axiomasoft/agelto/actions/runs/51952880033) (самый долгий одиночный job), сбалансировать 6 шардов `tests` (4,4–6,4 мин) и 3 шарда `faults` (5,9–6,4 мин), оценить цепочку `build-security` (5,8 мин) → `e2e` (4,4 мин).
-- [ ] **P2 (заморожено / опционально). Выделенный одноразовый runner.** Пока репозиторий публичный и стандартные минуты GitHub Actions бесплатны, приоритет у оптимизации тестов, загрузки Laravel и PCOV. Возвращаться к расчёту/пилоту саморазвёртываемых одноразовых VM (описан в [measurements-20261222.md](measurements-20261222.md)) только если после оптимизаций главным блокером бюджета останется разброс скорости VM GitHub. Не регистрировать runner и не менять инфраструктуру без отдельного решения.
+- [x] **P0. Снят актуальный профиль полного CI на `main` (`51958043833`).**
+  - В `coverage-1..4` (`4 652,1 с`, `7 606` исполнений): `laravel` = `1 257,3 с` (27,0%, `172,4 мс/вызов`), `setup` = `1 862,8 с` (40,0%), `refresh` = `559,1 с` (12,0%).
+  - Локальный профиль `createApplication()` под активным `\pcov\start()` (тёплый вызов): `BootProviders` = `19,00 мс` (`FilamentServiceProvider` `8,85 мс` — 47%, `PulseServiceProvider` `2,53 мс`, `LivewireServiceProvider` `1,19 мс`, `AzGuardServiceProvider` `0,95 мс`, `Packman` `0,70 мс`, `Proxyma` `0,14 мс`), `LoadConfiguration` = `5,86 мс`, `RegisterProviders` = `2,86 мс`; холодный первый вызов с автозагрузкой — `276,6 мс`.
+  - В свежих JUnit `coverage` (`4 535,3 с`): `Feature` **3 320,1 с (73,2%)**, `Integration` **712,7 с (15,7%)**, `Unit` **502,5 с (11,1%)**.
+  - Топ классов `coverage`: `HorizonCrashSendTest` (117,9 с), `HorizonCrashFinalizeTest` (112,1 с), `AgentHubAsyncDialogueExtractionTest` (107,5 с), `HorizonCrashTest` (106,0 с), `PaidResponseKillTest` (96,5 с), `DownloadHandlerTest` (57,0 с), `RoutingGoldenParityTest` (56,7 с), `DatabaseDisconnectTest` (55,6 с), `PrepareStageDispatcherTest` (49,0 с), `BlobRetentionGcTest` (47,3 с).
+- [x] **P1. Исправлены 4 наблюдённых флейка и дефекта CI:**
+  1. [docker/scripts/ci-images-check.sh](../../docker/scripts/ci-images-check.sh) + [.github/workflows/ci.yml](../../.github/workflows/ci.yml) + [docker/tests/ci_contract.py](../../docker/tests/ci_contract.py): однократная предзагрузка `trivy-java-db` (`--download-java-db-only`), проверка свежести `db` (≤ 24 ч) и `java-db` (≤ 7 дн), `cp -R --reflink=auto` обеих БД в очереди `a`/`b`, `--skip-db-update --skip-java-db-update`, ключ кеша `trivy-db-v2-`, запас таймаута `scheduler_smoke.py` `30s -> 60s`, отрицательный контрактный тест на протухшую `java-db`.
+  2. [DocumentWorkRepository.php](../../app/Repositories/Procurement/Document/DocumentWorkRepository.php) + [DocumentDemandTest.php](../../tests/Feature/Procurement/Process/Liveness/DocumentDemandTest.php): переписаны два `NOT EXISTS` в `initialSources()` на `(SELECT true ... LIMIT 1) IS NULL` (`0,063 мс / 36 buffers` против `1,429 мс / 643 buffers` — 22× быстрее без миграций схемы) и добавлен `ANALYZE` после массовой вставки 10 000 ссылок в тесте (без ослабления 5 с `statement_timeout` и 10 000 ссылок).
+  3. [wire.py](../../tests/Fixtures/ProcessCore/ProxymaReplay/Http/wire.py) + [proxyma-contract-replay.json](../../tests/Fixtures/ProcessCore/proxyma-contract-replay.json): убран синхронный `os.fsync()` из `evidence()` (оставлен `stream.flush()`), устраняющий 5–6 блокировок диска внутри окна `CURLOPT_CONNECTTIMEOUT_MS=500` для `authenticated CONNECT delimiters` под параллелизмом; проверено 4-процессным параллельным прогоном (`39 passed, 9,92 с`).
+  4. [tests/.pest/shards.json](../../tests/.pest/shards.json): пересобран по свежим `coverage-1..4.xml` из `51958043833` (**895 классов**, `4 535,3 с`, добавлен `TypedIdentifiersTest`, `WARN ... out of date` устранён).
+- [x] **P1. Ускорен критический путь обычного CI (`unit`) и перенесены автономные Unit-тесты:**
+  - Включён `CORE_TEST_PARALLEL=auto` для `ci-unit` ([rig.py](../../docker/tests/process-core/rig.py), [ci.yml](../../.github/workflows/ci.yml), [test_rig.py](../../docker/tests/process-core/test_rig.py)): 3 последовательных локальных прогона `ci-unit` (4 процесса) прошли за **31,3–32,1 с** (`2 401 passed`, `34 509 assertions`) против **236,5 с** последовательно (**7,5× быстрее**; в CI сокращает job `unit` с ~6,6 мин до ~2,5–3 мин).
+  - В [tests/Pest.php](../../tests/Pest.php) перенесено ещё **53 PCOV-проверенных автономных Unit-файла** (379 тестов, 2 234 assertions; `11 -> 64` standalone-файлов). Clover-сверка показала `Only in S: 0`, `EXTRA-IN-SOLO: 0`, ускорение этой группы под PCOV **`37,97 с -> 1,21 с` (31,4×)**.
+- [ ] **P0 (Волна 3). Закрыть остаток дефицита бюджета `coverage` (`652,1 с`) и `profile` (`10,14 мин`):**
+  - В [03-test-relevance.md](03-test-relevance.md) выявлено ещё **70 автономных Unit-кандидатов** (`121,9 с` в `coverage`, требующих лишь снятия `base_path()`/`resource_path()`/`str()`), а также дорогие Feature-классы с избыточным per-case setup (`BlobRetentionGcTest`, `CanonicalContractTest`, `ProcurementSiblingDeduplicatorUnitTest`).
+  - Значительная часть бюджета (`1 427 с` coverage / `14,7 мин` serial) уйдёт автоматически при выводе `frozen-unidock-layer` на Этапе 5.
+  - В routine CI (`51957066264`, 14,3 мин) после ускорения `unit` критический путь определяется цепочкой `build-security` (5,8 мин) → `e2e` (4,4 мин) и `tests (1..6)` / `faults (1..3)` (5,9–6,4 мин).
+- [ ] **P2 (заморожено / опционально). Выделенный одноразовый runner.** Разброс VM GitHub (`1,55×`, например `coverage-3` +550 с, `serial-3` +18 мин) подтверждён на `51958043833`. Возвращаться к решению только если после Волны 3 и Этапа 5 разброс VM останется единственным блокером.
 
 ## Минимальная проверка и запреты
 
-Запускай подходящие к изменениям короткие проверки в изолированном дереве. Для workflow обязателен `bash docker/tests/ci-contract.sh`, для shell — ShellCheck. Для БД используй `make core-test-file TEST_FILE=tests/Feature/Support/TestDatabaseBaselineTest.php` и аналогично `WrapperlessTestDatabaseTest.php`. Добавляй отрицательные примеры к изменённым контрактам. Отдельно фиксируй непроверенные предположения.
-
-Сохранить пять настоящих последовательных повторов, три случайных порядка, `profile`, `coverage`, `load`, `faults` и реальные сроки восстановления Horizon. Запрещены подмена часов, ослабление изоляции, сокращение набора тестов без согласования, обход планировщика, повторное использование результатов чужого SHA, ослабление PHPStan, Squawk, Trivy, ShellCheck, порогов и CI gate.
+Сохранить пять настоящих последовательных повторов, три случайных порядка, `profile`, `coverage`, `load`, `faults` и реальные сроки восстановления Horizon. Запрещены подмена часов, ослабление изоляции, сокращение набора тестов без согласования, ослабление PHPStan, Squawk, Trivy, ShellCheck, порогов и CI gate.

@@ -391,12 +391,20 @@ class WorkflowContract(unittest.TestCase):
             binary.write_text("""#!/bin/bash
 set -eu
 if [[ $2 == --download-db-only ]]; then
+    echo "download-db" >> downloads
     mkdir -p "$TRIVY_CACHE_DIR/db"
-    date -u '+{"UpdatedAt":"%FT%TZ"}' > "$TRIVY_CACHE_DIR/db/metadata.json"
+    date -u -d "${DB_UPDATED_AT:-now}" '+{"UpdatedAt":"%FT%TZ"}' > "$TRIVY_CACHE_DIR/db/metadata.json"
+    exit 0
+fi
+if [[ $2 == --download-java-db-only ]]; then
+    echo "download-java-db" >> downloads
+    mkdir -p "$TRIVY_CACHE_DIR/java-db"
+    date -u -d "${JAVA_DB_UPDATED_AT:-now}" '+{"UpdatedAt":"%FT%TZ"}' > "$TRIVY_CACHE_DIR/java-db/metadata.json"
     exit 0
 fi
 test -s "$TRIVY_CACHE_DIR/db/metadata.json"
-[[ $2 == --skip-db-update ]]
+test -s "$TRIVY_CACHE_DIR/java-db/metadata.json"
+[[ $2 == --skip-db-update && $3 == --skip-java-db-update ]]
 echo "$TRIVY_CACHE_DIR ${!#}" >> scans
 [[ ${!#} != "$FAIL" ]]
 """)
@@ -406,12 +414,22 @@ echo "$TRIVY_CACHE_DIR ${!#}" >> scans
                            REDIS_IMAGE="redis", SILO_IMAGE="silo", IMAGE_TAG="test", FAIL=failure)
                 result = subprocess.run(["bash", str(script)], cwd=root, env=env, capture_output=True)
                 self.assertEqual(result.returncode, int(bool(failure)), result.stderr)
+                self.assertEqual((root / "downloads").read_text().splitlines(), ["download-db", "download-java-db"])
                 lines = (root / "scans").read_text().splitlines()
                 self.assertEqual(len({line.split()[0] for line in lines}), 2)
                 self.assertCountEqual([line.split()[1] for line in lines], [
                     "agelto/app:test", "agelto/doctor:test", "agelto/worker-prepare:test",
                     "agelto/postgres:test", "redis", "silo"])
+                (root / "downloads").unlink()
                 (root / "scans").unlink()
+            # Reject stale Java DB metadata before launching parallel queues.
+            stale = dict(os.environ, RUNNER_TEMP=folder, TRIVY_CACHE_DIR=str(root / "cache"),
+                         REDIS_IMAGE="redis", SILO_IMAGE="silo", IMAGE_TAG="test", FAIL="",
+                         JAVA_DB_UPDATED_AT="8 days ago")
+            result = subprocess.run(["bash", str(script)], cwd=root, env=stale, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Invalid Trivy Java DB age", result.stderr)
+            self.assertFalse((root / "scans").exists())
 
     def test_e2e_rejects_bad_archive_and_foreign_revision(self):
         verify, = [step["run"] for step in jobs["e2e"]["steps"] if "docker load" in step.get("run", "")]
