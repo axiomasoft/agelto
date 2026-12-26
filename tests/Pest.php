@@ -76,7 +76,6 @@ $standalone = [
     __DIR__.'/Unit/Procurement/Document/Prepare/DocxStructureTest.php',
     __DIR__.'/Unit/Procurement/Document/Prepare/GgeXmlParserAndDetectorTest.php',
     __DIR__.'/Unit/Procurement/Document/Prepare/IsolatedPhpRunnerAndSheetHeadersTest.php',
-    __DIR__.'/Unit/Procurement/Document/Prepare/SpreadsheetCoverageRegressionTest.php',
     __DIR__.'/Unit/Procurement/Document/Prepare/SpreadsheetSheetHeaderReaderTest.php',
     __DIR__.'/Unit/Procurement/Document/Prepare/XlsxCellIndexTest.php',
     __DIR__.'/Unit/Procurement/Document/Storage/BlobRetentionPolicyTest.php',

@@ -9,6 +9,7 @@ use AzGuard\Catalog\Internal\CatalogCache;
 use AzGuard\Panels\Internal\PanelRegistry as AzGuardPanelRegistry;
 use AzGuard\Storage\Internal\StorageRegistry;
 use AzGuard\Testing\InteractsWithAzGuard;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Contracts\Foundation\Application as ApplicationContract;
@@ -17,6 +18,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Bootstrap\LoadConfiguration;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Http;
 use Proxyma\Application\Extensions\DefinitionRegistry;
 use Proxyma\Infrastructure\Database\ConnectionScope;
@@ -57,6 +59,14 @@ abstract class TestCase extends BaseTestCase
         $this->app['config']->set('testing.subprocess_coverage_test', hash('sha256', static::class.'::'.$this->nameWithDataSet()));
         $this->setUpInteractsWithAzGuard();
         ReleaseTimings::record('setup', $started);
+    }
+
+    protected function tearDown(): void
+    {
+        parent::tearDown();
+        Facade::clearResolvedInstances();
+        Facade::setFacadeApplication(null);
+        Container::setInstance(null);
     }
 
     /**
