@@ -177,9 +177,9 @@ final readonly class DocumentWorkRepository
                     WHERE pd.document_id=d.id AND pd.removed_at IS NULL LIMIT 1)
                AND (SELECT true FROM prc_operation_intents i WHERE i.subject_kind='prc_documents'
                    AND i.subject_id=d.id::text AND i.stage='download' AND i.state='pending' LIMIT 1)
-               AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='{$subjectDocuments}'
-                   AND i.subject_id=d.id::text AND i.stage='{$stageDownload}' AND i.state='{$intentActive}')
-               AND NOT EXISTS (SELECT 1 FROM prc_process_runs r WHERE ".self::OPEN_MANUAL_REQUEST_SQL.')
+               AND (SELECT true FROM prc_operation_intents i WHERE i.subject_kind='{$subjectDocuments}'
+                   AND i.subject_id=d.id::text AND i.stage='{$stageDownload}' AND i.state='{$intentActive}' LIMIT 1) IS NULL
+               AND (SELECT true FROM prc_process_runs r WHERE ".self::OPEN_MANUAL_REQUEST_SQL.' LIMIT 1) IS NULL
              ORDER BY d.id LIMIT ?'.($lock ? ' FOR UPDATE OF d SKIP LOCKED' : ''),
             [$limit],
         ));
