@@ -134,7 +134,11 @@ final class TestDatabaseBaseline
         $nonEmpty = $verifiedNonEmpty ?? self::nonEmpty($connection, $baseline->tables);
         $seededTables = array_keys($baseline->seeded);
         $dirtyNonSeeded = array_values(array_diff($nonEmpty, $seededTables));
-        $restoreSeeded = $seededPristine !== true || $baseline->seededAffectedBy($dirtyNonSeeded);
+        $seededAffected = $baseline->seededAffectedBy($dirtyNonSeeded);
+        if ($seededPristine === null && ! $seededAffected) {
+            $seededPristine = self::digests($connection, $seededTables) === $baseline->digests;
+        }
+        $restoreSeeded = $seededPristine !== true || $seededAffected;
         $dirty = $restoreSeeded ? array_values(array_unique([...$nonEmpty, ...$seededTables])) : $dirtyNonSeeded;
 
         $connection->transaction(function () use ($connection, $pdo, $baseline, $dirty, $restoreSeeded): void {
@@ -361,35 +365,34 @@ final class TestDatabaseBaseline
                 (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(c::text, 0)), 0),
                         coalesce(sum(hashtextextended(c::text, 1)::numeric), 0))
                     FROM relations c),
-                (SELECT concat_ws(':', count(*),
-                        coalesce(bit_xor(hashtextextended((a.attrelid, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull,
-                            a.attidentity, a.attgenerated, a.attcollation, d.adbin)::text, 0)), 0),
-                        coalesce(sum(hashtextextended((a.attrelid, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull,
-                            a.attidentity, a.attgenerated, a.attcollation, d.adbin)::text, 1)::numeric), 0))
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', a.attrelid, a.attnum, a.xmin, a.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', a.attrelid, a.attnum, a.xmin, a.ctid), 1)::numeric), 0))
                     FROM pg_attribute a JOIN relations c ON c.oid = a.attrelid
-                    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
                     WHERE a.attnum > 0 AND NOT a.attisdropped),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(k::text, 0)), 0),
-                        coalesce(sum(hashtextextended(k::text, 1)::numeric), 0))
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', d.oid, d.xmin, d.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', d.oid, d.xmin, d.ctid), 1)::numeric), 0))
+                    FROM pg_attrdef d JOIN relations c ON c.oid = d.adrelid),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', k.oid, k.xmin, k.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', k.oid, k.xmin, k.ctid), 1)::numeric), 0))
                     FROM pg_constraint k WHERE connamespace = current_schema()::regnamespace),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(i::text, 0)), 0),
-                        coalesce(sum(hashtextextended(i::text, 1)::numeric), 0))
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', i.indexrelid, i.xmin, i.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', i.indexrelid, i.xmin, i.ctid), 1)::numeric), 0))
                     FROM pg_index i JOIN relations c ON c.oid = i.indrelid),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(t::text, 0)), 0),
-                        coalesce(sum(hashtextextended(t::text, 1)::numeric), 0))
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', t.oid, t.xmin, t.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', t.oid, t.xmin, t.ctid), 1)::numeric), 0))
                     FROM pg_trigger t JOIN relations c ON c.oid = t.tgrelid WHERE NOT t.tgisinternal),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(p::text, 0)), 0),
-                        coalesce(sum(hashtextextended(p::text, 1)::numeric), 0))
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', p.oid, p.xmin, p.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', p.oid, p.xmin, p.ctid), 1)::numeric), 0))
                     FROM pg_proc p WHERE pronamespace = current_schema()::regnamespace),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(t::text, 0)), 0),
-                        coalesce(sum(hashtextextended(t::text, 1)::numeric), 0))
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', t.oid, t.xmin, t.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', t.oid, t.xmin, t.ctid), 1)::numeric), 0))
                     FROM pg_type t WHERE typnamespace = current_schema()::regnamespace),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(e::text, 0)), 0),
-                        coalesce(sum(hashtextextended(e::text, 1)::numeric), 0))
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', e.oid, e.xmin, e.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', e.oid, e.xmin, e.ctid), 1)::numeric), 0))
                     FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
                     WHERE t.typnamespace = current_schema()::regnamespace),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(s::text, 0)), 0),
-                        coalesce(sum(hashtextextended(s::text, 1)::numeric), 0))
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', s.seqrelid, s.xmin, s.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', s.seqrelid, s.xmin, s.ctid), 1)::numeric), 0))
                     FROM pg_sequence s JOIN relations c ON c.oid = s.seqrelid)
             ))
             SQL);

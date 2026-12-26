@@ -6,18 +6,21 @@ use Illuminate\Support\Facades\Artisan;
 
 test('сборка и импорт gold восстанавливают лимит памяти после успеха и ошибки', function (string $command, string $memoryConfig, array $options): void {
     $original = ini_get('memory_limit');
-    ini_set('memory_limit', '1G');
+    $baselineMb = max(1024, (int) ceil(memory_get_usage(true) / (1024 * 1024)) + 256);
+    $baseline = "{$baselineMb}M";
+    $raised = ($baselineMb + 256).'M';
+    ini_set('memory_limit', $baseline);
 
     try {
-        config()->set($memoryConfig, '512M');
+        config()->set($memoryConfig, $raised);
         config()->set('ai.fixtures.gold_dir', sys_get_temp_dir());
 
         expect(Artisan::call($command, $options))->toBe(0)
-            ->and(ini_get('memory_limit'))->toBe('1G');
+            ->and(ini_get('memory_limit'))->toBe($baseline);
 
         config()->set('ai.fixtures.gold_dir', null);
         expect(fn (): int => Artisan::call($command, $options))->toThrow(UnexpectedValueException::class)
-            ->and(ini_get('memory_limit'))->toBe('1G');
+            ->and(ini_get('memory_limit'))->toBe($baseline);
     } finally {
         if ($original !== false) {
             ini_set('memory_limit', $original);

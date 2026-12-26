@@ -177,6 +177,9 @@ abstract class TestCase extends BaseTestCase
     /** @param array<string, mixed> $config */
     public static function storeConfigCache(string $envHash, array $config): void
     {
+        if (count(self::$configCache) >= 16 && ! isset(self::$configCache[$envHash])) {
+            array_shift(self::$configCache);
+        }
         self::$configCache[$envHash] = $config;
     }
 
