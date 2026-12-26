@@ -1070,8 +1070,8 @@ def suite(folder, name):
     selected = [single_test_path()] if name == "file" else None
     shard = shard_selection(**SHARDED_SUITES[name]) if name in SHARDED_SUITES else None
     parallel = parallel_processes(detected_processes() if name == "fast" else None)
-    require(parallel is None or name in {"unit", "ci-unit", "fast", "regression", "shard"},
-            "CORE_TEST_PARALLEL is supported only for unit, ci-unit, fast, regression and shard suites")
+    require(parallel is None or name in {"unit", "fast", "regression", "shard"},
+            "CORE_TEST_PARALLEL is supported only for unit, fast, regression and shard suites")
     if name == "unit":
         # Pure tests need the isolated runtime identity, not a migrated domain schema.
         identity()

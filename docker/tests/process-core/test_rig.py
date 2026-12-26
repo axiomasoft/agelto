@@ -163,9 +163,6 @@ class RigGuardsTest(unittest.TestCase):
         unit = self.run_suite_command("ci-unit", {"CORE_TEST_PARALLEL": ""})
         for arg in ("--testsuite=Unit", "--exclude-group=kit-contract", "--exclude-group=docs-integrity"):
             self.assertIn(arg, unit)
-        parallel_unit = self.run_suite_command("ci-unit", {"CORE_TEST_PARALLEL": "4"})
-        self.assertIn("--parallel", parallel_unit)
-        self.assertIn("--processes=4", parallel_unit)
         feature, integration = self.run_suite_commands("shard", {
             "SHARD": "1/6", "CORE_TEST_PARALLEL": "2", "CORE_TEST_SEPARATE_UNIT": "1",
         })
