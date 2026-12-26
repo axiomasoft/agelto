@@ -29,12 +29,13 @@
   - [CI skip canary 51947852247](https://github.com/axiomasoft/agelto/actions/runs/51947852247) → `success` (подтверждён отказ gate при пропуске обязательного `e2e`).
   - [PR #52](https://github.com/axiomasoft/agelto/pull/52) (`13539d239`, `nesbot/carbon 3.17.0`): сразу после открытия `mergeStateStatus: BLOCKED` до `CI gate`, после зелёного [CI 51947967443](https://github.com/axiomasoft/agelto/actions/runs/51947967443) → `CLEAN`, слит в `1bcc29b20`.
   - Push [CI 51949705538](https://github.com/axiomasoft/agelto/actions/runs/51949705538) (attempt 2) на `1bcc29b20` → `success` (`CI gate`), [Production CD 51951171557](https://github.com/axiomasoft/agelto/actions/runs/51951171557) → `skipped` (`PRODUCTION_AUTO_DEPLOY` не задана).
+  - Markdown-only [PR #53](https://github.com/axiomasoft/agelto/pull/53) (`b9f0698c4`): сразу после открытия `BLOCKED`, затем [CI 51952175112](https://github.com/axiomasoft/agelto/actions/runs/51952175112) (`CI gate: success`, `e2e`/`rust`/`tests`/`faults`/`load`/`build-security` — `skipped`) → `CLEAN`; повторный коммит сбрасывает статус обратно в `BLOCKED` до нового `CI gate`.
 - **Документация:** раздел `## Защита ветки main` в [docs/dev/ci.md](../../docs/dev/ci.md) (откат, переименование, диагностика отсутствующего статуса) актуален.
 
 ## Приёмка
 
 - [x] Приложены обезличенные данные о правилах до и после. Для обычного участника недоступно слияние с ожидающим, отсутствующим, отменённым или неуспешным итогом (`mergeStateStatus: BLOCKED` проверен на PR #52 и markdown-only PR #53).
-- [ ] На тестовом PR смена SHA требует нового результата. На PR только с Markdown успешный итог допускает слияние без ожидания пропущенных по плану заданий.
+- [x] На тестовом PR смена SHA требует нового результата (проверено повторным коммитом в PR #53). На PR только с Markdown успешный итог допускает слияние без ожидания пропущенных по плану заданий (`51952175112` → `CLEAN`).
 - [x] Отрицательный сценарий с пропуском обязательного задания проверяется [канарейкой CI](../../.github/workflows/ci-canary.yml) (`51947852247` — `success`). Отдельно проверена реальная блокировка в GitHub. Для проверки не нужно сливать неисправный код.
 - [x] При использовании очереди слияния итог доступен и для `merge_group`. Правило не запускает деплой (`Production CD` — `skipped`).
 
