@@ -58,7 +58,11 @@ trait RefreshesIntelDatabase
             return;
         }
 
-        if (! TestDatabaseBaseline::isPristine($connection) && ! TestDatabaseBaseline::restore($connection)) {
+        $fingerprint = null;
+        $nonEmpty = null;
+        $seededPristine = null;
+        if (! TestDatabaseBaseline::isPristine($connection, $fingerprint, $nonEmpty, $seededPristine)
+            && ! TestDatabaseBaseline::restore($connection, $fingerprint, $nonEmpty, $seededPristine)) {
             $this->migrateFreshIntelDatabase($connection);
         }
     }
@@ -80,8 +84,11 @@ trait RefreshesIntelDatabase
             $connection->rollBack();
         }
 
-        if (! TestDatabaseBaseline::isPristine($connection)) {
-            if (! TestDatabaseBaseline::restore($connection)) {
+        $fingerprint = null;
+        $nonEmpty = null;
+        $seededPristine = null;
+        if (! TestDatabaseBaseline::isPristine($connection, $fingerprint, $nonEmpty, $seededPristine)) {
+            if (! TestDatabaseBaseline::restore($connection, $fingerprint, $nonEmpty, $seededPristine)) {
                 unset(self::$intelDatabaseMigrated[$connection->getDatabaseName()]);
             }
         }

@@ -31,6 +31,7 @@ final class TestDatabaseBaseline
      * @param  array<string, list<string>>  $seeded  COPY text rows per table, parents before children
      * @param  array<string, array{value: int, called: bool}>  $sequences
      * @param  array<string, string>  $digests  content digest per seeded table
+     * @param  array<string, list<string>>  $fkChildren  parent table => direct FK child tables
      */
     private function __construct(
         private readonly string $fingerprint,
@@ -38,6 +39,7 @@ final class TestDatabaseBaseline
         private readonly array $seeded,
         private readonly array $sequences,
         private readonly array $digests,
+        private readonly array $fkChildren,
     ) {}
 
     public static function capture(Connection $connection): void
@@ -68,16 +70,24 @@ final class TestDatabaseBaseline
         }
 
         self::$baselines[self::key($connection)] = new self(self::fingerprint($connection), $tables, $seeded, self::sequences($connection),
-            self::digests($connection, array_keys($seeded)));
+            self::digests($connection, array_keys($seeded)), self::fkChildren($connection));
     }
 
     /**
      * True only when both the schema and the migrated rows match the captured state. A test whose child
      * processes or autocommit statements wrote rows while the wrapping transaction stayed open is
      * never flagged by Laravel, so the next test of the worker would inherit those rows.
+     *
+     * @param  list<string>|null  $nonEmpty
      */
-    public static function isPristine(Connection $connection, ?string &$fingerprint = null): bool
-    {
+    public static function isPristine(
+        Connection $connection,
+        ?string &$fingerprint = null,
+        ?array &$nonEmpty = null,
+        ?bool &$seededPristine = null,
+    ): bool {
+        $nonEmpty = null;
+        $seededPristine = null;
         $baseline = self::$baselines[self::key($connection)] ?? null;
         // Unwrapped tests can commit DDL without changing any rows. Verify the schema
         // before probing tables, which may themselves have been dropped or renamed.
@@ -89,13 +99,23 @@ final class TestDatabaseBaseline
             return false;
         }
 
-        return array_diff(self::nonEmpty($connection, $baseline->tables), array_keys($baseline->seeded)) === []
-            && self::digests($connection, array_keys($baseline->seeded)) === $baseline->digests;
+        $nonEmpty = self::nonEmpty($connection, $baseline->tables);
+        $seededPristine = self::digests($connection, array_keys($baseline->seeded)) === $baseline->digests;
+
+        return array_diff($nonEmpty, array_keys($baseline->seeded)) === [] && $seededPristine;
     }
 
-    /** Returns false when no baseline matches the current schema; the caller migrates instead. */
-    public static function restore(Connection $connection, ?string $verifiedFingerprint = null): bool
-    {
+    /**
+     * Returns false when no baseline matches the current schema; the caller migrates instead.
+     *
+     * @param  list<string>|null  $verifiedNonEmpty
+     */
+    public static function restore(
+        Connection $connection,
+        ?string $verifiedFingerprint = null,
+        ?array $verifiedNonEmpty = null,
+        ?bool $seededPristine = null,
+    ): bool {
         $baseline = self::$baselines[self::key($connection)] ?? null;
         $pdo = self::pdo($connection);
         if ($baseline === null || $pdo === null) {
@@ -111,8 +131,13 @@ final class TestDatabaseBaseline
             return false;
         }
 
-        $dirty = array_values(array_unique([...self::nonEmpty($connection, $baseline->tables), ...array_keys($baseline->seeded)]));
-        $connection->transaction(function () use ($connection, $pdo, $baseline, $dirty): void {
+        $nonEmpty = $verifiedNonEmpty ?? self::nonEmpty($connection, $baseline->tables);
+        $seededTables = array_keys($baseline->seeded);
+        $dirtyNonSeeded = array_values(array_diff($nonEmpty, $seededTables));
+        $restoreSeeded = $seededPristine !== true || $baseline->seededAffectedBy($dirtyNonSeeded);
+        $dirty = $restoreSeeded ? array_values(array_unique([...$nonEmpty, ...$seededTables])) : $dirtyNonSeeded;
+
+        $connection->transaction(function () use ($connection, $pdo, $baseline, $dirty, $restoreSeeded): void {
             if ($dirty !== []) {
                 // Keep TRUNCATE (~130 ms for ~30 tables): DELETE leaves dead tuples that slow every later EXISTS probe and
                 // the heap-page filter in nonEmpty().
@@ -120,13 +145,15 @@ final class TestDatabaseBaseline
                 $connection->statement('TRUNCATE '.implode(', ', array_map(self::quote(...), $dirty)).' CASCADE');
                 ReleaseTimings::record('truncate', $started);
             }
-            $started = hrtime(true);
-            foreach ($baseline->seeded as $table => $rows) {
-                if (! $pdo->copyFromArray(self::quote($table), $rows)) {
-                    throw new LogicException("Test database baseline could not restore {$table}.");
+            if ($restoreSeeded) {
+                $started = hrtime(true);
+                foreach ($baseline->seeded as $table => $rows) {
+                    if (! $pdo->copyFromArray(self::quote($table), $rows)) {
+                        throw new LogicException("Test database baseline could not restore {$table}.");
+                    }
                 }
+                ReleaseTimings::record('copy', $started);
             }
-            ReleaseTimings::record('copy', $started);
             // One round trip for all sequence positions, including uncalled sequences.
             if ($baseline->sequences !== []) {
                 $values = [];
@@ -141,6 +168,49 @@ final class TestDatabaseBaseline
         });
 
         return true;
+    }
+
+    /** @param list<string> $dirtyTables */
+    private function seededAffectedBy(array $dirtyTables): bool
+    {
+        if ($dirtyTables === [] || $this->seeded === []) {
+            return false;
+        }
+        $visited = [];
+        $queue = $dirtyTables;
+        while ($queue !== []) {
+            $table = array_pop($queue);
+            if (isset($visited[$table])) {
+                continue;
+            }
+            if (isset($this->seeded[$table])) {
+                return true;
+            }
+            $visited[$table] = true;
+            foreach ($this->fkChildren[$table] ?? [] as $child) {
+                if (! isset($visited[$child])) {
+                    $queue[] = $child;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** @return array<string, list<string>> */
+    private static function fkChildren(Connection $connection): array
+    {
+        $children = [];
+        foreach ($connection->select(
+            "SELECT c.relname AS child, p.relname AS parent FROM pg_constraint k
+            JOIN pg_class c ON c.oid = k.conrelid JOIN pg_class p ON p.oid = k.confrelid
+            WHERE k.contype = 'f' AND c.relnamespace = current_schema()::regnamespace
+                AND p.relnamespace = current_schema()::regnamespace AND c.oid <> p.oid"
+        ) as $edge) {
+            $children[(string) $edge->parent][] = (string) $edge->child;
+        }
+
+        return $children;
     }
 
     /**
@@ -288,20 +358,39 @@ final class TestDatabaseBaseline
                 FROM pg_class WHERE relnamespace = current_schema()::regnamespace
             )
             SELECT md5(concat_ws('|',
-                (SELECT string_agg(c::text, ',' ORDER BY c.oid) FROM relations c),
-                (SELECT string_agg((a.attrelid, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull,
-                        a.attidentity, a.attgenerated, a.attcollation, d.adbin)::text, ',' ORDER BY a.attrelid, a.attnum)
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(c::text, 0)), 0),
+                        coalesce(sum(hashtextextended(c::text, 1)::numeric), 0))
+                    FROM relations c),
+                (SELECT concat_ws(':', count(*),
+                        coalesce(bit_xor(hashtextextended((a.attrelid, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull,
+                            a.attidentity, a.attgenerated, a.attcollation, d.adbin)::text, 0)), 0),
+                        coalesce(sum(hashtextextended((a.attrelid, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull,
+                            a.attidentity, a.attgenerated, a.attcollation, d.adbin)::text, 1)::numeric), 0))
                     FROM pg_attribute a JOIN relations c ON c.oid = a.attrelid
                     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
                     WHERE a.attnum > 0 AND NOT a.attisdropped),
-                (SELECT string_agg(k::text, ',' ORDER BY k.oid) FROM pg_constraint k WHERE connamespace = current_schema()::regnamespace),
-                (SELECT string_agg(i::text, ',' ORDER BY i.indexrelid) FROM pg_index i JOIN relations c ON c.oid = i.indrelid),
-                (SELECT string_agg(t::text, ',' ORDER BY t.oid) FROM pg_trigger t JOIN relations c ON c.oid = t.tgrelid WHERE NOT t.tgisinternal),
-                (SELECT string_agg(p::text, ',' ORDER BY p.oid) FROM pg_proc p WHERE pronamespace = current_schema()::regnamespace),
-                (SELECT string_agg(t::text, ',' ORDER BY t.oid) FROM pg_type t WHERE typnamespace = current_schema()::regnamespace),
-                (SELECT string_agg(e::text, ',' ORDER BY e.oid) FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(k::text, 0)), 0),
+                        coalesce(sum(hashtextextended(k::text, 1)::numeric), 0))
+                    FROM pg_constraint k WHERE connamespace = current_schema()::regnamespace),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(i::text, 0)), 0),
+                        coalesce(sum(hashtextextended(i::text, 1)::numeric), 0))
+                    FROM pg_index i JOIN relations c ON c.oid = i.indrelid),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(t::text, 0)), 0),
+                        coalesce(sum(hashtextextended(t::text, 1)::numeric), 0))
+                    FROM pg_trigger t JOIN relations c ON c.oid = t.tgrelid WHERE NOT t.tgisinternal),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(p::text, 0)), 0),
+                        coalesce(sum(hashtextextended(p::text, 1)::numeric), 0))
+                    FROM pg_proc p WHERE pronamespace = current_schema()::regnamespace),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(t::text, 0)), 0),
+                        coalesce(sum(hashtextextended(t::text, 1)::numeric), 0))
+                    FROM pg_type t WHERE typnamespace = current_schema()::regnamespace),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(e::text, 0)), 0),
+                        coalesce(sum(hashtextextended(e::text, 1)::numeric), 0))
+                    FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
                     WHERE t.typnamespace = current_schema()::regnamespace),
-                (SELECT string_agg(s::text, ',' ORDER BY s.seqrelid) FROM pg_sequence s JOIN relations c ON c.oid = s.seqrelid)
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(s::text, 0)), 0),
+                        coalesce(sum(hashtextextended(s::text, 1)::numeric), 0))
+                    FROM pg_sequence s JOIN relations c ON c.oid = s.seqrelid)
             ))
             SQL);
         ReleaseTimings::record('fingerprint', $started);

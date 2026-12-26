@@ -72,7 +72,6 @@ $standalone = [
     __DIR__.'/Unit/Procurement/Document/Download/DocumentExtensionDetectorTest.php',
     __DIR__.'/Unit/Procurement/Document/EstimateComparisonGroupTest.php',
     __DIR__.'/Unit/Procurement/Document/Prepare/Arps110ParserTest.php',
-    __DIR__.'/Unit/Procurement/Document/Prepare/Column10SwapInspectorTest.php',
     __DIR__.'/Unit/Procurement/Document/Prepare/ContractRegionTermsTest.php',
     __DIR__.'/Unit/Procurement/Document/Prepare/DocxStructureTest.php',
     __DIR__.'/Unit/Procurement/Document/Prepare/GgeXmlParserAndDetectorTest.php',

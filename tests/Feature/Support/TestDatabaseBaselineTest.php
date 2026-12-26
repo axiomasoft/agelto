@@ -155,3 +155,31 @@ test('параметры запроса изолированного стенд�
             ->toBe(0);
     }
 });
+
+test('restore с seededPristine пропускает copy для нетронутых seed-таблиц и восстанавливает изменённые', function () {
+    commitOutsideTestTransaction();
+    $connection = DB::connection();
+    expect(TestDatabaseBaseline::restore($connection))->toBeTrue();
+    $settings = $connection->table('prc_settings')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all();
+
+    $connection->table('cache')->insert(['key' => 'non-seeded-only', 'value' => 'v', 'expiration' => 1]);
+    $fingerprint = null;
+    $nonEmpty = null;
+    $seededPristine = null;
+    expect(TestDatabaseBaseline::isPristine($connection, $fingerprint, $nonEmpty, $seededPristine))->toBeFalse()
+        ->and($seededPristine)->toBeTrue()
+        ->and(TestDatabaseBaseline::restore($connection, $fingerprint, $nonEmpty, $seededPristine))->toBeTrue()
+        ->and($connection->table('cache')->count())->toBe(0)
+        ->and($connection->table('prc_settings')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all())->toBe($settings);
+
+    $connection->table('prc_settings')->where('id', $settings[0]['id'])->update(['payload' => '"mutated"']);
+    $fingerprint = null;
+    $nonEmpty = null;
+    $seededPristine = null;
+    expect(TestDatabaseBaseline::isPristine($connection, $fingerprint, $nonEmpty, $seededPristine))->toBeFalse()
+        ->and($seededPristine)->toBeFalse()
+        ->and(TestDatabaseBaseline::restore($connection, $fingerprint, $nonEmpty, $seededPristine))->toBeTrue()
+        ->and($connection->table('prc_settings')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all())->toBe($settings);
+
+    DB::beginTransaction();
+});
