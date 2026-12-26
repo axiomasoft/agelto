@@ -84,7 +84,7 @@ final class ProxySlotLedger
         CallerTransaction::require('Proxy admission');
         $id = $lease->workId->value->value;
         $row = LedgerRow::one("SELECT proxy_owner_generation, proxy_wait_since FROM prc_process_work
-            WHERE id=? AND generation=? AND owner_token=? AND stage=? AND state='".WorkState::Running->value."'
+            WHERE id=? AND generation=? AND owner_token=? AND stage=? AND state='running'
               AND lease_until>clock_timestamp() FOR NO KEY UPDATE",
             [$id, $lease->generation, $lease->token->value, $lease->stage->value]) ?? throw LeaseLost::forWork($id);
         if ($row->nullableInt('proxy_owner_generation') === $lease->generation) {
@@ -108,7 +108,7 @@ final class ProxySlotLedger
     {
         $id = $lease->workId->value->value;
         LedgerRow::one("SELECT id FROM prc_process_work WHERE id=? AND generation=? AND owner_token=?
-            AND state='".WorkState::Running->value."' AND lease_until>clock_timestamp()",
+            AND state='running' AND lease_until>clock_timestamp()",
             [$id, $lease->generation, $lease->token->value]) ?? throw LeaseLost::forWork($id);
     }
 
@@ -140,7 +140,7 @@ final class ProxySlotLedger
     {
         $id = $lease->workId->value->value;
         if (DB::update("UPDATE prc_process_work SET proxy_owner_generation=generation,proxy_wait_since=NULL
-            WHERE id=? AND generation=? AND owner_token=? AND state='".WorkState::Running->value."' AND lease_until>clock_timestamp()",
+            WHERE id=? AND generation=? AND owner_token=? AND state='running' AND lease_until>clock_timestamp()",
             [$id, $lease->generation, $lease->token->value]) !== 1) {
             throw LeaseLost::forWork($id);
         }
@@ -151,7 +151,7 @@ final class ProxySlotLedger
         $id = $lease->workId->value->value;
         if (DB::update("UPDATE prc_process_work w SET proxy_owner_generation=NULL
             WHERE w.id=? AND w.proxy_owner_generation=w.generation AND w.generation=? AND w.owner_token=?
-              AND w.state='".WorkState::Running->value."' AND w.lease_until>clock_timestamp()
+              AND w.state='running' AND w.lease_until>clock_timestamp()
               AND EXISTS (SELECT FROM prc_browsehub_task_links l WHERE l.work_id=w.id AND l.is_active AND l.task_id=?)",
             [$id, $lease->generation, $lease->token->value, $taskId]) !== 1) {
             throw LeaseLost::forWork($id);

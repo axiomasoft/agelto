@@ -6,7 +6,6 @@ namespace App\Services\Ops\Checks;
 
 use App\Dto\Procurement\Process\Authority\ControlScopeKey;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Enums\Procurement\Process\Core\WorkState;
 use App\Repositories\Procurement\Process\Diagnostics\ProcessLedgerReadRepository;
 use App\Services\Ops\Data\CheckResult;
 use App\Services\Ops\Data\Policy;
@@ -68,13 +67,11 @@ final readonly class PipelineMeasurements
             SQL, [$at->subMinutes($policy->windowMinutes)->toISOString(), $at->subDay()->toISOString(), $at->toISOString()])
             ?? throw new LogicException('Missing output aggregate');
 
-        $workReady = WorkState::Ready->value;
-        $stageExtraction = StageCode::Extraction->value;
-        $rows = SqlRow::all(<<<SQL
+        $rows = SqlRow::all(<<<'SQL'
             SELECT w.cohort_key, count(*) AS raw_ready, count(*) FILTER (WHERE i.id IS NULL) AS eligible
             FROM prc_process_work w
             LEFT JOIN prc_operation_intents i ON i.id = w.intent_id AND i.state = 'pending'
-            WHERE w.stage = '{$stageExtraction}' AND w.state = '{$workReady}'
+            WHERE w.stage = 'extraction' AND w.state = 'ready'
             GROUP BY w.cohort_key
             SQL);
         $paused = $this->ledger->pausedKeys();

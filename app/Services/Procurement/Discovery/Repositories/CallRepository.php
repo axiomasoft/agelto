@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Discovery\Repositories;
 
-use App\Enums\Procurement\Discovery\CallOutcome;
-use App\Enums\Procurement\Discovery\JobState;
-use App\Enums\Procurement\Discovery\RunStatus;
 use App\Services\Procurement\Discovery\Execution\CallBudget;
 use App\Services\Procurement\Discovery\Execution\CallResolution;
 use App\Services\Procurement\Discovery\Execution\MissingReceipt;
@@ -22,27 +19,23 @@ final class CallRepository
     /** Called under policy → run locks. */
     public function pending(): ?SqlRow
     {
-        $callUnknown = CallOutcome::Unknown->value;
-        $callSubmitted = CallOutcome::Submitted->value;
-        $callReserved = CallOutcome::Reserved->value;
 
-        return SqlRow::one(<<<SQL
+        return SqlRow::one(<<<'SQL'
             SELECT j.id,j.input_hash,j.run_id,j.document_version_id,c.request_key,c.payload_hash,
                 coalesce(j.lease_until>clock_timestamp(),false) AS busy,
                 c.raw_hash, c.usage->>'resolve_by' IS NOT NULL AS contracted,
                 coalesce((c.usage->>'resolve_by')::timestamptz<=clock_timestamp(),false) AS expired,
-                (c.outcome='{$callReserved}' AND c.usage->'dispatch_started_at'='null'::jsonb) IS TRUE AS unsent
+                (c.outcome='reserved' AND c.usage->'dispatch_started_at'='null'::jsonb) IS TRUE AS unsent
             FROM discovery.calls c JOIN discovery.jobs j ON j.id=c.job_id
-            WHERE c.outcome IN ('{$callReserved}','{$callSubmitted}','{$callUnknown}') FOR UPDATE OF j,c
+            WHERE c.outcome IN ('reserved','submitted','unknown') FOR UPDATE OF j,c
             SQL);
     }
 
     public function reserve(string $job, string $key, string $payload, string $target, int $bytes, CallBudget $budget): void
     {
-        $callReserved = CallOutcome::Reserved->value;
-        DB::insert(<<<SQL
+        DB::insert(<<<'SQL'
             INSERT INTO discovery.calls(job_id,fragment_key,attempt,request_key,payload_hash,target,outcome,usage,created_at)
-            VALUES (?,'f1',1,?,?,?,'{$callReserved}',jsonb_build_object('reserved_bytes',?::int,
+            VALUES (?,'f1',1,?,?,?,'reserved',jsonb_build_object('reserved_bytes',?::int,
                 'dispatch_started_at',NULL,'resolve_by',clock_timestamp()+make_interval(secs => ?)),clock_timestamp())
             SQL, [$job, $key, hash('sha256', $payload), $target, $bytes, $budget->resolution]);
     }
@@ -51,7 +44,7 @@ final class CallRepository
     public function releaseUndispatched(): void
     {
         $row = SqlRow::one("SELECT j.run_id FROM discovery.calls c JOIN discovery.jobs j ON j.id=c.job_id
-            WHERE c.outcome='".CallOutcome::Reserved->value."' AND c.usage->'dispatch_started_at'='null'::jsonb AND j.lease_until<=clock_timestamp()");
+            WHERE c.outcome='reserved' AND c.usage->'dispatch_started_at'='null'::jsonb AND j.lease_until<=clock_timestamp()");
         if ($row !== null) {
             $run = $row->string('run_id');
             $this->lockRun($run);
@@ -66,13 +59,11 @@ final class CallRepository
     {
         DB::transaction(function () use ($run, $work): void {
             $this->lockRun($run);
-            $callReserved = CallOutcome::Reserved->value;
-            $jobAwaitingReceipt = JobState::AwaitingReceipt->value;
-            if (DB::update(<<<SQL
+            if (DB::update(<<<'SQL'
                 UPDATE discovery.calls c SET usage=usage || jsonb_build_object('dispatch_started_at',clock_timestamp()),
                     updated_at=clock_timestamp()
                 FROM discovery.jobs j WHERE j.id=c.job_id AND j.run_id=? AND j.lease_token=? AND j.lease_until>clock_timestamp()
-                    AND j.state='{$jobAwaitingReceipt}' AND c.request_key=? AND c.outcome='{$callReserved}'
+                    AND j.state='awaiting_receipt' AND c.request_key=? AND c.outcome='reserved'
                     AND c.usage->'dispatch_started_at'='null'::jsonb
                 SQL, [$run, $work->lease, $work->key]) !== 1) {
                 throw new DomainException('stale_lease');
@@ -85,26 +76,23 @@ final class CallRepository
     {
         return DB::transaction(function () use ($run, $work, $result): CallResolution {
             $this->lockRun($run);
-            $callUnknown = CallOutcome::Unknown->value;
-            $callSubmitted = CallOutcome::Submitted->value;
-            $callReserved = CallOutcome::Reserved->value;
-            $row = SqlRow::one(<<<SQL
+            $row = SqlRow::one(<<<'SQL'
                 SELECT c.raw_hash, c.usage->>'resolve_by' IS NOT NULL AS contracted,
                     clock_timestamp() >= coalesce((c.usage->>'resolve_by')::timestamptz, c.created_at+interval '24 hours') AS expired
                 FROM discovery.jobs j JOIN discovery.calls c ON c.job_id=j.id
                 WHERE j.run_id=? AND j.id=? AND j.lease_token=? AND c.request_key=?
-                    AND c.outcome IN ('{$callReserved}','{$callSubmitted}','{$callUnknown}') FOR UPDATE OF j,c
+                    AND c.outcome IN ('reserved','submitted','unknown') FOR UPDATE OF j,c
                 SQL, [$run, $work->job, $work->lease, $work->key]) ?? throw new DomainException('stale_lease');
 
             $resolution = CallResolution::decide($result, $row->bool('expired'), $row->bool('contracted'), $row->nullableString('raw_hash'));
             if ($resolution === CallResolution::Unknown) {
-                DB::update("UPDATE discovery.calls SET outcome='".CallOutcome::Unknown->value."',updated_at=clock_timestamp() WHERE request_key=?", [$work->key]);
+                DB::update("UPDATE discovery.calls SET outcome='unknown',updated_at=clock_timestamp() WHERE request_key=?", [$work->key]);
                 DB::update("UPDATE discovery.jobs SET reason=?,
-                    lease_until=CASE WHEN state='reconciling' THEN clock_timestamp() ELSE lease_until END WHERE id=?", [$row->bool('expired') ? JobState::ManualReview->value : JobState::Unknown->value, $work->job]);
+                    lease_until=CASE WHEN state='reconciling' THEN clock_timestamp() ELSE lease_until END WHERE id=?", [$row->bool('expired') ? 'manual_review' : 'unknown', $work->job]);
             } elseif ($result instanceof Receipt && $resolution !== CallResolution::Conflict) {
                 DB::update("UPDATE discovery.calls SET receipt_ref=coalesce(receipt_ref,?),raw_hash=?,
                     usage=CASE WHEN raw_hash IS NULL THEN usage || ?::jsonb ELSE usage END,
-                    outcome='".CallOutcome::Submitted->value."',updated_at=clock_timestamp() WHERE request_key=?",
+                    outcome='submitted',updated_at=clock_timestamp() WHERE request_key=?",
                     [$result->reference ?? 'fixture/'.$work->key, hash('sha256', $result->body),
                         Text::json(['prompt_tokens' => $result->promptTokens, 'completion_tokens' => $result->completionTokens]), $work->key]);
             }
@@ -148,17 +136,15 @@ final class CallRepository
         $released = $resolution === CallResolution::Released;
         DB::update("UPDATE discovery.calls SET outcome=?,updated_at=clock_timestamp(),
             usage=usage || jsonb_build_object('resolution',?::text,'resolved_at',clock_timestamp(),'actor_id',?::bigint,'reason',?::text)
-            WHERE request_key=?", [$released ? CallOutcome::Refused->value : CallOutcome::Failed->value, $resolution->value, $actor, $reason, $key]);
-        $jobFailed = JobState::Failed->value;
-        DB::update("UPDATE discovery.jobs SET state='{$jobFailed}',reason=?,lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp()
+            WHERE request_key=?", [$released ? 'refused' : 'failed', $resolution->value, $actor, $reason, $key]);
+        DB::update("UPDATE discovery.jobs SET state='failed',reason=?,lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp()
             WHERE id=?", [$resolution->value, $job]);
         if ($released) {
             DB::update("UPDATE discovery.runs r SET progress=progress || jsonb_build_object('calls',(progress->>'calls')::int-1,
                 'bytes',(progress->>'bytes')::int-(c.usage->>'reserved_bytes')::int)
                 FROM discovery.calls c WHERE r.id=? AND c.request_key=?", [$run, $key]);
         }
-        $runFailed = RunStatus::Failed->value;
-        DB::update("UPDATE discovery.runs SET status='{$runFailed}',stop_reason=?,finished_at=clock_timestamp(),updated_at=clock_timestamp()
+        DB::update("UPDATE discovery.runs SET status='failed',stop_reason=?,finished_at=clock_timestamp(),updated_at=clock_timestamp()
             WHERE id=?", [$resolution->value, $run]);
     }
 }
