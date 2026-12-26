@@ -458,6 +458,7 @@ jobs:
           prepared: 'true'
       - run: make core-test-ci-unit
         env:
+          CORE_TEST_PARALLEL: auto
           PROCESS_CORE_SUITE_TIMEOUT: 1200
       - uses: ./.github/actions/collect-diagnostics
         if: failure()

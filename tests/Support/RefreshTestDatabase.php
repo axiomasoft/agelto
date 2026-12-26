@@ -27,10 +27,11 @@ trait RefreshTestDatabase
     protected function refreshTestDatabase(): void
     {
         $started = hrtime(true);
-        if (RefreshDatabaseState::$migrated && ! $this->databaseIsPristine()) {
+        $state = [];
+        if (RefreshDatabaseState::$migrated && ! $this->databaseIsPristine($state)) {
             RefreshDatabaseState::$migrated = false;
         }
-        if (! RefreshDatabaseState::$migrated && $this->restoreDatabaseBaselines()) {
+        if (! RefreshDatabaseState::$migrated && $this->restoreDatabaseBaselines($state)) {
             RefreshDatabaseState::$migrated = true;
         }
 
@@ -47,12 +48,21 @@ trait RefreshTestDatabase
         ReleaseTimings::record('refresh', $started);
     }
 
-    private function databaseIsPristine(): bool
+    /** @param array<int, array{fingerprint: ?string, nonEmpty: ?list<string>, seededPristine: ?bool}> $state */
+    private function databaseIsPristine(array &$state): bool
     {
         foreach ($this->baselineConnections() as $connection) {
             $before = hrtime(true);
-            $ok = TestDatabaseBaseline::isPristine($connection);
+            $fingerprint = null;
+            $nonEmpty = null;
+            $seededPristine = null;
+            $ok = TestDatabaseBaseline::isPristine($connection, $fingerprint, $nonEmpty, $seededPristine);
             ReleaseTimings::record('pristine', $before);
+            $state[spl_object_id($connection)] = [
+                'fingerprint' => $fingerprint,
+                'nonEmpty' => $nonEmpty,
+                'seededPristine' => $seededPristine,
+            ];
             if (! $ok) {
                 return false;
             }
@@ -61,12 +71,19 @@ trait RefreshTestDatabase
         return true;
     }
 
-    private function restoreDatabaseBaselines(): bool
+    /** @param array<int, array{fingerprint: ?string, nonEmpty: ?list<string>, seededPristine: ?bool}> $state */
+    private function restoreDatabaseBaselines(array $state): bool
     {
         TestEnvironmentGuard::assertActiveTestDatabase($this->app);
         foreach ($this->baselineConnections() as $connection) {
             $before = hrtime(true);
-            $ok = TestDatabaseBaseline::restore($connection);
+            $cached = $state[spl_object_id($connection)] ?? null;
+            $ok = TestDatabaseBaseline::restore(
+                $connection,
+                $cached['fingerprint'] ?? null,
+                $cached['nonEmpty'] ?? null,
+                $cached['seededPristine'] ?? null,
+            );
             ReleaseTimings::record('restore', $before);
             if (! $ok) {
                 return false;

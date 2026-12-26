@@ -7,7 +7,7 @@ use Symfony\Component\Finder\Finder;
 /** @return list<string> */
 function envExampleKeys(): array
 {
-    preg_match_all('/^#? ?([A-Z][A-Z0-9_]+)=/m', (string) file_get_contents(base_path('.env.example')), $matches);
+    preg_match_all('/^#? ?([A-Z][A-Z0-9_]+)=/m', (string) file_get_contents(dirname(__DIR__, 3).'/.env.example'), $matches);
 
     return array_values(array_unique($matches[1]));
 }
@@ -27,9 +27,9 @@ function envKeysReadIn(Finder $files): array
 }
 
 test('.env.example не содержит переменных, которые никто не читает', function (): void {
-    $read = envKeysReadIn(Finder::create()->files()->name('*.php')->in([config_path(), base_path('vendor/laravel/framework/config')]));
+    $read = envKeysReadIn(Finder::create()->files()->name('*.php')->in([dirname(__DIR__, 3).'/config', dirname(__DIR__, 3).'/vendor/laravel/framework/config']));
     $compose = '';
-    foreach (glob(base_path('docker-compose*.yml')) ?: [] as $file) {
+    foreach (glob(dirname(__DIR__, 3).'/docker-compose*.yml') ?: [] as $file) {
         $compose .= (string) file_get_contents($file);
     }
 
@@ -45,12 +45,12 @@ test('.env.example не содержит переменных, которые н
 });
 
 test('.env.example перечисляет все переменные из config/*.php, кроме штатных переменных пакетов', function (): void {
-    $packageDefaults = envKeysReadIn(Finder::create()->files()->name('*.php')->path('/^[^\/]+\/[^\/]+\/config\//')->in(base_path('vendor')));
+    $packageDefaults = envKeysReadIn(Finder::create()->files()->name('*.php')->path('/^[^\/]+\/[^\/]+\/config\//')->in(dirname(__DIR__, 3).'/vendor'));
     $skeletonOnly = ['CACHE_LIMITER_STORE', 'POSTMARK_API_KEY', 'RESEND_API_KEY'];
     $documented = array_flip(envExampleKeys());
 
     $missing = array_values(array_filter(
-        array_keys(envKeysReadIn(Finder::create()->files()->name('*.php')->in(config_path()))),
+        array_keys(envKeysReadIn(Finder::create()->files()->name('*.php')->in(dirname(__DIR__, 3).'/config'))),
         static fn (string $key): bool => ! isset($documented[$key]) && ! isset($packageDefaults[$key]) && ! in_array($key, $skeletonOnly, true),
     ));
 

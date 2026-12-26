@@ -175,13 +175,15 @@ final readonly class UsnVerifier
             $forgotCascade = bccomp($cascadeComp, '0', 2) > 0
                 && EstimateBcMath::withinTolerance($nonCascadeVat, $declaredVat, $tol, 2);
 
+            $message = $forgotCascade
+                ? "УСН {$ratePct}: выходной НДС начислен только на S ({$declaredVat}) без каскада поверх компенсации K_НДС ({$cascadeComp}); ожидалось {$cascade['output_vat']}."
+                : "Каскадный НДС УСН {$ratePct}: от базы B={$cascade['base_with_compensation']} ожидалось {$cascade['output_vat']} ≠ {$declaredVat}.";
+
             $out->record(new VerificationDiagnostic(
                 code: 'usn_cascade_vat_mismatch',
                 level: 3,
                 severity: 'error',
-                message: $forgotCascade
-                    ? "УСН {$ratePct}: выходной НДС начислен только на S ({$declaredVat}) без каскада поверх компенсации K_НДС ({$cascadeComp}); ожидалось {$cascade['output_vat']}."
-                    : "Каскадный НДС УСН {$ratePct}: от базы B={$cascade['base_with_compensation']} ожидалось {$cascade['output_vat']} ≠ {$declaredVat}.",
+                message: $message,
                 expected: $cascade['output_vat'],
                 actual: $declaredVat,
                 delta: EstimateBcMath::sub($declaredVat, $cascade['output_vat'], 2),

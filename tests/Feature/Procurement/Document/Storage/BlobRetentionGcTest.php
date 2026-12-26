@@ -107,58 +107,62 @@ test('смета у текущей версии всегда запрещает 
     expect($f->durable())->toBe($before);
 });
 
-test('оригинал остаётся защищённым при неполном подтверждении или других ссылках', function (string $reason): void {
-    config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'after_processing']);
-    $f = new BlobRetentionFixture($reason === 'published_review' ? 'review' : $reason);
-    $document = DB::table('prc_documents')->where('id', $f->document->id);
-    $links = DB::table('prc_procurement_documents')->where('document_id', $f->document->id);
-    $intent = DB::table('prc_operation_intents')->where('subject_id', (string) $f->document->id);
-    match ($reason) {
-        'review', 'extract', 'unfinished', 'superseded', 'estimate_type' => null,
-        'published_review' => DB::table('prc_analysis_runs')->where('id', $f->run->id->value)->update([
-            'publication_status' => 'published', 'publication_digest' => DB::raw("decode(repeat('ab', 32), 'hex')"),
-        ]),
-        'fixture_hash' => Fixture::factory()->create(['sha256' => hash('sha256', $f->original), 'size_bytes' => strlen($f->original)]),
-        'pinned' => $document->update(['retention_pinned_at' => now()]),
-        'no_intent' => $intent->delete(),
-        'active_intent' => DB::transaction(fn () => app(WorkStoreRepository::class)->storeIntent(
-            LedgerFixtures::uuid(), LedgerFixtures::hash('next-cycle'), StageCode::Download,
-            new SubjectKey(SubjectKind::Document, $f->document->id), LedgerFixtures::hash('semantic'), LedgerFixtures::hash('access'),
-            2, $f->version->head->generation, IntentState::Active,
-        )),
-        'no_access' => $document->update([
-            'source_document_key' => null, 'source_key_version' => null, 'access_descriptor' => null,
-            'access_schema_version' => null, 'access_descriptor_version' => null, 'reference_observed_at' => null,
-        ]),
-        'missing_expiry' => $document->update(['access_descriptor' => '{"url":"https://zakupki.gov.ru/file.pdf"}']),
-        'missing_url' => $document->update(['access_descriptor' => '{"expires_at":null}']),
-        'expired_url' => $document->update(['access_descriptor' => '{"url":"https://zakupki.gov.ru/file.pdf","expires_at":"2000-01-01T00:00:00+00:00"}']),
-        'wrong_host' => $document->update(['access_descriptor' => '{"url":"https://zakupki.gov.ru.invalid/file.pdf","expires_at":null}']),
-        'other_platform' => $document->update(['platform_id' => Platform::factory()->create()->id]),
-        'removed' => $links->update(['removed_at' => now()]),
-        'shared_document' => DB::table('prc_procurement_documents')->insert([
-            'document_id' => $f->document->id, 'procurement_id' => Procurement::factory()->create()->id, 'observed_at' => now(),
-        ]),
-        'nested_document' => $document->update(['parent_document_id' => Document::factory()->create()->id, 'archive_depth' => 1]),
-        'child_version' => DocumentStorageFixtures::observe(
-            new DocumentHead(Document::factory()->create()->id, 1, null),
-            DocumentStorageFixtures::upload('child bytes', $f->version->blob->domainId),
-            new SourceDocumentMetadata('child.pdf', 'application/pdf', parentVersionId: $f->version->id, normalizedEntryPath: 'child.pdf', childOrdinal: 1),
-        ),
-        'shared_blob' => DocumentStorageFixtures::observe(
-            new DocumentHead(Document::factory()->create()->id, 1, null),
-            DocumentStorageFixtures::upload($f->original, $f->version->blob->domainId),
-        ),
-    };
-    $before = $f->durable();
-    $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('eligible=0')->assertSuccessful();
-    $f->assertRetained();
-    expect($f->durable())->toBe($before);
-})->with([
-    'review', 'published_review', 'extract', 'pinned', 'unfinished', 'fixture_hash', 'superseded', 'estimate_type', 'no_intent', 'active_intent',
-    'no_access', 'missing_expiry', 'missing_url', 'expired_url', 'wrong_host', 'other_platform', 'removed', 'shared_document',
-    'nested_document', 'child_version', 'shared_blob',
-]);
+test('оригинал остаётся защищённым при неполном подтверждении или других ссылках', function (): void {
+    $reasons = [
+        'review', 'published_review', 'extract', 'pinned', 'unfinished', 'fixture_hash', 'superseded', 'estimate_type', 'no_intent', 'active_intent',
+        'no_access', 'missing_expiry', 'missing_url', 'expired_url', 'wrong_host', 'other_platform', 'removed', 'shared_document',
+        'nested_document', 'child_version', 'shared_blob',
+    ];
+    foreach ($reasons as $reason) {
+        StoredDocumentFixtures::reset();
+        config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'after_processing']);
+        $f = new BlobRetentionFixture($reason === 'published_review' ? 'review' : $reason);
+        $document = DB::table('prc_documents')->where('id', $f->document->id);
+        $links = DB::table('prc_procurement_documents')->where('document_id', $f->document->id);
+        $intent = DB::table('prc_operation_intents')->where('subject_id', (string) $f->document->id);
+        match ($reason) {
+            'review', 'extract', 'unfinished', 'superseded', 'estimate_type' => null,
+            'published_review' => DB::table('prc_analysis_runs')->where('id', $f->run->id->value)->update([
+                'publication_status' => 'published', 'publication_digest' => DB::raw("decode(repeat('ab', 32), 'hex')"),
+            ]),
+            'fixture_hash' => Fixture::factory()->create(['sha256' => hash('sha256', $f->original), 'size_bytes' => strlen($f->original)]),
+            'pinned' => $document->update(['retention_pinned_at' => now()]),
+            'no_intent' => $intent->delete(),
+            'active_intent' => DB::transaction(fn () => app(WorkStoreRepository::class)->storeIntent(
+                LedgerFixtures::uuid(), LedgerFixtures::hash('next-cycle'), StageCode::Download,
+                new SubjectKey(SubjectKind::Document, $f->document->id), LedgerFixtures::hash('semantic'), LedgerFixtures::hash('access'),
+                2, $f->version->head->generation, IntentState::Active,
+            )),
+            'no_access' => $document->update([
+                'source_document_key' => null, 'source_key_version' => null, 'access_descriptor' => null,
+                'access_schema_version' => null, 'access_descriptor_version' => null, 'reference_observed_at' => null,
+            ]),
+            'missing_expiry' => $document->update(['access_descriptor' => '{"url":"https://zakupki.gov.ru/file.pdf"}']),
+            'missing_url' => $document->update(['access_descriptor' => '{"expires_at":null}']),
+            'expired_url' => $document->update(['access_descriptor' => '{"url":"https://zakupki.gov.ru/file.pdf","expires_at":"2000-01-01T00:00:00+00:00"}']),
+            'wrong_host' => $document->update(['access_descriptor' => '{"url":"https://zakupki.gov.ru.invalid/file.pdf","expires_at":null}']),
+            'other_platform' => $document->update(['platform_id' => Platform::factory()->create()->id]),
+            'removed' => $links->update(['removed_at' => now()]),
+            'shared_document' => DB::table('prc_procurement_documents')->insert([
+                'document_id' => $f->document->id, 'procurement_id' => Procurement::factory()->create()->id, 'observed_at' => now(),
+            ]),
+            'nested_document' => $document->update(['parent_document_id' => Document::factory()->create()->id, 'archive_depth' => 1]),
+            'child_version' => DocumentStorageFixtures::observe(
+                new DocumentHead(Document::factory()->create()->id, 1, null),
+                DocumentStorageFixtures::upload('child bytes', $f->version->blob->domainId),
+                new SourceDocumentMetadata('child.pdf', 'application/pdf', parentVersionId: $f->version->id, normalizedEntryPath: 'child.pdf', childOrdinal: 1),
+            ),
+            'shared_blob' => DocumentStorageFixtures::observe(
+                new DocumentHead(Document::factory()->create()->id, 1, null),
+                DocumentStorageFixtures::upload($f->original, $f->version->blob->domainId),
+            ),
+        };
+        $before = $f->durable();
+        $this->artisan('documents:blobs:gc --apply')->expectsOutputToContain('eligible=0')->assertSuccessful();
+        $f->assertRetained();
+        expect($f->durable())->toBe($before, "reason={$reason}");
+    }
+});
 
 test('активная задача скрининга защищает исходник до завершения работы', function (string $state): void {
     config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'after_processing']);
@@ -331,79 +335,91 @@ test('после остановки обработчика сверка не п�
     }
 })->with([true, false]);
 
-test('срок кандидата действует только в месячной политике, а неоднозначное заключение защищено', function (string $reason): void {
-    $fixture = new BlobRetentionFixture($reason);
-    DB::table('prc_procurements')->where('id', $fixture->document->procurement_id)->update(['status' => 'completed']);
-    $fixture->event('completed', Carbon::parse(DB::scalar('SELECT statement_timestamp()'))->utc()->subMonthsNoOverflow(2));
-    $repo = app(BlobRetentionRepository::class);
-    foreach (RetentionMode::cases() as $mode) {
-        $candidate = collect($repo->scan(new BlobRetentionPolicy($mode), 0))->filter()->first();
-        if ($reason === 'candidate' && $mode !== RetentionMode::AfterProcessing) {
-            expect($candidate?->versionId)->toBe($fixture->version->id);
-        } else {
-            expect($candidate)->toBeNull();
+test('срок кандидата действует только в месячной политике, а неоднозначное заключение защищено', function (): void {
+    foreach (['candidate', 'conflict', 'unknown', 'null_type'] as $reason) {
+        StoredDocumentFixtures::reset();
+        $fixture = new BlobRetentionFixture($reason);
+        DB::table('prc_procurements')->where('id', $fixture->document->procurement_id)->update(['status' => 'completed']);
+        $fixture->event('completed', Carbon::parse(DB::scalar('SELECT statement_timestamp()'))->utc()->subMonthsNoOverflow(2));
+        $repo = app(BlobRetentionRepository::class);
+        foreach (RetentionMode::cases() as $mode) {
+            $candidate = collect($repo->scan(new BlobRetentionPolicy($mode), 0))->filter()->first();
+            if ($reason === 'candidate' && $mode !== RetentionMode::AfterProcessing) {
+                expect($candidate?->versionId)->toBe($fixture->version->id, "reason={$reason} mode={$mode->value}");
+            } else {
+                expect($candidate)->toBeNull("reason={$reason} mode={$mode->value}");
+            }
         }
+        $fixture->assertRetained();
     }
-    $fixture->assertRetained();
-})->with(['candidate', 'conflict', 'unknown', 'null_type']);
+});
 
-test('при захвате разрешения повторно проверяются другие запуски и доступный профиль загрузки', function (string $reason): void {
-    $fixture = new BlobRetentionFixture('canonical');
-    $repo = app(BlobRetentionRepository::class);
-    $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
-    $candidate = collect($repo->scan($policy, 0))->filter()->sole();
-    expect($candidate)->not->toBeNull();
-    $targets = DB::table('prc_source_targets')->where('platform_id', $fixture->document->platform_id)->where('capability', 'download');
-    match ($reason) {
-        'schema' => $targets->update(['endpoint_policy_schema_version' => 999]),
-        'retired' => $targets->update(['retired_at' => now()]),
-        'profile_limit' => $targets->update(['endpoint_policy' => DB::raw("jsonb_set(endpoint_policy,'{profiles,0,max_entity_bytes}','1')")]),
-        'missing_profile' => $targets->update(['endpoint_policy' => DB::raw("jsonb_set(endpoint_policy,'{profiles}','[]')")]),
-        'download_limit' => config()->set('documents.download.max_bytes', 65535),
-        'other_run' => DB::insert("INSERT INTO prc_analysis_runs
-            (id,document_version_id,representation_id,representation_hash,recipe_schema_version,
-            recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,
-            publication_status,screening_result,screening_result_schema_version,screening_disposition)
-            SELECT ?,document_version_id,representation_id,representation_hash,recipe_schema_version,
-            recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,
-            publication_status,jsonb_build_object('document_type','unknown','is_estimate_candidate',true),2,'ignore'
-            FROM prc_analysis_runs WHERE id=?", [LedgerFixtures::uuid()->value, $fixture->run->id->value]),
-    };
-    expect($repo->claim($candidate, $policy))->toBeNull()
-        ->and(collect($repo->scan($policy, 0))->filter())->toBeEmpty();
-    $fixture->assertRetained();
-})->with(['other_run', 'retired', 'schema', 'missing_profile', 'profile_limit', 'download_limit']);
+test('при захвате разрешения повторно проверяются другие запуски и доступный профиль загрузки', function (): void {
+    $originalMaxBytes = config('documents.download.max_bytes');
+    foreach (['other_run', 'retired', 'schema', 'missing_profile', 'profile_limit', 'download_limit'] as $reason) {
+        StoredDocumentFixtures::reset();
+        config()->set('documents.download.max_bytes', $originalMaxBytes);
+        $fixture = new BlobRetentionFixture('canonical');
+        $repo = app(BlobRetentionRepository::class);
+        $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
+        $candidate = collect($repo->scan($policy, 0))->filter()->sole();
+        expect($candidate)->not->toBeNull("reason={$reason}");
+        $targets = DB::table('prc_source_targets')->where('platform_id', $fixture->document->platform_id)->where('capability', 'download');
+        match ($reason) {
+            'schema' => $targets->update(['endpoint_policy_schema_version' => 999]),
+            'retired' => $targets->update(['retired_at' => now()]),
+            'profile_limit' => $targets->update(['endpoint_policy' => DB::raw("jsonb_set(endpoint_policy,'{profiles,0,max_entity_bytes}','1')")]),
+            'missing_profile' => $targets->update(['endpoint_policy' => DB::raw("jsonb_set(endpoint_policy,'{profiles}','[]')")]),
+            'download_limit' => config()->set('documents.download.max_bytes', 65535),
+            'other_run' => DB::insert("INSERT INTO prc_analysis_runs
+                (id,document_version_id,representation_id,representation_hash,recipe_schema_version,
+                recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,
+                publication_status,screening_result,screening_result_schema_version,screening_disposition)
+                SELECT ?,document_version_id,representation_id,representation_hash,recipe_schema_version,
+                recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,
+                publication_status,jsonb_build_object('document_type','unknown','is_estimate_candidate',true),2,'ignore'
+                FROM prc_analysis_runs WHERE id=?", [LedgerFixtures::uuid()->value, $fixture->run->id->value]),
+        };
+        expect($repo->claim($candidate, $policy))->toBeNull("reason={$reason}")
+            ->and(collect($repo->scan($policy, 0))->filter())->toBeEmpty("reason={$reason}");
+        $fixture->assertRetained();
+    }
+    config()->set('documents.download.max_bytes', $originalMaxBytes);
+});
 
-test('захват отклоняет изменения поколений, признаки сметы и вторую версию после выборки', function (string $reason): void {
-    $fixture = new BlobRetentionFixture('canonical');
-    $repo = app(BlobRetentionRepository::class);
-    $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
-    $candidate = collect($repo->scan($policy, 0))->filter()->sole();
-    expect($candidate)->not->toBeNull();
-    $document = DB::table('prc_documents')->where('id', $fixture->document->id);
-    $intent = DB::table('prc_operation_intents')->where('stage', 'download')->where('subject_id', (string) $fixture->document->id);
-    match ($reason) {
-        'title' => $document->update(['title' => 'Приложение_ЛСР-02-01.xlsx']),
-        'cycle' => $document->increment('acquisition_cycle_seq'),
-        'intent_generation' => $intent->update(['expected_head_generation' => $fixture->version->head->generation + 1]),
-        'head' => $document->increment('head_generation'),
-        'analysis' => DB::table('prc_document_versions')->where('id', $fixture->version->id)->increment('analysis_generation'),
-        'pending' => $intent->update(['state' => 'pending']),
-        'review' => DB::table('prc_ai_analyses')->where('analysis_run_id', $fixture->run->id->value)->update(['review_status' => 'rejected']),
-        'same_hash_other_domain' => DocumentStorageFixtures::observe(
-            new DocumentHead(Document::factory()->create()->id, 1, null),
-            DocumentStorageFixtures::upload($fixture->original, DocumentStorageFixtures::domain()),
-        ),
-        'failed_download' => DB::transaction(function () use ($fixture, $intent): void {
-            $id = new ProcessUuid($intent->sole()->id);
-            $work = LedgerFixtures::storeWork(LedgerFixtures::downloadInput($fixture->document->id, $id), $id);
-            DB::table('prc_process_work')->where('id', $work->value->value)->update(['state' => 'cancelled', 'reason_code' => 'cancelled']);
-        }),
-    };
-    expect($repo->claim($candidate, $policy))->toBeNull()
-        ->and(collect($repo->scan($policy, 0))->filter())->toBeEmpty();
-    $fixture->assertRetained();
-})->with(['title', 'cycle', 'intent_generation', 'head', 'analysis', 'pending', 'review', 'same_hash_other_domain', 'failed_download']);
+test('захват отклоняет изменения поколений, признаки сметы и вторую версию после выборки', function (): void {
+    foreach (['title', 'cycle', 'intent_generation', 'head', 'analysis', 'pending', 'review', 'same_hash_other_domain', 'failed_download'] as $reason) {
+        StoredDocumentFixtures::reset();
+        $fixture = new BlobRetentionFixture('canonical');
+        $repo = app(BlobRetentionRepository::class);
+        $policy = new BlobRetentionPolicy(RetentionMode::AfterProcessing);
+        $candidate = collect($repo->scan($policy, 0))->filter()->sole();
+        expect($candidate)->not->toBeNull("reason={$reason}");
+        $document = DB::table('prc_documents')->where('id', $fixture->document->id);
+        $intent = DB::table('prc_operation_intents')->where('stage', 'download')->where('subject_id', (string) $fixture->document->id);
+        match ($reason) {
+            'title' => $document->update(['title' => 'Приложение_ЛСР-02-01.xlsx']),
+            'cycle' => $document->increment('acquisition_cycle_seq'),
+            'intent_generation' => $intent->update(['expected_head_generation' => $fixture->version->head->generation + 1]),
+            'head' => $document->increment('head_generation'),
+            'analysis' => DB::table('prc_document_versions')->where('id', $fixture->version->id)->increment('analysis_generation'),
+            'pending' => $intent->update(['state' => 'pending']),
+            'review' => DB::table('prc_ai_analyses')->where('analysis_run_id', $fixture->run->id->value)->update(['review_status' => 'rejected']),
+            'same_hash_other_domain' => DocumentStorageFixtures::observe(
+                new DocumentHead(Document::factory()->create()->id, 1, null),
+                DocumentStorageFixtures::upload($fixture->original, DocumentStorageFixtures::domain()),
+            ),
+            'failed_download' => DB::transaction(function () use ($fixture, $intent): void {
+                $id = new ProcessUuid($intent->sole()->id);
+                $work = LedgerFixtures::storeWork(LedgerFixtures::downloadInput($fixture->document->id, $id), $id);
+                DB::table('prc_process_work')->where('id', $work->value->value)->update(['state' => 'cancelled', 'reason_code' => 'cancelled']);
+            }),
+        };
+        expect($repo->claim($candidate, $policy))->toBeNull("reason={$reason}")
+            ->and(collect($repo->scan($policy, 0))->filter())->toBeEmpty("reason={$reason}");
+        $fixture->assertRetained();
+    }
+});
 
 test('сумма представления проверяется до маркировки оригинала', function (): void {
     config()->set(['documents.retention.enabled' => true, 'documents.retention.policy' => 'after_processing']);

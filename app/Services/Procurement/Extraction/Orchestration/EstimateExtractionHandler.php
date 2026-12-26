@@ -222,11 +222,10 @@ final readonly class EstimateExtractionHandler implements StageHandler
                 && in_array($failure->getMessage(), [OperationDenialCode::ContextLengthExceeded->value, OperationDenialCode::InlinePdfMemoryLimit->value], true)) {
                 $split = ExtractionWindowSplitter::split($window, $progress, inlinePdf: $failure->getMessage() === OperationDenialCode::InlinePdfMemoryLimit->value);
                 if ($split instanceof BlockedReason) {
-                    FailureClassifier::record(
-                        $failure->getMessage() === OperationDenialCode::InlinePdfMemoryLimit->value
-                            ? LlmFailure::InlinePdfMemoryLimit
-                            : LlmFailure::ContextLengthExceeded
-                    );
+                    $classifiedFailure = $failure->getMessage() === OperationDenialCode::InlinePdfMemoryLimit->value
+                        ? LlmFailure::InlinePdfMemoryLimit
+                        : LlmFailure::ContextLengthExceeded;
+                    FailureClassifier::record($classifiedFailure);
                     $this->recordFailureIfAgentHub(
                         runId: $window->run->id->value,
                         workId: $lease->workId->value->value,

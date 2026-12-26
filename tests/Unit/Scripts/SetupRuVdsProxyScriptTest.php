@@ -7,7 +7,7 @@ use Symfony\Component\Process\Process;
 /** @param list<string> $arguments */
 function runVdsProxySetup(array $arguments): Process
 {
-    $command = ['bash', base_path('scripts/setup-ru-vds-proxy.sh'), ...$arguments];
+    $command = ['bash', dirname(__DIR__, 3).'/scripts/setup-ru-vds-proxy.sh', ...$arguments];
     // В изолированном тестовом стенде PHP работает под root; сбрасываем привилегии до nobody,
     // чтобы не пропускать проверку (rig запрещает skipped-тесты) и не запускать реальную установку.
     if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
@@ -41,7 +41,7 @@ test('setup-ru-vds-proxy.sh пропускает корректные значе
 });
 
 test('setup-ru-vds-proxy.sh сверяет исходники 3proxy с зафиксированным SHA-256 перед сборкой', function (): void {
-    $script = (string) file_get_contents(base_path('scripts/setup-ru-vds-proxy.sh'));
+    $script = (string) file_get_contents(dirname(__DIR__, 3).'/scripts/setup-ru-vds-proxy.sh');
 
     expect($script)->toMatch('/[0-9a-f]{64}  \$BUILD_DIR\/3proxy\.tar\.gz" \| sha256sum -c/')
         ->not->toMatch('/curl[^\n]*\| *tar/');

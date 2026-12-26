@@ -159,12 +159,14 @@ final class VerificationContextBuilder
         $rawTaxRegime = $this->nullableStr($row->tax_regime ?? null);
         $rawVatRate = $passportData['vat_rate'] ?? null;
 
+        $calcMethod = $rawCalcMethod !== null
+            ? CalcMethod::tryFrom($rawCalcMethod)
+            : ($subtype !== null ? VerifiableEstimate::calcMethodFromSubtype($subtype) : null);
+
         $passport = new VerifiablePassport(
             estimateType: $estType,
             formVariant: is_string($passportData['form_variant'] ?? null) ? EstimateFormVariant::tryFrom($passportData['form_variant']) : null,
-            calcMethod: $rawCalcMethod !== null
-                ? CalcMethod::tryFrom($rawCalcMethod)
-                : ($subtype !== null ? VerifiableEstimate::calcMethodFromSubtype($subtype) : null),
+            calcMethod: $calcMethod,
             taxRegime: $rawTaxRegime !== null ? TaxRegime::tryFrom($rawTaxRegime) : null,
             vatRate: is_string($rawVatRate) || is_int($rawVatRate) || is_float($rawVatRate) ? (string) $rawVatRate : null,
             baseYear: $this->nullableInt($row->base_year ?? null),

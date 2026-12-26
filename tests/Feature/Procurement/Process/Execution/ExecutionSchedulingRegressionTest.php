@@ -35,6 +35,7 @@ use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Process\Core\OutboxKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Governance\DaemonHealth;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\AdmissionStatus;
@@ -1490,4 +1491,27 @@ test('WorkFeeder::admitNext в полосе analysis строго приорит
         DocumentStorageFixtures::reset();
         DB::beginTransaction();
     }
+});
+
+test('WorkFeeder сохраняет candidateCursor и возвращает 0 при паузе scope между eligibleCohorts и admit', function (): void {
+    ExecutionFixtures::authority([StageCode::Listing]);
+    $work = ExecutionFixtures::listingWork('manual');
+    ExecutionFixtures::ensureWorkScopes(StageCode::Listing, 'manual');
+
+    $checkpoints = 0;
+    $heartbeat = static function () use (&$checkpoints): void {
+        $checkpoints++;
+        if ($checkpoints === 3) {
+            ExecutionFixtures::setMode('acquisition:stage:listing', ControlMode::Paused);
+        }
+    };
+
+    $feeder = app(WorkFeeder::class);
+    expect($feeder->tick('acquisition', $heartbeat))->toBe(0)
+        ->and($checkpoints)->toBeGreaterThanOrEqual(4)
+        ->and(ExecutionFixtures::work($work)->state)->toBe('ready');
+
+    ExecutionFixtures::setMode('acquisition:stage:listing', ControlMode::Enabled);
+    expect($feeder->tick('acquisition'))->toBe(1)
+        ->and(ExecutionFixtures::work($work)->state)->toBe('admitted');
 });

@@ -13,14 +13,14 @@ use Tests\Support\ProcessCore\DeclaredPestTests;
  */
 function scenarioTransfers(): array
 {
-    return json_decode((string) file_get_contents(base_path('tests/Fixtures/ProcessCore/scenario-transfers.json')), true, 512, JSON_THROW_ON_ERROR);
+    return json_decode((string) file_get_contents(dirname(__DIR__, 3).'/tests/Fixtures/ProcessCore/scenario-transfers.json'), true, 512, JSON_THROW_ON_ERROR);
 }
 
 /** @return array<string, true> original case identities "file::name" after the platforms move map */
 function originalScenarioCases(): array
 {
-    $original = json_decode((string) file_get_contents(base_path('tests/Fixtures/ProcessCore/original-executed-scenarios.json')), true, 512, JSON_THROW_ON_ERROR);
-    $moves = json_decode((string) file_get_contents(base_path('tests/Fixtures/ProcessCore/platforms-move-map.json')), true, 512, JSON_THROW_ON_ERROR)['moves'];
+    $original = json_decode((string) file_get_contents(dirname(__DIR__, 3).'/tests/Fixtures/ProcessCore/original-executed-scenarios.json'), true, 512, JSON_THROW_ON_ERROR);
+    $moves = json_decode((string) file_get_contents(dirname(__DIR__, 3).'/tests/Fixtures/ProcessCore/platforms-move-map.json'), true, 512, JSON_THROW_ON_ERROR)['moves'];
     $paths = array_column($moves, 'new', 'old');
     $cases = [];
     foreach ($original['cases'] as $case) {
@@ -33,12 +33,12 @@ function originalScenarioCases(): array
 
 function declaresScenario(string $file, string $name): bool
 {
-    return is_file(base_path($file)) && in_array(explode(' with data set ', $name, 2)[0], DeclaredPestTests::in(base_path($file)), true);
+    return is_file(dirname(__DIR__, 3).'/'.($file)) && in_array(explode(' with data set ', $name, 2)[0], DeclaredPestTests::in(dirname(__DIR__, 3).'/'.($file)), true);
 }
 
 test('scenario transfers принадлежат исходному baseline и имеют один источник', function (): void {
     $document = scenarioTransfers();
-    $original = json_decode((string) file_get_contents(base_path('tests/Fixtures/ProcessCore/original-executed-scenarios.json')), true, 512, JSON_THROW_ON_ERROR);
+    $original = json_decode((string) file_get_contents(dirname(__DIR__, 3).'/tests/Fixtures/ProcessCore/original-executed-scenarios.json'), true, 512, JSON_THROW_ON_ERROR);
     expect($document['format'])->toBe('process-core-scenario-transfers/v2')
         ->and($document['before_cases_sha256'])->toBe($original['provenance']['cases_sha256']);
 

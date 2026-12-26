@@ -7,7 +7,7 @@ use Symfony\Component\Finder\Finder;
 test('модуль истории не зависит от платформенного адаптера или сырого этапа', function (): void {
     $sources = Finder::create()
         ->files()
-        ->in([app_path('Services/Procurement/History'), app_path('Repositories/Procurement/History')])
+        ->in([dirname(__DIR__, 3).'/app/Services/Procurement/History', dirname(__DIR__, 3).'/app/Repositories/Procurement/History'])
         ->name('*.php')
         ->getIterator();
 

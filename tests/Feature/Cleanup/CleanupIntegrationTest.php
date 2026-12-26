@@ -12,7 +12,9 @@ use App\Repositories\Procurement\Process\Infrastructure\ProcessTransactionTimeou
 use App\Services\Cleanup\CleanupContext;
 use App\Services\Cleanup\CleanupPipeline;
 use App\Services\Cleanup\CleanupPolicy;
+use App\Services\Cleanup\Handlers\StagedOutbound;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\Procurement\Process\Projection\ProjectionFixtures;
@@ -119,4 +121,39 @@ test('autovacuum и fillfactor outbox применены к дочерним п�
             ->toContain('autovacuum_vacuum_cost_limit=2000')
             ->toContain('fillfactor=75');
     }
+});
+
+test('StagedOutbound пропускает свежие файлы, учитывает dry-run, limit и удаляет только просроченные', function (): void {
+    $disk = Storage::disk('local');
+    $now = new DateTimeImmutable('2026-12-26T12:00:00Z');
+    $fresh = 'outbound/staged/fresh-probe';
+    $expiredA = 'outbound/staged/expired-a';
+    $expiredB = 'outbound/staged/expired-b';
+
+    $disk->put($fresh, 'fresh');
+    $disk->put($expiredA, 'old-a');
+    $disk->put($expiredB, 'old-b');
+    touch($disk->path($fresh), $now->getTimestamp() - 3600);
+    touch($disk->path($expiredA), $now->getTimestamp() - 5 * 3600);
+    touch($disk->path($expiredB), $now->getTimestamp() - 6 * 3600);
+
+    $handler = app(StagedOutbound::class);
+
+    $preview = $handler->run(new CleanupContext($now, ttlHours: 2, limit: 10, dryRun: true));
+    expect($preview->eligible)->toBe(2)
+        ->and($preview->deleted)->toBe(0)
+        ->and($disk->exists($fresh))->toBeTrue()
+        ->and($disk->exists($expiredA))->toBeTrue()
+        ->and($disk->exists($expiredB))->toBeTrue();
+
+    $limited = $handler->run(new CleanupContext($now, ttlHours: 2, limit: 1, dryRun: false));
+    expect($limited->deleted)->toBe(1)
+        ->and($disk->exists($fresh))->toBeTrue()
+        ->and(count($disk->files('outbound/staged')))->toBe(2);
+
+    $rest = $handler->run(new CleanupContext($now, ttlHours: 2, limit: 10, dryRun: false));
+    expect($rest->deleted)->toBe(1)
+        ->and($disk->exists($fresh))->toBeTrue()
+        ->and($disk->exists($expiredA))->toBeFalse()
+        ->and($disk->exists($expiredB))->toBeFalse();
 });

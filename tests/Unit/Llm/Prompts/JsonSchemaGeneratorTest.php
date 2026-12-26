@@ -219,7 +219,7 @@ test('схемы Response-классов всех шагов извлечени�
     }
 
     $golden = json_decode(
-        (string) file_get_contents(base_path('tests/Fixtures/Llm/step-json-schemas.json')),
+        (string) file_get_contents(dirname(__DIR__, 4).'/tests/Fixtures/Llm/step-json-schemas.json'),
         true,
         flags: JSON_THROW_ON_ERROR,
     );

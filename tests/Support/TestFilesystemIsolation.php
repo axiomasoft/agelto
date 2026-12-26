@@ -102,6 +102,24 @@ final class TestFilesystemIsolation
         self::deleteOwnedDirectory(directory: $realRoot);
     }
 
+    public static function cleanStagedOutbound(Application $app): void
+    {
+        $root = $app->make('config')->get('filesystems.disks.local.root');
+        if (! is_string($root) || $root === '') {
+            return;
+        }
+        $staged = $root.'/outbound/staged';
+        if (! is_dir($staged)) {
+            return;
+        }
+        $realBase = realpath(storage_path('framework/testing'));
+        $realStaged = realpath($staged);
+        if ($realBase === false || $realStaged === false || ! str_starts_with($realStaged.'/', $realBase.'/')) {
+            return;
+        }
+        self::deleteOwnedDirectory(directory: $realStaged);
+    }
+
     public static function assertNoSymlinks(string $path): void
     {
         $base = dirname(__DIR__, 2).'/storage';

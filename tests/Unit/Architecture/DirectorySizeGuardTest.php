@@ -8,7 +8,7 @@ test('каждый каталог app содержит не более 25 пря
     $maxDirectFiles = 25;
 
     $counts = [];
-    foreach (Finder::create()->files()->in(app_path())->name('*.php') as $file) {
+    foreach (Finder::create()->files()->in(dirname(__DIR__, 3).'/app')->name('*.php') as $file) {
         $relDir = 'app/'.trim(str_replace('\\', '/', $file->getRelativePath()), '/');
         $relDir = rtrim($relDir, '/');
         $counts[$relDir] = ($counts[$relDir] ?? 0) + 1;

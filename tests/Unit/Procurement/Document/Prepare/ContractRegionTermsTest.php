@@ -14,7 +14,7 @@ use App\Services\Procurement\Prepare\DocxStructure;
 test('стороны, рублёвая шапка и срок извлекаются из привязанной структуры DOCX', function (): void {
     $path = tempnam(sys_get_temp_dir(), 'contract');
     try {
-        file_put_contents($path, gzdecode(file_get_contents(resource_path('corpus/common/sources/TERM-DOCX-001.docx.gz'))));
+        file_put_contents($path, gzdecode(file_get_contents(dirname(__DIR__, 5).'/resources/corpus/common/sources/TERM-DOCX-001.docx.gz')));
         $shape = DocxStructure::read($path);
     } finally {
         unlink($path);
@@ -36,7 +36,7 @@ TEXT;
     $proposal = (new ContractDraftDeterministicExtractor)->extract($manifest);
     $validator = new ContractDraftProposalValidator;
     $result = $validator->validate($proposal, $manifest);
-    $rows = json_decode(file_get_contents(resource_path('corpus/contracts/TERM-DOCX-001.json')), true, flags: JSON_THROW_ON_ERROR)['regions'][0]['rows'];
+    $rows = json_decode(file_get_contents(dirname(__DIR__, 5).'/resources/corpus/contracts/TERM-DOCX-001.json'), true, flags: JSON_THROW_ON_ERROR)['regions'][0]['rows'];
     expect($result->valid)->toBeTrue()
         ->and(array_column($result->terms, 'category'))->toBe(['customer', 'contractor', 'amount', 'security', 'term']);
     foreach ($rows as $i => $row) {

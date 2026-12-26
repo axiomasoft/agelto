@@ -14,7 +14,7 @@ test('Process contracts и механика сохраняют direction strict 
     $violations = [];
     $count = 0;
     foreach (['Dto', 'Enums', 'Services', 'Repositories', 'Models', 'Jobs', 'Actions'] as $layer) {
-        $root = app_path($layer.'/Procurement/Process');
+        $root = dirname(__DIR__, 3).'/app/'.($layer.'/Procurement/Process');
         if (! is_dir($root)) {
             continue;
         }
@@ -29,7 +29,7 @@ test('Process contracts и механика сохраняют direction strict 
 
 test('StageOutcome имеет ровно пять final readonly вариантов без cancelled и superseded', function (): void {
     $variants = [];
-    foreach (Finder::create()->files()->in(app_path('Dto/Procurement/Process'))->name('*.php') as $file) {
+    foreach (Finder::create()->files()->in(dirname(__DIR__, 3).'/app/Dto/Procurement/Process')->name('*.php') as $file) {
         $class = 'App\Dto\Procurement\Process\\'.str_replace(['/', '.php'], ['\\', ''], $file->getRelativePathname());
         if (class_exists($class) && is_subclass_of($class, StageOutcome::class)) {
             $reflection = new ReflectionClass($class);
@@ -94,7 +94,7 @@ test('analysis storage lock membership belongs to the typed subject composition 
 
 test('все DTO и value-типы правил парсинга имеют strict_types и final readonly классы', function (): void {
     $count = 0;
-    foreach (Finder::create()->files()->in(app_path('Dto/Procurement/Parsing'))->name('*.php') as $file) {
+    foreach (Finder::create()->files()->in(dirname(__DIR__, 3).'/app/Dto/Procurement/Parsing')->name('*.php') as $file) {
         $content = $file->getContents();
         expect($content)->toContain('declare(strict_types=1);');
 

@@ -16,7 +16,7 @@ function platformUiImportsImplementation(string $source): bool
 }
 
 test('generic procurement resources импортируют только optional UI seam', function (): void {
-    foreach (Finder::create()->files()->name('*.php')->in(app_path('Filament/Resources/Procurement/Procurements')) as $file) {
+    foreach (Finder::create()->files()->name('*.php')->in(dirname(__DIR__, 3).'/app/Filament/Resources/Procurement/Procurements') as $file) {
         expect(platformUiImportsImplementation((string) file_get_contents($file->getPathname())), $file->getPathname())->toBeFalse();
     }
 });
