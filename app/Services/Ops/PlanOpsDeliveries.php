@@ -37,9 +37,9 @@ final class PlanOpsDeliveries
         }
         if ($event->event_type === IncidentEventType::Resolved->value) {
             $previous = Delivery::query()->whereIn('event_id', Event::query()
-                ->select('id')->where('incident_id', $incident->id)->whereIn('event_type', [IncidentEventType::Opened->value, IncidentEventType::Escalated->value]));
-            (clone $previous)->whereIn('state', [DeliveryState::Pending->value, DeliveryState::RetryWait->value])->update([
-                'state' => DeliveryState::Cancelled->value,
+                ->select('id')->where('incident_id', $incident->id)->whereIn('event_type', ['opened', 'escalated']));
+            (clone $previous)->whereIn('state', ['pending', 'retry_wait'])->update([
+                'state' => 'cancelled',
                 'receipt' => DB::raw(<<<'SQL'
                     coalesce(receipt, '{}'::jsonb) || '{"outcome":"suppressed","reason":"already_resolved"}'::jsonb
                     SQL),

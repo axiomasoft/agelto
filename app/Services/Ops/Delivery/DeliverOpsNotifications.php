@@ -51,7 +51,7 @@ final readonly class DeliverOpsNotifications
             $counts[$result->outcome()]++;
         }
 
-        if ($counts[DeliveryOutcomeKey::Ambiguous->value] === 0 && $counts[DeliveryOutcomeKey::Failed->value] === 0
+        if ($counts['ambiguous'] === 0 && $counts['failed'] === 0
             && ! Delivery::query()->where('environment', $environment)->where('state', DeliveryState::Ambiguous->value)->exists()) {
             $this->heartbeat->sender($this->outbox->oldestCriticalSeconds($environment));
         }
@@ -82,9 +82,9 @@ final readonly class DeliverOpsNotifications
         }
 
         if ($event->event_type === IncidentEventType::Resolved->value) {
-            $accepted = Delivery::query()->where('recipient_id', $recipient->id)->where('state', DeliveryState::Accepted->value)
+            $accepted = Delivery::query()->where('recipient_id', $recipient->id)->where('state', 'accepted')
                 ->whereIn('event_id', Event::query()->select('id')->where('incident_id', $event->incident_id)
-                    ->whereIn('event_type', [IncidentEventType::Opened->value, IncidentEventType::Escalated->value]))->exists();
+                    ->whereIn('event_type', ['opened', 'escalated']))->exists();
             if (! $accepted) {
                 return new DeliveryResult(DeliveryState::Cancelled, 'no_accepted_alert');
             }

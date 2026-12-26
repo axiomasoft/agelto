@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Discovery\Execution;
 
-use App\Enums\Procurement\Discovery\CallOutcome;
-use App\Enums\Procurement\Discovery\JobState;
 use App\Enums\Procurement\Discovery\RunStatus;
 use App\Services\Procurement\Discovery\AgentHub\AgentHubTransport;
 use App\Services\Procurement\Discovery\AgentHub\DiscoveryTask;
@@ -80,7 +78,7 @@ final readonly class Runner
                 'command_id' => $request->commandId, 'mode' => $request->mode, 'goal' => $request->goal, 'target_count' => $request->count,
                 'year' => $request->year, 'seed' => $request->seed, 'selection' => Text::json($selection + ['contract' => $this->contract()]), 'limits' => Text::json($limits),
                 'progress' => Text::json(['cursor' => 0, 'calls' => 0, 'bytes' => 0, 'types' => [], 'documents' => [], 'skipped' => $selection['skipped']]),
-                'recipe_hash' => $recipe, 'actor_id' => $actor, 'status' => RunStatus::Planned->value,
+                'recipe_hash' => $recipe, 'actor_id' => $actor, 'status' => 'planned',
             ]);
             $row = SqlRow::one('SELECT id,recipe_hash FROM discovery.runs WHERE command_id=? AND actor_id=?', [$request->commandId, $actor]);
         }
@@ -119,12 +117,8 @@ final readonly class Runner
                 default => null,
             };
             if ($stop !== null) {
-                $runPaused = RunStatus::Paused->value;
-                $runRunning = RunStatus::Running->value;
-                $runPlanned = RunStatus::Planned->value;
-                $runCompleted = RunStatus::Completed->value;
-                DB::update("UPDATE discovery.runs SET status='{$runCompleted}',stop_reason=?,finished_at=clock_timestamp(),updated_at=clock_timestamp()
-                    WHERE id=? AND status IN ('{$runPlanned}','{$runRunning}','{$runPaused}') AND (progress->>'cursor')::int=?", [$stop, $id, $progress['cursor']]);
+                DB::update("UPDATE discovery.runs SET status='completed',stop_reason=?,finished_at=clock_timestamp(),updated_at=clock_timestamp()
+                    WHERE id=? AND status IN ('planned','running','paused') AND (progress->>'cursor')::int=?", [$stop, $id, $progress['cursor']]);
 
                 continue;
             }
@@ -276,8 +270,8 @@ final readonly class Runner
             $cost = strlen($payload) + strlen(DiscoveryTask::PROMPT);
             if ($run->bool('expired') || $progress['calls'] >= self::LIMITS['calls'] || $cost > self::LIMITS['input'] ||
                 self::LIMITS['bytes'] < $progress['bytes'] + $cost + self::RESERVE_BYTES) {
-                DB::update("UPDATE discovery.jobs SET state='".JobState::Skipped->value."',reason='budget_exhausted' WHERE run_id=? AND state='".JobState::Queued->value."'", [$id]);
-                DB::update("UPDATE discovery.runs SET status='".RunStatus::Completed->value."',stop_reason='budget_exhausted',finished_at=clock_timestamp() WHERE id=?", [$id]);
+                DB::update("UPDATE discovery.jobs SET state='skipped',reason='budget_exhausted' WHERE run_id=? AND state='queued'", [$id]);
+                DB::update("UPDATE discovery.runs SET status='completed',stop_reason='budget_exhausted',finished_at=clock_timestamp() WHERE id=?", [$id]);
 
                 return null;
             }
@@ -287,14 +281,14 @@ final readonly class Runner
                 [Profile::VERSION, $pick['profile']->signature, $pick['family'], Text::json($pick['profile'])])?->string('id');
             if ($pick['reason'] === 'manual') {
                 $queued = SqlRow::one("UPDATE discovery.jobs SET cluster_id=?,checkpoint=?,input_hash=?,policy_revision=?
-                    WHERE run_id=? AND state='".JobState::Queued->value."' RETURNING id", [$cluster, Text::json($snapshot), $input, $revision, $id]);
+                    WHERE run_id=? AND state='queued' RETURNING id", [$cluster, Text::json($snapshot), $input, $revision, $id]);
                 $job = $queued?->string('id') ?? throw new DomainException('busy');
             } else {
                 $job = (string) Str::uuid();
                 $inserted = DB::table('discovery.jobs')->insertOrIgnore([
                     'id' => $job, 'run_id' => $id, 'document_version_id' => $pick['version'], 'content_hash' => $pick['hash'], 'size_bytes' => $pick['bytes'],
                     'cluster_id' => $cluster, 'rank' => $pick['rank'], 'selection_reason' => $pick['reason'], 'scope' => Text::json(['document' => $pick['document'], 'procurements' => $pick['procurements']]),
-                    'state' => JobState::Queued->value, 'checkpoint' => Text::json($snapshot), 'input_hash' => $input, 'policy_revision' => $revision,
+                    'state' => 'queued', 'checkpoint' => Text::json($snapshot), 'input_hash' => $input, 'policy_revision' => $revision,
                 ]);
                 if (! $inserted) {
                     $this->advance($id, $progress, 'busy');
@@ -309,7 +303,7 @@ final readonly class Runner
             $this->save($id, $progress);
         }
         DB::update('UPDATE discovery.jobs SET state=?,lease_token=?,lease_until=clock_timestamp()+make_interval(secs => ?) WHERE id=?',
-            [$pending ? JobState::Reconciling->value : JobState::AwaitingReceipt->value, $lease, $budget->lease, $job]);
+            [$pending ? 'reconciling' : 'awaiting_receipt', $lease, $budget->lease, $job]);
 
         return new Work($job, $lease, $key, $input, $text, $policy, $complete, $pending !== null);
     }
@@ -320,12 +314,9 @@ final readonly class Runner
         $json = $receipt->body;
         $revision = $this->lockPolicy();
         $progress = $this->progress($this->run($id, $actor, true));
-        $callSubmitted = CallOutcome::Submitted->value;
-        $jobReconciling = JobState::Reconciling->value;
-        $jobAwaitingReceipt = JobState::AwaitingReceipt->value;
         $row = SqlRow::one("SELECT j.checkpoint,j.policy_revision FROM discovery.jobs j JOIN discovery.calls c ON c.job_id=j.id
-            WHERE j.id=? AND j.run_id=? AND j.lease_token=? AND j.input_hash=? AND j.state IN ('{$jobAwaitingReceipt}','{$jobReconciling}')
-            AND c.outcome='{$callSubmitted}' AND c.request_key=? AND c.raw_hash=? FOR UPDATE OF j,c",
+            WHERE j.id=? AND j.run_id=? AND j.lease_token=? AND j.input_hash=? AND j.state IN ('awaiting_receipt','reconciling')
+            AND c.outcome='submitted' AND c.request_key=? AND c.raw_hash=? FOR UPDATE OF j,c",
             [$work->job, $id, $work->lease, $work->inputHash, $work->key, hash('sha256', $json)]) ?? throw new DomainException('stale_lease');
         try {
             if ($revision !== $row->int('policy_revision') || $this->check($pick, $visible) !== null) {
@@ -347,27 +338,27 @@ final readonly class Runner
             $progress['documents'][] = $pick['hash'];
         }
         $insufficient = $result->outcome === Outcome::Insufficient;
-        if (DB::update("UPDATE discovery.calls SET outcome='".CallOutcome::Accepted->value."',masked_response=?,updated_at=clock_timestamp()
+        if (DB::update("UPDATE discovery.calls SET outcome='accepted',masked_response=?,updated_at=clock_timestamp()
             WHERE request_key=? AND clock_timestamp()<coalesce((usage->>'resolve_by')::timestamptz,created_at+interval '24 hours')",
             [Text::json($result->clean), $work->key]) !== 1) {
             throw new DomainException('resolution_expired');
         }
         DB::update('UPDATE discovery.jobs SET state=?,reason=?,lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE id=?',
-            [$insufficient ? JobState::Skipped->value : ($work->complete ? JobState::Succeeded->value : JobState::Partial->value), $result->outcome->value, $work->job]);
+            [$insufficient ? 'skipped' : ($work->complete ? 'succeeded' : 'partial'), $result->outcome->value, $work->job]);
         $this->advance($id, $progress, $insufficient ? Outcome::Insufficient->value : null);
     }
 
     private function invalidate(string $job, string $key, string $reason): void
     {
-        DB::update("UPDATE discovery.calls SET outcome='".CallOutcome::Invalid->value."' WHERE request_key=?", [$key]);
-        DB::update("UPDATE discovery.jobs SET state='".JobState::Failed->value."',reason=?,lease_token=NULL,lease_until=NULL WHERE id=?", [$reason, $job]);
+        DB::update("UPDATE discovery.calls SET outcome='invalid' WHERE request_key=?", [$key]);
+        DB::update("UPDATE discovery.jobs SET state='failed',reason=?,lease_token=NULL,lease_until=NULL WHERE id=?", [$reason, $job]);
     }
 
     /** @param Progress $progress */
     private function advance(string $id, array $progress, ?string $reason): void
     {
         if ($reason !== null) {
-            DB::update("UPDATE discovery.jobs SET state='".JobState::Skipped->value."',reason=? WHERE run_id=? AND state='".JobState::Queued->value."'", [$reason, $id]);
+            DB::update("UPDATE discovery.jobs SET state='skipped',reason=? WHERE run_id=? AND state='queued'", [$reason, $id]);
             $progress['skipped'][$reason] = ($progress['skipped'][$reason] ?? 0) + 1;
         }
         $progress['cursor']++;
@@ -377,6 +368,6 @@ final readonly class Runner
     /** @param Progress $progress */
     private function save(string $id, array $progress): void
     {
-        DB::update("UPDATE discovery.runs SET status='".RunStatus::Running->value."',progress=?,updated_at=clock_timestamp() WHERE id=?", [Text::json($progress), $id]);
+        DB::update("UPDATE discovery.runs SET status='running',progress=?,updated_at=clock_timestamp() WHERE id=?", [Text::json($progress), $id]);
     }
 }

@@ -6,7 +6,6 @@ namespace App\Services\Procurement\Discovery\Operator;
 
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
-use App\Services\Procurement\Discovery\Taxonomy\Novelty;
 use App\Services\Procurement\Discovery\Text;
 use App\Services\Procurement\Discovery\Validation\Outcome;
 use App\Support\Database\SqlRow;
@@ -56,7 +55,7 @@ final readonly class Decision
                 DB::update('UPDATE discovery.analyses SET review_state=?,review_revision=review_revision+1,updated_at=clock_timestamp() WHERE id=?', [$this->action, $this->analysis]);
             } else {
                 $term = SqlRow::one("SELECT t.revision,t.status,d.new_state FROM discovery.terms t
-                    JOIN discovery.mentions m ON m.term_id=t.id AND m.analysis_id=? AND m.novelty<>'".Novelty::ProbableAlias->value."'
+                    JOIN discovery.mentions m ON m.term_id=t.id AND m.analysis_id=? AND m.novelty<>'probable_alias'
                     LEFT JOIN discovery.decisions d ON d.term_id=t.id AND d.revision=t.revision
                     WHERE t.id=? AND t.kind='type' AND t.merged_into_id IS NULL FOR UPDATE OF t", [$this->analysis, $this->term]);
                 if (! $term || $term->int('revision') !== $this->revision) {

@@ -59,7 +59,7 @@ final readonly class IncidentLifecycle
             $event = Event::query()->forceCreate([
                 'incident_id' => $incident->id,
                 'incident_version' => $incident->version,
-                'event_type' => $action === OperatorAction::Ack ? IncidentEventType::Acknowledged->value : IncidentEventType::Resolved->value,
+                'event_type' => $action === OperatorAction::Ack ? 'acknowledged' : 'resolved',
                 'occurred_at' => $now,
                 'snapshot' => [
                     'source' => 'operator', 'actor_id' => $actor->id, 'reason' => SecretRedactor::text($reason),

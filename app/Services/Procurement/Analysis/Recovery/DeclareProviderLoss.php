@@ -10,14 +10,12 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Enums\Llm\OperationDenialCode;
-use App\Enums\Procurement\Process\Core\RecoveryNamespace;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
-use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryState;
 use App\Guards\Admin\Permissions\Procurement\ProcessControlPermission;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
@@ -116,7 +114,7 @@ final readonly class DeclareProviderLoss
                 throw new OperationDenied('provider_retry_paused');
             }
             if ($intent !== null && $snapshot->handler->stage === StageCode::Screening
-                && LedgerRow::one("SELECT 1 FROM prc_work_runtime_states WHERE work_id=? AND namespace='".RecoveryNamespace::ProviderRecovery->value."'
+                && LedgerRow::one("SELECT 1 FROM prc_work_runtime_states WHERE work_id=? AND namespace='provider_recovery'
                     AND payload->>'retry_intent' IS NOT NULL", [$work->value->value]) !== null) {
                 throw new OperationDenied('screening_retry_exhausted');
             }
@@ -139,7 +137,7 @@ final readonly class DeclareProviderLoss
             $changed = DB::update(<<<'SQL'
                 UPDATE prc_work_runtime_states SET payload=payload || ?::jsonb, updated_at=clock_timestamp()
                 WHERE work_id=? AND namespace='provider_recovery' AND state_key=? AND payload->>'mode'='cold'
-                SQL, [json_encode([...$decision, 'mode' => ProviderRecoveryState::Lost->value, 'receipt_id' => $call->receiptId], JSON_THROW_ON_ERROR),
+                SQL, [json_encode([...$decision, 'mode' => 'lost', 'receipt_id' => $call->receiptId], JSON_THROW_ON_ERROR),
                 $work->value->value, $physical->value]);
             if ($changed !== 1) {
                 throw new OperationDenied('provider_loss_unconfirmed');
@@ -150,8 +148,8 @@ final readonly class DeclareProviderLoss
                     generation=generation+1,transition_seq=transition_seq+1,updated_at=clock_timestamp()
                 WHERE id=? AND transition_seq=? AND state='blocked' AND reason_code='provider_result_unknown'
                 RETURNING generation,transition_seq
-                SQL, [$next, $intent === null ? WorkState::Cancelled->value : null, $work->value->value, $expectedTransitionSeq])
-                ?? throw new OperationDenied(OperationDenialCode::ProviderOwnerChanged->value);
+                SQL, [$next, $intent === null ? 'cancelled' : null, $work->value->value, $expectedTransitionSeq])
+                ?? throw new OperationDenied('provider_owner_changed');
             $this->transitions->recordWork(new TransitionData(
                 eventId: $command, projectionMessageId: $projection, entityId: $work->value,
                 entitySeq: $updated->int('transition_seq'), previousState: WorkState::Blocked->value, newState: $next,
@@ -167,12 +165,10 @@ final readonly class DeclareProviderLoss
     /** @param array<string,int|string|null> $decision */
     private function alreadyApplied(WorkId $work, ProcessUuid $physical, array $decision): bool
     {
-        $recoveryLost = ProviderRecoveryState::Lost->value;
-        $recoveryNamespace = RecoveryNamespace::ProviderRecovery->value;
 
-        return LedgerRow::one(<<<SQL
-            SELECT 1 FROM prc_work_runtime_states WHERE work_id=? AND namespace='{$recoveryNamespace}'
-                AND state_key=? AND payload->>'mode'='{$recoveryLost}' AND payload @> ?::jsonb
+        return LedgerRow::one(<<<'SQL'
+            SELECT 1 FROM prc_work_runtime_states WHERE work_id=? AND namespace='provider_recovery'
+                AND state_key=? AND payload->>'mode'='lost' AND payload @> ?::jsonb
             SQL, [$work->value->value, $physical->value, json_encode($decision, JSON_THROW_ON_ERROR)]) !== null;
     }
 }

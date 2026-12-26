@@ -1,7 +1,7 @@
 {
     "format": "structured-ai-acceptance/v1",
     "captured_at": "2026-11-03",
-    "contract_hashes_refreshed_at": "2026-12-24",
+    "contract_hashes_refreshed_at": "2026-12-26",
     "provenance": "Synthetic orchestration contracts captured on 2026-11-03. 2026-12-23 inventory covers synthetic examples and pilot-derived structures and follows the checked-in manifest and eval splits. The host now uses the pinned ControLlm core implementations. PromptContextGenerator belongs to the host. Hashes refer to file contents only. Unpacked source sizes and digests match the manifest. Label quality has not been independently verified. No paid model runs.",
     "quality": {
         "status": "not_measured",
@@ -64,7 +64,7 @@
         },
         {
             "path": "app/Dto/Procurement/Ai/Execution/AnalysisProviderConnection.php",
-            "sha256": "67e4a5de3a909e2f0f6582055fe81b9d018627894fabd980a75efbf4c7ac1114"
+            "sha256": "2c47f03cc04ddbbd6c739dd66eb755d3d5984f3062261c1b9cfb22f74332266b"
         },
         {
             "path": "app/Dto/Procurement/Ai/Execution/AnalysisRecipe.php",
@@ -72,7 +72,7 @@
         },
         {
             "path": "app/Dto/Procurement/Ai/Execution/AnalysisRunSnapshot.php",
-            "sha256": "8d36b01d98dc3bc6a528874c3efebc9981c69e7bddb7fa449dc34544c44b532a"
+            "sha256": "1d8ab7dfbac62bc5e0ab329ad0e4f7f77bc4271e9f2548ba76616635b63153fe"
         },
         {
             "path": "app/Dto/Procurement/Ai/Planning/AnalysisWindowPlan.php",
@@ -223,7 +223,7 @@
         },
         {
             "path": "app/Repositories/Procurement/Ai/PublicationRepository.php",
-            "sha256": "6bdfead3be0023af1d2d6ff98d197e2495b135468ba773f6b57119662684a715"
+            "sha256": "6bccf8fbfeb241ec9b16c9548c22e1ee593428adbd3c4a630444f018a08beb58"
         },
         {
             "path": "vendor/axiomasoft/controllm-core/src/Application/Execution/ReceiptStore.php",
@@ -288,16 +288,16 @@
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisCallCoordinator.php",
-            "sha256": "dbb8d7281ffea86de8421815992e9020e954a9228ce925a388d16e75a6291a5d"
+            "sha256": "1785692625d7643159280666ad238659ff0a51128bc728265751f3cf50ecf23e"
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php",
-            "sha256": "730cc3f8755f96700b23fc7c044334835eb81927465125f48ad019a2b45f6042",
+            "sha256": "6430a288d4535a1a028175162bad1e6aa8e0ef05fcf1986068d18d9c932594ce",
             "before_proxyma_runtime_removal_sha256": "c7ba0f37f37c8b8651714fd5bcad90489eda8826afeff0459509bf143b792134"
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php",
-            "sha256": "2df4b8fd70cc3d5139fabe3f445c3cbb6dc55d85162625a4e56aad1a2d4699cf",
+            "sha256": "0bd85c86a05f2d1a500e60e753ab9375d5d2c79a13c5ed6842ea2bba9106dc1a",
             "original_sha256": "361f7df5c02a4b1fc1744cb79f9af69cd29f4ee75c29e479873b983a66f3a654",
             "before_proxyma_runtime_removal_sha256": "1233bacea91e216fd189cd31a3b37cb818acd962a17a109971d02b256de150af"
         },
@@ -322,7 +322,7 @@
         },
         {
             "path": "composer.lock",
-            "sha256": "a1c93d991ad965917ffd6b9785de27316230944b48c19b2bd813f84275ebfa1e",
+            "sha256": "6b3da7eab26edec2d6fc38a85852c8509c7661f9fd63ba4e7cc100df351054e9",
             "original_sha256": "e5981e6030590ce94182e8d364f1b6c0dfa9ed571e2642bc899a98e3435d912f",
             "before_proxyma_runtime_removal_sha256": "261267132daf469821d596ae4a0a9ddd3f2c422800f7b40aec6727d80d4d5d05"
         },
