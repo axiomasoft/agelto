@@ -2,57 +2,75 @@
 
 [Замеры и критерии](README.md) · [План оптимизаций](01-optimization.md) · [Аудит тестов](03-test-relevance.md)
 
-Оптимизации волны 1 объединены в [PR #50](https://github.com/axiomasoft/agelto/pull/50), merge SHA `24372cb1714c0c81308df1352e6e7ba7d2e55054`, и стабилизированы в [PR #51](https://github.com/axiomasoft/agelto/pull/51)–[#54](https://github.com/axiomasoft/agelto/pull/54).
+## Итоговый зелёный контрольный `scope=full` на `main` (27.12.2026)
 
-## Контрольный прогон `scope=full` на `main` (26.12.2026)
+- **SHA:** `0bd3e5f03a6ce4e21c5d182a50ae29d1ca5eea3c` (Merge [PR #60](https://github.com/axiomasoft/agelto/pull/60))
+- **Run ID:** [52057423703](https://github.com/axiomasoft/agelto/actions/runs/52057423703) (`attempt: 1`, `workflow_dispatch`, `scope=full`)
+- **Статус:** **`success`** — **`release-quality`: PASS**, **`coverage-merge`: PASS**, **`CI gate`: PASS**
+- **Wall time:** **`61,82 мин`** (`1h1m49s`, `04:34:11Z -> 05:35:48Z`)
+- **Пост-merge `push` CI на том же SHA (`0bd3e5f03`):** [52057417465](https://github.com/axiomasoft/agelto/actions/runs/52057417465) — **`success`** (`CI gate` PASS, `tests (4)` 5м55с, `e2e` 4м08с, `shards.json` обновлён).
+- **Функциональные проверки:** **0 падений** во всех 38 джобах (`7 580 passed` в каждом из 5 `serial`, 3 `random`, `profile`, `1 804 + 1 886 + 1 955 + 1 934` в `coverage-1..4`; `faults 1..3`, `load 10/20`, `e2e`, `build-security`, `quality`, `phpstan`, `lint`, `schema`, `rust (agelto-supervisor)`, `rust (estimates-kit)`, `kit-build`, `kit-contract`, `docs`, `manifest` — все `success`).
 
-- **SHA:** `f9169e47d2ac46ed84138f9eeb38f46b82b78fd0` (Merge PR #54)
-- **Run ID:** [51958043833](https://github.com/axiomasoft/agelto/actions/runs/51958043833) (`attempt: 1`, `workflow_dispatch`, `scope=full`)
-- **Очередь до первого задания:** `8,0 с` (`14:00:52Z -> 14:01:00Z`)
-- **Wall time:** **78,12 мин** (`4 687 с`, `14:00:52Z -> 15:18:59Z`) против **161,85 мин** в базовом [51047990209](https://github.com/axiomasoft/agelto/actions/runs/51047990209) (включая **58,4 мин / 3 506 с** стартовой очереди GitHub; чистое исполнение `103,42 -> 77,98 мин`, **−24,6%**; общий wall time **−51,7%**)
-- **Runner-минуты:** **742,10 мин** exact (`761 мин` billed, 37 исполненных jobs) против **904,0 мин** в базовом (**−17,9%**)
-- **Критический путь:** `changes` (9 с) → `kit-build` / `dependencies` → `release-samples (random-155921)` (75,62 мин, `14:03:06Z -> 15:18:43Z`) → `CI gate` (9 с)
-- **Функциональные проверки:** **0 падений** во всех 37 джобах (`7 606 passed` в каждом из 5 `serial`, 3 `random` и сумме 4 `coverage-shards`; `faults 1..3`, `load 10/20`, `e2e`, `build-security`, `quality`, `phpstan`, `rust`, `kit-contract`, `docs` — все `success`).
+### Сравнение: База → Волна 1 → Итог (Волны 1–5)
 
-### Сверка с базовым `51047990209` и бюджетами `tests/performance-budget.json`
+| Метрика | База `51047990209` (`474d34cdb`) | Волна 1 `51958043833` (`f9169e47d`) | Итог `52057423703` (`0bd3e5f03`) | Изменение к базе (к Волне 1) | Эффективный лимит (`budget / 1,5`) | Статус |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Wall time | 161,85 мин (103,42 чисто) | 78,12 мин | **61,82 мин** | −61,8% (−20,9%) | — | **PASS** |
+| `serial-1..5` (мин) | 59,30 / 66,16 / 59,98 / 85,76 / 65,21 | 60,21 / 52,48 / 70,75 / 50,22 / 45,27 | **48,44 / 40,52 / 45,40 / 54,67 / 48,58** | — | — | Все `success` |
+| Медиана `serial` | 65,21 мин | 52,48 мин | **48,44 мин** (`2 906 452 мс`) | **−25,7%** (−7,7%) | ≤ 60,00 мин (`5 400 000 мс`) | **PASS** |
+| `random-104729/130363/155921` | — | 49,60 / 62,55 / 73,15 мин | **47,10 / 37,91 / 47,75 мин** | — | — | Все `success` |
+| `profile` | 97,88 мин (fail) | 60,14 мин (fail) | **48,74 мин** (`2 924 415 мс`) | **−50,2%** (−19,0%) | ≤ 50,00 мин (`4 500 000 мс`) | **PASS** |
+| `coverage-1..4` (с) | — | 1 011,8 / 1 053,0 / 1 574,8 / 1 012,5 | **759,05 / 1 147,09 / 775,97 / 699,60** | — | — | Все `success` |
+| Сумма `coverage` (с) | 6 836,181 с | 4 652,149 с (fail) | **3 381,708 с** (`56,36 мин`) | **−50,5%** (−27,3%) | ≤ 4 000,00 с (`6 000 000 мс`) | **PASS (−618,3 с)** |
+| `load (10)` / `load (20)` | — | 33,33 / 32,90 мин | **33,13 / 32,90 мин** (`04:36:12Z -> 05:09:20Z` / `04:36:14Z -> 05:09:08Z`) | — | — | **PASS** |
+| `faults (1..3)` | — | 5,9 / 6,4 / 6,0 мин | **6,10 / 5,53 / 4,83 мин** | — | — | **PASS** |
+| `e2e` | — | 4,4 мин | **4,27 мин** (`4m16s`) | — | — | **PASS** |
+| Покрытие глобальное | ≥ 85,8% | 86,70% | **86,71%** | — | ≥ 85,8% | **PASS** |
+| Критичные файлы (15 шт.) | ≥ 55% | 60,0%–100,0% | **60,0%–100,0%** (min `UrlPolicy.php`) | — | ≥ 55% | **PASS** |
 
-| Метрика | База `51047990209` (`474d34cdb`) | Актуальный `main` `51958043833` (`f9169e47d`) | Изменение | Эффективный лимит (`budget / 1,5`) | Статус |
-| --- | ---: | ---: | ---: | ---: | --- |
-| Wall time | 161,85 мин (вкл. 58,4 мин очереди) | **78,12 мин** (чисто 77,98 vs 103,42) | −51,7% (−24,6% без очереди) | 40–55 мин (цель) | Улучшено |
-| Runner-минуты (exact) | 904,0 мин | **742,10 мин** | −17,9% | — | Улучшено |
-| `serial-1..5` (ms → мин) | 59,30 / 66,16 / 59,98 / 85,76 / 65,21 | **60,21 / 52,48 / 70,75 / 50,22 / 45,27** | — | — | Все `success` |
-| Медиана `serial` | 65,21 мин (`3 912 574 мс`) | **52,48 мин** (`3 149 049 мс`) | **−19,5%** | ≤ 60,00 мин (`5 400 000 мс`) | **PASS** |
-| `random-104729/130363/155921` | — | **49,60 / 62,55 / 73,15 мин** | — | — | Все `success` |
-| `profile` | 97,88 мин (`5 872 730 мс`, fail) | **60,14 мин** (`3 608 415 мс`) | **−38,6%** | ≤ 50,00 мин (`4 500 000 мс`) | **FAIL (+10,14 мин)** |
-| `coverage-1..4` (с) | — | `1 011,8 / 1 053,0 / 1 574,8 / 1 012,5` | — | — | Все `success` |
-| Сумма `coverage` (с) | 6 836,181 с | **4 652,149 с** (`77,54 мин`) | **−31,9%** | ≤ 4 000,0 с (`6 000 000 мс`) | **FAIL (+652,1 с)** |
-| `load (10)` / `load (20)` | — | **33,33 / 32,90 мин** | — | — | **PASS** |
-| Покрытие глобальное | ≥ 85,8% | **86,70%** (`125 905 / 145 222`) | — | ≥ 85,8% | **PASS** |
-| Критичные файлы (15 шт.) | ≥ 55% | **60,0%–100,0%** (min `UrlPolicy.php`) | — | ≥ 55% | **PASS** |
+### Покрытие 15 критичных файлов (`52057423703`)
 
-### Фазовые тайминги app/DB (`71e4a4294`, `AGELTO_PHASES_NS`)
+| Файл | Statement coverage | Порог |
+| --- | ---: | ---: |
+| `app/Services/Procurement/Prepare/Archive/ArchiveEntryValidator.php` | 100,00% | ≥ 55% |
+| `app/Repositories/Procurement/Crawler/ListingFinalizer.php` | 94,20% | ≥ 55% |
+| `app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php` | 93,45% | ≥ 55% |
+| `app/Services/Procurement/Screening/ScreeningPolicy.php` | 93,08% | ≥ 55% |
+| `app/Repositories/Procurement/Process/Work/WorkStoreRepository.php` | 92,61% | ≥ 55% |
+| `app/Repositories/Procurement/Ai/ScreeningFinalizer.php` | 91,01% | ≥ 55% |
+| `app/Services/Procurement/Process/Daemons/RecoveryReconciler.php` | 91,01% | ≥ 55% |
+| `app/Services/Procurement/Extraction/Provider/AnalysisCallCoordinator.php` | 89,67% | ≥ 55% |
+| `app/Services/Documentation/PrivateDocumentationLocator.php` | 89,32% | ≥ 55% |
+| `app/Services/Procurement/Proxyma/Catalog/ProfileResolver.php` | 85,71% | ≥ 55% |
+| `app/Services/Procurement/Extraction/Batch/DirectBatchSendGate.php` | 83,98% | ≥ 55% |
+| `app/Services/Procurement/Process/Execution/WorkRunner.php` | 81,56% | ≥ 55% |
+| `app/Services/Procurement/Extraction/Batch/DirectBatchProcessor.php` | 79,75% | ≥ 55% |
+| `app/Services/Health/ApplicationReadiness.php` | 78,89% | ≥ 55% |
+| `app/Services/Procurement/Network/UrlPolicy.php` | 60,00% | ≥ 55% |
 
-| Сэмпл | `Duration`, с | `laravel`, с (7 293 вызова) | `setup`, с | `refresh`, с (`restore` / `fingerprint` / `pristine` / `truncate`) | Тело тестов + teardown, с |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `serial-5` (быстрая VM) | 2 714,6 | 507,5 (69,6 мс/вызов) | 1 041,2 | 497,5 (277,3 / 198,9 / 194,0 / 121,2) | 1 673,4 |
-| `serial-4` (типичная VM) | 3 011,8 | 526,7 (72,2 мс/вызов) | 1 101,0 | 533,9 (279,5 / 231,1 / 221,9 / 121,8) | 1 910,8 |
-| `serial-2` (медиана) | 3 147,5 | 520,1 (71,3 мс/вызов) | 1 144,6 | 580,2 (305,3 / 254,4 / 239,2 / 138,4) | 2 002,9 |
-| `serial-3` (медленная VM) | 4 242,5 | 769,9 (105,6 мс/вызов) | 1 683,4 | 852,5 (491,1 / — / 313,4 / —) | 2 559,1 |
-| `coverage-1..4` (сумма под PCOV) | 4 652,1 | **1 257,3 (172,4 мс/вызов)** | **1 862,8** | 559,1 (320,8 / 220,5 / 194,4 / 154,4) | 2 789,3 |
+### Фазовые тайминги app/DB (`52057423703`, `AGELTO_PHASES_NS`)
 
-Ключевые наблюдения:
-- Загрузка Laravel под PCOV (`172,4 мс/вызов`, суммарно `1 257,3 с` = **27,0%** всего времени `coverage`) в **2,4× дороже**, чем без PCOV (`~71 мс/вызов`).
-- Разброс производительности стандартных GitHub-раннеров достигает **1,55×**: `coverage-3` занял `1 574,8 с` (`laravel` `237,8 мс/вызов`) против `1 012–1 053 с` на `coverage-1/2/4` (`144–160 мс/вызов`). Около `550 с` из `652,1 с` дефицита `coverage` обусловлено одной медленной VM.
-- Покрытие дочерних PHP-процессов учтено в объединённом `coverage-clover.xml` (`86,70%` global, все 15 критичных файлов ≥ `60,0%`).
+| Сэмпл | `Duration`, с | `laravel`, с | `setup`, с | `refresh`, с | `restore`, с | `fingerprint`, с (вызовы) | `truncate`, с (вызовы) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `coverage-1..4` (сумма под PCOV) | 3 381,71 | 401,91 | 721,31 | 272,81 | 89,91 | **26,38 (1 324)** | **13,48 (1 923)** |
+| `profile` | 2 922,56 | 244,88 | 637,46 | 343,85 | 108,75 | **36,51 (1 321)** | **16,10 (1 923)** |
+| `serial-1` (медиана) | 2 904,16 | 235,92 | 627,90 | 342,22 | 105,78 | 38,52 (1 321) | 14,70 (1 923) |
 
-## Итоговый вердикт приёмки PR #50
+Для сравнения с Волной 1 (`51958043833`):
+- `coverage-1..4` `laravel`: `1 257,3 с -> 401,9 с` (**−68,0%, 3,1× быстрее**);
+- `coverage-1..4` `setup`: `1 862,8 с -> 721,3 с` (**−61,3%, 2,6× быстрее**);
+- `coverage-1..4` `fingerprint`: `220,5 с -> 26,4 с` (**−88,0%, 8,4× быстрее**);
+- `coverage-1..4` `truncate`: `154,4 с -> 13,5 с` (**−91,3%, 11,4× быстрее**).
 
-**Вердикт: GO с ограничениями.**
+### История контрольных `scope=full` прогонов Волн 3–5
 
-1. **Принято без замечаний:**
-   - Обычный `push` CI на `main` зелёный (`51952880033` — 11,6 мин, `51957066264` — 14,3 мин), защита `main-ci-gate` активна.
-   - Wall time `scope=full` сокращён с `161,85` (вкл. `58,4 мин` очереди; чисто `103,42 мин`) до `78,12 мин` (чисто `77,98 мин`), медиана `serial` вошла в бюджет (`65,21 -> 52,48 мин ≤ 60,0 мин`), функциональных падений **0**, пороги покрытия выполнены (`86,70% ≥ 85,8%`, критичные файлы `60,0%–100,0% ≥ 55%`).
-2. **Ограничения (блокеры полностью зелёного `scope=full`, перенесены в Волну 2 и Аудит тестов):**
-   - `coverage` сумма `4 652,1 с > 4 000,0 с` (дефицит `652,1 с`, из них ~550 с — разброс VM на `coverage-3`).
-   - `profile` `60,14 мин > 50,00 мин` (дефицит `10,14 мин`, при том что все 7 606 тестов прошли).
-   - Закрываются в [01-optimization.md](01-optimization.md) (Волна 2) и [03-test-relevance.md](03-test-relevance.md) (Аудит тестов + автоматическое снятие `1 427 с` coverage / `14,7 мин` serial при выводе `frozen-unidock-layer` на Этапе 5).
+| Run ID | Commit | `migration_begin` (`cov`) | `fingerprint` (`cov`) | `truncate` (`cov`) | `coverage` сумма | `profile` | Результат |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| [52025796071](https://github.com/axiomasoft/agelto/actions/runs/52025796071) | `fb7f3b2be` (PR #57) | 41 | 170,8 с | 197,1 с | 4 504,55 с (FAIL) | 51,92 мин (FAIL) | Флейки + медленные VM |
+| [52039819301](https://github.com/axiomasoft/agelto/actions/runs/52039819301) | `b29330160` (PR #58) | 95 (регрессия) | 74,4 с | 161,8 с | 3 853,80 с (PASS) | 51,51 мин (FAIL) | Unscoped `fingerprint()` |
+| [52048737937](https://github.com/axiomasoft/agelto/actions/runs/52048737937) | `f74db6a0c` (PR #59) | 41 | 34,9 с | 214,5 с | 4 332,37 с (FAIL) | 40,22 мин wall (PASS) | Slow-VM draw на `cov-1/3` |
+| [52057423703](https://github.com/axiomasoft/agelto/actions/runs/52057423703) | `0bd3e5f03` (PR #60) | **41** | **26,38 с** | **13,48 с** | **3 381,71 с (PASS)** | **48,74 мин (PASS)** | **100% GREEN** |
+
+## Итоговый вердикт приёмки
+
+**Вердикт: GO.** Все критерии `backlog/CI/` и `tests/performance-budget.json` выполнены с запасом без удаления тестов и без ослабления проверок.
