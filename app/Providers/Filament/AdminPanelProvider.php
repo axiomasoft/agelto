@@ -51,7 +51,7 @@ use Proxyma\Filament\ProxymaPlugin;
 class AdminPanelProvider extends PanelProvider
 {
     /**
-     * @var array{resources: list<class-string>, pages: list<class-string>, widgets: list<class-string<Widget>|WidgetConfiguration>, livewire: list<class-string<Component>>}|null
+     * @var array{resources: list<class-string>, pages: list<class-string>, widgets: list<class-string<Widget>|WidgetConfiguration>, livewire: list<class-string<Component>>, discoveryHooks: list<class-string>}|null
      */
     private static ?array $testingDiscoveredComponents = null;
 
@@ -96,7 +96,13 @@ class AdminPanelProvider extends PanelProvider
                     ->actionExtension(app(GoldenEvalGateFilamentExtension::class)),
             ]);
         if (app()->runningUnitTests()) {
+            $wasCached = self::$testingDiscoveredComponents !== null;
             $cached = self::testingDiscoveredComponents();
+            if ($wasCached) {
+                foreach ($cached['discoveryHooks'] as $hook) {
+                    $hook::isDiscovered();
+                }
+            }
             $panel
                 ->resources($cached['resources'])
                 ->pages([...$cached['pages'], Dashboard::class])
@@ -190,7 +196,7 @@ class AdminPanelProvider extends PanelProvider
     }
 
     /**
-     * @return array{resources: list<class-string>, pages: list<class-string>, widgets: list<class-string<Widget>|WidgetConfiguration>, livewire: list<class-string<Component>>}
+     * @return array{resources: list<class-string>, pages: list<class-string>, widgets: list<class-string<Widget>|WidgetConfiguration>, livewire: list<class-string<Component>>, discoveryHooks: list<class-string>}
      */
     private static function testingDiscoveredComponents(): array
     {
@@ -216,12 +222,23 @@ class AdminPanelProvider extends PanelProvider
         $resources = array_values($scratch->getResources());
         $pages = array_values($scratch->getPages());
         $widgets = array_values($scratch->getWidgets());
+        $discoveryHooks = [];
+        foreach ([...$resources, ...$pages, ...$widgets] as $component) {
+            if (! is_string($component) || ! method_exists($component, 'isDiscovered')) {
+                continue;
+            }
+            $declaringClass = (new \ReflectionMethod($component, 'isDiscovered'))->getDeclaringClass()->getName();
+            if (str_starts_with($declaringClass, 'App\\')) {
+                $discoveryHooks[] = $component;
+            }
+        }
 
         return self::$testingDiscoveredComponents = [
             'resources' => $resources,
             'pages' => $pages,
             'widgets' => $widgets,
             'livewire' => $livewire,
+            'discoveryHooks' => $discoveryHooks,
         ];
     }
 }
