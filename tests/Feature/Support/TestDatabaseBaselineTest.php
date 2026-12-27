@@ -221,3 +221,55 @@ test('одноаргументный restore проверяет digests и не 
 
     DB::beginTransaction();
 });
+
+test('гибридный DELETE очищает не-триггерные таблицы и сбрасывает только изменённые sequences', function () {
+    commitOutsideTestTransaction();
+    $connection = DB::connection();
+    expect(TestDatabaseBaseline::restore($connection))->toBeTrue();
+
+    $initialSeq = $connection->selectOne('SELECT last_value, is_called FROM prc_settings_id_seq');
+    $relfilenodeCache = $connection->scalar("SELECT relfilenode FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relname = 'cache'");
+
+    $connection->table('cache')->insert(['key' => 'delete-fast-path', 'value' => 'v', 'expiration' => 1]);
+    $connection->select("SELECT nextval('prc_settings_id_seq')");
+
+    expect(TestDatabaseBaseline::restore($connection))->toBeTrue()
+        ->and($connection->table('cache')->count())->toBe(0)
+        ->and($connection->scalar("SELECT relfilenode FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relname = 'cache'"))->toBe($relfilenodeCache)
+        ->and((array) $connection->selectOne('SELECT last_value, is_called FROM prc_settings_id_seq'))
+        ->toBe(['last_value' => $initialSeq->last_value, 'is_called' => $initialSeq->is_called]);
+
+    DB::beginTransaction();
+});
+
+test('event trigger watcher замечает DDL дочернего процесса и не срабатывает на ANALYZE и TRUNCATE', function () {
+    commitOutsideTestTransaction();
+    $connection = DB::connection();
+    expect(TestDatabaseBaseline::restore($connection))->toBeTrue();
+
+    $triggers = (int) $connection->scalar(
+        "SELECT count(*) FROM pg_event_trigger WHERE evtname IN ('_agelto_baseline_ddl_end', '_agelto_baseline_sql_drop') AND evtenabled = 'O'"
+    );
+    expect($triggers)->toBe(2);
+
+    $epochBefore = (int) $connection->scalar('SELECT last_value FROM _agelto_baseline.ddl_epoch');
+    $connection->statement('ANALYZE cache');
+    $connection->table('cache')->insert(['key' => 'ddl-watcher-truncate', 'value' => 'v', 'expiration' => 1]);
+    $connection->statement('TRUNCATE cache');
+    expect((int) $connection->scalar('SELECT last_value FROM _agelto_baseline.ddl_epoch'))->toBe($epochBefore)
+        ->and(TestDatabaseBaseline::isPristine($connection))->toBeTrue();
+
+    try {
+        ConcurrentTransactions::execute(<<<'WORKER'
+            \Illuminate\Support\Facades\DB::statement('CREATE TABLE baseline_child_ddl_probe (id bigint PRIMARY KEY)');
+
+            return ['ok' => true];
+            WORKER);
+
+        expect((int) $connection->scalar('SELECT last_value FROM _agelto_baseline.ddl_epoch'))->toBeGreaterThan($epochBefore)
+            ->and(TestDatabaseBaseline::isPristine($connection))->toBeFalse()
+            ->and(TestDatabaseBaseline::restore($connection))->toBeFalse();
+    } finally {
+        $connection->statement('DROP TABLE IF EXISTS baseline_child_ddl_probe');
+    }
+});

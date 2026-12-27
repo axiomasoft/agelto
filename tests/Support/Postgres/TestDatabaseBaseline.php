@@ -32,7 +32,12 @@ final class TestDatabaseBaseline
      * @param  array<string, array{value: int, called: bool}>  $sequences
      * @param  array<string, string>  $digests  content digest per seeded table
      * @param  array<string, list<string>>  $fkChildren  parent table => direct FK child tables
+     * @param  array<string, true>  $deleteTriggered  tables with non-internal DELETE triggers
      */
+    private int $deleteRestores = 0;
+
+    private ?int $ddlEpoch;
+
     private function __construct(
         private readonly string $fingerprint,
         private readonly array $tables,
@@ -40,7 +45,11 @@ final class TestDatabaseBaseline
         private readonly array $sequences,
         private readonly array $digests,
         private readonly array $fkChildren,
-    ) {}
+        private readonly array $deleteTriggered,
+        ?int $ddlEpoch = null,
+    ) {
+        $this->ddlEpoch = $ddlEpoch;
+    }
 
     public static function capture(Connection $connection): void
     {
@@ -60,6 +69,11 @@ final class TestDatabaseBaseline
             return;
         }
 
+        $deleteTriggered = array_fill_keys(self::column($connection->select(
+            'SELECT DISTINCT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+            WHERE c.relnamespace = current_schema()::regnamespace AND NOT t.tgisinternal AND (t.tgtype & 8) <> 0'
+        )), true);
+
         $seeded = [];
         foreach (self::parentsFirst($connection, $nonEmpty) as $table) {
             $rows = $pdo->copyToArray(self::quote($table));
@@ -69,8 +83,9 @@ final class TestDatabaseBaseline
             $seeded[$table] = array_values($rows);
         }
 
+        $ddlEpoch = self::ensureDdlWatcher($connection);
         self::$baselines[self::key($connection)] = new self(self::fingerprint($connection), $tables, $seeded, self::sequences($connection),
-            self::digests($connection, array_keys($seeded)), self::fkChildren($connection));
+            self::digests($connection, array_keys($seeded)), self::fkChildren($connection), $deleteTriggered, $ddlEpoch);
     }
 
     /**
@@ -94,8 +109,7 @@ final class TestDatabaseBaseline
         if ($baseline === null) {
             return false;
         }
-        $fingerprint = self::fingerprint($connection);
-        if ($fingerprint !== $baseline->fingerprint) {
+        if (! self::matchesSchema($connection, $baseline, $fingerprint)) {
             return false;
         }
 
@@ -124,8 +138,14 @@ final class TestDatabaseBaseline
         if ($connection->transactionLevel() !== 0) {
             throw new LogicException('Test database baseline is restored only outside transactions.');
         }
-        $fingerprint = $verifiedFingerprint ?? self::fingerprint($connection);
-        if ($fingerprint !== $baseline->fingerprint) {
+        if ($verifiedFingerprint !== null) {
+            $fingerprint = $verifiedFingerprint;
+            if ($fingerprint !== $baseline->fingerprint) {
+                unset(self::$baselines[self::key($connection)]);
+
+                return false;
+            }
+        } elseif (! self::matchesSchema($connection, $baseline, $fingerprint)) {
             unset(self::$baselines[self::key($connection)]);
 
             return false;
@@ -143,10 +163,18 @@ final class TestDatabaseBaseline
 
         $connection->transaction(function () use ($connection, $pdo, $baseline, $dirty, $restoreSeeded): void {
             if ($dirty !== []) {
-                // Keep TRUNCATE (~130 ms for ~30 tables): DELETE leaves dead tuples that slow every later EXISTS probe and
-                // the heap-page filter in nonEmpty().
                 $started = hrtime(true);
-                $connection->statement('TRUNCATE '.implode(', ', array_map(self::quote(...), $dirty)).' CASCADE');
+                $deleteOrder = ! $restoreSeeded ? $baseline->deleteOrderFor($dirty) : null;
+                if ($deleteOrder !== null) {
+                    foreach ($deleteOrder as $table) {
+                        $connection->statement('DELETE FROM '.self::quote($table));
+                    }
+                    $baseline->deleteRestores++;
+                } else {
+                    // Periodic TRUNCATE (and cyclic/triggered/seeded paths) prevents dead tuples from slowing EXISTS probes.
+                    $connection->statement('TRUNCATE '.implode(', ', array_map(self::quote(...), $dirty)).' CASCADE');
+                    $baseline->deleteRestores = 0;
+                }
                 ReleaseTimings::record('truncate', $started);
             }
             if ($restoreSeeded) {
@@ -158,20 +186,96 @@ final class TestDatabaseBaseline
                 }
                 ReleaseTimings::record('copy', $started);
             }
-            // One round trip for all sequence positions, including uncalled sequences.
+            // One round trip to diff and reset only dirty sequence positions, including uncalled sequences.
             if ($baseline->sequences !== []) {
+                $current = self::sequencesFor($connection, array_keys($baseline->sequences));
                 $values = [];
                 $bindings = [];
                 foreach ($baseline->sequences as $sequence => $position) {
+                    if (($current[$sequence] ?? null) === $position) {
+                        continue;
+                    }
                     $values[] = '(?::regclass, ?::bigint, ?::boolean)';
                     array_push($bindings, self::quote($sequence), $position['value'], $position['called']);
                 }
-                $connection->select('SELECT setval(seq, position_value, called) FROM (VALUES '
-                    .implode(', ', $values).') AS positions(seq, position_value, called)', $bindings);
+                if ($values !== []) {
+                    $connection->select('SELECT setval(seq, position_value, called) FROM (VALUES '
+                        .implode(', ', $values).') AS positions(seq, position_value, called)', $bindings);
+                }
             }
         });
 
         return true;
+    }
+
+    /**
+     * Returns dirty tables ordered children-before-parents when DELETE is trigger-safe and acyclic,
+     * or null to fall back to TRUNCATE ... CASCADE.
+     *
+     * @param  list<string>  $dirtyTables
+     * @return list<string>|null
+     */
+    private function deleteOrderFor(array $dirtyTables): ?array
+    {
+        if ($this->deleteRestores >= 16 || $dirtyTables === []) {
+            return null;
+        }
+        $dirtySet = array_fill_keys($dirtyTables, true);
+        $visited = [];
+        $queue = $dirtyTables;
+        while ($queue !== []) {
+            $table = array_pop($queue);
+            if (isset($visited[$table])) {
+                continue;
+            }
+            if (isset($this->deleteTriggered[$table])) {
+                return null;
+            }
+            $visited[$table] = true;
+            foreach ($this->fkChildren[$table] ?? [] as $child) {
+                if (! isset($visited[$child])) {
+                    $queue[] = $child;
+                }
+            }
+        }
+
+        // Build children-before-parents topological order restricted to $dirtySet.
+        $children = array_fill_keys($dirtyTables, []);
+        foreach ($dirtyTables as $parent) {
+            foreach ($this->fkChildren[$parent] ?? [] as $child) {
+                if (isset($dirtySet[$child])) {
+                    $children[$parent][] = $child;
+                }
+            }
+        }
+
+        $ordered = [];
+        $placed = [];
+        while ($children !== []) {
+            $ready = [];
+            foreach ($children as $parent => $childList) {
+                $pending = false;
+                foreach ($childList as $child) {
+                    if (! isset($placed[$child])) {
+                        $pending = true;
+                        break;
+                    }
+                }
+                if (! $pending) {
+                    $ready[] = $parent;
+                }
+            }
+            if ($ready === []) {
+                return null;
+            }
+            foreach ($ready as $table) {
+                $ordered[] = $table;
+                $placed[$table] = true;
+                unset($children[$table]);
+            }
+        }
+
+        return $ordered;
     }
 
     /** @param list<string> $dirtyTables */
@@ -227,9 +331,9 @@ final class TestDatabaseBaseline
             return [];
         }
 
-        // Use the same row ordering and digest as the per-table queries, in one snapshot.
+        // Order-independent 128-bit digest per seeded table in one snapshot (no sort/string_agg allocation).
         $queries = array_map(
-            static fn (string $table): string => 'SELECT ?::text AS relname, md5(coalesce(string_agg(t::text, \'\' ORDER BY t::text), \'\')) AS digest FROM '.self::quote($table).' t',
+            static fn (string $table): string => 'SELECT ?::text AS relname, concat_ws(\':\', count(*), coalesce(bit_xor(hashtextextended(t::text, 0)), 0), coalesce(sum(hashtextextended(t::text, 1)::numeric), 0)) AS digest FROM '.self::quote($table).' t',
             $tables,
         );
         $digests = [];
@@ -332,6 +436,16 @@ final class TestDatabaseBaseline
         $names = self::column($connection->select(
             "SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'S' ORDER BY relname"
         ));
+
+        return self::sequencesFor($connection, $names);
+    }
+
+    /**
+     * @param  list<string>  $names
+     * @return array<string, array{value: int, called: bool}>
+     */
+    private static function sequencesFor(Connection $connection, array $names): array
+    {
         if ($names === []) {
             return [];
         }
@@ -346,6 +460,77 @@ final class TestDatabaseBaseline
         }
 
         return $positions;
+    }
+
+    /**
+     * Installs an isolated event-trigger watcher outside `public` so schema checks stay O(1)
+     * across unchanged tests while still noticing DDL from child processes or autocommit calls.
+     * Falls back to full catalog fingerprinting when the database role cannot create event triggers.
+     */
+    private static function ensureDdlWatcher(Connection $connection): ?int
+    {
+        if ($connection->transactionLevel() !== 0) {
+            return null;
+        }
+
+        try {
+            $count = (int) $connection->scalar(
+                "SELECT count(*) FROM pg_event_trigger WHERE evtname IN ('_agelto_baseline_ddl_end', '_agelto_baseline_sql_drop') AND evtenabled = 'O'"
+            );
+            if ($count < 2) {
+                $connection->unprepared(<<<'SQL'
+                    CREATE SCHEMA IF NOT EXISTS _agelto_baseline;
+                    CREATE SEQUENCE IF NOT EXISTS _agelto_baseline.ddl_epoch;
+                    CREATE OR REPLACE FUNCTION _agelto_baseline.bump_ddl_epoch() RETURNS event_trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        PERFORM nextval('_agelto_baseline.ddl_epoch');
+                    END;
+                    $$;
+                    DROP EVENT TRIGGER IF EXISTS _agelto_baseline_ddl_end;
+                    CREATE EVENT TRIGGER _agelto_baseline_ddl_end ON ddl_command_end EXECUTE FUNCTION _agelto_baseline.bump_ddl_epoch();
+                    DROP EVENT TRIGGER IF EXISTS _agelto_baseline_sql_drop;
+                    CREATE EVENT TRIGGER _agelto_baseline_sql_drop ON sql_drop EXECUTE FUNCTION _agelto_baseline.bump_ddl_epoch();
+                    SQL);
+            }
+
+            return (int) $connection->scalar("SELECT nextval('_agelto_baseline.ddl_epoch')");
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private static function matchesSchema(Connection $connection, self $baseline, ?string &$fingerprint): bool
+    {
+        if ($baseline->ddlEpoch !== null) {
+            try {
+                $probe = $connection->selectOne(
+                    "SELECT (SELECT last_value FROM _agelto_baseline.ddl_epoch) AS epoch,
+                        (SELECT count(*) FROM pg_event_trigger WHERE evtname IN ('_agelto_baseline_ddl_end', '_agelto_baseline_sql_drop') AND evtenabled = 'O') AS triggers"
+                );
+                if (is_object($probe) && (int) $probe->triggers === 2 && (int) $probe->epoch === $baseline->ddlEpoch) {
+                    $fingerprint = $baseline->fingerprint;
+
+                    return true;
+                }
+
+                $fingerprint = self::fingerprint($connection);
+                if ($fingerprint === $baseline->fingerprint) {
+                    if (is_object($probe) && (int) $probe->triggers === 2 && $connection->transactionLevel() === 0) {
+                        $baseline->ddlEpoch = (int) $probe->epoch;
+                    }
+
+                    return true;
+                }
+
+                return false;
+            } catch (\Throwable) {
+                // Fall through to full catalog fingerprint if the watcher schema or trigger disappeared.
+            }
+        }
+
+        $fingerprint = self::fingerprint($connection);
+
+        return $fingerprint === $baseline->fingerprint;
     }
 
     /**
@@ -365,35 +550,33 @@ final class TestDatabaseBaseline
                 (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(c::text, 0)), 0),
                         coalesce(sum(hashtextextended(c::text, 1)::numeric), 0))
                     FROM relations c),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', a.attrelid, a.attnum, a.xmin, a.ctid), 0)), 0),
-                        coalesce(sum(hashtextextended(concat_ws(':', a.attrelid, a.attnum, a.xmin, a.ctid), 1)::numeric), 0))
-                    FROM pg_attribute a JOIN relations c ON c.oid = a.attrelid
-                    WHERE a.attnum > 0 AND NOT a.attisdropped),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', d.oid, d.xmin, d.ctid), 0)), 0),
-                        coalesce(sum(hashtextextended(concat_ws(':', d.oid, d.xmin, d.ctid), 1)::numeric), 0))
-                    FROM pg_attrdef d JOIN relations c ON c.oid = d.adrelid),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', k.oid, k.xmin, k.ctid), 0)), 0),
-                        coalesce(sum(hashtextextended(concat_ws(':', k.oid, k.xmin, k.ctid), 1)::numeric), 0))
-                    FROM pg_constraint k WHERE connamespace = current_schema()::regnamespace),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', i.indexrelid, i.xmin, i.ctid), 0)), 0),
-                        coalesce(sum(hashtextextended(concat_ws(':', i.indexrelid, i.xmin, i.ctid), 1)::numeric), 0))
-                    FROM pg_index i JOIN relations c ON c.oid = i.indrelid),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', t.oid, t.xmin, t.ctid), 0)), 0),
-                        coalesce(sum(hashtextextended(concat_ws(':', t.oid, t.xmin, t.ctid), 1)::numeric), 0))
-                    FROM pg_trigger t JOIN relations c ON c.oid = t.tgrelid WHERE NOT t.tgisinternal),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', p.oid, p.xmin, p.ctid), 0)), 0),
-                        coalesce(sum(hashtextextended(concat_ws(':', p.oid, p.xmin, p.ctid), 1)::numeric), 0))
-                    FROM pg_proc p WHERE pronamespace = current_schema()::regnamespace),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', t.oid, t.xmin, t.ctid), 0)), 0),
-                        coalesce(sum(hashtextextended(concat_ws(':', t.oid, t.xmin, t.ctid), 1)::numeric), 0))
-                    FROM pg_type t WHERE typnamespace = current_schema()::regnamespace),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', e.oid, e.xmin, e.ctid), 0)), 0),
-                        coalesce(sum(hashtextextended(concat_ws(':', e.oid, e.xmin, e.ctid), 1)::numeric), 0))
-                    FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
-                    WHERE t.typnamespace = current_schema()::regnamespace),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', s.seqrelid, s.xmin, s.ctid), 0)), 0),
-                        coalesce(sum(hashtextextended(concat_ws(':', s.seqrelid, s.xmin, s.ctid), 1)::numeric), 0))
-                    FROM pg_sequence s JOIN relations c ON c.oid = s.seqrelid)
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended((a.attrelid::bigint << 16) + a.attnum, a.xmin::text::bigint)), 0),
+                        coalesce(sum(hashint8extended(a.xmin::text::bigint, (a.attrelid::bigint << 16) + a.attnum)::numeric), 0))
+                    FROM pg_attribute a WHERE a.attrelid >= 16384 AND a.attnum > 0 AND NOT a.attisdropped),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(d.oid::bigint, d.xmin::text::bigint)), 0),
+                        coalesce(sum(hashint8extended(d.xmin::text::bigint, d.oid::bigint)::numeric), 0))
+                    FROM pg_attrdef d WHERE d.adrelid >= 16384),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(k.oid::bigint, k.xmin::text::bigint)), 0),
+                        coalesce(sum(hashint8extended(k.xmin::text::bigint, k.oid::bigint)::numeric), 0))
+                    FROM pg_constraint k WHERE k.oid >= 16384),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(i.indexrelid::bigint, i.xmin::text::bigint)), 0),
+                        coalesce(sum(hashint8extended(i.xmin::text::bigint, i.indexrelid::bigint)::numeric), 0))
+                    FROM pg_index i WHERE i.indrelid >= 16384),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(t.oid::bigint, t.xmin::text::bigint)), 0),
+                        coalesce(sum(hashint8extended(t.xmin::text::bigint, t.oid::bigint)::numeric), 0))
+                    FROM pg_trigger t WHERE t.tgrelid >= 16384 AND NOT t.tgisinternal),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(p.oid::bigint, p.xmin::text::bigint)), 0),
+                        coalesce(sum(hashint8extended(p.xmin::text::bigint, p.oid::bigint)::numeric), 0))
+                    FROM pg_proc p WHERE p.oid >= 16384),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(t.oid::bigint, t.xmin::text::bigint)), 0),
+                        coalesce(sum(hashint8extended(t.xmin::text::bigint, t.oid::bigint)::numeric), 0))
+                    FROM pg_type t WHERE t.oid >= 16384),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(e.oid::bigint, e.xmin::text::bigint)), 0),
+                        coalesce(sum(hashint8extended(e.xmin::text::bigint, e.oid::bigint)::numeric), 0))
+                    FROM pg_enum e WHERE e.oid >= 16384),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(s.seqrelid::bigint, s.xmin::text::bigint)), 0),
+                        coalesce(sum(hashint8extended(s.xmin::text::bigint, s.seqrelid::bigint)::numeric), 0))
+                    FROM pg_sequence s WHERE s.seqrelid >= 16384)
             ))
             SQL);
         ReleaseTimings::record('fingerprint', $started);

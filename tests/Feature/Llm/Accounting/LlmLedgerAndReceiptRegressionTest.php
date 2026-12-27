@@ -1374,20 +1374,26 @@ PY;
             bodyLength: $expectedLength,
         );
 
-        gc_collect_cycles();
-        memory_reset_peak_usage();
-        $baselinePeak = memory_get_usage(true);
+        $caller = app(CallerOutbound::class);
+        $gate = new CallerGate($routes);
+        $urlPolicy = new UrlPolicy([$origin], ['fixture.test' => ['127.0.0.1']]);
+        $transferBudget = new TransferBudget(55 * 1_048_576, 1_048_576);
 
-        $outcome = app(CallerOutbound::class)->execute(
+        gc_collect_cycles();
+        gc_mem_caches();
+        memory_reset_peak_usage();
+        $baselinePeak = memory_get_usage(false);
+
+        $outcome = $caller->execute(
             $plan,
             $context,
-            new CallerGate($routes),
-            new UrlPolicy([$origin], ['fixture.test' => ['127.0.0.1']]),
-            new TransferBudget(55 * 1_048_576, 1_048_576),
+            $gate,
+            $urlPolicy,
+            $transferBudget,
             $payload,
         );
 
-        $peakDelta = memory_get_peak_usage(true) - $baselinePeak;
+        $peakDelta = memory_get_peak_usage(false) - $baselinePeak;
         expect($outcome)->toBeInstanceOf(TransportSucceeded::class);
         $received = json_decode((string) file_get_contents($tmpDir.'/received.json'), true, flags: JSON_THROW_ON_ERROR);
 

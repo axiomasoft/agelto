@@ -11,7 +11,7 @@ use Tests\Support\ProcessCore\AcceptanceScenario;
 pest()->group('delivery-and-daemon-lifecycle', 'provider-and-worker-recovery', 'faults');
 
 test('настоящий RelayDaemon SIGKILL между commit publish и mark не теряет ту же работу', function (string $boundary): void {
-    $scenario = new AcceptanceScenario;
+    $scenario = new AcceptanceScenario(workers: 2);
     $relay = null;
     try {
         [$id] = $scenario->documents(1);

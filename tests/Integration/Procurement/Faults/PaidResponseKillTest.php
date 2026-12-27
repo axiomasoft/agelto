@@ -31,8 +31,8 @@ test('SIGKILL настоящего extraction runner различает authoriz
     mkdir($root, 0700, true);
     try {
         PermitFixtures::clean();
-        AcceptanceRuntime::shortPolicy();
         $fixture = new StructuredChainFixtures($server);
+        AcceptanceRuntime::shortPolicy();
         $work = $fixture->work;
         app(WorkFinalizer::class)->finish($fixture->lease, new StagePartial(new ExtractionProgress, new MissingParts(['start_real_runner'])));
         app(WorkFeeder::class)->tick('analysis');

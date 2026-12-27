@@ -174,6 +174,16 @@ while not stopping:
             .status(),
         StatusCode::OK
     );
+    wait_until(Duration::from_secs(5), || {
+        let term_log = term_log.clone();
+        async move {
+            fs::read_to_string(&term_log)
+                .unwrap_or_default()
+                .lines()
+                .any(|l| l.trim() == blue_pid.to_string())
+        }
+    })
+    .await;
     let terminated = fs::read_to_string(&term_log).unwrap_or_default();
     assert!(
         terminated.lines().any(|l| l.trim() == blue_pid.to_string()),

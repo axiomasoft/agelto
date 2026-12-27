@@ -42,7 +42,7 @@ final class AcceptanceScenario
 
     private FeederDaemon $feeder;
 
-    public function __construct(public readonly int $width = 10)
+    public function __construct(public readonly int $width = 10, public readonly int $workers = 10)
     {
         PermitFixtures::clean();
         ExecutionFixtures::truncateLedger();
@@ -60,7 +60,7 @@ final class AcceptanceScenario
         file_put_contents($this->root.'/acceptance.json', json_encode([
             'root' => $this->root, 'url' => $this->wire->url('/ok')->reveal(),
             'target' => $permits->target->value, 'route' => $permits->routeId->value,
-            'width' => $width, 'slices' => 3,
+            'width' => $width, 'slices' => 3, 'workers' => $workers,
         ], JSON_THROW_ON_ERROR));
         $limits = ['max_outstanding' => $width, 'max_running' => 10,
             'low_watermark' => intdiv($width, 2), 'refill_max' => intdiv($width, 2)];

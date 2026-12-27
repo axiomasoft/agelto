@@ -32,6 +32,8 @@ use Filament\PanelProvider;
 use Filament\Schemas\Schema;
 use Filament\Support\Colors\Color;
 use Filament\Tables\Table;
+use Filament\Widgets\Widget;
+use Filament\Widgets\WidgetConfiguration;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
@@ -42,11 +44,17 @@ use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
+use Livewire\Component;
 use Livewire\Livewire;
 use Proxyma\Filament\ProxymaPlugin;
 
 class AdminPanelProvider extends PanelProvider
 {
+    /**
+     * @var array{resources: list<class-string>, pages: list<class-string>, widgets: list<class-string<Widget>|WidgetConfiguration>, livewire: list<class-string<Component>>}|null
+     */
+    private static ?array $testingDiscoveredComponents = null;
+
     public function boot(): void
     {
         Gate::before(PackagePanelAccess::model(...));
@@ -56,7 +64,7 @@ class AdminPanelProvider extends PanelProvider
 
     public function panel(Panel $panel): Panel
     {
-        return $panel
+        $panel
             ->default()
             ->id('admin')
             ->path('admin')
@@ -86,15 +94,27 @@ class AdminPanelProvider extends PanelProvider
                     ->promptNavigationGroup(AdminNavigationGroup::AiPrompts)
                     ->routingNavigationGroup(AdminNavigationGroup::AiRouting)
                     ->actionExtension(app(GoldenEvalGateFilamentExtension::class)),
-            ])
+            ]);
+        if (app()->runningUnitTests()) {
+            $cached = self::testingDiscoveredComponents();
+            $panel
+                ->resources($cached['resources'])
+                ->pages([...$cached['pages'], Dashboard::class])
+                ->widgets($cached['widgets'])
+                ->livewireComponents($cached['livewire']);
+        } else {
             // Ресурсы раскладываются по доменным подпапкам (зеркало app/Models/**);
             // discoverResources рекурсивен — подхватывает вложенные namespace.
-            ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
-            ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
-            ->pages([
-                Dashboard::class,
-            ])
-            ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
+            $panel
+                ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
+                ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
+                ->pages([
+                    Dashboard::class,
+                ])
+                ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets');
+        }
+
+        return $panel
             ->bootUsing(static function (): void {
                 app()->setLocale('ru');
                 Carbon::setLocale('ru');
@@ -167,5 +187,41 @@ class AdminPanelProvider extends PanelProvider
             ->authMiddleware([
                 Authenticate::class,
             ]);
+    }
+
+    /**
+     * @return array{resources: list<class-string>, pages: list<class-string>, widgets: list<class-string<Widget>|WidgetConfiguration>, livewire: list<class-string<Component>>}
+     */
+    private static function testingDiscoveredComponents(): array
+    {
+        if (self::$testingDiscoveredComponents !== null) {
+            return self::$testingDiscoveredComponents;
+        }
+
+        $scratch = Panel::make()->id('admin-discovery')
+            ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
+            ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
+            ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets');
+
+        $rawLivewire = (new \ReflectionProperty($scratch, 'livewireComponents'))->getValue($scratch);
+        $livewire = [];
+        if (is_array($rawLivewire)) {
+            foreach ($rawLivewire as $component) {
+                if (is_string($component) && is_subclass_of($component, Component::class)) {
+                    $livewire[] = $component;
+                }
+            }
+        }
+
+        $resources = array_values($scratch->getResources());
+        $pages = array_values($scratch->getPages());
+        $widgets = array_values($scratch->getWidgets());
+
+        return self::$testingDiscoveredComponents = [
+            'resources' => $resources,
+            'pages' => $pages,
+            'widgets' => $widgets,
+            'livewire' => $livewire,
+        ];
     }
 }

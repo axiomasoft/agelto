@@ -16,7 +16,7 @@ final class HorizonCrashScenarios
 {
     public static function sigkill(string $boundary): void
     {
-        $scenario = new AcceptanceScenario;
+        $scenario = new AcceptanceScenario(workers: 2);
         try {
             [$id] = $scenario->documents(1);
             touch($scenario->root.'/arm-'.$boundary);
@@ -78,7 +78,7 @@ final class HorizonCrashScenarios
 
     public static function sigterm(): void
     {
-        $scenario = new AcceptanceScenario;
+        $scenario = new AcceptanceScenario(workers: 2);
         try {
             [$id] = $scenario->documents(1);
             touch($scenario->root.'/arm-after-bytes');
