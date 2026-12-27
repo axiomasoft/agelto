@@ -38,16 +38,21 @@ final class TestDatabaseBaseline
 
     private ?int $ddlEpoch;
 
+    /** @var array<string, string> */
+    private array $digests;
+
     private function __construct(
         private readonly string $fingerprint,
         private readonly array $tables,
         private readonly array $seeded,
         private readonly array $sequences,
-        private readonly array $digests,
+        array $digests,
         private readonly array $fkChildren,
         private readonly array $deleteTriggered,
         ?int $ddlEpoch = null,
+        private readonly bool $canUseReplicaRole = false,
     ) {
+        $this->digests = $digests;
         $this->ddlEpoch = $ddlEpoch;
     }
 
@@ -84,8 +89,9 @@ final class TestDatabaseBaseline
         }
 
         $ddlEpoch = self::ensureDdlWatcher($connection);
+        $canUseReplicaRole = (bool) $connection->scalar('SELECT rolsuper FROM pg_roles WHERE rolname = current_user');
         self::$baselines[self::key($connection)] = new self(self::fingerprint($connection), $tables, $seeded, self::sequences($connection),
-            self::digests($connection, array_keys($seeded)), self::fkChildren($connection), $deleteTriggered, $ddlEpoch);
+            self::digests($connection, array_keys($seeded)), self::fkChildren($connection), $deleteTriggered, $ddlEpoch, $canUseReplicaRole);
     }
 
     /**
@@ -164,8 +170,15 @@ final class TestDatabaseBaseline
         $connection->transaction(function () use ($connection, $pdo, $baseline, $dirty, $restoreSeeded): void {
             if ($dirty !== []) {
                 $started = hrtime(true);
-                $deleteOrder = ! $restoreSeeded ? $baseline->deleteOrderFor($dirty) : null;
-                if ($deleteOrder !== null) {
+                if (! $restoreSeeded && $baseline->canUseReplicaRole && $baseline->deleteRestores < 16) {
+                    // SET LOCAL reverts automatically on commit/rollback; bypasses DELETE triggers and cyclic FKs for empty non-seeded restore.
+                    $connection->statement("SET LOCAL session_replication_role = 'replica'");
+                    $connection->unprepared(implode('; ', array_map(
+                        static fn (string $table): string => 'DELETE FROM '.self::quote($table),
+                        $dirty,
+                    )));
+                    $baseline->deleteRestores++;
+                } elseif (! $restoreSeeded && ($deleteOrder = $baseline->deleteOrderFor($dirty)) !== null) {
                     foreach ($deleteOrder as $table) {
                         $connection->statement('DELETE FROM '.self::quote($table));
                     }
@@ -184,6 +197,7 @@ final class TestDatabaseBaseline
                         throw new LogicException("Test database baseline could not restore {$table}.");
                     }
                 }
+                $baseline->digests = self::digests($connection, array_keys($baseline->seeded));
                 ReleaseTimings::record('copy', $started);
             }
             // One round trip to diff and reset only dirty sequence positions, including uncalled sequences.
@@ -331,9 +345,9 @@ final class TestDatabaseBaseline
             return [];
         }
 
-        // Order-independent 128-bit digest per seeded table in one snapshot (no sort/string_agg allocation).
+        // Order-independent zero-detoast MVCC digest (xmin, ctid) per seeded table in one snapshot.
         $queries = array_map(
-            static fn (string $table): string => 'SELECT ?::text AS relname, concat_ws(\':\', count(*), coalesce(bit_xor(hashtextextended(t::text, 0)), 0), coalesce(sum(hashtextextended(t::text, 1)::numeric), 0)) AS digest FROM '.self::quote($table).' t',
+            static fn (string $table): string => 'SELECT ?::text AS relname, concat_ws(\':\', count(*), coalesce(bit_xor(hashint8extended(t.xmin::text::bigint, hashtext(t.ctid::text))), 0), coalesce(sum(hashint8extended(hashtext(t.ctid::text)::bigint, t.xmin::text::bigint)::numeric), 0)) AS digest FROM '.self::quote($table).' t',
             $tables,
         );
         $digests = [];

@@ -312,3 +312,30 @@ test('RefreshTestDatabase активирует event trigger watcher и не в�
     expect(TestDatabaseBaseline::isPristine($connection))->toBeTrue()
         ->and($catalogQueries)->toBe(0);
 });
+
+test('replica DELETE восстанавливает без смены session_replication_role и COPY обновляет MVCC digests', function () {
+    commitOutsideTestTransaction();
+    $connection = DB::connection();
+    expect(TestDatabaseBaseline::restore($connection))->toBeTrue()
+        ->and($connection->scalar('SHOW session_replication_role'))->toBe('origin');
+
+    $settings = $connection->table('prc_settings')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all();
+    $relfilenodeCache = $connection->scalar("SELECT relfilenode FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relname = 'cache'");
+
+    $connection->table('cache')->insert(['key' => 'replica-delete-probe', 'value' => 'v', 'expiration' => 1]);
+    expect(TestDatabaseBaseline::restore($connection))->toBeTrue()
+        ->and($connection->scalar('SHOW session_replication_role'))->toBe('origin')
+        ->and($connection->table('cache')->count())->toBe(0)
+        ->and($connection->scalar("SELECT relfilenode FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relname = 'cache'"))->toBe($relfilenodeCache)
+        ->and(TestDatabaseBaseline::isPristine($connection))->toBeTrue();
+
+    // Mutate a seeded row so COPY runs and refreshes MVCC (xmin, ctid) digests for the next isPristine().
+    $connection->table('prc_settings')->where('id', $settings[0]['id'])->update(['payload' => '"mvcc-digest-probe"']);
+    expect(TestDatabaseBaseline::isPristine($connection))->toBeFalse()
+        ->and(TestDatabaseBaseline::restore($connection))->toBeTrue()
+        ->and($connection->scalar('SHOW session_replication_role'))->toBe('origin')
+        ->and($connection->table('prc_settings')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all())->toBe($settings)
+        ->and(TestDatabaseBaseline::isPristine($connection))->toBeTrue();
+
+    DB::beginTransaction();
+});
