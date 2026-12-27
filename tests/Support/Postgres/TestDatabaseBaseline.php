@@ -467,17 +467,27 @@ final class TestDatabaseBaseline
      * across unchanged tests while still noticing DDL from child processes or autocommit calls.
      * Falls back to full catalog fingerprinting when the database role cannot create event triggers.
      */
+    public static function prepareWatcher(Connection $connection): void
+    {
+        if ($connection->transactionLevel() === 0) {
+            self::ensureDdlWatcher($connection);
+        }
+    }
+
     private static function ensureDdlWatcher(Connection $connection): ?int
     {
-        if ($connection->transactionLevel() !== 0) {
-            return null;
-        }
-
         try {
             $count = (int) $connection->scalar(
-                "SELECT count(*) FROM pg_event_trigger WHERE evtname IN ('_agelto_baseline_ddl_end', '_agelto_baseline_sql_drop') AND evtenabled = 'O'"
+                "SELECT count(*) FROM pg_event_trigger
+                WHERE evtname IN ('_agelto_baseline_ddl_end', '_agelto_baseline_sql_drop')
+                    AND evtenabled = 'O'
+                    AND to_regclass('_agelto_baseline.ddl_epoch') IS NOT NULL"
             );
             if ($count < 2) {
+                if ($connection->transactionLevel() !== 0) {
+                    return null;
+                }
+
                 $connection->unprepared(<<<'SQL'
                     CREATE SCHEMA IF NOT EXISTS _agelto_baseline;
                     CREATE SEQUENCE IF NOT EXISTS _agelto_baseline.ddl_epoch;
@@ -529,8 +539,15 @@ final class TestDatabaseBaseline
         }
 
         $fingerprint = self::fingerprint($connection);
+        if ($fingerprint === $baseline->fingerprint) {
+            if ($connection->transactionLevel() === 0) {
+                $baseline->ddlEpoch = self::ensureDdlWatcher($connection);
+            }
 
-        return $fingerprint === $baseline->fingerprint;
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -550,33 +567,35 @@ final class TestDatabaseBaseline
                 (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(c::text, 0)), 0),
                         coalesce(sum(hashtextextended(c::text, 1)::numeric), 0))
                     FROM relations c),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended((a.attrelid::bigint << 16) + a.attnum, a.xmin::text::bigint)), 0),
-                        coalesce(sum(hashint8extended(a.xmin::text::bigint, (a.attrelid::bigint << 16) + a.attnum)::numeric), 0))
-                    FROM pg_attribute a WHERE a.attrelid >= 16384 AND a.attnum > 0 AND NOT a.attisdropped),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(d.oid::bigint, d.xmin::text::bigint)), 0),
-                        coalesce(sum(hashint8extended(d.xmin::text::bigint, d.oid::bigint)::numeric), 0))
-                    FROM pg_attrdef d WHERE d.adrelid >= 16384),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(k.oid::bigint, k.xmin::text::bigint)), 0),
-                        coalesce(sum(hashint8extended(k.xmin::text::bigint, k.oid::bigint)::numeric), 0))
-                    FROM pg_constraint k WHERE k.oid >= 16384),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(i.indexrelid::bigint, i.xmin::text::bigint)), 0),
-                        coalesce(sum(hashint8extended(i.xmin::text::bigint, i.indexrelid::bigint)::numeric), 0))
-                    FROM pg_index i WHERE i.indrelid >= 16384),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(t.oid::bigint, t.xmin::text::bigint)), 0),
-                        coalesce(sum(hashint8extended(t.xmin::text::bigint, t.oid::bigint)::numeric), 0))
-                    FROM pg_trigger t WHERE t.tgrelid >= 16384 AND NOT t.tgisinternal),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(p.oid::bigint, p.xmin::text::bigint)), 0),
-                        coalesce(sum(hashint8extended(p.xmin::text::bigint, p.oid::bigint)::numeric), 0))
-                    FROM pg_proc p WHERE p.oid >= 16384),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(t.oid::bigint, t.xmin::text::bigint)), 0),
-                        coalesce(sum(hashint8extended(t.xmin::text::bigint, t.oid::bigint)::numeric), 0))
-                    FROM pg_type t WHERE t.oid >= 16384),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(e.oid::bigint, e.xmin::text::bigint)), 0),
-                        coalesce(sum(hashint8extended(e.xmin::text::bigint, e.oid::bigint)::numeric), 0))
-                    FROM pg_enum e WHERE e.oid >= 16384),
-                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashint8extended(s.seqrelid::bigint, s.xmin::text::bigint)), 0),
-                        coalesce(sum(hashint8extended(s.xmin::text::bigint, s.seqrelid::bigint)::numeric), 0))
-                    FROM pg_sequence s WHERE s.seqrelid >= 16384)
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', a.attrelid, a.attnum, a.xmin, a.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', a.attrelid, a.attnum, a.xmin, a.ctid), 1)::numeric), 0))
+                    FROM pg_attribute a JOIN relations c ON c.oid = a.attrelid
+                    WHERE a.attnum > 0 AND NOT a.attisdropped),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', d.oid, d.xmin, d.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', d.oid, d.xmin, d.ctid), 1)::numeric), 0))
+                    FROM pg_attrdef d JOIN relations c ON c.oid = d.adrelid),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', k.oid, k.xmin, k.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', k.oid, k.xmin, k.ctid), 1)::numeric), 0))
+                    FROM pg_constraint k WHERE connamespace = current_schema()::regnamespace),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', i.indexrelid, i.xmin, i.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', i.indexrelid, i.xmin, i.ctid), 1)::numeric), 0))
+                    FROM pg_index i JOIN relations c ON c.oid = i.indrelid),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', t.oid, t.xmin, t.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', t.oid, t.xmin, t.ctid), 1)::numeric), 0))
+                    FROM pg_trigger t JOIN relations c ON c.oid = t.tgrelid WHERE NOT t.tgisinternal),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', p.oid, p.xmin, p.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', p.oid, p.xmin, p.ctid), 1)::numeric), 0))
+                    FROM pg_proc p WHERE pronamespace = current_schema()::regnamespace),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', t.oid, t.xmin, t.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', t.oid, t.xmin, t.ctid), 1)::numeric), 0))
+                    FROM pg_type t WHERE typnamespace = current_schema()::regnamespace),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', e.oid, e.xmin, e.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', e.oid, e.xmin, e.ctid), 1)::numeric), 0))
+                    FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+                    WHERE t.typnamespace = current_schema()::regnamespace),
+                (SELECT concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(concat_ws(':', s.seqrelid, s.xmin, s.ctid), 0)), 0),
+                        coalesce(sum(hashtextextended(concat_ws(':', s.seqrelid, s.xmin, s.ctid), 1)::numeric), 0))
+                    FROM pg_sequence s JOIN relations c ON c.oid = s.seqrelid)
             ))
             SQL);
         ReleaseTimings::record('fingerprint', $started);

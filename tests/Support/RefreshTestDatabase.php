@@ -36,6 +36,11 @@ trait RefreshTestDatabase
         }
 
         $migrating = ! RefreshDatabaseState::$migrated;
+        if ($migrating) {
+            foreach ($this->baselineConnections() as $connection) {
+                TestDatabaseBaseline::prepareWatcher($connection);
+            }
+        }
         $begin = hrtime(true);
         $this->migrateAndBeginTransaction();
         ReleaseTimings::record($migrating ? 'migration_begin' : 'begin', $begin);
