@@ -52,10 +52,13 @@ use Illuminate\Support\Facades\DB;
 /** Actual immutable document/representation rows. No legacy AnalysisRun or paid provider. */
 final class AiFixtures
 {
+    /** @var array<class-string, CanonicalSchema> */
+    private static array $schemas = [];
+
     /** @param class-string $type */
     public static function schema(string $type): CanonicalSchema
     {
-        return new CanonicalSchema((new JsonSchemaGenerator)->generate($type, canonical: true));
+        return self::$schemas[$type] ??= new CanonicalSchema((new JsonSchemaGenerator)->generate($type, canonical: true));
     }
 
     public static function storageDomains(): void

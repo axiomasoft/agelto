@@ -52,9 +52,11 @@ final readonly class AcceptanceRuntime implements StageHandler
             throw new \LogicException('Invalid isolated acceptance runtime.');
         }
         $spec = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        $workers = $spec['workers'] ?? 10;
         if (! is_array($spec) || ($spec['root'] ?? null) !== $root
             || ! in_array($spec['width'] ?? null, [10, 20], true)
-            || ! is_int($spec['slices'] ?? null) || $spec['slices'] < 2 || $spec['slices'] > 8) {
+            || ! is_int($spec['slices'] ?? null) || $spec['slices'] < 2 || $spec['slices'] > 8
+            || ! is_int($workers) || $workers < 2 || $workers > 10) {
             throw new \LogicException('Invalid acceptance profile.');
         }
         $lanes = config('process.lanes');
@@ -73,8 +75,8 @@ final readonly class AcceptanceRuntime implements StageHandler
         WorkerCommandString::$command = 'exec @php tests/Support/ProcessCore/artisan.php horizon:work';
         $supervisors = array_fill_keys(array_keys(config('horizon.defaults')), ['maxProcesses' => 0]);
         $supervisors['supervisor-process-ai'] = ['connection' => 'process_ai', 'queue' => ['process-ai'],
-            'balance' => 'simple', 'maxProcesses' => 10, 'minProcesses' => 10, 'tries' => 1,
-            'timeout' => 40, 'memory' => 256, 'sleep' => 1, 'maxTime' => 900];
+            'balance' => 'simple', 'maxProcesses' => $workers, 'minProcesses' => $workers, 'tries' => 1,
+            'timeout' => 25, 'memory' => 256, 'sleep' => 1, 'maxTime' => 900];
         config(['horizon.environments.testing' => $supervisors]);
         Queue::before(static function ($event) use ($spec): void {
             $payload = $event->job->payload();
@@ -210,14 +212,14 @@ final readonly class AcceptanceRuntime implements StageHandler
         if (getenv('PROCESS_CORE_TEST') !== '1' || ! app()->environment('testing')) {
             throw new \LogicException('Acceptance timing policy is isolated-test-only.');
         }
-        // Do not shorten the slice below 36 s to speed up lease-expiry waits: it is the floor, 15 s finalization
-        // reserve + 15 s request cleanup margin (ProxymaCallerFixtures) + 4 s profile timeout + slack. A shorter slice
-        // makes every attempt defer with slice_exhausted before sending. The lease must exceed the slice, so it stays too.
-        config(['process.execution' => ['heartbeat_seconds' => 2, 'finalization_reserve_seconds' => 15, 'lease_safety_seconds' => 2],
+        // Do not shorten the slice below 23 s: it is the floor, 2 s finalization reserve + 15 s Proxyma cleanup
+        // margin (ProxymaCallerFixtures) + 4 s profile timeout + 2 s slack. A shorter slice makes every attempt
+        // defer with slice_exhausted before sending. Keep slice < job_timeout < horizon_timeout < retry_after < lease.
+        config(['process.execution' => ['heartbeat_seconds' => 1, 'finalization_reserve_seconds' => 2, 'lease_safety_seconds' => 1],
             'process.daemons.relay.claim_seconds' => 3,
-            'process.stages.screening' => ['claim_visibility' => 42, 'slice' => 36, 'lease' => 44],
-            'process.stages.extraction' => ['claim_visibility' => 42, 'slice' => 36, 'lease' => 44],
-            'process.queues.screening.job_timeout' => 38, 'process.queues.extraction.job_timeout' => 38,
-            'horizon.defaults.supervisor-process-ai.timeout' => 40, 'queue.connections.process_ai.retry_after' => 42]);
+            'process.stages.screening' => ['claim_visibility' => 25, 'slice' => 23, 'lease' => 27],
+            'process.stages.extraction' => ['claim_visibility' => 25, 'slice' => 23, 'lease' => 27],
+            'process.queues.screening.job_timeout' => 24, 'process.queues.extraction.job_timeout' => 24,
+            'horizon.defaults.supervisor-process-ai.timeout' => 25, 'queue.connections.process_ai.retry_after' => 26]);
     }
 }

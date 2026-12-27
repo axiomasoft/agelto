@@ -6,6 +6,7 @@ namespace Tests\Support\Architecture;
 
 use PhpParser\Node;
 use PhpParser\NodeFinder;
+use PhpParser\Parser;
 use PhpParser\ParserFactory;
 
 /** Проверяет production source на отсутствие retired engine классов и обходного direct transport. */
@@ -30,11 +31,18 @@ final class ProxymaOwnershipRules
         'Psr\\Http\\Client\\ClientInterface',
     ];
 
+    private static ?Parser $parser = null;
+
+    private static function parser(): Parser
+    {
+        return self::$parser ??= (new ParserFactory)->createForNewestSupportedVersion();
+    }
+
     /** @return list<string> */
     public static function violations(string $path, string $source): array
     {
-        $nodes = (new ParserFactory)->createForNewestSupportedVersion()->parse($source) ?? [];
-        $finder = new NodeFinder;
+        $nodes = null;
+        $finder = null;
         $errors = [];
         $migration = str_starts_with($path, 'database/migrations/');
         $code = '';
@@ -44,10 +52,15 @@ final class ProxymaOwnershipRules
             }
             $code .= is_array($token) ? $token[1] : $token;
         }
-        $dependencies = PlatformSourceRules::inspect($source)['dependencies'];
-        foreach ($finder->findInstanceOf($nodes, Node\Stmt\GroupUse::class) as $group) {
-            foreach ($group->uses as $import) {
-                $dependencies[] = $group->prefix->toString().'\\'.$import->name->toString();
+        $inspection = PlatformSourceRules::inspect($source);
+        $dependencies = $inspection['dependencies'];
+        if ($inspection['group_use'] || preg_match('/\buse\s+[^;]*\{/', $code) === 1) {
+            $nodes = self::parser()->parse($source) ?? [];
+            $finder = new NodeFinder;
+            foreach ($finder->findInstanceOf($nodes, Node\Stmt\GroupUse::class) as $group) {
+                foreach ($group->uses as $import) {
+                    $dependencies[] = $group->prefix->toString().'\\'.$import->name->toString();
+                }
             }
         }
         foreach (self::RETIRED as $retired) {
@@ -63,7 +76,11 @@ final class ProxymaOwnershipRules
                 ? '/(?:Facades\\\\Http|\bPendingRequest\b|Illuminate\\\\Http\\\\Client\\\\Factory\b|GuzzleHttp\\\\Client\b|\b(?:dns_get_record|fsockopen)\s*\()/i'
                 : '/(?:Facades\\\\Http|\bPendingRequest\b|Illuminate\\\\Http\\\\Client\\\\Factory\b|GuzzleHttp\\\\Client\b|\b(?:dns_get_record|stream_socket_client|fsockopen)\s*\()/i';
             $hasCurlCalls = preg_match('/\bcurl_[a-z_]+\s*\(/i', $code) === 1;
-            $curlPermitted = $hasCurlCalls && self::isVerifiedSealedPhysicalTransport($path, $nodes, $dependencies, $code);
+            $curlPermitted = false;
+            if ($hasCurlCalls && $path === 'app/Services/Procurement/Proxyma/Transport/StreamingCurlPhysicalTransport.php') {
+                $nodes ??= self::parser()->parse($source) ?? [];
+                $curlPermitted = self::isVerifiedSealedPhysicalTransport($path, $nodes, $dependencies, $code);
+            }
 
             if (array_intersect($dependencies, self::DIRECT_HTTP_DEPENDENCIES) !== []
                 || preg_match($directNetworkPattern, $code)

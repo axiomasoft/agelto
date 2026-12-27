@@ -8,7 +8,7 @@ use Tests\Support\ProcessCore\AcceptanceScenario;
 pest()->group('claim-recovery-and-invariants', 'provider-and-worker-recovery', 'run-state-reduction', 'faults');
 
 test('реальная потеря PostgreSQL connection внутри finalization откатывает результат и journal до recovery того же work', function (): void {
-    $scenario = new AcceptanceScenario;
+    $scenario = new AcceptanceScenario(workers: 2);
     try {
         [$id] = $scenario->documents(1);
         touch($scenario->root.'/arm-finalize-before-commit');

@@ -15,16 +15,17 @@ use Proxyma\Domain\Outcomes\AttemptFacts;
 use Tests\Support\Architecture\ProxymaOwnershipRules as Rules;
 
 test('production tree не содержит старых engine классов и нарушений ownership', function (): void {
+    $rootDir = dirname(__DIR__, 5);
     foreach (Rules::RETIRED as $path) {
-        expect(is_file(app_path($path.'.php')))->toBeFalse($path);
+        expect(is_file($rootDir.'/app/'.$path.'.php'))->toBeFalse($path);
     }
     $violations = [];
     foreach (['app', 'database/migrations', 'database/factories', 'database/seeders'] as $root) {
-        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path($root), FilesystemIterator::SKIP_DOTS)) as $file) {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($rootDir.'/'.$root, FilesystemIterator::SKIP_DOTS)) as $file) {
             if ($file->getExtension() !== 'php') {
                 continue;
             }
-            $path = substr($file->getPathname(), strlen(base_path()) + 1);
+            $path = substr($file->getPathname(), strlen($rootDir) + 1);
             foreach (Rules::violations($path, file_get_contents($file->getPathname())) as $violation) {
                 $violations[] = $path.':'.$violation;
             }
@@ -47,7 +48,7 @@ test('consumer ports реализуют native interfaces без runtime compati
 test('consumer tree не имеет исключений для raw cURL и прямых DNS-вызовов', function (): void {
     $path = 'app/Services/Procurement/Proxyma/Transport/CustomTransport.php';
     $streamingPath = 'app/Services/Procurement/Proxyma/Transport/StreamingCurlPhysicalTransport.php';
-    $streamingSource = file_get_contents(base_path($streamingPath));
+    $streamingSource = file_get_contents(dirname(__DIR__, 5).'/'.$streamingPath);
     expect(Rules::violations($path, '<?php $pendingRequests = 1;'))->toBe([])
         ->and(Rules::violations($path, '<?php new PendingRequest();'))->toContain('direct_transport')
         ->and(Rules::violations($path, '<?php curl_init();'))->toContain('direct_transport')
