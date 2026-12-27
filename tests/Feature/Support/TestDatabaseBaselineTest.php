@@ -273,3 +273,42 @@ test('event trigger watcher замечает DDL дочернего процес
         $connection->statement('DROP TABLE IF EXISTS baseline_child_ddl_probe');
     }
 });
+
+test('DDL в отдельной схеме вне public не инвалидирует baseline public', function () {
+    commitOutsideTestTransaction();
+    $connection = DB::connection();
+    expect(TestDatabaseBaseline::restore($connection))->toBeTrue();
+
+    try {
+        $connection->unprepared(<<<'SQL'
+            CREATE SCHEMA baseline_other_schema_probe;
+            CREATE TABLE baseline_other_schema_probe.items (id bigint PRIMARY KEY);
+            SQL);
+        expect(TestDatabaseBaseline::isPristine($connection))->toBeTrue()
+            ->and(TestDatabaseBaseline::restore($connection))->toBeTrue();
+    } finally {
+        $connection->statement('DROP SCHEMA IF EXISTS baseline_other_schema_probe CASCADE');
+    }
+
+    expect(TestDatabaseBaseline::isPristine($connection))->toBeTrue();
+    DB::beginTransaction();
+});
+
+test('RefreshTestDatabase активирует event trigger watcher и не вызывает fingerprint на неизменённой схеме', function () {
+    $connection = DB::connection();
+    $key = $connection->getName().'/'.$connection->getDatabaseName();
+    $baselines = (new ReflectionProperty(TestDatabaseBaseline::class, 'baselines'))->getValue();
+    $baseline = $baselines[$key] ?? null;
+    expect($baseline)->not->toBeNull();
+    $epoch = (new ReflectionProperty(TestDatabaseBaseline::class, 'ddlEpoch'))->getValue($baseline);
+    expect($epoch)->toBeInt();
+
+    $catalogQueries = 0;
+    DB::listen(static function ($event) use (&$catalogQueries): void {
+        if (str_contains($event->sql, 'pg_attribute')) {
+            $catalogQueries++;
+        }
+    });
+    expect(TestDatabaseBaseline::isPristine($connection))->toBeTrue()
+        ->and($catalogQueries)->toBe(0);
+});
